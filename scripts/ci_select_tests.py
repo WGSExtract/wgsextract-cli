@@ -1050,6 +1050,27 @@ def _is_argv_passthrough_expr(
     return False
 
 
+def _non_name_binding(node: ast.AST) -> str | None:
+    """Return the bound identifier for AST nodes that bind without an ``ast.Name(Store)``."""
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return node.name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest
+    return None
+
+
+def _is_non_name_rebind(node: ast.AST, target: str) -> bool:
+    """Return True if ``node`` binds ``target`` via pattern capture, except, or import."""
+    if _non_name_binding(node) == target:
+        return True
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            bound = alias.asname or alias.name.split(".", 1)[0]
+            if bound == target:
+                return True
+    return False
+
+
 def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
     """Verify wgsextract_cli.main builds its parser lazily and passes caller argv directly."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1101,9 +1122,12 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
             return False
         argv_param = enclosing.args.args[0].arg
         if any(
-            isinstance(sub, ast.Name)
-            and sub.id == argv_param
-            and isinstance(sub.ctx, (ast.Store, ast.Del))
+            (
+                isinstance(sub, ast.Name)
+                and sub.id == argv_param
+                and isinstance(sub.ctx, (ast.Store, ast.Del))
+            )
+            or _is_non_name_rebind(sub, argv_param)
             for sub in ast.walk(enclosing)
         ):
             return False
@@ -1131,6 +1155,9 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
             stores: list[ast.Name] = []
             mutated = False
             for sub in ast.walk(enclosing):
+                if _is_non_name_rebind(sub, tok_name):
+                    mutated = True
+                    break
                 if isinstance(sub, ast.Name) and sub.id == tok_name:
                     if isinstance(sub.ctx, ast.Del):
                         mutated = True
@@ -1175,9 +1202,12 @@ def _is_verified_lazy_parser(tree: ast.Module, nodes: list[ast.AST]) -> bool:
         return False
     # `lazy` must never be reassigned or deleted inside build_parser.
     if any(
-        isinstance(sub, ast.Name)
-        and sub.id == "lazy"
-        and isinstance(sub.ctx, (ast.Store, ast.Del))
+        (
+            isinstance(sub, ast.Name)
+            and sub.id == "lazy"
+            and isinstance(sub.ctx, (ast.Store, ast.Del))
+        )
+        or _is_non_name_rebind(sub, "lazy")
         for sub in ast.walk(fn)
     ):
         return False
@@ -1623,6 +1653,8 @@ def _resolve_local_unmutated_seq(
                 return None
         elif isinstance(sub, (ast.Global, ast.Nonlocal)) and var_id in sub.names:
             return None
+        elif _is_non_name_rebind(sub, var_id):
+            return None
         elif isinstance(sub, ast.Name) and sub.id == var_id:
             if isinstance(sub.ctx, ast.Del):
                 return None
@@ -1835,6 +1867,8 @@ def _parametrized_param_variants(
     """Return all literal sequence values for ``var_id`` from ``@pytest.mark.parametrize``, or None."""
     # Ensure var_id is never reassigned, deleted, subscripted, attribute-mutated, or escaped.
     for sub in ast.walk(fn):
+        if _is_non_name_rebind(sub, var_id):
+            return None
         if isinstance(sub, ast.Name) and sub.id == var_id:
             if isinstance(sub.ctx, (ast.Store, ast.Del)):
                 return None
@@ -2399,6 +2433,9 @@ def _scan_cli_groups_inner(
         fwd_loads: list[ast.Name] = []
         fwd_unsafe = False
         for sub in ast.walk(stmt):
+            if _is_non_name_rebind(sub, fwd_name):
+                fwd_unsafe = True
+                break
             if isinstance(sub, ast.Name) and sub.id == fwd_name:
                 if isinstance(sub.ctx, (ast.Store, ast.Del)):
                     fwd_unsafe = True
@@ -3202,6 +3239,8 @@ def registry_command_map(
             for bstmt in node.body:
                 def_body_nodes.update(ast.walk(bstmt))
     for node in ast.walk(tree):
+        if _is_non_name_rebind(node, "COMMAND_MODULES"):
+            return None
         if isinstance(node, ast.Name) and node.id == "COMMAND_MODULES":
             if node is cm_target:
                 continue

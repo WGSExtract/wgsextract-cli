@@ -2633,3 +2633,76 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         "tests/test_only_ancestry.py"
     ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "match_rebind_local_argv",
+            (
+                "from wgsextract_cli.main import main\n"
+                "def test_case():\n"
+                '    argv = ("reads", "align")\n'
+                '    match ("vcf", "info"):\n'
+                "        case argv:\n"
+                "            pass\n"
+                "    main(argv)\n"
+            ),
+        ),
+        (
+            "except_rebind_local_argv",
+            (
+                "from wgsextract_cli.main import main\n"
+                "def test_case():\n"
+                '    argv = ("reads", "align")\n'
+                "    try:\n"
+                '        raise RuntimeError("boom")\n'
+                "    except RuntimeError as argv:\n"
+                "        main(argv)\n"
+            ),
+        ),
+        (
+            "match_rebind_parametrized_argv",
+            (
+                "import pytest\n"
+                "from wgsextract_cli.main import main\n"
+                '@pytest.mark.parametrize("argv", [("reads", "align")])\n'
+                "def test_case(argv):\n"
+                '    match ("vcf", "info"):\n'
+                "        case argv:\n"
+                "            pass\n"
+                "    main(argv)\n"
+            ),
+        ),
+        (
+            "match_rebind_wrapper_param",
+            (
+                "from wgsextract_cli.main import main\n"
+                "def _run(argv):\n"
+                '    match ("vcf", "info"):\n'
+                "        case argv:\n"
+                "            pass\n"
+                "    return main(argv)\n"
+                'def test_case(): _run(["reads", "align"])\n'
+            ),
+        ),
+    ],
+)
+def test_2606_pattern_and_except_rebind_of_argv_fails_closed(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """PR #2706 Copilot thread: pattern captures and except bindings on argv must fail closed."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"tests/test_{case_name}.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
