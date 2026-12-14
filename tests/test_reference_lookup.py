@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.docker import FakeDocker
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -32,6 +35,9 @@ from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_THIS_FILE = Path(__file__).resolve()
 SEQUENCE = "ACGTTGCAAGGCTTAC" * 125
 
 
@@ -55,12 +61,12 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def reference_server() -> Iterator[_ReferenceServer]:
+@pytest.fixture(scope="module")
+def _reference_server_daemon() -> Iterator[_ReferenceServer]:
     server = _ReferenceServer(("127.0.0.1", 0), _Handler)
     server.requests = []
     server.prefix = f"/{secrets.token_hex(8)}/"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     yield server
     server.shutdown()
@@ -68,33 +74,76 @@ def reference_server() -> Iterator[_ReferenceServer]:
     server.server_close()
 
 
+@pytest.fixture
+def reference_server(
+    _reference_server_daemon: _ReferenceServer,
+) -> _ReferenceServer:
+    _reference_server_daemon.requests.clear()
+    _reference_server_daemon.prefix = f"/{secrets.token_hex(8)}/"
+    return _reference_server_daemon
+
+
 def _server_url(server: _ReferenceServer) -> str:
     # htslib's REF_PATH keeps a URL's host:port together.
     return f"http://127.0.0.1:{server.server_address[1]}{server.prefix}%s"
 
 
-@pytest.fixture
-def orphan_cram(tmp_path: Path) -> Path:
-    """An indexed CRAM whose @SQ UR: names a reference that has been deleted."""
-    ref = write_fasta(tmp_path / "gone" / "ref.fa", {"chr1": SEQUENCE})
-    sam = tmp_path / "reads.sam"
-    reads = [
-        f"r{i}\t0\tchr1\t{i * 50 + 1}\t60\t50M\t*\t0\t0\t"
-        f"{SEQUENCE[i * 50 : i * 50 + 50]}\t{'I' * 50}"
-        for i in range(30)
-    ]
-    sam.write_text(
-        "\n".join(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:2000", *reads])
-        + "\n",
-        encoding="utf-8",
-    )
-    cram = tmp_path / "reads.cram"
+@pytest.fixture(scope="module")
+def _orphan_cram_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path]:
+    """Session-cached indexed CRAM whose @SQ UR: names a deleted reference."""
     samtools = get_tool_path("samtools")
-    run_command([samtools, "view", "-C", "-T", str(ref), "-o", str(cram), str(sam)])
-    run_command([samtools, "index", str(cram)])
-    for path in ref.parent.iterdir():
-        path.unlink()
+    assert samtools is not None
+
+    def _build(staging: Path) -> None:
+        ref = write_fasta(staging / "gone" / "ref.fa", {"chr1": SEQUENCE})
+        sam = staging / "reads.sam"
+        reads = [
+            f"r{i}\t0\tchr1\t{i * 50 + 1}\t60\t50M\t*\t0\t0\t"
+            f"{SEQUENCE[i * 50 : i * 50 + 50]}\t{'I' * 50}"
+            for i in range(30)
+        ]
+        sam.write_text(
+            "\n".join(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:2000", *reads])
+            + "\n",
+            encoding="utf-8",
+        )
+        cram = staging / "reads.cram"
+        run_command([samtools, "view", "-C", "-T", str(ref), "-o", str(cram), str(sam)])
+        run_command([samtools, "index", str(cram)])
+        for path in ref.parent.iterdir():
+            path.unlink()
+        ref.parent.rmdir()
+        sam.unlink()
+
+    root = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "reference-lookup-orphan-cram"),
+        SEQUENCE.encode("ascii"),
+        source_files=(_THIS_FILE,),
+        tools=(samtools,),
+        names=("reads.cram", "reads.cram.crai"),
+        build=_build,
+    )
+    return (root / "reads.cram", root / "reads.cram.crai")
+
+
+@pytest.fixture
+def orphan_cram(tmp_path: Path, _orphan_cram_template: tuple[Path, Path]) -> Path:
+    """An indexed CRAM whose @SQ UR: names a reference that has been deleted."""
+    src_cram, src_crai = _orphan_cram_template
+    cram = tmp_path / "reads.cram"
+    shutil.copy2(src_cram, cram)
+    shutil.copy2(src_crai, Path(f"{cram}.crai"))
     return cram
+
+
+@cache
+def _samtools_has_libcurl(samtools: str) -> bool:
+    version = run_command(
+        [samtools, "--version"], capture_output=True, check=False
+    ).stdout
+    return "libcurl=yes" in version
 
 
 def _samtools_fetches_http_references() -> bool:
@@ -102,10 +151,8 @@ def _samtools_fetches_http_references() -> bool:
     # differently, so this positive control runs where htslib has libcurl.
     if sys.platform == "win32":
         return False
-    version = run_command(
-        [get_tool_path("samtools"), "--version"], capture_output=True, check=False
-    ).stdout
-    return "libcurl=yes" in version
+    samtools = get_tool_path("samtools")
+    return bool(samtools and _samtools_has_libcurl(samtools))
 
 
 @needs_htslib

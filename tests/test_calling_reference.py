@@ -1,10 +1,19 @@
 """Wrong-reference regressions run against real FASTA/BAM/CRAM fixtures."""
 
 import gzip
+import os
+import shutil
+import subprocess
+import threading
+from argparse import Namespace
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
@@ -12,17 +21,267 @@ from tests.htslib_helpers import (
     vcf_calls,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.calling_reference import validate_calling_reference
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_tools("samtools", "bcftools", "tabix")
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = [
+    needs_tools("samtools", "bcftools", "tabix"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+_THIS_FILE = Path(__file__).resolve()
+_SAMTOOLS_LOCK = threading.Lock()
+_SnpSampleTemplate = tuple[Path, tuple[tuple[str, str, str, str, str], ...]]
+_SNP_SAMPLE_FILES = (
+    "ref.fa",
+    "ref.fa.fai",
+    "s.bam",
+    "s.bam.bai",
+    "s.cram",
+    "s.cram.crai",
+)
+
+
+def _resolve_cacheable(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved(
+    exe: str, expected: Path | None, *, path_env: str | None = None
+) -> bool:
+    if expected is None:
+        return False
+    try:
+        has_sep = (
+            os.sep in exe or "/" in exe or (os.altsep is not None and os.altsep in exe)
+        )
+        candidate = exe if has_sep else shutil.which(exe, path=path_env)
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_pysam_samtools_query(
+    cmd: list[str], expected_samtools: Path | None, *, path_env: str | None = None
+) -> tuple[int, str, str] | None:
+    if (
+        _pysam is None
+        or len(cmd) < 3
+        or not _matches_resolved(cmd[0], expected_samtools, path_env=path_env)
+    ):
+        return None
+    args = cmd[1:]
+    if args[0] == "view" and args[1] == "-H":
+        ref: str | None = None
+        if len(args) == 3:
+            target = args[2]
+        elif len(args) == 5 and args[2] == "-T":
+            ref, target = args[3], args[4]
+        else:
+            return None
+        if target == "-" or not Path(target).is_file():
+            return None
+        mode = "rc" if target.lower().endswith(".cram") else "rb"
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                kwargs: dict[str, Any] = {"check_sq": False}
+                if ref is not None and mode == "rc":
+                    kwargs["reference_filename"] = ref
+                with _pysam.AlignmentFile(target, mode, **kwargs) as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    if args[0] == "idxstats" and (
+        len(args) == 2 or (len(args) == 4 and args[1] == "-@")
+    ):
+        target = args[-1]
+        if (
+            target == "-"
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    lines = [
+                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                        for s in af.get_index_statistics()
+                    ]
+                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_calling_ref_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Accelerate read-only htslib metadata queries while keeping real calling."""
+    if _pysam is None:
+        return
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+    expected_samtools = _resolve_cacheable("samtools")
+    expected_bcftools = _resolve_cacheable("bcftools")
+    expected_tabix = _resolve_cacheable("tabix")
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    if expected_bcftools is not None or expected_tabix is not None:
+        install_fast_htslib_queries(monkeypatch)
+        htslib_spawn = process_registry.ProcessRegistry.spawn
+    else:
+        htslib_spawn = prev_spawn
+
+    def _safe_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        env = kwargs.get("env")
+        if env is not None and not os.path.isabs(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        path_env = env.get("PATH") if isinstance(env, Mapping) else None
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if same_cwd and stdin in (None, subprocess.DEVNULL):
+            result = _run_pysam_samtools_query(
+                cmd_list, expected_samtools, path_env=path_env
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target, stdout_text, text=text, fallback_stream=None
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target, stderr_text, text=text, fallback_stream=None
+                )
+                return _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+        if htslib_spawn is not prev_spawn and (
+            _matches_resolved(cmd_list[0], expected_bcftools, path_env=path_env)
+            or _matches_resolved(cmd_list[0], expected_tabix, path_env=path_env)
+        ):
+            if len(cmd_list) == 5 and cmd_list[1:4] == ["view", "-h", "--no-version"]:
+                cmd = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
+            return htslib_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
+
+
+@pytest.fixture(scope="module")
+def _snp_sample_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> _SnpSampleTemplate:
+    """Session-cached default ``snp_sample`` copied per test via ``shutil.copy2``."""
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+
+    def _build(staging: Path) -> None:
+        built = snp_sample(staging)
+        (staging / "calls.tsv").write_text(
+            "\n".join("\t".join(row) for row in built.calls) + "\n",
+            encoding="utf-8",
+        )
+
+    root = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "calling-reference-snp-sample"),
+        b"default-snp-sample-v1",
+        source_files=(_THIS_FILE,),
+        tools=(samtools,),
+        names=(*_SNP_SAMPLE_FILES, "calls.tsv"),
+        build=_build,
+    )
+    calls = tuple(
+        tuple(line.split("\t"))
+        for line in (root / "calls.tsv").read_text(encoding="utf-8").splitlines()
+        if line
+    )
+    return (root, calls)
+
+
+def _materialize_snp_sample(template: _SnpSampleTemplate, work: Path) -> Namespace:
+    root, calls = template
+    work.mkdir(parents=True, exist_ok=True)
+    for name in _SNP_SAMPLE_FILES:
+        shutil.copy2(root / name, work / name)
+    return Namespace(
+        ref=str(work / "ref.fa"),
+        bam=str(work / "s.bam"),
+        cram=str(work / "s.cram"),
+        calls=list(calls),
+    )
 
 
 @pytest.mark.parametrize("kind", ["bam", "cram"])
 @pytest.mark.parametrize("sequences", [{"chr1": "A" * 2999}, {"1": "A" * 3000}])
-def test_wrong_reference_851_fails_before_calling(tmp_path, kind, sequences):
-    sample = snp_sample(tmp_path)
+def test_wrong_reference_851_fails_before_calling(
+    tmp_path, _snp_sample_template, kind, sequences
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     wrong = write_fasta(tmp_path / "wrong.fa", sequences)
     output = tmp_path / "calls"
     result = api.call.small(
@@ -47,24 +306,30 @@ def test_wrong_reference_851_accepts_alignment_subset(tmp_path):
     validate_calling_reference(bam, str(fasta))
 
 
-def test_wrong_reference_851_rejects_same_length_md5_when_available(tmp_path):
-    sample = snp_sample(tmp_path)
+def test_wrong_reference_851_rejects_same_length_md5_when_available(
+    tmp_path, _snp_sample_template
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     wrong = write_fasta(tmp_path / "wrong.fa", {"chr1": "A" * 3000})
     run_command(["samtools", "dict", "-o", str(tmp_path / "wrong.dict"), str(wrong)])
     with pytest.raises(WGSExtractError, match="sequence MD5 differs"):
         validate_calling_reference(sample.cram, str(wrong))
 
 
-def test_wrong_reference_851_accepts_matching_ordinary_gzip(tmp_path):
-    sample = snp_sample(tmp_path)
+def test_wrong_reference_851_accepts_matching_ordinary_gzip(
+    tmp_path, _snp_sample_template
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     compressed = tmp_path / "ordinary.fa.gz"
     compressed.write_bytes(gzip.compress(Path(sample.ref).read_bytes()))
     validate_calling_reference(sample.bam, str(compressed))
     assert not Path(str(compressed) + ".fai").exists()
 
 
-def test_wrong_reference_851_gzip_md5_is_checked_without_dictionary_file(tmp_path):
-    sample = snp_sample(tmp_path)
+def test_wrong_reference_851_gzip_md5_is_checked_without_dictionary_file(
+    tmp_path, _snp_sample_template
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     wrong = tmp_path / "ordinary.fa.gz"
     wrong.write_bytes(gzip.compress(b">chr1\n" + b"A" * 3000 + b"\n"))
     with pytest.raises(WGSExtractError, match="sequence MD5 differs"):
@@ -90,10 +355,12 @@ def _standalone_fasta(tmp_path, sample, header: str) -> Path:
     return fasta
 
 
-def test_ploidy_825_comes_from_a_standalone_fasta_dictionary(tmp_path):
+def test_ploidy_825_comes_from_a_standalone_fasta_dictionary(
+    tmp_path, _snp_sample_template
+):
     # The GUI guessed --ploidy from the FASTA's name in a wrapper script, so a
     # FASTA outside a library whose name names no build could not be called.
-    sample = snp_sample(tmp_path)
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     fasta = _standalone_fasta(tmp_path, sample, "chr1")
     dictionary = fasta.with_suffix(".dict")
     run_command(["samtools", "dict", "-a", "GRCh37", "-o", str(dictionary), str(fasta)])
@@ -113,8 +380,10 @@ def test_ploidy_825_comes_from_a_standalone_fasta_dictionary(tmp_path):
     assert "--ploidy GRCh37" in call_command
 
 
-def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp_path):
-    sample = snp_sample(tmp_path / "sample")
+def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(
+    tmp_path, _snp_sample_template
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path / "sample")
     library = tmp_path / "hg38"
     fasta = write_fasta(
         library / "reference.fa",
@@ -142,8 +411,10 @@ def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp
     assert vcf_calls(output / f"{Path(sample.bam).stem}_snp.vcf.gz") == sample.calls
 
 
-def test_ploidy_825_still_required_when_a_fasta_names_no_build(tmp_path):
-    sample = snp_sample(tmp_path)
+def test_ploidy_825_still_required_when_a_fasta_names_no_build(
+    tmp_path, _snp_sample_template
+):
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
     result = api.call.small(
         api.CallSmallParams(
             input=Path(sample.bam),
