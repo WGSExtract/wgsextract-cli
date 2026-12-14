@@ -7,7 +7,8 @@ import re
 import shutil
 import sys
 import tempfile
-from functools import cache
+from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
@@ -29,10 +31,14 @@ from tests.htslib_helpers import (
     vcf_calls,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.cli.parser import build_parser, parse_args
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands.vcf import clair3, clair3_models
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import estimate_clair3
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -40,21 +46,208 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
+    --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    allowed_exes: set[Path] = set()
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                allowed_exes.add(Path(configured).resolve())
+    if not allowed_exes:
+        return
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        if kwargs.get("env") is not None and not Path(exe).is_absolute():
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        candidate = (
+            exe
+            if Path(exe).is_absolute() and Path(exe).is_file()
+            else shutil.which(exe)
+        )
+        if not candidate:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            resolved = Path(candidate).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if resolved not in allowed_exes:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_caller_fakes(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
 
 
-@cache
-def _cli_parser() -> tuple[Any, Any]:
-    return build_parser(lazy=True)
+def _vcf_calls_fast(
+    vcf: str | Path, region: str | None = None
+) -> list[tuple[str, ...]]:
+    """Read (CHROM, POS, REF, ALT, GT) in-process via pysam, with bcftools fallback."""
+    if _pysam is None:
+        return vcf_calls(vcf, region)
+    prev = _pysam.set_verbosity(0)
+    try:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            if len(vf.header.samples) != 1:
+                return vcf_calls(vcf, region)
+            records = vf.fetch(region=region) if region else vf
+            out: list[tuple[str, ...]] = []
+            for rec in records:
+                alts = ",".join(rec.alts) if rec.alts else "."
+                gts: list[str] = []
+                for sample in rec.samples.values():
+                    alleles = sample.get("GT")
+                    if not alleles:
+                        gts.append(".")
+                    else:
+                        sep = "|" if sample.phased else "/"
+                        gts.append(
+                            sep.join("." if a is None else str(a) for a in alleles)
+                        )
+                out.append((rec.chrom, str(rec.pos), rec.ref, alts, *gts))
+            return out
+    except (OSError, ValueError):
+        return vcf_calls(vcf, region)
+    finally:
+        _pysam.set_verbosity(prev)
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+class _CachedSnpSample:
+    """Private copy of cached BAM/FASTA inputs with an on-demand private-ref CRAM."""
+
+    def __init__(self, work: Path, calls: list[tuple[str, ...]]) -> None:
+        self._work = work
+        self.ref = str(work / "ref.fa")
+        self.bam = str(work / "s.bam")
+        self.calls = calls
+
+    @property
+    def cram(self) -> str:
+        cram_path = self._work / "s.cram"
+        if not cram_path.is_file():
+            run_command(
+                [
+                    "samtools",
+                    "view",
+                    "-C",
+                    "-T",
+                    self.ref,
+                    "-o",
+                    str(cram_path),
+                    self.bam,
+                ]
+            )
+            run_command(["samtools", "index", str(cram_path)])
+        return str(cram_path)
+
+
+def _cached_snp_sample(
+    cache_dir: Path, work: Path, read_group: str = "@RG\tID:rg\tSM:S"
+) -> _CachedSnpSample:
+    """Copy a session-local atomic snp_sample BAM/FASTA into ``work``."""
+    digest = hashlib.sha256(read_group.encode("utf-8")).hexdigest()[:16]
+    root = cache_dir / f"sample-{digest}"
+    names = ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai")
+    complete = root / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"sample-{digest}.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not complete.is_file():
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    built = snp_sample(staging, read_group)
+                    _clear_path(staging / "s.cram")
+                    _clear_path(staging / "s.cram.crai")
+                    (staging / "calls.txt").write_text(
+                        "\n".join("\t".join(row) for row in built.calls) + "\n",
+                        encoding="utf-8",
+                    )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
+    work.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copyfile(root / name, work / name)
+    calls = [
+        tuple(line.split("\t"))
+        for line in (root / "calls.txt").read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    return _CachedSnpSample(work, calls)
+
+
+@pytest.fixture(scope="module")
+def _sample_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "clair3-samples")
 
 
 def run_wgsextract(*argv: str) -> None:
-    args, _ = parse_args(*_cli_parser(), list(argv))
+    args, _ = parse_args(*cached_lazy_parser(), list(argv))
     args.func(args)
 
 
@@ -255,12 +448,12 @@ DORADO_RG = (
 
 @needs_tools("samtools", "bcftools", "tabix")
 def test_clair3_calls_the_region_for_the_reads_sample(
-    tmp_path, monkeypatch, linux_x86, fake_clair3, open_stdin
+    tmp_path, monkeypatch, linux_x86, fake_clair3, open_stdin, _sample_cache_dir
 ):
     """Clair3 gets the region as a BED, the sample name, a closed stdin and no
     PYTHONPATH of ours; its merged VCF is published and its work folder removed."""
     require_runnable("samtools", "bcftools", "tabix")
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, tmp_path, DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "our-site-packages"))
     outdir = tmp_path / "out"
@@ -270,7 +463,7 @@ def test_clair3_calls_the_region_for_the_reads_sample(
     )  # fmt: skip
 
     vcf = outdir / "s_snp.indel.clair3.vcf.gz"
-    assert vcf_calls(vcf) == reads.calls[:1]
+    assert _vcf_calls_fast(vcf) == reads.calls[:1]
     samples = run_command(["bcftools", "query", "-l", str(vcf)], capture_output=True)
     assert samples.stdout.split() == ["HG002"]
     assert caller_output_names(outdir) == [
@@ -305,13 +498,13 @@ def as_cram(reads, version: str, path: Path) -> str:
     indirect=["fake_clair3"],
 )
 def test_clair3_reads_cram_31(
-    tmp_path, linux_x86, fake_clair3, caplog, version, staged
+    tmp_path, linux_x86, fake_clair3, caplog, version, staged, _sample_cache_dir
 ):
     """#604: before 2.0.5, Clair3's bundled htslib fails on CRAM 3.1, so those
     reads are called from a temporary CRAM 3.0 copy; 2.0.5 reads CRAM 3.1
     itself (#613). Either way the calls match the BAM's."""
     require_runnable("samtools", "bcftools", "tabix")
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, tmp_path, DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")
     cram = as_cram(reads, version, tmp_path / f"v{version}.cram")
     before = Path(cram).read_bytes()
@@ -327,7 +520,7 @@ def test_clair3_reads_cram_31(
     assert run["cram_version"] == ([3, 0] if staged else [3, int(version[-1])])
     assert ("Transcoding CRAM" in caplog.text) == staged
     expected_vcf = f"v{version}_snp.indel.clair3.vcf.gz"
-    assert vcf_calls(outdir / expected_vcf) == reads.calls[:1]
+    assert _vcf_calls_fast(outdir / expected_vcf) == reads.calls[:1]
     assert caller_output_names(outdir) == [
         expected_vcf,
         f"{expected_vcf}.tbi",
@@ -338,7 +531,7 @@ def test_clair3_reads_cram_31(
 @needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("reads_format", ["bam", "cram"])
 def test_clair3_calls_from_paths_with_spaces(
-    tmp_path, linux_x86, fake_clair3, reads_format
+    tmp_path, linux_x86, fake_clair3, reads_format, _sample_cache_dir
 ):
     """#623: Clair3 splits paths at spaces and then calls nothing; reads,
     reference, model and output under a user folder with a space must still
@@ -346,7 +539,7 @@ def test_clair3_calls_from_paths_with_spaces(
     require_runnable("samtools", "bcftools", "tabix")
     home = tmp_path / "John Smith"
     home.mkdir()
-    reads = snp_sample(home, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, home, DORADO_RG)
     model = make_model(home / "clair3 models", "my r1041 model")
     source = reads.bam
     if reads_format == "cram":
@@ -362,7 +555,7 @@ def test_clair3_calls_from_paths_with_spaces(
         if reads_format == "cram"
         else "s_snp.indel.clair3.vcf.gz"
     )
-    assert vcf_calls(outdir / expected_vcf) == reads.calls[:1]
+    assert _vcf_calls_fast(outdir / expected_vcf) == reads.calls[:1]
     assert caller_output_names(outdir) == [
         expected_vcf,
         f"{expected_vcf}.tbi",
@@ -385,12 +578,12 @@ def header_lines(vcf: Path) -> list[str]:
 @needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("relative", [".", ".."])
 def test_clair3_model_given_as_dot_or_dotdot(
-    tmp_path, monkeypatch, linux_x86, fake_clair3, relative
+    tmp_path, monkeypatch, linux_x86, fake_clair3, relative, _sample_cache_dir
 ):
     """#633 review: --model . or .. names the real model folder, whose name
     Clair3 reads, instead of failing on an empty link name."""
     require_runnable("samtools", "bcftools", "tabix")
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, tmp_path, DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")
     (model / "sub").mkdir()
     monkeypatch.chdir(model if relative == "." else model / "sub")
@@ -400,7 +593,7 @@ def test_clair3_model_given_as_dot_or_dotdot(
         "--outdir", str(outdir), "--model", relative, "-r", "chr1:900-1100",
     )  # fmt: skip
 
-    assert vcf_calls(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
+    assert _vcf_calls_fast(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     (run,) = fake_clair3.runs()
     assert Path(run["opts"]["model_path"]).name == "my_r1041_model"
     assert run["model"] == str(model.resolve())
@@ -408,7 +601,7 @@ def test_clair3_model_given_as_dot_or_dotdot(
 
 @needs_tools("samtools", "bcftools", "tabix")
 def test_clair3_links_go_in_the_configured_temp_directory(
-    tmp_path, monkeypatch, linux_x86, fake_clair3
+    tmp_path, monkeypatch, linux_x86, fake_clair3, _sample_cache_dir
 ):
     """#633 review: Clair3's space-free links follow temp_directory in
     config.toml, not the system temp folder, and a spaced one is refused with
@@ -416,7 +609,7 @@ def test_clair3_links_go_in_the_configured_temp_directory(
     require_runnable("samtools", "bcftools", "tabix")
     home = tmp_path / "John Smith"
     home.mkdir()
-    reads = snp_sample(home, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, home, DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")
     spaced = tmp_path / "system temp"
     spaced.mkdir()
@@ -430,15 +623,21 @@ def test_clair3_links_go_in_the_configured_temp_directory(
     run_wgsextract(*args, "--input", reads.bam, "--outdir", str(tmp_path / "out"))
     (run,) = fake_clair3.runs()
     assert run["opts"]["bam_fn"].startswith(str(chosen))
-    assert vcf_calls(tmp_path / "out" / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
+    assert (
+        _vcf_calls_fast(tmp_path / "out" / "s_snp.indel.clair3.vcf.gz")
+        == reads.calls[:1]
+    )
 
-    plain = snp_sample(tmp_path, DORADO_RG)
+    plain = _cached_snp_sample(_sample_cache_dir, tmp_path, DORADO_RG)
     run_wgsextract(
         "call", "small", "--caller", "clair3", "--ref", plain.ref, "--model", str(model),
         "-r", "chr1:900-1100", "--input", plain.bam,
         "--outdir", str(tmp_path / "o3"),
     )  # fmt: skip
-    assert vcf_calls(tmp_path / "o3" / "s_snp.indel.clair3.vcf.gz") == plain.calls[:1]
+    assert (
+        _vcf_calls_fast(tmp_path / "o3" / "s_snp.indel.clair3.vcf.gz")
+        == plain.calls[:1]
+    )
 
     monkeypatch.setitem(clair3.settings, "temp_directory", str(spaced))
     with pytest.raises(WGSExtractError, match="temp_directory"):
@@ -457,12 +656,12 @@ def test_clair3_links_go_in_the_configured_temp_directory(
     ],
 )
 def test_clair3_failure_reports_clair3s_own_errors(
-    tmp_path, linux_x86, fake_clair3, log, stderr
+    tmp_path, linux_x86, fake_clair3, log, stderr, _sample_cache_dir
 ):
     """#604: Clair3 reports errors on stdout and in its logs, not stderr; the
     failure must show them instead of "no error output", and keep any stderr."""
     require_runnable("samtools", "bcftools", "tabix")
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, tmp_path, DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")
     fake_clair3.fail(
         "[ERROR] Failed to read alignment record (BAM/CRAM decode error).",
@@ -483,9 +682,11 @@ def test_clair3_failure_reports_clair3s_own_errors(
 
 
 @needs_tools("samtools")
-def test_non_ont_input_is_refused(tmp_path, linux_x86, fake_clair3):
+def test_non_ont_input_is_refused(tmp_path, linux_x86, fake_clair3, _sample_cache_dir):
     require_runnable("samtools", "bcftools", "tabix")
-    reads = snp_sample(tmp_path, "@RG\tID:rg\tSM:HG002\tPL:PACBIO")
+    reads = _cached_snp_sample(
+        _sample_cache_dir, tmp_path, "@RG\tID:rg\tSM:HG002\tPL:PACBIO"
+    )
     with pytest.raises(WGSExtractError, match="looks like pacbio"):
         run_wgsextract(
             "call",
@@ -542,7 +743,7 @@ def test_missing_clair3_names_its_pixi_environment(fake_pixi, monkeypatch, linux
 
 def test_windows_is_refused_before_inputs_are_resolved(monkeypatch):
     args, _ = parse_args(
-        *_cli_parser(),
+        *cached_lazy_parser(),
         ["call", "small", "--caller", "clair3", "--input", "reads.bam"],
     )
     monkeypatch.setattr(sys, "platform", "win32")
@@ -577,7 +778,7 @@ def test_intel_macos_is_refused(monkeypatch):
 
 
 @pytest.fixture
-def clair3_gpu(request, tmp_path, monkeypatch):
+def clair3_gpu(request, tmp_path, tmp_path_factory, monkeypatch):
     """A GPU host: an RTX 3090 with nothing else on it, Docker's NVIDIA runtime
     and HKU's Clair3 GPU image, whose /opt/bin holds FakeClair3 (2.0.6, or the
     version given by indirect parametrization) and whose PyTorch has CUDA; no
@@ -601,10 +802,11 @@ def clair3_gpu(request, tmp_path, monkeypatch):
     monkeypatch.delitem(clair3.settings, "clair3_model", raising=False)
     monkeypatch.delitem(clair3.settings, "clair3_gpu_image", raising=False)
     clear_tool_caches()
-    (tmp_path / "reads").mkdir()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "clair3-samples")
     return SimpleNamespace(
         clair3=fake, docker=docker, gpus=gpus, image_bin=image_bin,
-        reads=snp_sample(tmp_path / "reads", DORADO_RG), out=tmp_path / "out",
+        reads=_cached_snp_sample(cache_dir, tmp_path / "reads", DORADO_RG),
+        out=tmp_path / "out",
     )  # fmt: skip
 
 
@@ -623,18 +825,20 @@ def clair3_containers(gpu) -> list[dict]:
 
 
 @needs_tools("samtools", "bcftools", "tabix")
-def test_gpu_calls_in_hkus_gpu_image_from_paths_with_spaces(tmp_path, clair3_gpu):
+def test_gpu_calls_in_hkus_gpu_image_from_paths_with_spaces(
+    tmp_path, clair3_gpu, _sample_cache_dir
+):
     """#639: --gpu runs Clair3 on the GPU in HKU's image, which must still
     open the space-free links to the user's files (#623), within --threads."""
     home = tmp_path / "John Smith"
     home.mkdir()
-    reads = snp_sample(home, DORADO_RG)
+    reads = _cached_snp_sample(_sample_cache_dir, home, DORADO_RG)
     model = make_model(home / "clair3 models", "my r1041 model")
     clair3_gpu.out = home / "wgse out"
     gpu_call(clair3_gpu, model, "--threads", "2", reads=reads)
 
     outdir = clair3_gpu.out
-    assert vcf_calls(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
+    assert _vcf_calls_fast(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     assert caller_output_names(outdir) == [
         "s_snp.indel.clair3.vcf.gz",
         "s_snp.indel.clair3.vcf.gz.tbi",
@@ -665,7 +869,7 @@ def test_gpu_mounts_model_weights_linked_from_elsewhere(tmp_path, clair3_gpu):
     gpu_call(clair3_gpu, linked)
 
     assert (
-        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        _vcf_calls_fast(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
         == clair3_gpu.reads.calls[:1]
     )
 
@@ -687,7 +891,7 @@ def test_custom_gpu_image_tag_doesnt_decide_its_clair3_version(
     (run,) = clair3_gpu.clair3.runs()
     assert run["cram_version"] == [3, 0]
     assert (
-        vcf_calls(clair3_gpu.out / "reads_snp.indel.clair3.vcf.gz")
+        _vcf_calls_fast(clair3_gpu.out / "reads_snp.indel.clair3.vcf.gz")
         == clair3_gpu.reads.calls[:1]
     )
     assert {c["image"] for c in clair3_containers(clair3_gpu)} == {image}
@@ -704,7 +908,7 @@ def test_gpu_skips_gpus_that_report_no_free_memory(tmp_path, clair3_gpu):
     # contract: Clair3's --device picks the GPUs its workers start on.
     assert run["opts"]["device"] == "cuda:1"
     assert (
-        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        _vcf_calls_fast(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
         == clair3_gpu.reads.calls[:1]
     )
 
@@ -763,7 +967,7 @@ def test_gpu_refuses_before_calling_when_its_tensors_wont_fit(
 
     gpu_call(clair3_gpu, model, "--no-preflight")
     assert (
-        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        _vcf_calls_fast(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
         == clair3_gpu.reads.calls[:1]
     )
     assert "Preflight disk   LOW" in caplog.text

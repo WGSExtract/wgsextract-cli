@@ -5,13 +5,17 @@ import json
 import os
 import random
 import shutil
+import subprocess
 import sys
+import threading
 from argparse import Namespace
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
@@ -19,13 +23,16 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
     cached_lazy_parser,
     fast_bgzip_index_text,
     read_vcf_gt,
     read_vcf_rows,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
@@ -33,29 +40,227 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PARSING_CACHE = threading.local()
+_SAMTOOLS_LOCK = threading.Lock()
+
+
+def _session_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    root = base / "vcf-call-session"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _resolve_cacheable_samtools() -> Path | None:
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_samtools(exe: str, expected: Path | None, env: Any = None) -> bool:
+    if expected is None:
+        return False
+    if env is not None and not os.path.isabs(exe):
+        return False
+    try:
+        candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_pysam_samtools_query(
+    cmd: list[str], expected_samtools: Path | None, env: Any = None
+) -> tuple[int, str, str] | None:
+    if (
+        _pysam is None
+        or len(cmd) < 3
+        or not _matches_samtools(cmd[0], expected_samtools, env)
+    ):
+        return None
+    args = cmd[1:]
+    # samtools view -H [-T <ref>] <path>
+    if args[0] == "view" and args[1] == "-H":
+        ref: str | None = None
+        if len(args) == 3:
+            target = args[2]
+        elif len(args) == 5 and args[2] == "-T":
+            ref, target = args[3], args[4]
+        else:
+            return None
+        if target == "-" or not Path(target).is_file():
+            return None
+        mode = "rc" if target.lower().endswith(".cram") else "rb"
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                kwargs: dict[str, Any] = {"check_sq": False}
+                if ref is not None and mode == "rc":
+                    kwargs["reference_filename"] = ref
+                with _pysam.AlignmentFile(target, mode, **kwargs) as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    # samtools idxstats [-@ <threads>] <bam>
+    if args[0] == "idxstats" and (
+        len(args) == 2 or (len(args) == 4 and args[1] == "-@")
+    ):
+        target = args[-1]
+        if (
+            target == "-"
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    lines = [
+                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                        for s in af.get_index_statistics()
+                    ]
+                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    return None
+
+
+_READONLY_SUFFIXES = frozenset(
+    {".bam", ".bai", ".cram", ".crai", ".fa", ".fai", ".dict"}
+)
+
+
+def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
+    """Create a private writable sample workspace sharing read-only data via hardlinks."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in src_dir.iterdir():
+        if item.name in ("complete", "meta.json") or item.name.endswith(
+            (".lock", ".guard")
+        ):
+            continue
+        target = dst_dir / item.name
+        if item.is_dir():
+            _materialize_sample_dir(item, target)
+            continue
+        if item.suffix.lower() in _READONLY_SUFFIXES:
+            try:
+                os.link(item, target)
+                continue
+            except OSError:
+                pass
+        shutil.copy2(item, target)
+    return dst_dir
 
 
 @pytest.fixture(autouse=True)
 def _fast_vcf_call_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     install_fast_htslib_queries(monkeypatch)
-    from wgsextract_cli.cli import parser as cli_parser
+    real_build = cli_parser.build_parser
 
-    real_build_parser = cli_parser.build_parser
+    def _build_parser(*, lazy: bool = False):
+        if lazy and not getattr(_PARSING_CACHE, "active", False):
+            _PARSING_CACHE.active = True
+            try:
+                return cached_lazy_parser()
+            finally:
+                _PARSING_CACHE.active = False
+        return real_build(lazy=lazy)
 
-    def _cached_build_parser(*, lazy: bool = False):
-        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
-        try:
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-        finally:
-            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    if _pysam is None:
+        return
+    expected_samtools = _resolve_cacheable_samtools()
+    if expected_samtools is None:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if same_cwd and stdin in (None, subprocess.DEVNULL):
+            result = _run_pysam_samtools_query(
+                cmd_list, expected_samtools, kwargs.get("env")
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target, stdout_text, text=text, fallback_stream=None
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target, stderr_text, text=text, fallback_stream=None
+                )
+                return _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 _HEADER = (
@@ -154,29 +359,55 @@ def test_windows_refuses_sv_as_a_usage_error():
 
 
 @pytest.fixture(scope="module")
-def small_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    work = tmp_path_factory.mktemp("vcf-call")
-    rng = random.Random(7)
-    refs = {chrom: "".join(rng.choices("ACGT", k=500)) for chrom in ("chr1", "chr2")}
-    fasta = write_fasta(work / "ref.fa", refs)
-    reads = [*(f"@SQ\tSN:{chrom}\tLN:500" for chrom in refs), "@RG\tID:s\tSM:sample"]
-    for chrom, ref in refs.items():
-        alt = ref[100].translate(str.maketrans("ACGT", "CGTA"))
-        for i, start in enumerate(range(50, 90)):
-            left = 150 - start
-            seq = list(ref[start : start + 140])
-            seq[100 - start] = alt
-            seq[left:left] = "GTA"
-            reads.append(
-                f"{chrom}_{i}\t{16 if i % 2 else 0}\t{chrom}\t{start + 1}\t60\t"
-                f"{left}M3I{140 - left}M\t*\t0\t0\t{''.join(seq)}\t"
-                f"{'I' * len(seq)}\tRG:Z:s"
-            )
-    return sam_to_bam(reads, work / "sample.bam"), fasta
+def _small_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    work = _session_cache_root(tmp_path_factory) / "small-sample"
+    complete = work / "complete"
+    if not complete.is_file():
+        with build_lock(str(work) + ".lock"):
+            if not complete.is_file():
+                staging = work.with_name(f".{work.name}.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(work, ignore_errors=True)
+                staging.mkdir(parents=True)
+                rng = random.Random(7)
+                refs = {
+                    chrom: "".join(rng.choices("ACGT", k=500))
+                    for chrom in ("chr1", "chr2")
+                }
+                write_fasta(staging / "ref.fa", refs)
+                reads = [
+                    *(f"@SQ\tSN:{chrom}\tLN:500" for chrom in refs),
+                    "@RG\tID:s\tSM:sample",
+                ]
+                for chrom, ref in refs.items():
+                    alt = ref[100].translate(str.maketrans("ACGT", "CGTA"))
+                    for i, start in enumerate(range(50, 90)):
+                        left = 150 - start
+                        seq = list(ref[start : start + 140])
+                        seq[100 - start] = alt
+                        seq[left:left] = "GTA"
+                        reads.append(
+                            f"{chrom}_{i}\t{16 if i % 2 else 0}\t{chrom}\t{start + 1}\t60\t"
+                            f"{left}M3I{140 - left}M\t*\t0\t0\t{''.join(seq)}\t"
+                            f"{'I' * len(seq)}\tRG:Z:s"
+                        )
+                sam_to_bam(reads, staging / "sample.bam")
+                (staging / "complete").write_text("ok\n", encoding="utf-8")
+                os.replace(staging, work)
+    return work
+
+
+@pytest.fixture
+def small_sample(tmp_path: Path, _small_sample_template: Path) -> tuple[str, Path]:
+    private = _materialize_sample_dir(_small_sample_template, tmp_path / "_small_input")
+    return str(private / "sample.bam"), private / "ref.fa"
 
 
 def _call(
-    tmp_path: Path, sample: tuple[str, str | Path], *extra: str
+    tmp_path: Path,
+    sample: tuple[str, str | Path],
+    *extra: str,
+    threads: int = 2,
 ) -> tuple[list[str], dict[str, Any]]:
     bam, fasta = sample
     rc, stdout, stderr = run_cli(
@@ -187,7 +418,7 @@ def _call(
             "--outdir", str(tmp_path),
             "--types", "snp,indel",
             "--ploidy", "2",
-            "--threads", "2",
+            "--threads", str(threads),
             "--json",
             *extra,
         ]
@@ -202,50 +433,53 @@ def _vcfs(folder):
 
 
 class _SharedPlainRecordsCache:
-    """Share immutable plain-reference VCF records across tests and xdist workers."""
+    """Session-shared cache of plain VCF records across xdist workers."""
 
     def __init__(self, root: Path) -> None:
-        self._root = root
-        self._memory: dict[tuple[str, ...], list[list[str]]] = {}
+        self._root = root / "plain-records"
+        self._root.mkdir(parents=True, exist_ok=True)
+        self._local: dict[tuple[str, ...], list[list[str]]] = {}
 
-    def _paths(self, key: tuple[str, ...]) -> tuple[Path, Path]:
-        slug = "_".join(part.lstrip("-").replace("-", "_") for part in key)
-        return self._root / f"{slug}.json", self._root / f"{slug}.lock"
+    def _entry_path(self, key: tuple[str, ...]) -> Path:
+        slug = "_".join(part.lstrip("-") for part in key) or "default"
+        return self._root / f"{slug}.json"
 
     def get(self, key: tuple[str, ...]) -> list[list[str]] | None:
-        if key in self._memory:
-            return self._memory[key]
-        target, _ = self._paths(key)
-        if not target.is_file():
-            return None
-        try:
-            rows: list[list[str]] = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-        self._memory[key] = rows
-        return rows
+        if key in self._local:
+            return self._local[key]
+        path = self._entry_path(key)
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self._local[key] = data
+            return data
+        return None
 
-    def put(self, key: tuple[str, ...], rows: list[list[str]]) -> None:
-        self._memory[key] = rows
-        self._root.mkdir(parents=True, exist_ok=True)
-        target, lock = self._paths(key)
-        with build_lock(str(lock)):
-            if target.is_file():
-                return
-            staged = target.with_suffix(f".{os.getpid()}.tmp")
-            staged.write_text(json.dumps(rows), encoding="utf-8")
-            staged.replace(target)
+    def __contains__(self, key: tuple[str, ...]) -> bool:
+        return self.get(key) is not None
+
+    def __getitem__(self, key: tuple[str, ...]) -> list[list[str]]:
+        value = self.get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+    def __setitem__(self, key: tuple[str, ...], value: list[list[str]]) -> None:
+        self._local[key] = value
+        path = self._entry_path(key)
+        if path.is_file():
+            return
+        with build_lock(str(path) + ".lock"):
+            if not path.is_file():
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(value), encoding="utf-8")
+                os.replace(tmp, path)
 
 
 @pytest.fixture(scope="module")
 def _plain_records_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> _SharedPlainRecordsCache:
-    base = tmp_path_factory.getbasetemp()
-    shared = (
-        base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    ) / "vcf-call-plain-records"
-    return _SharedPlainRecordsCache(shared)
+    return _SharedPlainRecordsCache(_session_cache_root(tmp_path_factory))
 
 
 def _read_vcf_records(path: Path) -> list[list[str]]:
@@ -264,9 +498,8 @@ def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample, _plain_records
         "chr1",
         "chr2",
     }
-    _plain_records_cache.put(
-        ("--merge",),
-        _read_vcf_records(tmp_path / "sample_snp.indel.vcf.gz"),
+    _plain_records_cache[("--merge",)] = _read_vcf_records(
+        tmp_path / "sample_snp.indel.vcf.gz"
     )
 
 
@@ -281,56 +514,80 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(
         "chr1",
         "chr2",
     }
-    _plain_records_cache.put(
-        ("--reference-evidence", "gvcf"),
-        _read_vcf_records(tmp_path / "sample_snp.indel.g.vcf.gz"),
+    _plain_records_cache[("--reference-evidence", "gvcf")] = _read_vcf_records(
+        tmp_path / "sample_snp.indel.g.vcf.gz"
     )
 
 
-@pytest.fixture(scope="module")
-def _male_crams(tmp_path_factory: pytest.TempPathFactory):
-    """Build each read-only chrX CRAM + reference once per module."""
-    root = tmp_path_factory.mktemp("vcf-call-male-crams")
-    cache: dict[str | None, Namespace] = {}
-
-    def get(name: str | None) -> Namespace:
-        if name not in cache:
-            slot = root / ("unnamed" if name is None else "named")
-            read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
-            cache[name] = snp_sample(slot / "sample folder", read_group, contig="chrX")
-        return cache[name]
-
-    return get
-
-
-def _male_cram(tmp_path: Path, _male_crams, name: str | None) -> Namespace:
-    """Give each test its own writable sample workspace for ``sample set``."""
-    base = _male_crams(name)
-    workspace = tmp_path / "sample folder"
-    workspace.mkdir(parents=True, exist_ok=True)
-    src_cram = Path(base.cram)
-    dst_cram = workspace / src_cram.name
-    shutil.copyfile(src_cram, dst_cram)
-    shutil.copyfile(f"{src_cram}.crai", f"{dst_cram}.crai")
+def _male_cram(root: Path, name: str | None) -> Namespace:
+    read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
+    sample = snp_sample(root / "sample folder", read_group, contig="chrX")
     run_wgsextract(
-        "sample", "set", "--input", str(dst_cram), "--sex", "Male",
+        "sample", "set", "--input", sample.cram, "--sex", "Male",
         "--platform", "illumina",
     )  # fmt: skip
-    return Namespace(cram=str(dst_cram), ref=base.ref, calls=base.calls)
+    return sample
+
+
+@pytest.fixture(scope="module")
+def _male_cram_templates(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str | None, tuple[Path, list[tuple[str, ...]]]]:
+    cache_dir = _session_cache_root(tmp_path_factory) / "male-crams"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]] = {}
+    for slug, name in (("none", None), ("spaced", "Sample name")):
+        slot = cache_dir / slug
+        meta = slot / "meta.json"
+        if not meta.is_file():
+            with build_lock(str(slot) + ".lock"):
+                if not meta.is_file():
+                    shutil.rmtree(slot, ignore_errors=True)
+                    slot.mkdir(parents=True)
+                    built = _male_cram(slot, name)
+                    tmp_meta = slot / ".meta.json.tmp"
+                    tmp_meta.write_text(
+                        json.dumps({"calls": [list(c) for c in built.calls]}),
+                        encoding="utf-8",
+                    )
+                    os.replace(tmp_meta, meta)
+        calls = [
+            tuple(c) for c in json.loads(meta.read_text(encoding="utf-8"))["calls"]
+        ]
+        templates[name] = (slot / "sample folder", calls)
+    return templates
+
+
+def _private_male_cram(
+    templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
+    name: str | None,
+    dest_root: Path,
+) -> Namespace:
+    template_folder, calls = templates[name]
+    folder = _materialize_sample_dir(template_folder, dest_root / "sample folder")
+    return Namespace(
+        ref=str(folder / "ref.fa"),
+        bam=str(folder / "s.bam"),
+        cram=str(folder / "s.cram"),
+        calls=calls,
+    )
 
 
 @needs_htslib
 @pytest.mark.parametrize("name", [None, "Sample name"])
 def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
-    tmp_path: Path, _male_crams, name: str | None
+    tmp_path: Path,
+    _male_cram_templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
+    name: str | None,
 ) -> None:
-    sample = _male_cram(tmp_path, _male_crams, name)
+    sample = _private_male_cram(_male_cram_templates, name, tmp_path)
     out = tmp_path / "gvcf output"
 
     roles, document = _call(
         out, (sample.cram, sample.ref),
         "--ploidy", "GRCh38", "--merge",
         "--reference-evidence=none", "--reference-evidence=gvcf",
+        threads=1,
     )  # fmt: skip
 
     assert roles == ["merged_variants"]
@@ -344,9 +601,10 @@ def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
 
 @needs_htslib
 def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
-    tmp_path: Path, _male_crams
+    tmp_path: Path,
+    _male_cram_templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
 ) -> None:
-    sample = _male_cram(tmp_path, _male_crams, "Sample name")
+    sample = _private_male_cram(_male_cram_templates, "Sample name", tmp_path)
     table = tmp_path / "custom ploidy.txt"
     table.write_text("chrX 1 1300 M 1\nchrX 1 3000 F 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "gvcf output"
@@ -361,21 +619,6 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     assert f"1550\t{sample.calls[1][3]}\t1/1" in calls
 
 
-@pytest.fixture(scope="module")
-def _masked_fasta(
-    tmp_path_factory: pytest.TempPathFactory, small_sample: tuple[str, Path]
-) -> Path:
-    _, fasta = small_sample
-    sequences = {
-        name: seq[:90] + seq[90:170].lower() + seq[170:]
-        for entry in fasta.read_text(encoding="utf-8").split(">")[1:]
-        for name, seq in [entry.splitlines()]
-    }
-    return write_fasta(
-        tmp_path_factory.mktemp("vcf-call-masked") / "masked.fa", sequences
-    )
-
-
 @needs_htslib
 @pytest.mark.parametrize(
     ("flags", "filename"),
@@ -385,18 +628,23 @@ def _masked_fasta(
     ],
 )
 def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
-    tmp_path, small_sample, _masked_fasta, _plain_records_cache, flags, filename
+    tmp_path, small_sample, _plain_records_cache, flags, filename
 ):
-    bam, _ = small_sample
+    bam, fasta = small_sample
+    sequences = {
+        name: seq[:90] + seq[90:170].lower() + seq[170:]
+        for entry in fasta.read_text(encoding="utf-8").split(">")[1:]
+        for name, seq in [entry.splitlines()]
+    }
+    masked = write_fasta(tmp_path / "masked.fa", sequences)
 
     key = tuple(flags)
-    original = _plain_records_cache.get(key)
-    if original is None:
+    if key not in _plain_records_cache:
         _call(tmp_path / "plain", small_sample, *flags)
-        original = _read_vcf_records(tmp_path / "plain" / filename)
-        _plain_records_cache.put(key, original)
-    _call(tmp_path / "masked", (bam, _masked_fasta), *flags)
+        _plain_records_cache[key] = _read_vcf_records(tmp_path / "plain" / filename)
+    _call(tmp_path / "masked", (bam, masked), *flags)
 
+    original = _plain_records_cache[key]
     assert any(
         len(alt) == len(fields[3]) + 3 and not alt.startswith("<")
         for fields in original
@@ -408,7 +656,7 @@ def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
 @needs_htslib
 def test_the_run_counts_every_type_it_called(tmp_path, small_sample):
     # PR 1060 review: each step overwrote the run's count with its own.
-    _roles, document = _call(tmp_path, small_sample)
+    _roles, document = _call(tmp_path, small_sample, threads=1)
     per_type = {o["role"]: o["metrics"]["variants"] for o in document["outputs"]}
     assert per_type["snps"] > 0 and per_type["indels"] > 0
     assert document["metrics"]["variants"] == per_type["snps"] + per_type["indels"]
@@ -417,7 +665,9 @@ def test_the_run_counts_every_type_it_called(tmp_path, small_sample):
 @needs_htslib
 def test_merge_with_one_type_still_writes_the_merged_vcf(tmp_path, small_sample):
     # PR 1060 review: one part used to skip --merge silently.
-    roles, _document = _call(tmp_path, small_sample, "--merge", "--types", "snp")
+    roles, _document = _call(
+        tmp_path, small_sample, "--merge", "--types", "snp", threads=1
+    )
     assert roles == ["merged_variants"]
     assert _vcfs(tmp_path) == ["sample_snp.vcf.gz"]
 
@@ -446,25 +696,9 @@ def _two_callers(folder: Path) -> tuple[str, str]:
     return snps, sv
 
 
-@pytest.fixture(scope="module")
-def _two_callers_inputs(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    return _two_callers(tmp_path_factory.mktemp("vcf-call-two-callers"))
-
-
-def _copy_vcf(source: str, dest_dir: Path) -> str:
-    src = Path(source)
-    dst = dest_dir / src.name
-    shutil.copyfile(src, dst)
-    shutil.copyfile(f"{src}.tbi", f"{dst}.tbi")
-    return str(dst)
-
-
 @needs_htslib
-def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(
-    tmp_path, _two_callers_inputs
-):
-    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
-    sv = _copy_vcf(_two_callers_inputs[1], tmp_path)
+def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(tmp_path):
+    snps, sv = _two_callers(tmp_path)
     rc, stdout, stderr = run_cli(
         ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", sv, "--json"]
     )
@@ -494,29 +728,29 @@ def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(
     ],
 )
 def test_vcf_merge_refuses_vcfs_called_on_different_builds(
-    tmp_path, _two_callers_inputs, contig, length, message
+    tmp_path, contig, length, message
 ):
-    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
-    other = fast_bgzip_index_text(
-        tmp_path / "other.vcf.gz",
+    snps, _ = _two_callers(tmp_path)
+    other = tmp_path / "other.vcf"
+    other.write_text(
         _HEADER.replace("chr1,length=1000", f"{contig},length={length}").format(
             sample="HG002", info=""
         )
         + f"{contig}\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
-    rc, _, stderr = run_cli(["vcf", "merge", "--vcf-input", snps, "--extra-vcf", other])
+    rc, _, stderr = run_cli(
+        ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", bgzip_index(other)]
+    )
     assert rc == 2
     assert message in stderr
     assert not list(tmp_path.rglob("*_merged.vcf.gz"))
 
 
 @needs_htslib
-def test_vcf_merge_refuses_an_output_that_is_an_extra_input(
-    tmp_path, _two_callers_inputs
-):
+def test_vcf_merge_refuses_an_output_that_is_an_extra_input(tmp_path):
     # PR 1868 review: a hard link names the extra VCF another way.
-    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
-    sv = _copy_vcf(_two_callers_inputs[1], tmp_path)
+    snps, sv = _two_callers(tmp_path)
     alias = tmp_path / "alias.vcf.gz"
     alias.hardlink_to(sv)
     before = Path(sv).read_bytes()

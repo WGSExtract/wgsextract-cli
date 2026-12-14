@@ -1,16 +1,105 @@
+import os
 import random
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool
 from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
+from wgsextract_cli.core import bwa_mem2, process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.alignment import bwa_index
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 SNP = 2_500  # 0-based position of the planted SNP
+_THIS_FILE = Path(__file__).resolve()
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+    resolved_tools: dict[str, Path] = {}
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and cacheable_tool(configured):
+            try:
+                resolved_tools[tool_name] = Path(configured).resolve()
+            except OSError:
+                pass
+    if not resolved_tools:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is prev_spawn:
+        return
+
+    def _matches_preresolved(exe: str) -> bool:
+        try:
+            has_sep = (
+                os.sep in exe
+                or "/" in exe
+                or (os.altsep is not None and os.altsep in exe)
+            )
+            candidate = exe if has_sep else shutil.which(exe)
+            if not candidate:
+                return False
+            resolved = Path(candidate).resolve()
+        except OSError:
+            return False
+        return resolved in resolved_tools.values()
+
+    def _safe_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if kwargs.get("env") is not None and not os.path.isabs(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if not _matches_preresolved(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
 
 
 def _align(r1, ref, **overrides):
@@ -18,18 +107,99 @@ def _align(r1, ref, **overrides):
     return api.pet.align(api.PetAlignParams(**(values | overrides)))
 
 
-@needs_tools("bwa", "samtools", "bcftools")
-@pytest.mark.parametrize(("paired", "fmt"), [(True, "BAM"), (False, "CRAM")])
-def test_pet_align_calls_a_planted_snp(tmp_path, paired, fmt):
+def _planted_snp_fixture(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str, int]:
     rng = random.Random(3)
     genome = "".join(rng.choice("ACGT") for _ in range(5_000))
     alt = "A" if genome[SNP] != "A" else "C"
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
     sample = genome[:SNP] + alt + genome[SNP + 1 :]
     starts = rng.sample(range(len(sample) - 300), 600)
     starts.append(starts[0])  # one duplicate fragment
+
+    names = (
+        "ref.fa",
+        "ref.fa.fai",
+        *(f"ref.fa{s}" for s in bwa_index.INDEX_SUFFIXES),
+        "reads_R1.fq",
+        "reads_R2.fq",
+    )
+
+    def build(root: Path) -> None:
+        ref = write_fasta(root / "ref.fa", {"chr1": genome})
+        run_command(["bwa", "index", str(ref)])
+        write_read_pairs(sample, root / "reads_R1.fq", root / "reads_R2.fq", starts)
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        b"planted-snp-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bwa"),
+        names=names,
+        build=build,
+    )
+    return cached, genome[SNP], alt, len(starts)
+
+
+def _alignment_summary(
+    path: Path, ref: Path, fmt: str
+) -> tuple[str, list[tuple[str, int]]]:
+    if _pysam is not None:
+        mode = "rc" if fmt == "CRAM" else "rb"
+        with _pysam.AlignmentFile(str(path), mode, reference_filename=str(ref)) as af:
+            header = str(af.header)
+            reads = [(r.query_name or "", r.flag) for r in af.fetch(until_eof=True)]
+        return header, reads
+    view = ["samtools", "view", "-T", str(ref)]
+    header = run_command([*view, "-H", str(path)], capture_output=True).stdout
+    reads = [
+        (cols[0], int(cols[1]))
+        for line in run_command([*view, str(path)], capture_output=True).stdout.split(
+            "\n"
+        )
+        if line
+        for cols in (line.split("\t"),)
+    ]
+    return header, reads
+
+
+def _vcf_query_lines(vcf: Path) -> str:
+    if _pysam is not None:
+        lines: list[str] = []
+        with _pysam.VariantFile(str(vcf)) as vf:
+            assert len(vf.header.samples) == 1
+            for rec in vf:
+                alt_str = ",".join(rec.alts) if rec.alts else "."
+                sample = rec.samples[0]
+                alleles = sample.get("GT")
+                sep = "|" if sample.phased else "/"
+                gt = (
+                    sep.join("." if a is None else str(a) for a in alleles)
+                    if alleles
+                    else "."
+                )
+                lines.append(f"{rec.chrom}\t{rec.pos}\t{rec.ref}\t{alt_str}\t{gt}\n")
+        return "".join(lines)
+    return run_command(
+        ["bcftools", "query", "-f", "%CHROM\t%POS\t%REF\t%ALT\t[%GT]\n", str(vcf)],
+        capture_output=True,
+    ).stdout
+
+
+@needs_tools("bwa", "samtools", "bcftools")
+@pytest.mark.parametrize(("paired", "fmt"), [(True, "BAM"), (False, "CRAM")])
+def test_pet_align_calls_a_planted_snp(tmp_path, tmp_path_factory, paired, fmt):
+    cached, ref_base, alt, n_starts = _planted_snp_fixture(tmp_path_factory)
+    for name in (
+        "ref.fa",
+        "ref.fa.fai",
+        *(f"ref.fa{s}" for s in bwa_index.INDEX_SUFFIXES),
+        "reads_R1.fq",
+        "reads_R2.fq",
+    ):
+        shutil.copy2(cached / name, tmp_path / name)
+    ref = tmp_path / "ref.fa"
     r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
-    write_read_pairs(sample, r1, r2, starts)
     outdir = tmp_path / "out"
 
     result = _align(r1, ref, r2=r2 if paired else None, format=fmt, outdir=outdir)
@@ -44,29 +214,31 @@ def test_pet_align_calls_a_planted_snp(tmp_path, paired, fmt):
     }
     assert result.metrics["species"] == "dog"
     assert Path(f"{out}.{'bai' if fmt == 'BAM' else 'crai'}").is_file()
-    view = ["samtools", "view", "-T", str(ref)]
-    header = run_command([*view, "-H", str(out)], capture_output=True).stdout
+    header, reads = _alignment_summary(out, ref, fmt)
     assert "SO:coordinate" in header
     assert "\tSM:reads\t" in header  # the sample is named, not the BAM path
-    reads = [
-        r.split("\t")
-        for r in run_command([*view, str(out)], capture_output=True).stdout.split("\n")
-        if r
-    ]
-    assert len(reads) == len(starts) * (2 if paired else 1)
-    dups = [r[0] for r in reads if int(r[1]) & 0x400]
+    assert len(reads) == n_starts * (2 if paired else 1)
+    dups = [name for name, flag in reads if flag & 0x400]
     assert len(dups) == (2 if paired else 1)
-    assert set(dups) <= {"p0", f"p{len(starts) - 1}"}
+    assert set(dups) <= {"p0", f"p{n_starts - 1}"}
 
     assert Path(f"{vcf}.csi").is_file()
-    calls = run_command(
-        ["bcftools", "query", "-f", "%CHROM\t%POS\t%REF\t%ALT\t[%GT]\n", str(vcf)],
-        capture_output=True,
-    ).stdout
-    assert calls == f"chr1\t{SNP + 1}\t{genome[SNP]}\t{alt}\t1/1\n"
+    calls = _vcf_query_lines(vcf)
+    assert calls == f"chr1\t{SNP + 1}\t{ref_base}\t{alt}\t1/1\n"
 
 
 needs_pet_tools = needs_tools("bwa", "samtools", "bcftools", "bgzip")
+
+
+def _write_single_end_reads(genome: str, r1: Path, starts: list[int]) -> None:
+    """Write 100 bp single-end reads matching ``write_read_pairs``'s R1."""
+    qual = "I" * 100
+    r1.parent.mkdir(parents=True, exist_ok=True)
+    with open(r1, "w", encoding="utf-8") as f1:
+        f1.writelines(
+            f"@p{i}\n{genome[start : start + 100]}\n+\n{qual}\n"
+            for i, start in enumerate(starts)
+        )
 
 
 def _dog(tmp_path: Path, fasta: str = "dog.fa", reads: int = 200) -> tuple[Path, Path]:
@@ -75,11 +247,49 @@ def _dog(tmp_path: Path, fasta: str = "dog.fa", reads: int = 200) -> tuple[Path,
     genome = "".join(rng.choice("ACGT") for _ in range(5_000))
     ref = write_fasta(tmp_path / fasta, {"chr1": genome})
     starts = [i * 23 % 4_600 for i in range(reads)]
-    write_read_pairs(genome, tmp_path / "rex_R1.fq", tmp_path / "rex_R2.fq", starts)
+    _write_single_end_reads(genome, tmp_path / "rex_R1.fq", starts)
     return ref, tmp_path / "rex_R1.fq"
 
 
+def _dog_cached(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    *,
+    reads: int,
+    aligner: str,
+) -> tuple[Path, Path]:
+    suffixes = (
+        bwa_mem2.INDEX_SUFFIXES if aligner == "bwa-mem2" else bwa_index.INDEX_SUFFIXES
+    )
+    names = (
+        "dog.fa",
+        "dog.fa.fai",
+        *(f"dog.fa{s}" for s in suffixes),
+        "rex_R1.fq",
+    )
+
+    def build(root: Path) -> None:
+        ref, _ = _dog(root, reads=reads)
+        run_command([aligner, "index", str(ref)])
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        f"dog-{aligner}-{reads}-v1".encode(),
+        source_files=(_THIS_FILE,),
+        tools=("samtools", aligner),
+        names=names,
+        build=build,
+    )
+    for name in names:
+        shutil.copy2(cached / name, tmp_path / name)
+    return tmp_path / "dog.fa", tmp_path / "rex_R1.fq"
+
+
 def _programs(bam: Path) -> list[str]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam), "rb") as af:
+            header_text = str(af.header)
+        return [line for line in header_text.splitlines() if line.startswith("@PG")]
     header = run_command(["samtools", "view", "-H", str(bam)], capture_output=True)
     return [line for line in header.stdout.splitlines() if line.startswith("@PG")]
 
@@ -94,8 +304,9 @@ def test_species_reference_comes_from_the_library(tmp_path):
     plain, _ = _dog(
         library / "genomes", "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna"
     )
-    run_command(["bgzip", str(plain)])
     fasta = f"{plain}.gz"
+    fast_bgzip_bytes(fasta, plain.read_bytes())
+    plain.unlink()
     _align(reads, library, species="cat")
 
     bam = tmp_path / "WGSEv6" / "rex_R1_cat.bam"
@@ -112,15 +323,16 @@ def test_species_reference_comes_from_the_library(tmp_path):
     ("memory", "sort_memory"), [("512M", "256M"), ("128M", "128M")]
 )
 def test_bwa_mem2_aligns_when_the_reference_has_its_index(
-    tmp_path, ram, memory, sort_memory
+    tmp_path, tmp_path_factory, ram, memory, sort_memory
 ):
     ram(64 * 1024**3)  # bwa-mem2 is only chosen when its pipeline fits
-    # Enough reads to fill 256M a thread: a sort gets no more than its reads
-    # can fill (#781, sort buffers samtools couldn't reserve).
-    ref, reads = _dog(tmp_path, reads=28_000)
     if not shutil.which("bwa-mem2"):
         pytest.skip("bwa-mem2 missing")
-    run_command(["bwa-mem2", "index", str(ref)])
+    # Enough reads to fill 256M a thread: a sort gets no more than its reads
+    # can fill (#781, sort buffers samtools couldn't reserve).
+    ref, reads = _dog_cached(
+        tmp_path, tmp_path_factory, reads=28_000, aligner="bwa-mem2"
+    )
 
     _align(reads, ref, memory=memory)
 
@@ -169,11 +381,13 @@ sys.exit(subprocess.call([{real!r}, *sys.argv[1:]]))
 
 
 @needs_pet_tools
-def test_failed_vcf_indexing_removes_the_vcf_and_its_partial_index(tmp_path, request):
+def test_failed_vcf_indexing_removes_the_vcf_and_its_partial_index(
+    tmp_path, tmp_path_factory, request
+):
     real = shutil.which("bcftools")
+    ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=200, aligner="bwa")
     bindir = only_tools(request, "bwa", "samtools", "bgzip")
     python_tool(bindir, "bcftools", _FAILING_INDEX.format(real=real))
-    ref, reads = _dog(tmp_path)
     out = tmp_path / "out"
     with pytest.raises(api.CommandFailed, match="Variant calling error"):
         _align(reads, ref, outdir=out)
@@ -185,9 +399,8 @@ def test_failed_vcf_indexing_removes_the_vcf_and_its_partial_index(tmp_path, req
 
 
 @needs_pet_tools
-def test_failed_variant_calling_leaves_no_partial_vcf(tmp_path):
-    ref, reads = _dog(tmp_path)
-    run_command(["samtools", "faidx", str(ref)])
+def test_failed_variant_calling_leaves_no_partial_vcf(tmp_path, tmp_path_factory):
+    ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=200, aligner="bwa")
     Path(f"{ref}.fai").write_text("chr1\tnot a length\n", encoding="utf-8")
     out = tmp_path / "out"
     with pytest.raises(

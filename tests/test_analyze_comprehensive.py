@@ -3,8 +3,8 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import unittest
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,6 @@ from tests.smoke_utils import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    _command_names_snapshot,
     fast_bgzip_index_text,
     read_vcf_calls,
     read_vcf_ids,
@@ -38,6 +37,8 @@ from tests.vcf_pipeline_helpers import (
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.analyze import comprehensive
 from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core import dependencies, process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -48,15 +49,94 @@ pytestmark = [
 ]
 
 _REAL_BUILD_PARSER = cli_parser.build_parser
+_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
 
 
-@functools.lru_cache(maxsize=32)
-def _cached_lazy_parser(
-    settings_key: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is orig_spawn:
+        return
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        if (
+            not parts
+            or _executable_stem(parts[0]) not in _HTSLIB_NAMES
+            or "--version" in parts[1:]
+        ):
+            return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
 ) -> tuple[Any, Any]:
-    del settings_key, command_names
-    return _REAL_BUILD_PARSER(lazy=True)
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Avoid re-running ``pixi info --json`` on every in-process config reload."""
+    real_clear = dependencies.clear_pixi_caches
+    pixi_cfg = tmp_path_factory.mktemp("analyze-pixi") / "config.toml"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PIXI_CONFIG_FILE", str(pixi_cfg))
+        mp.setattr(dependencies, "clear_pixi_caches", lambda: None)
+        try:
+            yield
+        finally:
+            real_clear()
 
 
 @pytest.fixture(scope="module")
@@ -69,17 +149,9 @@ def _share_analyze_xdg_cache(
     monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
-    install_fast_htslib_queries(monkeypatch)
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        key = tuple(
-            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-        )
-        return _cached_lazy_parser(key, _command_names_snapshot())
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
 
 
 def _write_vcf(
@@ -402,12 +474,16 @@ class TestAnalyzeComprehensive(unittest.TestCase):
 
         self.fake_data_dir = str(REPO_ROOT / "out" / "fake_30x")
         self.bam = os.path.join(self.fake_data_dir, "fake.bam")
+        self.vcf = os.path.join(self.fake_data_dir, "fake.vcf.gz")
+
+    def _ensure_fake_data(self):
+        ensure_fake_data(self.fake_data_dir)
 
     def test_analyze_comprehensive_bam_only(self):
         """Test analyze comprehensive with only a BAM file."""
         if not yleaf_tables_cached("hg38"):
             self.skipTest("Native Yleaf reference tables are not cached")
-        ensure_fake_data(self.fake_data_dir)
+        self._ensure_fake_data()
         # This will trigger variant calling (snp/indel)
 
         args = [
@@ -442,23 +518,18 @@ class TestAnalyzeComprehensive(unittest.TestCase):
 
     def test_analyze_comprehensive_vcf_inputs(self):
         """Test analyze comprehensive with multiple VCF inputs."""
-        input_tmp = tempfile.TemporaryDirectory(prefix="wgse-analyze-vcf-")
-        self.addCleanup(input_tmp.cleanup)
-        vcf1 = _write_vcf(
-            Path(input_tmp.name) / "fake.vcf.gz",
-            [(100, "v1", "50", "."), (200, "v2", "50", ".")],
-        )
+        self._ensure_fake_data()
         # Create a second dummy VCF
         vcf2 = os.path.join(self.outdir, "fake2.vcf.gz")
-        shutil.copy(vcf1, vcf2)
-        if os.path.exists(vcf1 + ".tbi"):
-            shutil.copy(vcf1 + ".tbi", vcf2 + ".tbi")
+        shutil.copy(self.vcf, vcf2)
+        if os.path.exists(self.vcf + ".tbi"):
+            shutil.copy(self.vcf + ".tbi", vcf2 + ".tbi")
 
         args = [
             "analyze",
             "comprehensive",
             "--vcf-inputs",
-            vcf1,
+            self.vcf,
             vcf2,
             "--outdir",
             self.outdir,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -19,6 +21,9 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "gui/mockups/serve.py"
 
@@ -32,38 +37,71 @@ def git(repo: Path, *args: str) -> None:
     )
 
 
+def _ensure_bare_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "mockup-bare-repo")
+    template = cache_dir / "template-v1"
+    complete = template / "complete"
+    if complete.is_file():
+        return template
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(template) + ".lock"):
+        if complete.is_file():
+            return template
+        staging = cache_dir / f"template-v1.{os.getpid()}.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            source = staging / "source"
+            source.mkdir()
+            git(source, "init", "-b", "main")
+            git(source, "config", "user.email", "test@example.org")
+            git(source, "config", "user.name", "Reviewer")
+            mockups = source / "gui/mockups"
+            mockups.mkdir(parents=True)
+            (mockups / "index.html").write_text(
+                '<body data-page-id="index">Main idea</body>', encoding="utf-8"
+            )
+            (mockups / "serve.py").write_text("never execute this", encoding="utf-8")
+            (mockups / "leak.txt").symlink_to("/etc/passwd")
+            git(source, "add", ".")
+            git(source, "commit", "-m", "main")
+            git(source, "checkout", "-b", "mockups/x")
+            (mockups / "index.html").write_text(
+                '<body data-page-id="index">Idea X</body>', encoding="utf-8"
+            )
+            (mockups / "review.html").write_text(
+                '<body data-page-id="custom-page">Custom</body>', encoding="utf-8"
+            )
+            (mockups / "shared/data/igv").mkdir(parents=True)
+            (mockups / "shared/data/igv/demo.cram").write_text(
+                "CRAM demo", encoding="utf-8"
+            )
+            (mockups / "shared/data/igv/genes.bed").write_text(
+                "chr1\t0\t10\tGENE", encoding="utf-8"
+            )
+            git(source, "add", ".")
+            git(source, "commit", "-m", "idea")
+            bare = staging / "repo.git"
+            git(staging, "clone", "--bare", str(source), str(bare))
+            (staging / "complete").touch()
+            if template.exists():
+                shutil.rmtree(template)
+            staging.rename(template)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return template
+
+
 @pytest.fixture
-def bare_repo(tmp_path: Path) -> Path:
+def bare_repo(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    template = _ensure_bare_repo_template(tmp_path_factory)
     source = tmp_path / "source"
-    source.mkdir()
-    git(source, "init", "-b", "main")
-    git(source, "config", "user.email", "test@example.org")
-    git(source, "config", "user.name", "Reviewer")
-    mockups = source / "gui/mockups"
-    mockups.mkdir(parents=True)
-    (mockups / "index.html").write_text(
-        '<body data-page-id="index">Main idea</body>', encoding="utf-8"
-    )
-    (mockups / "serve.py").write_text("never execute this", encoding="utf-8")
-    (mockups / "leak.txt").symlink_to("/etc/passwd")
-    git(source, "add", ".")
-    git(source, "commit", "-m", "main")
-    git(source, "checkout", "-b", "mockups/x")
-    (mockups / "index.html").write_text(
-        '<body data-page-id="index">Idea X</body>', encoding="utf-8"
-    )
-    (mockups / "review.html").write_text(
-        '<body data-page-id="custom-page">Custom</body>', encoding="utf-8"
-    )
-    (mockups / "shared/data/igv").mkdir(parents=True)
-    (mockups / "shared/data/igv/demo.cram").write_text("CRAM demo", encoding="utf-8")
-    (mockups / "shared/data/igv/genes.bed").write_text(
-        "chr1\t0\t10\tGENE", encoding="utf-8"
-    )
-    git(source, "add", ".")
-    git(source, "commit", "-m", "idea")
     bare = tmp_path / "repo.git"
-    git(tmp_path, "clone", "--bare", str(source), str(bare))
+    shutil.copytree(template / "source", source, symlinks=True)
+    shutil.copytree(template / "repo.git", bare, symlinks=True)
+    git(tmp_path, "--git-dir", str(bare), "remote", "set-url", "origin", str(source))
     return bare
 
 
@@ -80,7 +118,9 @@ def offline_remote() -> Iterator[tuple[str, threading.Event]]:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Unavailable)
-    thread = threading.Thread(target=server.serve_forever)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}
+    )
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/unreachable.git", failed
@@ -100,7 +140,7 @@ def running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator
             stderr=output,
         )
         try:
-            for _ in range(200):
+            for _ in range(1000):
                 match = re.search(
                     r"on (http://127\.0\.0\.1:\d+/)", log.read_text(encoding="utf-8")
                 )
@@ -111,13 +151,13 @@ def running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator
                         try:
                             read(base, "/")
                         except HTTPError:
-                            time.sleep(0.05)
+                            time.sleep(0.01)
                             continue
                     yield base
                     return
                 if process.poll() is not None:
                     pytest.fail(log.read_text(encoding="utf-8"))
-                time.sleep(0.05)
+                time.sleep(0.01)
             pytest.fail("server never became ready: " + log.read_text(encoding="utf-8"))
         finally:
             process.terminate()
@@ -282,7 +322,7 @@ def test_776_refreshes_main_and_removes_deleted_ideas(
         "--repo",
         str(bare_repo),
         "--refresh-minutes",
-        "0.01",
+        "0.001",
     ) as base:
         request(
             base,
@@ -301,12 +341,12 @@ def test_776_refreshes_main_and_removes_deleted_ideas(
         git(source, "add", ".")
         git(source, "commit", "-m", "update")
         git(source, "branch", "-D", "mockups/x")
-        for _ in range(100):
+        for _ in range(500):
             if "Updated main" in read(base, "/") and "mockups/x" not in read(
                 base, "/preview/"
             ):
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert "Updated main" in read(base, "/")
         with pytest.raises(HTTPError) as error:
             read(base, "/preview/x/")
@@ -340,7 +380,7 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
         "--repo",
         str(bare_repo),
         "--refresh-minutes",
-        "0.01",
+        "0.001",
     ) as base:
         assert "Main idea" in read(base, "/")
         assert "Main idea" in read(base, "/preview/main/")
@@ -363,10 +403,10 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
             # Newer than every branch tip, without waiting out git's 1 s clock.
             later.setenv("GIT_COMMITTER_DATE", f"@{int(time.time()) + 60} +0000")
             git(source, "commit", "-m", "ordinary push reorders colliding previews")
-        for _ in range(100):
+        for _ in range(500):
             if "Updated Foo" in read(base, "/preview/foo/"):
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert "Updated Foo" in read(base, "/preview/foo/")
         assert (
             read(base, "/preview/foo/shared/data/jobs.js")
@@ -432,7 +472,7 @@ def test_776_offline_start_keeps_notes_available_and_retries(
     """Issue #1037: recovery must not depend on OS TCP-refusal timing."""
     remote_url, failed = offline_remote
     db_args = ("--db", str(tmp_path / "notes.db"))
-    args = (*db_args, "--repo", str(bare_repo), "--refresh-minutes", "0.01")
+    args = (*db_args, "--repo", str(bare_repo), "--refresh-minutes", "0.001")
     source = bare_repo.parent / "source"
     with running(tmp_path, *(db_args if cache == "empty" else args)) as base:
         request(
@@ -454,10 +494,10 @@ def test_776_offline_start_keeps_notes_available_and_retries(
             )
             git(source, "add", ".")
             git(source, "commit", "-m", "newest main")
-            for _ in range(100):
+            for _ in range(500):
                 if "Newest cached main" in read(base, "/"):
                     break
-                time.sleep(0.05)
+                time.sleep(0.01)
             assert "Newest cached main" in read(base, "/")
     if cache == "scan":
         (tmp_path / "cache/current.json").unlink()
@@ -500,13 +540,13 @@ def test_776_offline_start_keeps_notes_available_and_retries(
             "origin",
             str(source),
         )
-        for _ in range(100):
+        for _ in range(500):
             try:
                 if "Recovered online" in read(base, "/"):
                     break
             except HTTPError:
                 pass
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert "Recovered online" in read(base, "/")
         assert request(base, "/api/notes")["notes"][0]["text"] == "Available offline"
 
@@ -541,7 +581,9 @@ def test_776_public_peer_gets_403_even_with_forwarded_header(
             return sock, ("8.8.8.8", port)
 
     server = PublicPeerServer(("127.0.0.1", 0), ReviewFiles)
-    thread = threading.Thread(target=server.serve_forever)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}
+    )
     thread.start()
     try:
         with pytest.raises(HTTPError) as error:

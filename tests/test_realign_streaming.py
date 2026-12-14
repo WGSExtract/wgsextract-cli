@@ -1,16 +1,30 @@
 """Focused realign streaming regressions."""
 
+import contextlib
+import json
 import logging
 import os
 import platform
+import shutil
 import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
-from tests.realign_fixtures import prepare_realign_sample
+from tests.prepared_data import cacheable_tool
+from tests.realign_fixtures import (
+    _BWA_INDEX_SUFFIXES,
+    _BWA_MEM2_INDEX_SUFFIXES,
+    atomic_prepared_dir,
+    copy_prepared_tree,
+    prepare_realign_sample,
+    realign_session_cache_root,
+)
 from tests.realign_fixtures import (
     reuse_realign_tool_versions as reuse_realign_tool_versions,
 )
@@ -41,15 +55,149 @@ from tests.test_realign import (
 from tests.test_realign import (
     source as source,
 )
+from tests.tool_version_cache import (
+    _CACHE as _TOOL_VERSION_CACHE,
+)
+from tests.tool_version_cache import (
+    _platform_key,
+    _worker_cache_key,
+)
 from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import common, preparation, short_reads
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.core import parabricks
+from wgsextract_cli.core import dependency_checks, file_lock, parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.atomic_output import atomic_output_mode
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
+
+
+def _read_sam(path: str | Path, *, header: bool = False, ref: str | None = None) -> str:
+    """Read BAM/CRAM header or SAM body in-process via pysam, falling back to samtools."""
+    target = str(path)
+    if _pysam is not None:
+        mode = "rc" if target.endswith(".cram") else "rb"
+        kwargs = {"reference_filename": ref} if ref is not None else {}
+        with _pysam.AlignmentFile(target, mode, **kwargs) as af:
+            if header:
+                return str(af.header)
+            return "".join(record.to_string() + "\n" for record in af)
+    args = ["view"]
+    if header:
+        args.append("-H")
+    if ref is not None:
+        args.extend(["-T", ref])
+    args.append(target)
+    return _view(*args)
+
+
+def _session_tool_version_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return realign_session_cache_root(tmp_path_factory) / "tool-versions.json"
+
+
+def _tool_version_entry(
+    tool: str,
+) -> tuple[str, tuple[str, str], tuple[object, ...]] | None:
+    resolved = get_tool_path(tool)
+    if not resolved or not cacheable_tool(resolved):
+        return None
+    exe = Path(resolved).resolve()
+    stamp = file_stamp(exe)
+    plat = _platform_key()
+    cmd_key = (tool, str(exe))
+    fingerprint: tuple[object, ...] = (exe, stamp, None)
+    disk_key = json.dumps(
+        [tool, str(exe), list(stamp) if isinstance(stamp, tuple) else stamp, list(plat)]
+    )
+    return disk_key, cmd_key, fingerprint
+
+
+@contextlib.contextmanager
+def _fast_build_lock(lock_path: str) -> Iterator[None]:
+    """Acquire ``build_lock`` with a tight poll cap so xdist workers wake promptly."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.05)
+        with build_lock(lock_path):
+            yield
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _share_realign_tool_versions(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Share fingerprinted real tool-version probes across xdist workers."""
+    tools = ("bwa-mem2", "bwa", "samtools", "minimap2", "samblaster")
+    cache_file = _session_tool_version_file(tmp_path_factory)
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    plat = _platform_key()
+
+    def load_disk() -> dict[str, str]:
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    entries = {t: e for t in tools if (e := _tool_version_entry(t)) is not None}
+    stored = load_disk()
+    missing: list[str] = []
+    for tool, (disk_key, cmd_key, fingerprint) in entries.items():
+        worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+        if worker_key in _TOOL_VERSION_CACHE:
+            continue
+        if disk_key in stored:
+            _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
+        else:
+            missing.append(tool)
+    if not missing:
+        return
+    with _fast_build_lock(str(cache_file) + ".lock"):
+        stored = load_disk()
+        to_probe: list[str] = []
+        for tool in missing:
+            disk_key, cmd_key, fingerprint = entries[tool]
+            worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+            if disk_key in stored:
+                _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
+            else:
+                to_probe.append(tool)
+        if not to_probe:
+            return
+        with ThreadPoolExecutor(max_workers=len(to_probe)) as pool:
+            probed = dict(
+                zip(
+                    to_probe,
+                    pool.map(
+                        lambda t: dependency_checks.get_tool_version(
+                            t, full_banner=True
+                        ),
+                        to_probe,
+                    ),
+                    strict=True,
+                )
+            )
+        changed = False
+        for tool, version in probed.items():
+            if version and not version.startswith("Error:"):
+                disk_key, cmd_key, fingerprint = entries[tool]
+                worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+                _TOOL_VERSION_CACHE[worker_key] = version
+                stored[disk_key] = version
+                changed = True
+        if changed:
+            tmp = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(stored), encoding="utf-8")
+            os.replace(tmp, cache_file)
 
 
 def test_existing_fastqs_are_reused_and_kept(tmp_path, monkeypatch, source):
@@ -166,29 +314,77 @@ def filtered_alignments(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str, str, str, int]:
     root = tmp_path_factory.mktemp("filtered-alignments")
-    genome, ref = _write_realign_reference(root)
-    source, pairs = _old_alignment(root, genome)
-    records = _view("view", source).splitlines()
-    extra = []
-    for flag in (0x100, 0x800):
-        fields = records[0].split("\t")
-        fields[1] = str(int(fields[1]) | flag)
-        extra.append("\t".join(fields))
-    extra.append(
-        f"singleton\t73\told1\t1\t60\t100M\t*\t0\t0\t{genome[:100]}\t{'I' * 100}"
+    has_bwa = realign.align_cmd.get_tool_path("bwa") is not None
+    has_mem2 = realign.align_cmd.get_tool_path("bwa-mem2") is not None
+    tools = ["samtools"]
+    names = [
+        "new/ref.fa",
+        "new/ref.fa.fai",
+        "old/filtered.bam",
+        "old/filtered.bam.bai",
+        "old/encode.fa",
+        "old/encode.fa.fai",
+        "old/filtered.cram",
+        "old/filtered.cram.crai",
+    ]
+    if has_bwa:
+        tools.append("bwa")
+        names.extend(f"new/ref.fa{suffix}" for suffix in _BWA_INDEX_SUFFIXES)
+    if has_mem2:
+        tools.append("bwa-mem2")
+        names.extend(f"new/ref.fa{suffix}" for suffix in _BWA_MEM2_INDEX_SUFFIXES)
+
+    def build(dest: Path) -> None:
+        genome, ref = _write_realign_reference(dest)
+        source, _ = _old_alignment(dest, genome)
+        records = _read_sam(source).splitlines()
+        extra = []
+        for flag in (0x100, 0x800):
+            fields = records[0].split("\t")
+            fields[1] = str(int(fields[1]) | flag)
+            extra.append("\t".join(fields))
+        extra.append(
+            f"singleton\t73\told1\t1\t60\t100M\t*\t0\t0\t{genome[:100]}\t{'I' * 100}"
+        )
+        tie = records[0].split("\t")
+        tie[10] = "!" * len(tie[10])
+        extra.append("\t".join(tie))
+        bam = sam_to_bam(
+            [*_read_sam(source, header=True).splitlines(), *records, *extra],
+            dest / "old" / "filtered.bam",
+        )
+        input_ref = str(write_fasta(dest / "old" / "encode.fa", {"old1": genome}))
+        cram = dest / "old" / "filtered.cram"
+        run_command(["samtools", "view", "-C", "-T", input_ref, "-o", cram, bam])
+        run_command(["samtools", "index", cram])
+        if has_bwa:
+            run_command(["bwa", "index", ref])
+        if has_mem2:
+            run_command(["bwa-mem2", "index", ref])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.05)
+        cached = atomic_prepared_dir(
+            [
+                b"realign-filtered-alignments-v1",
+                f"bwa={has_bwa}|mem2={has_mem2}".encode("ascii"),
+            ],
+            tools,
+            tuple(names),
+            build,
+            cache_root=realign_session_cache_root(tmp_path_factory),
+        )
+    if cached is not None:
+        copy_prepared_tree(cached, root)
+    else:
+        build(root)
+    return (
+        str(root / "old" / "filtered.bam"),
+        str(root / "old" / "filtered.cram"),
+        str(root / "new" / "ref.fa"),
+        str(root / "old" / "encode.fa"),
+        151,
     )
-    tie = records[0].split("\t")
-    tie[10] = "!" * len(tie[10])
-    extra.append("\t".join(tie))
-    bam = sam_to_bam(
-        [*_view("view", "-H", source).splitlines(), *records, *extra],
-        root / "old" / "filtered.bam",
-    )
-    input_ref = str(write_fasta(root / "old" / "encode.fa", {"old1": genome}))
-    cram = root / "old" / "filtered.cram"
-    run_command(["samtools", "view", "-C", "-T", input_ref, "-o", cram, bam])
-    run_command(["samtools", "index", cram])
-    return bam, str(cram), ref, input_ref, pairs
 
 
 @pytest.fixture(scope="module")
@@ -196,10 +392,144 @@ def paired_files_baselines(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[
     Path,
-    dict[tuple[str, bool], tuple[str, str]],
-    dict[str, tuple[Path, Path]],
+    dict[tuple[str, bool, bool], tuple[str, str]],
+    Path,
 ]:
-    return tmp_path_factory.mktemp("paired-files-baselines"), {}, {}
+    session_root = (
+        realign_session_cache_root(tmp_path_factory) / "streaming-paired-baselines"
+    )
+    session_root.mkdir(parents=True, exist_ok=True)
+    return tmp_path_factory.mktemp("paired-files-baselines"), {}, session_root
+
+
+def _publish_extracted_fastqs(files_dir: Path, fastq_target: Path) -> None:
+    if (fastq_target / "complete").is_file():
+        return
+    with _fast_build_lock(str(fastq_target) + ".lock"):
+        if (fastq_target / "complete").is_file():
+            return
+        fq_stage = fastq_target.with_name(f".{fastq_target.name}.{os.getpid()}.staging")
+        shutil.rmtree(fq_stage, ignore_errors=True)
+        fq_stage.mkdir(parents=True)
+        for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
+            shutil.copy2(files_dir / name, fq_stage / name)
+        (fq_stage / "complete").write_text("ok\n", encoding="utf-8")
+        shutil.rmtree(fastq_target, ignore_errors=True)
+        os.replace(fq_stage, fastq_target)
+
+
+def _shared_paired_baseline(
+    baselines_root: Path,
+    session_root: Path,
+    *,
+    aligner: str,
+    markdup: bool,
+    cram: bool,
+    bam: str,
+    encoded: str,
+    ref: str,
+    input_ref: str,
+) -> tuple[str, str]:
+    """Compute or load one session-shared file-mode baseline across xdist workers,
+    guaranteeing real file-mode extraction runs for both BAM and CRAM formats."""
+    entry = session_root / f"{aligner}-{int(markdup)}"
+    body_file = entry / "body.sam"
+    header_file = entry / "header.sam"
+    fastq_own = session_root / ("fastq-cram" if cram else "fastq-bam")
+    fastq_other = session_root / ("fastq-bam" if cram else "fastq-cram")
+
+    def _load_entry() -> tuple[str, str] | None:
+        if (
+            (entry / "complete").is_file()
+            and body_file.is_file()
+            and header_file.is_file()
+        ):
+            return (
+                body_file.read_text(encoding="utf-8"),
+                header_file.read_text(encoding="utf-8"),
+            )
+        return None
+
+    def _run_file_baseline(
+        files_dir: Path, *, extract_from_cram: bool, reuse_from: Path | None
+    ) -> tuple[str, str]:
+        shutil.rmtree(files_dir, ignore_errors=True)
+        files_dir.mkdir(parents=True, exist_ok=True)
+        if reuse_from is not None:
+            for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
+                shutil.copy2(reuse_from / name, files_dir / name)
+        realign.run(
+            _args(
+                encoded if extract_from_cram else bam,
+                ref=ref,
+                input_ref=input_ref if extract_from_cram else None,
+                aligner=aligner,
+                outdir=str(files_dir),
+                keep_fastq=True,
+                **({"native_aligners": "off"} if aligner == "minimap2" else {}),
+            )
+        )
+        files = files_dir / "filtered_aligned.bam"
+        return _read_sam(files), _read_sam(files, header=True)
+
+    cached = _load_entry()
+    if cached is not None and (fastq_own / "complete").is_file():
+        return cached
+
+    if cached is None:
+        with _fast_build_lock(str(entry) + ".lock"):
+            cached = _load_entry()
+            if cached is None:
+                files_dir = baselines_root / f"{aligner}-{int(markdup)}-{int(cram)}"
+                own_ready = (fastq_own / "complete").is_file()
+                other_ready = (fastq_other / "complete").is_file()
+                if own_ready and other_ready:
+                    files_body, files_header = _run_file_baseline(
+                        files_dir, extract_from_cram=False, reuse_from=fastq_own
+                    )
+                else:
+                    # Extract from this test's format first if not yet exercised;
+                    # otherwise exercise the still-untested format.
+                    extract_cram = cram if not own_ready else (not cram)
+                    files_body, files_header = _run_file_baseline(
+                        files_dir, extract_from_cram=extract_cram, reuse_from=None
+                    )
+                    _publish_extracted_fastqs(
+                        files_dir,
+                        session_root / ("fastq-cram" if extract_cram else "fastq-bam"),
+                    )
+                staging = entry.with_name(f".{entry.name}.{os.getpid()}.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                (staging / "body.sam").write_text(files_body, encoding="utf-8")
+                (staging / "header.sam").write_text(files_header, encoding="utf-8")
+                (staging / "complete").write_text("ok\n", encoding="utf-8")
+                shutil.rmtree(entry, ignore_errors=True)
+                os.replace(staging, entry)
+                cached = (files_body, files_header)
+
+    # Guarantee this format's real file-mode extraction ran even if another xdist
+    # worker already built every (aligner, markdup) baseline from the other format.
+    if not (fastq_own / "complete").is_file():
+        with _fast_build_lock(str(fastq_own) + ".lock"):
+            if not (fastq_own / "complete").is_file():
+                fmt_dir = baselines_root / f"extract-{'cram' if cram else 'bam'}"
+                fmt_body, _ = _run_file_baseline(
+                    fmt_dir, extract_from_cram=cram, reuse_from=None
+                )
+                assert fmt_body == cached[0]
+                fq_stage = fastq_own.with_name(
+                    f".{fastq_own.name}.{os.getpid()}.staging"
+                )
+                shutil.rmtree(fq_stage, ignore_errors=True)
+                fq_stage.mkdir(parents=True)
+                for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
+                    shutil.copy2(fmt_dir / name, fq_stage / name)
+                (fq_stage / "complete").write_text("ok\n", encoding="utf-8")
+                shutil.rmtree(fastq_own, ignore_errors=True)
+                os.replace(fq_stage, fastq_own)
+
+    return cached
 
 
 @needs_tools("samtools")
@@ -230,43 +560,20 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
                 "get_tool_path",
                 lambda tool: None if tool == "samblaster" else original(tool),
             )
-    baselines_root, baselines, extracted_fastqs = paired_files_baselines
-    key = (aligner, markdup)
+    baselines_root, baselines, session_root = paired_files_baselines
+    key = (aligner, markdup, cram)
     if key not in baselines:
-        files_dir = baselines_root / f"{aligner}-{int(markdup)}"
-        files_dir.mkdir(parents=True, exist_ok=True)
-        # Exercise real file extraction on both BAM and CRAM inputs, then reuse
-        # the identical extracted FASTQs for the remaining aligner baselines.
-        if "bam" in extracted_fastqs and "cram" in extracted_fastqs:
-            r1_src, r2_src = extracted_fastqs["bam"]
-            (files_dir / r1_src.name).write_bytes(r1_src.read_bytes())
-            (files_dir / r2_src.name).write_bytes(r2_src.read_bytes())
-            baseline_cram = False
-        else:
-            baseline_cram = (
-                cram
-                if ("cram" if cram else "bam") not in extracted_fastqs
-                else ("cram" not in extracted_fastqs)
-            )
-        realign.run(
-            _args(
-                encoded if baseline_cram else bam,
-                ref=ref,
-                input_ref=input_ref if baseline_cram else None,
-                aligner=aligner,
-                outdir=str(files_dir),
-                keep_fastq=True,
-                **({"native_aligners": "off"} if aligner == "minimap2" else {}),
-            )
+        baselines[key] = _shared_paired_baseline(
+            baselines_root,
+            session_root,
+            aligner=aligner,
+            markdup=markdup,
+            cram=cram,
+            bam=bam,
+            encoded=encoded,
+            ref=ref,
+            input_ref=input_ref,
         )
-        fmt_key = "cram" if baseline_cram else "bam"
-        if fmt_key not in extracted_fastqs:
-            extracted_fastqs[fmt_key] = (
-                files_dir / "filtered_R1.fastq.gz",
-                files_dir / "filtered_R2.fastq.gz",
-            )
-        files = files_dir / "filtered_aligned.bam"
-        baselines[key] = (_view("view", files), _view("view", "-H", files))
     files_body, files_header = baselines[key]
 
     realign.run(
@@ -281,11 +588,11 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
         )
     )
     stream = tmp_path / "stream" / "filtered_aligned.bam"
-    body = _view("view", stream)
+    body = _read_sam(stream)
     assert body == files_body
     assert len(body.splitlines()) == pairs * 2
     assert "singleton" not in body
-    header = _view("view", "-H", stream)
+    header = _read_sam(stream, header=True)
     if aligner == "minimap2":
         # #1125: the default run never extracted a seekable mate pair.
         assert ".fastq.gz" not in header
@@ -313,8 +620,8 @@ def test_1125_minimap2_memory_fallback_keeps_extraction_step(
             )
         )
     alignment = tmp_path / "fallback" / "x_aligned.bam"
-    assert len(_view("view", alignment).splitlines()) == pairs * 2
-    assert ".fastq.gz" in _view("view", "-H", alignment)
+    assert len(_read_sam(alignment).splitlines()) == pairs * 2
+    assert ".fastq.gz" in _read_sam(alignment, header=True)
     assert "does not fit available RAM" in caplog.text
 
 
@@ -333,7 +640,7 @@ def test_1125_forced_minimap2_extract_replaces_cached_mates(tmp_path):
         path.write_bytes(b"stale FASTQ")
     realign.run(_args(source, **options, force_steps=("extract",)))
     assert not list(outdir.glob("*.fastq.gz"))
-    assert len(_view("view", outdir / "x_aligned.bam").splitlines()) == pairs * 2
+    assert len(_read_sam(outdir / "x_aligned.bam").splitlines()) == pairs * 2
 
 
 @needs_tools("minimap2", "samtools")
@@ -378,15 +685,10 @@ def test_1125_failed_late_memory_fallback_keeps_previous_alignment(
     _view("quickcheck", output)
 
 
-@needs_tools("bwa", "samtools")
-@pytest.mark.parametrize("keep_fastq", [False, True], ids=["stream", "files"])
-def test_single_end_reads_are_refused_before_extraction(
-    tmp_path, genome_and_ref, monkeypatch, keep_fastq
-):
-    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * 1024**3)
-    for module in (realign.align_cmd, preparation, short_reads):
-        monkeypatch.setattr(module, "streaming_mapping_fits", lambda *_a, **_kw: True)
-    genome, ref = genome_and_ref
+@pytest.fixture(scope="module")
+def single_end_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("single-end-sample")
+    genome, ref = _write_realign_reference(root)
     lines = ["@HD\tVN:1.6\tSO:unsorted", f"@SQ\tSN:old1\tLN:{len(genome)}"]
     for i, flag in enumerate((0, 4, 0)):
         seq = genome[i * 100 : i * 100 + 100] if flag == 0 else "A" * 100
@@ -395,7 +697,19 @@ def test_single_end_reads_are_refused_before_extraction(
         lines.append(
             f"se{i}\t{flag}\t{rname}\t{pos[0]}\t60\t{pos[1]}\t*\t0\t0\t{seq}\t{'I' * 100}"
         )
-    source = sam_to_bam(lines, tmp_path / "old" / "single.bam")
+    source = sam_to_bam(lines, root / "old" / "single.bam")
+    return source, ref
+
+
+@needs_tools("bwa", "samtools")
+@pytest.mark.parametrize("keep_fastq", [False, True], ids=["stream", "files"])
+def test_single_end_reads_are_refused_before_extraction(
+    tmp_path, single_end_sample, monkeypatch, keep_fastq
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * 1024**3)
+    for module in (realign.align_cmd, preparation, short_reads):
+        monkeypatch.setattr(module, "streaming_mapping_fits", lambda *_a, **_kw: True)
+    source, ref = single_end_sample
     outdir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=r"3 of 3 sampled .* \(e\.g\. se0\)"):
         realign.run(_args(source, ref=ref, outdir=str(outdir), keep_fastq=keep_fastq))
@@ -419,12 +733,7 @@ def test_streamed_cram_output_matches_file_path(tmp_path, monkeypatch):
             )
         )
     outputs = [tmp_path / mode / "x_aligned.cram" for mode in ("files", "stream")]
-    assert _view("view", "-T", ref, str(outputs[0])) == _view(
-        "view",
-        "-T",
-        ref,
-        str(outputs[1]),
-    )
+    assert _read_sam(outputs[0], ref=ref) == _read_sam(outputs[1], ref=ref)
     assert Path(str(outputs[1]) + ".crai").is_file()
 
 
