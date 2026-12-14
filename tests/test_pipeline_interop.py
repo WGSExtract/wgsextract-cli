@@ -3,18 +3,48 @@ multi-sample VCF and DeepVariant gVCF become microarray kits, and the results
 reach MultiQC as custom content."""
 
 import json
+import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import install_all_sites, kit_text, microarray_params
 from tests.test_microarray_library import _library
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    cached_lazy_parser,
+    fast_bgzip_index_text,
+    run_cli_in_process,
+)
+from wgsextract_cli.cli import parser as cli_parser
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_PARSING_CACHE = threading.local()
+
+
+@pytest.fixture(autouse=True)
+def _fast_interop_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+    real_build = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False):
+        if lazy and not getattr(_PARSING_CACHE, "active", False):
+            _PARSING_CACHE.active = True
+            try:
+                return cached_lazy_parser()
+            finally:
+                _PARSING_CACHE.active = False
+        return real_build(lazy=lazy)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
 
 HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -44,36 +74,55 @@ def _vcf(
         parts[8] += ":DP"
         parts[9:] = [sample + ":30" for sample in parts[9:]]
         prepared.append("\t".join(parts) + "\n")
-    path.write_text(
+    text = (
         HEADER.format(contig=contig)
         + f"{columns}\tINFO\tFORMAT\t"
         + "\t".join(samples)
         + "\n"
-        + "".join(prepared),
+        + "".join(prepared)
+    )
+    return fast_bgzip_index_text(out or Path(f"{path}.gz"), text)
+
+
+def _run_main(*argv: str) -> subprocess.CompletedProcess[str]:
+    code, stdout, stderr = run_cli_in_process(argv)
+    return subprocess.CompletedProcess(["wgsextract", *argv], code, stdout, stderr)
+
+
+def _run_subprocess(*argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.main", *argv],
+        capture_output=True,
+        text=True,
         encoding="utf-8",
     )
-    return str(bgzip_index(path, out))
+
+
+def _microarray_args(
+    config: Path, vcf: str, fasta: Path, target: str, outdir: Path, *extra: str
+) -> tuple[str, ...]:
+    return (
+        "--config",
+        str(config),
+        "microarray",
+        "--formats",
+        "23andme_v3",
+        "--input",
+        vcf,
+        "--ref",
+        str(fasta),
+        "--ref-vcf-tab",
+        target,
+        "--outdir",
+        str(outdir),
+        *extra,
+    )
 
 
 def _microarray(
     config: Path, vcf: str, fasta: Path, target: str, outdir: Path, *extra: str
 ):
-    return subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-        + ["microarray", "--formats", "23andme_v3", "--input", vcf]
-        + [
-            "--ref",
-            str(fasta),
-            "--ref-vcf-tab",
-            target,
-            "--outdir",
-            str(outdir),
-            *extra,
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+    return _run_main(*_microarray_args(config, vcf, fasta, target, outdir, *extra))
 
 
 def _kit(path: Path) -> dict[str, str]:
@@ -84,10 +133,31 @@ def _kit(path: Path) -> dict[str, str]:
     }
 
 
+@pytest.fixture(scope="module")
+def _interop_library(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str]:
+    root = tmp_path_factory.mktemp("interop-target")
+    _, seq = _library(root)
+    target = install_all_sites(str(root), "hg19", [str(root)])
+    return root, seq, target
+
+
+@pytest.fixture(scope="module")
+def marker_target(_interop_library: tuple[Path, str, str]) -> str:
+    return _interop_library[2]
+
+
 @pytest.fixture
-def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
+def library(
+    tmp_path: Path,
+    _interop_library: tuple[Path, str, str],
+    marker_target: str,
+) -> tuple[Path, Path, str, str]:
+    template_root, seq, _ = _interop_library
     root = tmp_path / "reference"
-    fasta, seq = _library(root)
+    shutil.copytree(template_root, root)
+    fasta = root / "genomes" / "hg19.fa"
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{root.as_posix()}"\n'
@@ -95,13 +165,6 @@ def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
         encoding="utf-8",
     )
     return config, fasta, seq, marker_target
-
-
-@pytest.fixture(scope="module")
-def marker_target(tmp_path_factory: pytest.TempPathFactory) -> str:
-    root = tmp_path_factory.mktemp("interop-target")
-    _library(root)
-    return install_all_sites(str(root), "hg19", [str(root)])
 
 
 def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library):
@@ -124,7 +187,11 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     missing = _microarray(config, joint, fasta, target, outdir, "--sample", "P3_N")
     assert missing.returncode != 0 and "P3_N" in missing.stderr
 
-    done = _microarray(config, joint, fasta, target, outdir, "--sample", "P2_N")
+    # Real subprocess producer/consumer contract: fresh CLI interpreters export
+    # the kit + manifest and feed it into MultiQC.
+    done = _run_subprocess(
+        *_microarray_args(config, joint, fasta, target, outdir, "--sample", "P2_N")
+    )
     assert done.returncode == 0, done.stderr
     assert _kit(outdir / "joint_germline_P2_N_23andMe_V3.zip") == {
         "rs101": "AC",
@@ -140,11 +207,15 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     assert manifest["metrics"]["sample"] == "P2_N"
 
     # ... and the kit's summary reaches MultiQC under the sample's name.
-    subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-        + ["qc", "multiqc-metrics", "--input", str(outdir)],
-        check=True,
+    mqc = _run_subprocess(
+        "--config",
+        str(config),
+        "qc",
+        "multiqc-metrics",
+        "--input",
+        str(outdir),
     )
+    assert mqc.returncode == 0, mqc.stderr
     rows = json.loads(
         (outdir / "wgsextract_microarray_mqc.json").read_text(encoding="utf-8")
     )
