@@ -347,6 +347,18 @@ class Settings:
     granite_executable: str | None = setting(
         None, "Path to the granite executable for `qc vcf --engine granite`", path=True
     )
+    gatk_engine: str = setting(
+        "auto",
+        "GATK engine for `call small --caller gatk` and Ultima MarkDuplicates: "
+        "`auto` (prefer installed `rgatk`, else Java `gatk`), `rgatk`, or `gatk`",
+        choices=("auto", "gatk", "rgatk"),
+        fold_case=True,
+    )
+    rgatk_executable: str | None = setting(
+        None,
+        "Path to the rgatk executable (Rust replacement for GATK/Picard tools)",
+        path=True,
+    )
     native_aligners: str | None = setting(
         None,
         "Apple Silicon: `align`/`realign` use wgse-bwa, wgse-bwa-mem2, "

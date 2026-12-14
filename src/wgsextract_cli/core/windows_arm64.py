@@ -48,11 +48,17 @@ def unsupported_windows_arm64_tool(tool: str) -> str | None:
     if windows_native_machine() != IMAGE_FILE_MACHINE_ARM64:
         return None
     if tool == "gatk":
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        resolved_tool, is_rgatk = resolve_gatk_tool()
+        if is_rgatk and resolved_tool == "rgatk":
+            return None
         return (
-            "GATK is not supported on native Windows ARM64 (win-arm64) in phase 1: "
+            "Java GATK is not supported on native Windows ARM64 (win-arm64): "
             "the pinned GKL PairHMM and Smith-Waterman kernels are x86-only. "
             "Java fallback, Prism and ARM64EC are not supported. "
-            "Use `call small` or `call small --variants indel` with native bcftools."
+            "Install native Rust rgatk (`wgsextract deps install rgatk`) or "
+            "use `call small` with native bcftools."
         )
     return (
         "DeepVariant is not supported on native Windows ARM64 (win-arm64): "

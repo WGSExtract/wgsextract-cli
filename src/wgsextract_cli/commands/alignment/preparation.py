@@ -352,7 +352,11 @@ def _bwa_setup(
             output_profile=job.output_profile or "default",
             duplicate_marking=(
                 "gatk-flow"
-                if job.platform == "ultima" and get_tool_path("gatk") is not None
+                if job.platform == "ultima"
+                and (
+                    get_tool_path("rgatk") is not None
+                    or get_tool_path("gatk") is not None
+                )
                 else None
             ),
         )

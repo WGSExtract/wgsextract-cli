@@ -429,7 +429,10 @@ def _report_resource_estimates(
             duplicate_marking=(
                 "gatk-flow"
                 if job.platform == "ultima"
-                and align_cmd.get_tool_path("gatk") is not None
+                and (
+                    align_cmd.get_tool_path("rgatk") is not None
+                    or align_cmd.get_tool_path("gatk") is not None
+                )
                 else None
             ),
         )

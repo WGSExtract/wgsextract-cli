@@ -21,6 +21,11 @@ from wgsextract_cli.core.alignment.cram_staging import (
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
+from wgsextract_cli.core.gatk_engines import (
+    parse_gatk_version,
+    resolve_gatk_tool,
+    rgatk_thread_args,
+)
 from wgsextract_cli.core.native_pairhmm import (
     cuda_pairhmm_java_options,
     neon_pairhmm_command,
@@ -269,24 +274,12 @@ def _gatk_gpu(params: VcfGatkParams, setup: CallerSetup | None = None) -> None:
     record_variants(out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region))
 
 
-def _gatk_version() -> str:
-    text = get_tool_version("gatk") or ""
-    match = re.search(
-        r"(?:GATK|Genome Analysis Toolkit)[^\n]*?\bv?(\d+(?:\.\d+)+)",
-        text,
-        re.IGNORECASE,
-    )
-    return (
-        match.group(1)
-        if match
-        else text.strip().splitlines()[0]
-        if text.strip()
-        else ""
-    )
+def _gatk_version(tool: str = "gatk") -> str:
+    return parse_gatk_version(get_tool_version(tool) or "")
 
 
 def _direct_regional_cram_index(
-    alignment: str, region: str | None, ref: str
+    alignment: str, region: str | None, ref: str, *, is_rgatk: bool = False
 ) -> str | None:
     # Partial intervals can draw on reads beyond the staged BAM's bounds:
     # GATK pads its assembly regions. Qualify only whole selected contigs.
@@ -295,8 +288,13 @@ def _direct_regional_cram_index(
         or is_region_file(region)
         or not alignment.lower().endswith(".cram")
         or not Path(alignment).is_file()
-        or cram_version(alignment) != (3, 0)
     ):
+        return None
+    version = cram_version(alignment)
+    if is_rgatk:
+        if version not in {(2, 1), (3, 0), (3, 1)}:
+            return None
+    elif version != (3, 0):
         return None
     names = region_items(region, commas=True)
     lengths = read_fai_lengths(ref)
@@ -305,6 +303,8 @@ def _direct_regional_cram_index(
         for name in names
     ):
         return None
+    if is_rgatk:
+        return usable_htsjdk_crai(alignment)
     banner = get_tool_version("gatk", full_banner=True) or ""
     if not (
         re.search(
@@ -321,20 +321,24 @@ def run_gatk(params: VcfGatkParams) -> None:
 
     from .caller_ploidy import GvcfEngine, call_partitioned
 
-    gatk_command = ["gatk"]
+    require_java = params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
+    tool, is_rgatk = resolve_gatk_tool(require_java_gatk=require_java)
+    gatk_command = [tool]
     if params.pair_hmm_neon is not None:
         if params.gpu or params.scatter:
             raise UsageError(
                 "--pair-hmm-neon cannot be combined with --gpu or --scatter."
             )
-        gatk_command = neon_pairhmm_command(params.pair_hmm_neon, _gatk_version())
+        gatk_command = neon_pairhmm_command(params.pair_hmm_neon, _gatk_version("gatk"))
         if ultima.alignment_flow_data(str(params.input), params.ref).flow_aware:
             raise UsageError(
                 "--pair-hmm-neon does not accelerate Ultima's flow likelihood model."
             )
-    require_native_tool("gatk")
+    require_native_tool(tool)
     if params.pair_hmm_cuda is not None:
-        gatk_command += cuda_pairhmm_java_options(params.pair_hmm_cuda, _gatk_version())
+        gatk_command += cuda_pairhmm_java_options(
+            params.pair_hmm_cuda, _gatk_version("gatk")
+        )
     if params.gpu and params.scatter:
         raise UsageError("GATK --scatter cannot be combined with --gpu.")
     gvcf = None
@@ -345,10 +349,10 @@ def run_gatk(params: VcfGatkParams) -> None:
                 "process; it can't be combined with --gpu or --scatter. Use "
                 "--reference-evidence none."
             )
-        verify_dependencies(["gatk", "samtools", "bcftools", "tabix"])
+        verify_dependencies([tool, "samtools", "bcftools", "tabix"])
         gvcf = GvcfEngine(
             "gatk-haplotypecaller",
-            _gatk_version(),
+            _gatk_version(tool),
             evidence.GATK_BANDS,
             evidence.GATK_MIN_MAPPING_QUALITY,
         )
@@ -365,7 +369,10 @@ def run_gatk(params: VcfGatkParams) -> None:
                 )
             )
             read_index = htsjdk_cram_index(
-                str(params.input), work, setup.threads, tool="GATK"
+                str(params.input),
+                work,
+                setup.threads,
+                tool="rgatk" if is_rgatk else "GATK",
             )
         call_partitioned(
             params,
@@ -376,6 +383,8 @@ def run_gatk(params: VcfGatkParams) -> None:
                 stage_region=params.region is not None,
                 read_index=read_index,
                 gatk_command=gatk_command,
+                gatk_tool=tool,
+                is_rgatk=is_rgatk,
             ),
             gvcf,
         )
@@ -391,13 +400,20 @@ def _run_gatk(
     stage_region: bool = True,
     read_index: str | None = None,
     gatk_command: list[str] | None = None,
+    gatk_tool: str | None = None,
+    is_rgatk: bool | None = None,
 ) -> None:
     """``call small --caller gatk``: HaplotypeCaller into ``gatk.vcf.gz``, or Parabricks.
 
     With ``gvcf``, HaplotypeCaller writes its gVCF there (-ERC GVCF, GQ
     bands GATK_BANDS) and GenotypeGVCFs genotypes it into the VCF.
     ``read_index`` replaces the CRAM's own index when GATK reads it as is."""
-    require_native_tool("gatk")
+    if gatk_tool is None or is_rgatk is None:
+        require_java = (
+            params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
+        )
+        gatk_tool, is_rgatk = resolve_gatk_tool(require_java_gatk=require_java)
+    require_native_tool(gatk_tool)
     scatter = params.scatter
     if params.gpu:
         if scatter:
@@ -405,15 +421,16 @@ def _run_gatk(
         _gatk_gpu(params, setup)
         return
     verify_dependencies(
-        ["gatk", "samtools", "bgzip", "tabix", *(["bcftools"] if scatter else [])]
+        [gatk_tool, "samtools", "bgzip", "tabix", *(["bcftools"] if scatter else [])]
     )
-    gatk_command = gatk_command or ["gatk"]
+    gatk_command = gatk_command or [gatk_tool]
     if (
-        Path(params.input).is_file()
+        not is_rgatk
+        and Path(params.input).is_file()
         and not params.region
         and needs_cram30(str(params.input))
     ):
-        version = get_tool_version("gatk") or ""
+        version = get_tool_version(gatk_tool) or ""
         match = re.search(
             r"(?:GATK|Genome Analysis Toolkit)[^\n]*?\bv?(\d+)\.(\d+)\.(\d+)",
             version,
@@ -422,11 +439,11 @@ def _run_gatk(
         if match and tuple(map(int, match.groups())) < (4, 7, 0):
             raise UsageError(
                 f"GATK {'.'.join(match.groups())} cannot read CRAM 3.1 directly; "
-                "GATK 4.7 or newer can. Upgrade GATK, use --output-profile "
-                "calling when aligning, convert to BAM, or pass --region "
-                "for automatic regional conversion."
+                "GATK 4.7 or newer can. Upgrade GATK, install rgatk (`wgsextract "
+                "deps install rgatk`), use --output-profile calling when aligning, "
+                "convert to BAM, or pass --region for automatic regional conversion."
             )
-    if sys.platform == "win32":
+    if sys.platform == "win32" and not is_rgatk:
         logging.warning(
             "Native Windows GATK uses AVX OpenMP PairHMM and AVX2 Smith-Waterman; "
             "compression remains Java-based. Runtime and numeric annotations may differ "
@@ -436,7 +453,11 @@ def _run_gatk(
     _threads, outdir, ref, lib = setup.threads, setup.outdir, setup.ref, setup.lib
     input_file, region = str(params.input), params.region
     stage = bool(stage_region and region)
-    if stage and (direct_index := _direct_regional_cram_index(input_file, region, ref)):
+    if stage and (
+        direct_index := _direct_regional_cram_index(
+            input_file, region, ref, is_rgatk=is_rgatk
+        )
+    ):
         stage = False
         read_index = direct_index
         logging.info("Reading indexed CRAM directly for whole-contig GATK selection.")
@@ -509,17 +530,19 @@ def _run_gatk(
         if read_index and gatk_input == input_file:
             reads += ["--read-index", java_local_path(read_index)]
         if shards:
+            shard_threads = max(1, int(_threads) // len(shards))
             with tempfile.TemporaryDirectory(
                 dir=configured_temp_directory() or outdir, prefix=".wgse_gatk_scatter_"
             ) as work:
                 call_scattered(
                     [
-                        "gatk",
+                        *gatk_command,
                         "HaplotypeCaller",
                         "-R",
                         java_local_path(ref),
                         *reads,
                         *flow_args,
+                        *rgatk_thread_args(shard_threads, is_rgatk=is_rgatk),
                         "--sample-ploidy",
                         str(sample_ploidy),
                     ],
@@ -546,6 +569,7 @@ def _run_gatk(
                 java_local_path(gatk_tmp),
             ]
             + flow_args
+            + rgatk_thread_args(_threads, is_rgatk=is_rgatk)
             + ["--sample-ploidy", str(sample_ploidy)]
             + region_args
         )
@@ -570,7 +594,7 @@ def _run_gatk(
             with called_vcf_output(out_vcf) as staged:
                 run_command(
                     [
-                        "gatk",
+                        *gatk_command,
                         "GenotypeGVCFs",
                         "-R",
                         java_local_path(ref),
@@ -580,6 +604,7 @@ def _run_gatk(
                         java_local_path(staged),
                         "--tmp-dir",
                         java_local_path(gatk_tmp),
+                        *rgatk_thread_args(_threads, is_rgatk=is_rgatk),
                     ]
                 )
         else:

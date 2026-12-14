@@ -43,7 +43,10 @@ def _align_tools(aligner: str, platform: str | None, gpu: bool) -> list[str]:
         "minimap2": ["minimap2"],
         "pbmm2": ["pbmm2"],
     }.get(aligner, [aligner])
-    return ["samtools", *tools, *(["gatk"] if platform == "ultima" else [])]
+    from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+    gatk_tool, _ = resolve_gatk_tool()
+    return ["samtools", *tools, *([gatk_tool] if platform == "ultima" else [])]
 
 
 def _align_step(

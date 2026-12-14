@@ -123,7 +123,7 @@ def caller_diagnostics(
         if isinstance(params, VcfGatkParams) and params.gpu:
             from wgsextract_cli.core.parabricks import verify_parabricks
 
-            tools = [tool for tool in tools if tool != "gatk"]
+            tools = [tool for tool in tools if tool not in {"gatk", "rgatk"}]
             try:
                 verify_parabricks()
             except MissingDependencyError as error:

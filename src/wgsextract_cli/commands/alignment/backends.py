@@ -204,10 +204,13 @@ def _sort_and_mark_ultima(
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
 ) -> None:
-    """Sort the aligner's output, mark duplicates with Picard's flow mode (GATK),
-    or samtools markdup when GATK is missing, then index."""
-    require_native_tool("gatk")
-    if get_tool_path("gatk") is None:
+    """Sort the aligner's output, mark duplicates with Picard's flow mode (GATK/rgatk),
+    or samtools markdup when neither is installed, then index."""
+    from wgsextract_cli.core.gatk_engines import resolve_gatk_tool, rgatk_thread_args
+
+    gatk_tool, is_rgatk = resolve_gatk_tool()
+    require_native_tool(gatk_tool)
+    if get_tool_path(gatk_tool) is None:
         logging.warning(
             "GATK isn't installed, so duplicates are marked with samtools markdup, "
             "by where reads start only. Ultima's flow mode also needs their ends "
@@ -254,10 +257,12 @@ def _sort_and_mark_ultima(
                 heartbeat=True,
                 expected_reads=expected_reads,
             )
-            logging.info("Marking duplicates in flow mode (GATK MarkDuplicates)...")
+            logging.info(
+                f"Marking duplicates in flow mode ({gatk_tool} MarkDuplicates)..."
+            )
             run_command(
                 [
-                    "gatk",
+                    gatk_tool,
                     "MarkDuplicates",
                     "-I",
                     java_local_path(sorted_bam),
@@ -269,6 +274,7 @@ def _sort_and_mark_ultima(
                     java_local_path(tmp),
                     "--VALIDATION_STRINGENCY",
                     "SILENT",
+                    *rgatk_thread_args(setup.threads, is_rgatk=is_rgatk),
                 ]
                 + ULTIMA_DUPLICATE_ARGS
             )

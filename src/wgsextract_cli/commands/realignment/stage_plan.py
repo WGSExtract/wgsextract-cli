@@ -381,7 +381,8 @@ def plan_short_reads(
         output_profile=job.output_profile or "default",
         duplicate_marking=(
             "gatk-flow"
-            if job.platform == "ultima" and align_cmd.get_tool_path("gatk")
+            if job.platform == "ultima"
+            and (align_cmd.get_tool_path("rgatk") or align_cmd.get_tool_path("gatk"))
             else None
         ),
         staged=staged,

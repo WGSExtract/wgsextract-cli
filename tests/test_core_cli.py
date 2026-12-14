@@ -20,6 +20,7 @@ from wgsextract_cli.commands import (
 )
 from wgsextract_cli.core import (
     config,
+    gatk_engines,
     mimalloc,
     native_aligners,
     native_deepvariant,
@@ -166,6 +167,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
         ("server_mcp_transport", serve.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
         ("vep_engine", vep_engines.ENGINE_NAMES),
+        ("gatk_engine", gatk_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),

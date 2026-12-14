@@ -91,6 +91,10 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
         configured = _configured_file("granite_executable")
         if configured:
             return configured
+    if tool == "rgatk":
+        configured = _configured_file("rgatk_executable")
+        if configured:
+            return configured
     if tool == "discvrseq":
         return _path_tool(tool, fresh=fresh) or _discvrseq_command(fresh=fresh)
     return _host_or_managed_tool(tool, fresh=fresh)
