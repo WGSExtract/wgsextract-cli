@@ -98,15 +98,21 @@ def _run_pysam_samtools_query(
         return None
 
     # samtools view -H --no-PG [-T <ref>] <bam_path>
-    if args[0] == "view" and "-H" in args[1:] and "--no-PG" in args[1:]:
+    if args[0] == "view":
         rest = args[1:]
         ref: str | None = None
         target: str | None = None
+        saw_h = False
+        saw_no_pg = False
         idx = 0
         valid = True
         while idx < len(rest):
             tok = rest[idx]
-            if tok in ("-H", "--no-PG"):
+            if tok == "-H":
+                saw_h = True
+                idx += 1
+            elif tok == "--no-PG":
+                saw_no_pg = True
                 idx += 1
             elif tok == "-T" and idx + 1 < len(rest):
                 ref = rest[idx + 1]
@@ -119,6 +125,8 @@ def _run_pysam_samtools_query(
                 break
         if (
             valid
+            and saw_h
+            and saw_no_pg
             and target
             and target != "-"
             and target.lower().endswith((".bam", ".cram"))
