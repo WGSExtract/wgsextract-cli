@@ -2,6 +2,7 @@
 pharmgkb/gerp/chain-annotate) on tiny VCFs and annotation sources, and the
 downloads that install those sources."""
 
+import functools
 import gzip
 import io
 import json
@@ -10,10 +11,12 @@ import re
 import subprocess
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
@@ -25,19 +28,42 @@ from tests.vcf_pipeline_helpers import (
     query_vcf_colon_format,
 )
 from tests.vcf_pipeline_helpers import (
-    fast_run_wgsextract as run_wgsextract,
-)
-from tests.vcf_pipeline_helpers import (
     in_process_cli_children as in_process_cli_children,
 )
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=8)
+def _cached_lazy_parser(
+    settings_key: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_key
+    return _REAL_BUILD_PARSER(lazy=True)
+
+
+def _parser_settings_key() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+    )
+
+
+def run_wgsextract(*argv: str) -> None:
+    """Parse and run a CLI command using the module-cached lazy parser."""
+    args, _ = cli_parser.parse_args(
+        *_cached_lazy_parser(_parser_settings_key()), list(argv)
+    )
+    args.func(args)
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +74,14 @@ def _ann_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(autouse=True)
 def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
+    install_fast_htslib_queries(monkeypatch)
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=False)
+        return _cached_lazy_parser(_parser_settings_key())
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 # chr1's length identifies the build of a VCF to the reference library.
@@ -541,8 +575,10 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
     _vcf(library / "clinvar_hg38.vcf.gz",
          ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
          contig="1", info=("CLNSIG", "CLNDN"))  # fmt: skip
-    table = _tsv(library / "revel_hg38.tsv.gz", REVEL_HEADER, ["1 100 100 C T 0.9"])
-    subprocess.run([get_tool_path("tabix"), "-s1", "-b2", "-e2", table], check=True)
+    fast_tabix_tsv(
+        library / "revel_hg38.tsv.gz",
+        "\n".join([REVEL_HEADER, "\t".join("1 100 100 C T 0.9".split())]) + "\n",
+    )
     sample = _sample(tmp_path, SAMPLE_ROWS)
     reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
     outdir = tmp_path / "external-output"
@@ -749,15 +785,11 @@ def test_published_index_check_rejects_bad_pairs(tmp_path, problem, message):
 
     vcf = tmp_path / "s.vcf.gz"
     text = CLINVAR_SOURCE.replace("##contig=<ID=1>", "##contig=<ID=1>\n##contig=<ID=2>")
-    _bgzip(vcf, text)
-    subprocess.run([get_tool_path("tabix"), "-p", "vcf", str(vcf)], check=True)
+    fast_bgzip_index_text(vcf, text)
     if problem == "no_records":
         # An index listing a contig whose records were cut from the data.
         two = text + "2\t5\t.\tA\tG\t.\t.\t.\n"
-        _bgzip(vcf, two)
-        subprocess.run(
-            [get_tool_path("tabix"), "-f", "-p", "vcf", str(vcf)], check=True
-        )
+        fast_bgzip_index_text(vcf, two)
         _bgzip(vcf, text)
         message_re = "no records on 2|reading 2 failed"
     else:
