@@ -9,9 +9,9 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 from tests.http_server import DownloadHTTPServer, serving
+from tests.online_only_helpers import _forbid_reads
 from tests.test_online_only_approvals import _offline
-from tests.test_online_only_files import _forbid_reads
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import download_progress, execution_context
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -100,6 +100,7 @@ class _Server:
 @pytest.fixture
 def server(monkeypatch):
     srv = _Server()
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
@@ -217,6 +218,7 @@ def test_download_file_reports_online_only_segment_checkpoint(
 def test_2471_resumed_segment_does_not_retry_refused_redirect(
     tmp_path, monkeypatch, caplog
 ):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "ATTEMPTS", 2)
     dest = tmp_path / "big.bin"
@@ -300,6 +302,7 @@ def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
     ],
 )
 def test_1210_unusable_segment_state_restarts_download(tmp_path, damage, monkeypatch):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
     dest = tmp_path / "hs38.fa.gz"
@@ -371,6 +374,7 @@ def test_1210_state_write_failure_preserves_segmented_error(
 def test_1210_failed_segment_checkpoint_cannot_resume_sparse_file_as_single(
     tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)

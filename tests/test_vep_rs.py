@@ -3,11 +3,14 @@ vep-cache-builder on a one-gene genome (tests/fixtures/vep_rs), skipped when
 they aren't installed (`pixi install -e vep-rs`)."""
 
 import argparse
+import collections
 import csv
 import gzip
 import json
 import shutil
 import sys
+import threading
+from collections.abc import Iterator
 from functools import cache
 from os import utime
 from pathlib import Path
@@ -15,13 +18,21 @@ from pathlib import Path
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools
-from tests.http_server import serving
+from tests.fakes.in_process_cli import install_in_process_cli_children
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, needs_tools
+from tests.http_server import RangeServer, serving
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip,
+    fast_bgzip_index_text,
+    fast_run_wgsextract,
+)
 from tests.vep_pgs_helpers import (
-    bgzip_index_fast,
+    atomic_fixture_cache,
     put_vep_rs_on_path,
     run_cli_in_process,
+    shared_basetemp_cache,
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
@@ -32,6 +43,7 @@ from wgsextract_cli.commands._vep_rs_cache import (
     _VARIATION_TABLES,
     _expected_sums,
 )
+from wgsextract_cli.core import containers, process_registry, utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -75,17 +87,15 @@ def _variation_inputs(folder: Path) -> list[str]:
     vcfs.mkdir(parents=True)
     dumps.mkdir()
     for name, records in _VARIATION_VCFS.items():
-        plain = vcfs / name
-        plain.write_text(
+        gz = fast_bgzip(
+            vcfs / f"{name}.gz",
             "##fileformat=VCFv4.1\n##contig=<ID=1,length=3000>\n"
             '##INFO=<ID=TSA,Number=1,Type=String,Description="TSA">\n'
             + _ENSEMBL_VCF_HEADER
             + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
             + records,
-            encoding="utf-8",
         )
-        run_command([get_tool_path("bgzip") or "bgzip", "-f", str(plain)])
-        run_command([get_tool_path("bcftools") or "bcftools", "index", f"{plain}.gz"])
+        run_command([get_tool_path("bcftools") or "bcftools", "index", gz])
     for table in _VARIATION_TABLES:
         (dumps / f"{table}.txt.gz").write_bytes(gzip.compress(b""))
     return [
@@ -150,23 +160,100 @@ def _build_cache(
     return version_dir
 
 
+def _install_safe_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable pysam read-only htslib queries without untimed --version probes."""
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is not orig_spawn:
+
+        def _guarded_spawn(self, name, cmd, *args, **kwargs):
+            cmd_list = [str(part) for part in cmd]
+            if len(cmd_list) == 2 and cmd_list[1] == "--version":
+                return orig_spawn(self, name, cmd, *args, **kwargs)
+            return fast_spawn(self, name, cmd, *args, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes):
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(containers, "terminate_trees", _safe_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_vep_rs_env(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tool_version_cache(monkeypatch)
+    _install_safe_fast_htslib_queries(monkeypatch)
+    install_in_process_cli_children(monkeypatch)
+    _install_safe_terminate(monkeypatch)
     # Keep one API test exercising the real `pixi run -e vep-rs` wrapper path.
     if request.node.name != "test_vep_rs_is_the_default_engine":
         put_vep_rs_on_path(monkeypatch)
 
 
-@pytest.fixture(scope="module")
-def _vep_rs_cache_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    root = tmp_path_factory.mktemp("vep-rs-template")
+def _cached_vep_rs_template(
+    tmp_path_factory: pytest.TempPathFactory,
+    *,
+    variations: bool = False,
+    domains: bool = False,
+) -> Path:
+    variant = f"v{int(variations)}-d{int(domains)}"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vep-rs-cache") / variant
     with pytest.MonkeyPatch.context() as mp:
         put_vep_rs_on_path(mp)
-        _build_cache(root / "cache")
-    return root
+        builder = get_tool_path("vep-cache-builder") or "vep-cache-builder"
+        samtools = get_tool_path("samtools") or "samtools"
+        tools: list[str] = [builder, samtools]
+        if variations:
+            tools.append(get_tool_path("bcftools") or "bcftools")
+        return atomic_fixture_cache(
+            cache_dir,
+            f"vep-rs-template:{variant}".encode(),
+            source_files=[
+                Path(__file__),
+                FIXTURES / "genome.fa",
+                FIXTURES / "genes.gff3",
+                FIXTURES / "protein.fa",
+            ],
+            tools=tools,
+            names=("cache", "genome.fa", "genome.fa.fai"),
+            build=lambda root: _build_cache(
+                root / "cache", variations=variations, domains=domains
+            ),
+        )
+
+
+@pytest.fixture(scope="module")
+def _vep_rs_cache_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _cached_vep_rs_template(tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def _vep_rs_domains_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _cached_vep_rs_template(tmp_path_factory, domains=True)
+
+
+@pytest.fixture(scope="module")
+def _vep_rs_variations_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _cached_vep_rs_template(tmp_path_factory, variations=True)
 
 
 @pytest.fixture
@@ -177,10 +264,46 @@ def vep_rs_cache(tmp_path: Path, _vep_rs_cache_template: Path) -> Path:
     return tmp_path / "cache" / "vep-rs" / "homo_sapiens" / "116_GRCh38"
 
 
-def _input(tmp_path: Path) -> str:
-    plain = tmp_path / "in.vcf"
-    plain.write_text(_VCF, encoding="utf-8")
-    return bgzip_index_fast(plain)
+@pytest.fixture(scope="module")
+def _shared_input_vcf(tmp_path_factory: pytest.TempPathFactory) -> str:
+    root = tmp_path_factory.mktemp("vep-rs-input")
+    return fast_bgzip_index_text(root / "in.vcf.gz", _VCF)
+
+
+@pytest.fixture(scope="module")
+def _shared_vep_server() -> Iterator[RangeServer]:
+    with serving(data=None) as srv:
+        yield srv
+
+
+@pytest.fixture
+def vep_server(_shared_vep_server: RangeServer) -> Iterator[RangeServer]:
+    srv = _shared_vep_server
+    srv.data = None
+    srv.files.clear()
+    srv.drops = 0
+    srv.drop_paths.clear()
+    srv.drop_starts.clear()
+    srv.statuses.clear()
+    srv.redirects.clear()
+    srv.get_errors.clear()
+    srv.delays.clear()
+    srv.body_pauses.clear()
+    srv.body_pause_timeout = 10
+    srv.body_disconnects.clear()
+    srv.resume_body_paths.clear()
+    srv.headers.clear()
+    srv.requests.clear()
+    srv.raw_requests.clear()
+    srv.client_ports.clear()
+    srv.get_paths.clear()
+    srv.paths.clear()
+    try:
+        yield srv
+    finally:
+        for _, _, release in list(srv.body_pauses.values()):
+            release.set()
+        srv.drain()
 
 
 def _csq(vcf_gz: str) -> dict[int, dict[str, str]]:
@@ -202,16 +325,17 @@ def _csq(vcf_gz: str) -> dict[int, dict[str, str]]:
 
 
 @needs_vep_rs
-def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
-    vcf = _input(tmp_path)
+def test_vep_rs_annotates_and_feeds_the_variant_table(
+    tmp_path, _vep_rs_cache_template, _shared_input_vcf
+):
     out = tmp_path / "out"
 
     result = api.annotate.vep(
         AnnotateVepParams(
-            input=Path(vcf),
+            input=Path(_shared_input_vcf),
             engine="vep-rs",
-            vep_cache=vep_rs_cache.parents[2],
-            ref=tmp_path / "genome.fa",
+            vep_cache=_vep_rs_cache_template / "cache",
+            ref=_vep_rs_cache_template / "genome.fa",
             outdir=out,
         )
     )
@@ -234,15 +358,16 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
 
 
 @needs_vep_rs
-def test_1622_exports_residue_overlap_from_native_vep_rs_cache(tmp_path: Path) -> None:
-    cache = _build_cache(tmp_path / "cache", domains=True)
+def test_1622_exports_residue_overlap_from_native_vep_rs_cache(
+    tmp_path: Path, _vep_rs_domains_template: Path, _shared_input_vcf: str
+) -> None:
     out = tmp_path / "out"
     api.annotate.vep(
         AnnotateVepParams(
-            input=Path(_input(tmp_path)),
+            input=Path(_shared_input_vcf),
             engine="vep-rs",
-            vep_cache=cache.parents[2],
-            ref=tmp_path / "genome.fa",
+            vep_cache=_vep_rs_domains_template / "cache",
+            ref=_vep_rs_domains_template / "genome.fa",
             outdir=out,
             threads=1,
         )
@@ -257,16 +382,17 @@ def test_1622_exports_residue_overlap_from_native_vep_rs_cache(tmp_path: Path) -
 
 
 @needs_vep_rs
-def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
-    cache = _build_cache(tmp_path / "cache", variations=True)
+def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(
+    tmp_path, _vep_rs_variations_template, _shared_input_vcf
+):
     out = tmp_path / "out"
 
     result = api.annotate.vep(
         AnnotateVepParams(
-            input=Path(_input(tmp_path)),
+            input=Path(_shared_input_vcf),
             engine="vep-rs",
-            vep_cache=cache.parents[2],
-            ref=tmp_path / "genome.fa",
+            vep_cache=_vep_rs_variations_template / "cache",
+            ref=_vep_rs_variations_template / "genome.fa",
             outdir=out,
         )
     )
@@ -288,16 +414,18 @@ def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
 
 
 @needs_vep_rs
-def test_vep_rs_is_the_default_engine(tmp_path, vep_rs_cache, monkeypatch):
+def test_vep_rs_is_the_default_engine(
+    tmp_path, _vep_rs_cache_template, _shared_input_vcf, monkeypatch
+):
     """#602: with no --engine or vep_engine, annotate vep annotates with vep-rs."""
     from wgsextract_cli.core.config import settings
 
     monkeypatch.delitem(settings, "vep_engine", raising=False)
     result = api.annotate.vep(
         AnnotateVepParams(
-            input=Path(_input(tmp_path)),
-            vep_cache=vep_rs_cache.parents[2],
-            ref=tmp_path / "genome.fa",
+            input=Path(_shared_input_vcf),
+            vep_cache=_vep_rs_cache_template / "cache",
+            ref=_vep_rs_cache_template / "genome.fa",
             outdir=tmp_path / "o",
         )
     )
@@ -307,28 +435,30 @@ def test_vep_rs_is_the_default_engine(tmp_path, vep_rs_cache, monkeypatch):
 
 
 @needs_vep_rs
-def test_vep_rs_engine_comes_from_config(tmp_path, vep_rs_cache, monkeypatch):
+def test_vep_rs_engine_comes_from_config(
+    tmp_path, _vep_rs_cache_template, _shared_input_vcf, monkeypatch
+):
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "vep_engine", "vep-rs")
-    vcf = _input(tmp_path)
 
-    run_wgsextract(
-        "annotate", "vep", "-i", vcf, "--vep-cache", str(vep_rs_cache.parents[2]),
-        "--ref", str(tmp_path / "genome.fa"), "-o", str(tmp_path / "o"),
+    fast_run_wgsextract(
+        "annotate", "vep", "-i", _shared_input_vcf, "--vep-cache",
+        str(_vep_rs_cache_template / "cache"), "--ref",
+        str(_vep_rs_cache_template / "genome.fa"), "-o", str(tmp_path / "o"),
     )  # fmt: skip
 
     assert _csq(str(tmp_path / "o" / "in_vep.vcf.gz"))[1014]["SYMBOL"] == "TINY1"
 
 
 @needs_vep_rs
-def test_vep_rs_without_its_cache_names_the_download(tmp_path):
-    vcf = _input(tmp_path)
+def test_vep_rs_without_its_cache_names_the_download(tmp_path, _shared_input_vcf):
     (tmp_path / "empty").mkdir()
 
     result = api.annotate.vep(
         AnnotateVepParams(
-            input=Path(vcf),
+            input=Path(_shared_input_vcf),
+            outdir=tmp_path,
             engine="vep-rs",
             vep_cache=tmp_path / "empty",
             vep_assembly="GRCh38",
@@ -345,12 +475,15 @@ def test_vep_rs_without_its_cache_names_the_download(tmp_path):
     "arg",
     ["--custom file.vcf.gz,X,vcf", "--database", "-CUST file.vcf.gz,X,vcf"],
 )
-def test_vep_rs_refuses_options_it_would_ignore(tmp_path, arg):
-    vcf = _input(tmp_path)
-
+def test_vep_rs_refuses_options_it_would_ignore(tmp_path, _shared_input_vcf, arg):
     with pytest.raises(api.CommandFailed, match="--engine ensembl"):
         api.annotate.vep(
-            AnnotateVepParams(input=Path(vcf), engine="vep-rs", vep_args=arg)
+            AnnotateVepParams(
+                input=Path(_shared_input_vcf),
+                outdir=tmp_path,
+                engine="vep-rs",
+                vep_args=arg,
+            )
         )
     assert not (tmp_path / "in_vep.vcf.gz").exists()
 
@@ -448,20 +581,20 @@ def _ensembl_files() -> dict[str, bytes]:
     return dict(_ensembl_files_cached())
 
 
+def _bsd_sum_bytes(data: bytes) -> tuple[int, int]:
+    checksum = 0
+    for byte in data:
+        checksum = (((checksum >> 1) | ((checksum & 1) << 15)) + byte) & 0xFFFF
+    return checksum, -(-len(data) // 1024)
+
+
 def _with_checksums(files: dict[str, bytes]) -> dict[str, bytes]:
     """Add each folder's CHECKSUMS, with the BSD sums Ensembl lists."""
-    import collections
-    import tempfile
-
-    from wgsextract_cli.commands import _vep_resources as vr
-
     listings: dict[str, list[str]] = collections.defaultdict(list)
-    with tempfile.TemporaryDirectory() as tmp:
-        for path, data in files.items():
-            folder, name = path.rsplit("/", 1)
-            Path(tmp, "f").write_bytes(data)
-            total, blocks = vr.calculate_bsd_sum(str(Path(tmp, "f")))
-            listings[folder].append(f"{total:05d} {blocks} {name}")
+    for path, data in files.items():
+        folder, name = path.rsplit("/", 1)
+        total, blocks = _bsd_sum_bytes(data)
+        listings[folder].append(f"{total:05d} {blocks} {name}")
     for folder, lines in listings.items():
         files[f"{folder}/CHECKSUMS"] = ("\n".join(lines) + "\n").encode()
     return files
@@ -470,7 +603,7 @@ def _with_checksums(files: dict[str, bytes]) -> dict[str, bytes]:
 @needs_vep_rs
 @pytest.mark.parametrize("offline_resume_1591", [False, True])
 def test_download_builds_the_vep_rs_cache_from_ensembl_files(
-    tmp_path, monkeypatch, offline_resume_1591
+    tmp_path, monkeypatch, vep_server, offline_resume_1591
 ):
     from tests.disk_volumes import Volumes
     from wgsextract_cli.commands import _vep_resources as vr
@@ -489,19 +622,19 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
             dest = folder / Path(name).name
             dest.write_bytes(data)
             Path(f"{dest}.ok").touch()
-    with serving(None, files) as srv:
-        for mirror in vr.VEP_MIRRORS:
-            monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
-        result = api.vep.download(
-            VepDownloadParams(
-                engine="vep-rs",
-                vep_cache=tmp_path / "c",
-                variations=False,
-                network="off" if offline_resume_1591 else None,
-            )
+    vep_server.files.update(files)
+    for mirror in vr.VEP_MIRRORS:
+        monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    result = api.vep.download(
+        VepDownloadParams(
+            engine="vep-rs",
+            vep_cache=tmp_path / "c",
+            variations=False,
+            network="off" if offline_resume_1591 else None,
         )
-        if offline_resume_1591:
-            assert not srv.requests
+    )
+    if offline_resume_1591:
+        assert not vep_server.requests
 
     version_dir = tmp_path / "c" / "vep-rs" / "homo_sapiens" / "116_GRCh38"
     assert [o.path for o in result.outputs] == [str(version_dir)]
@@ -517,21 +650,22 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
 
 
 @needs_vep_rs
-def test_download_fails_when_ensembl_checksums_are_unreadable(tmp_path, monkeypatch):
+def test_download_fails_when_ensembl_checksums_are_unreadable(
+    tmp_path, monkeypatch, vep_server
+):
     """Copilot review on #626: without the listing a missing file can't be
     told from a lost one, so nothing is built."""
     from wgsextract_cli.commands import _vep_resources as vr
 
-    files = {k: v for k, v in _ensembl_files().items() if not k.endswith("CHECKSUMS")}
-    with serving(None, files) as srv:
-        for mirror in vr.VEP_MIRRORS:
-            monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
-        result = api.vep.download(
-            VepDownloadParams(
-                engine="vep-rs", vep_cache=tmp_path / "c", variations=False
-            ),
-            check=False,
-        )
+    vep_server.files.update(
+        {k: v for k, v in _ensembl_files().items() if not k.endswith("CHECKSUMS")}
+    )
+    for mirror in vr.VEP_MIRRORS:
+        monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    result = api.vep.download(
+        VepDownloadParams(engine="vep-rs", vep_cache=tmp_path / "c", variations=False),
+        check=False,
+    )
 
     assert result.status != "ok"
     assert not (tmp_path / "c" / "vep-rs" / "homo_sapiens").exists()
@@ -543,23 +677,25 @@ def instant_checksum_retries(monkeypatch):
 
 
 @pytest.mark.usefixtures("instant_checksum_retries")
-def test_1210_checksum_listing_retries_transient_server_error():
-    with serving(None, {"CHECKSUMS": b"42 1 file.gz\n"}) as srv:
-        srv.get_errors["CHECKSUMS"] = [503]
+def test_1210_checksum_listing_retries_transient_server_error(vep_server):
+    vep_server.files["CHECKSUMS"] = b"42 1 file.gz\n"
+    vep_server.get_errors["CHECKSUMS"] = [503]
 
-        assert _expected_sums(srv.url_for("CHECKSUMS"), {}) == {"file.gz": (42, 1)}
+    assert _expected_sums(vep_server.url_for("CHECKSUMS"), {}) == {"file.gz": (42, 1)}
 
 
 @pytest.mark.usefixtures("instant_checksum_retries")
 @pytest.mark.parametrize(("status", "requests"), [(404, 1), (429, 3)])
-def test_1210_checksum_listing_does_not_retry_indefinitely(status, requests):
-    with serving() as srv:
-        srv.statuses["CHECKSUMS"] = status
+def test_1210_checksum_listing_does_not_retry_indefinitely(
+    vep_server, status, requests
+):
+    vep_server.data = b""
+    vep_server.statuses["CHECKSUMS"] = status
 
-        with pytest.raises(WGSExtractError, match=f"HTTP {status}"):
-            _expected_sums(srv.url_for("CHECKSUMS"), {})
+    with pytest.raises(WGSExtractError, match=f"HTTP {status}"):
+        _expected_sums(vep_server.url_for("CHECKSUMS"), {})
 
-    assert len(srv.get_paths) == requests
+    assert len(vep_server.get_paths) == requests
 
 
 def test_delete_removes_an_unfinished_vep_rs_download(tmp_path):
@@ -574,7 +710,7 @@ def test_delete_removes_an_unfinished_vep_rs_download(tmp_path):
 
 @needs_vep_rs
 def test_chain_annotate_runs_vep_with_the_configured_vep_rs(
-    tmp_path, vep_rs_cache, monkeypatch
+    _vep_rs_cache_template, monkeypatch
 ):
     """Copilot review on #626: with vep_engine = "vep-rs" and only vep-rs's
     cache, chain-annotate's VEP step isn't skipped as missing Ensembl VEP."""
@@ -584,7 +720,7 @@ def test_chain_annotate_runs_vep_with_the_configured_vep_rs(
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "vep_engine", "vep-rs")
-    lib = SimpleNamespace(vep_cache=str(vep_rs_cache.parents[2]))
+    lib = SimpleNamespace(vep_cache=str(_vep_rs_cache_template / "cache"))
 
     assert chain.skip_reason("vep", lib) is None  # type: ignore[arg-type]
     monkeypatch.setitem(settings, "vep_engine", "ensembl")
@@ -594,7 +730,7 @@ def test_chain_annotate_runs_vep_with_the_configured_vep_rs(
 
 @needs_vep_rs
 def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
-    tmp_path: Path, vep_rs_cache: Path
+    tmp_path: Path, vep_rs_cache: Path, _shared_input_vcf: str
 ) -> None:
     from tests.smoke_utils import state_directory_setting
 
@@ -607,7 +743,7 @@ def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
     out = tmp_path / "out"
     args = [
         "--json", "--config", str(config), "--ref", str(tmp_path / "genome.fa"),
-        "annotate", "chain", "--input", _input(tmp_path), "--outdir", str(out),
+        "annotate", "chain", "--input", _shared_input_vcf, "--outdir", str(out),
         "--annotations", "vep", "--region", "1:1014", "--keep-intermediates",
         "--threads", "1",
     ]  # fmt: skip
@@ -630,7 +766,7 @@ def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
 
 @needs_vep_rs
 def test_download_refuses_a_cache_folder_without_room_for_the_build(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, vep_server
 ):
     """#626 review: the vep-rs build downloads ~17 GB and keeps it until the
     cache is complete, so a folder without room is refused before any
@@ -640,21 +776,23 @@ def test_download_refuses_a_cache_folder_without_room_for_the_build(
 
     volumes = Volumes(monkeypatch)
     volumes.free[tmp_path] = 5
-    with serving(None, _ensembl_files()) as srv:
-        for mirror in vr.VEP_MIRRORS:
-            monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
-        result = api.vep.download(
-            VepDownloadParams(engine="vep-rs", vep_cache=tmp_path / "c"),
-            check=False,
-        )
+    vep_server.files.update(_ensembl_files())
+    for mirror in vr.VEP_MIRRORS:
+        monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    result = api.vep.download(
+        VepDownloadParams(engine="vep-rs", vep_cache=tmp_path / "c"),
+        check=False,
+    )
 
     assert result.status != "ok"
     assert "GiB free" in (str(result.error) or "")
-    assert srv.paths == []
+    assert vep_server.paths == []
 
 
 @needs_vep_rs
-def test_a_failed_download_is_reported_not_the_ones_it_stopped(tmp_path, monkeypatch):
+def test_a_failed_download_is_reported_not_the_ones_it_stopped(
+    tmp_path, monkeypatch, vep_server
+):
     """#626 review: when a later file fails its checksum, the downloads it
     stops must not be reported in its place."""
     from tests.disk_volumes import Volumes
@@ -664,17 +802,36 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(tmp_path, monkeyp
     files = _ensembl_files()
     bad = "release-116/mysql/homo_sapiens_variation_116_38/phenotype_feature.txt.gz"
     files[bad] = _gz(b"not what CHECKSUMS lists")
-    with serving(None, files) as srv:
-        # Still downloading the gene set when the bad file is checked.
-        srv.delays["release-116/gff3/homo_sapiens/Homo_sapiens.GRCh38.116.gff3.gz"] = 2
-        for mirror in vr.VEP_MIRRORS:
-            monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
+    gff3 = "release-116/gff3/homo_sapiens/Homo_sapiens.GRCh38.116.gff3.gz"
+    gff3_started = threading.Event()
+    gff3_release = threading.Event()
+    gff3_disconnected = threading.Event()
+    bad_started = threading.Event()
+    vep_server.files.update(files)
+    # Pause gff3 before headers, gate the bad file's response on gff3_started
+    # so gff3 is definitely active when checksum verification fails, and observe
+    # cancellation disconnecting the paused gff3 client.
+    vep_server.body_pause_timeout = 10
+    vep_server.body_pauses[gff3] = (None, gff3_started, gff3_release)
+    vep_server.body_disconnects[gff3] = gff3_disconnected
+    vep_server.body_pauses[bad] = (0, bad_started, gff3_started)
+    vep_server.resume_body_paths.add(bad)
+    for mirror in vr.VEP_MIRRORS:
+        monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    gff3_was_active = False
+    try:
         result = api.vep.download(
             VepDownloadParams(
                 engine="vep-rs", vep_cache=tmp_path / "c", variations=False
             ),
             check=False,
         )
+        gff3_was_active = gff3_started.is_set()
+        assert gff3_was_active
+        assert gff3_disconnected.wait(timeout=5)
+    finally:
+        gff3_started.set()
+        gff3_release.set()
 
     assert result.status != "ok"
     assert "phenotype_feature.txt.gz failed its checksum" in str(result.error)
@@ -732,27 +889,27 @@ def _chm13_files(**override: bytes) -> dict[str, bytes]:
     return files
 
 
-def _download_chm13(tmp_path, monkeypatch, files):
+def _download_chm13(tmp_path, monkeypatch, vep_server, files):
     from tests.disk_volumes import Volumes
     from wgsextract_cli.commands import _vep_resources as vr
 
     Volumes(monkeypatch).free[tmp_path] = 100
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
-    with serving(None, files) as srv:
-        for mirror in vr.VEP_MIRRORS:
-            monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
-        return api.vep.download(
-            VepDownloadParams(assembly=_CHM13, vep_cache=tmp_path / "c"), check=False
-        )
+    vep_server.files.update(files)
+    for mirror in vr.VEP_MIRRORS:
+        monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    return api.vep.download(
+        VepDownloadParams(assembly=_CHM13, vep_cache=tmp_path / "c"), check=False
+    )
 
 
 @needs_vep_rs
 def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, vep_server
 ):
     """#630: `vep download --assembly T2T-CHM13v2.0` builds vep-rs's cache from
     Ensembl's CHM13 gene set, and `annotate vep` on a CHM13 VCF uses it."""
-    result = _download_chm13(tmp_path, monkeypatch, _chm13_files())
+    result = _download_chm13(tmp_path, monkeypatch, vep_server, _chm13_files())
 
     assert result.status == "ok"
     version_dir = tmp_path / "c" / "vep-rs" / "homo_sapiens" / f"116_{_CHM13}"
@@ -765,11 +922,11 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
     assert verified.status == "ok"
 
     # A CHM13 VCF, known by its chr1 length: no --assembly needed.
-    vcf = tmp_path / "chm13.vcf"
-    vcf.write_text(_VCF.replace("length=3000", "length=248387328"), encoding="utf-8")
-    run = api.annotate.vep(
-        AnnotateVepParams(input=Path(bgzip_index(vcf)), vep_cache=tmp_path / "c")
+    vcf = fast_bgzip_index_text(
+        tmp_path / "chm13.vcf.gz",
+        _VCF.replace("length=3000", "length=248387328"),
     )
+    run = api.annotate.vep(AnnotateVepParams(input=Path(vcf), vep_cache=tmp_path / "c"))
 
     assert run.metrics["engine"] == "vep-rs"
     annotated = next(o.path for o in run.outputs if o.role == "vep_annotated")
@@ -779,10 +936,12 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
 
 
 @needs_vep_rs
-def test_a_chm13_download_failing_its_md5_builds_nothing(tmp_path, monkeypatch):
+def test_a_chm13_download_failing_its_md5_builds_nothing(
+    tmp_path, monkeypatch, vep_server
+):
     files = _chm13_files(**{"pep.fa.gz": _gz(b">changed\nM\n")})
 
-    result = _download_chm13(tmp_path, monkeypatch, files)
+    result = _download_chm13(tmp_path, monkeypatch, vep_server, files)
 
     assert result.status != "ok"
     assert "pep.fa.gz failed its checksum" in str(result.error)
@@ -790,12 +949,17 @@ def test_a_chm13_download_failing_its_md5_builds_nothing(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["run", "download"])
-def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(tmp_path, command):
+def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(
+    tmp_path, _shared_input_vcf, command
+):
     """#630: Ensembl VEP has no CHM13 cache; vep-rs has."""
     if command == "run":
         result = api.annotate.vep(
             AnnotateVepParams(
-                input=Path(_input(tmp_path)), engine="ensembl", vep_assembly=_CHM13
+                input=Path(_shared_input_vcf),
+                outdir=tmp_path,
+                engine="ensembl",
+                vep_assembly=_CHM13,
             ),
             check=False,
         )

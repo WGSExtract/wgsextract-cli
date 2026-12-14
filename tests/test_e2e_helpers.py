@@ -70,7 +70,8 @@ def test_1512_completes_seeded_fake_data_without_rewriting_inputs(
     tmp_path: Path, missing: str
 ) -> None:
     # This fixture is private to the test, not in the shared-smoke group.
-    from tests.smoke_utils import ensure_fake_data, run_cli
+    from tests.cli_helpers import run_cli
+    from tests.smoke_utils import ensure_fake_data
 
     fake = tmp_path / "fake"
     types = "bam,vcf" if missing == "cram" else "bam,cram,vcf"

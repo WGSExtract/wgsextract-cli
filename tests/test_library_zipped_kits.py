@@ -11,7 +11,7 @@ import pytest
 from wgsextract_cli.commands._microarray.combined import zip_kit
 from wgsextract_cli.core.microarray.revisions import read_raw_bytes
 from wgsextract_cli.server.library import _kind, scan_library, stat_ctime_reliable
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 
 KIT = "# 23andMe\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tAA\n"
 

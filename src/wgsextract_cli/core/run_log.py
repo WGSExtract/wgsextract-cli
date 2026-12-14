@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import execution_context
-from wgsextract_cli.core.results import redact_argv
+from wgsextract_cli.core.result_context import redact_argv
 from wgsextract_cli.policy import load_default_policy
 
 _STORAGE_LIMITS = load_default_policy().limits.storage
@@ -65,7 +65,7 @@ def tool_hook(hook: Callable[[Sequence[str]], None]) -> Iterator[None]:
 
 
 def record_command(command: Sequence[str]) -> None:
-    from wgsextract_cli.core.results import record_tool_command
+    from wgsextract_cli.core.result_context import record_tool_command
 
     hook = execution_context.current().tool_hook
     if hook is not None:

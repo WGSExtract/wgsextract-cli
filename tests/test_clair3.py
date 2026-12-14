@@ -541,8 +541,9 @@ def test_missing_clair3_names_its_pixi_environment(fake_pixi, monkeypatch, linux
 
 
 def test_windows_is_refused_before_inputs_are_resolved(monkeypatch):
-    args = build_parser()[0].parse_args(
-        ["call", "small", "--caller", "clair3", "--input", "reads.bam"]
+    args, _ = parse_args(
+        *_cli_parser(),
+        ["call", "small", "--caller", "clair3", "--input", "reads.bam"],
     )
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="not available on Windows.*WSL2"):

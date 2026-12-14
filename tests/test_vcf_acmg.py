@@ -12,6 +12,7 @@ import os
 import shutil
 import stat
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from io import IOBase
 from pathlib import Path
 
@@ -19,19 +20,28 @@ import pytest
 
 from tests.acmg_test_helpers import fastvep_bin_dir, put_fastvep_on_path
 from tests.fake_tool_launchers import python_tool
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 FIXTURES = Path(__file__).parent / "fixtures" / "acmg"
 GENE = Path(__file__).parent / "fixtures" / "vep_rs"
 needs_fastvep = needs_tools("fastvep")
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 # Source file and fastVEP source name of each of the eight databases.
 SOURCES = {
@@ -54,6 +64,10 @@ _BASE_INPUTS: Path | None = None
 def _fastvep_on_path(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if not request.node.name.startswith(
+        "test_1215_acmg_index_failure_does_not_publish_vcf"
+    ):
+        install_fast_htslib_queries(monkeypatch)
     if request.node.name == "test_issue_629_packaged_fastvep_classifies_through_cli":
         return
     put_fastvep_on_path(monkeypatch)
@@ -82,6 +96,16 @@ def _build_source(
     )  # fmt: skip
 
 
+def _build_all_sources(fastvep: str, sa: Path) -> None:
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(_build_source, fastvep, sa, source, FIXTURES / name)
+            for source, name in SOURCES.items()
+        ]
+        for future in futures:
+            future.result()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _module_acmg_templates(tmp_path_factory: pytest.TempPathFactory):
     global _BASE_SA, _BASE_INPUTS
@@ -90,22 +114,37 @@ def _module_acmg_templates(tmp_path_factory: pytest.TempPathFactory):
     inputs_dir.mkdir()
     for name in ("genome.fa", "genes.gff3"):
         shutil.copy(GENE / name, inputs_dir / name)
-    plain = inputs_dir / "in_vep.vcf"
-    plain.write_text(
+    fast_bgzip_index_text(
+        inputs_dir / "in_vep.vcf.gz",
         (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
-        encoding="utf-8",
-        newline="\n",
     )
-    bgzip_index(plain)
     _BASE_INPUTS = inputs_dir
 
     if get_tool_path("fastvep"):
-        sa = base / "sa"
-        sa.mkdir()
         fastvep = _direct_fastvep()
-        for source, name in SOURCES.items():
-            _build_source(fastvep, sa, source, FIXTURES / name)
-        _BASE_SA = sa
+        if os.environ.get("PYTEST_XDIST_WORKER"):
+            shared_root = tmp_path_factory.getbasetemp().parent / "_acmg_vcf_base_sa"
+            marker = shared_root / ".complete"
+            if not marker.is_file():
+                with build_lock(str(shared_root) + ".lock"):
+                    if not marker.is_file():
+                        staging = shared_root.with_name(shared_root.name + ".staging")
+                        shutil.rmtree(staging, ignore_errors=True)
+                        shutil.rmtree(shared_root, ignore_errors=True)
+                        (staging / "sa").mkdir(parents=True)
+                        try:
+                            _build_all_sources(fastvep, staging / "sa")
+                            (staging / ".complete").touch()
+                            staging.rename(shared_root)
+                        except BaseException:
+                            shutil.rmtree(staging, ignore_errors=True)
+                            raise
+            _BASE_SA = shared_root / "sa"
+        else:
+            sa = base / "sa"
+            sa.mkdir()
+            _build_all_sources(fastvep, sa)
+            _BASE_SA = sa
     try:
         yield
     finally:
@@ -181,14 +220,13 @@ def _inputs(tmp_path: Path, vcf_text: str | None = None) -> dict[str, Path]:
         }
     for name in ("genome.fa", "genes.gff3"):
         shutil.copy(GENE / name, tmp_path / name)
-    plain = tmp_path / "in_vep.vcf"
-    plain.write_text(
-        vcf_text or (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
-        encoding="utf-8",
-        newline="\n",
-    )
     return {
-        "input": Path(bgzip_index(plain)),
+        "input": Path(
+            fast_bgzip_index_text(
+                tmp_path / "in_vep.vcf.gz",
+                vcf_text or (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
+            )
+        ),
         "ref": tmp_path / "genome.fa",
         "gff3": tmp_path / "genes.gff3",
     }
@@ -634,9 +672,12 @@ def test_acmg_summary_counts_repeatmasker_and_bp3_when_loaded(tmp_path):
 
 
 @needs_fastvep
-def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
+def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path, monkeypatch):
     # Review of #988: fastVEP stopping while bcftools still fed it was
     # reported as "bcftools failed reading the input" (bcftools's SIGPIPE).
+    from wgsextract_cli.core import process_registry
+    from wgsextract_cli.core.process_registry import is_sigpipe
+
     header = "".join(
         line
         for line in (FIXTURES / "in_vep.vcf")
@@ -644,20 +685,47 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
         .splitlines(keepends=True)
         if line.startswith("#")
     ).replace("#CHROM", '##INFO=<ID=NOTE,Number=1,Type=String,Description="">\n#CHROM')
-    # Past fastVEP's first batch, with plenty left for bcftools to write.
+    # Past fastVEP's first batches (1024 records/batch), with >1 MB uncompressed
+    # left for bcftools to write so fastVEP exiting early triggers SIGPIPE.
     body = b"".join(
         f"1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n".encode()
-        for pos in range(1, 300_000)
+        for pos in range(1, 35_000)
     ).replace(
-        b"\t50000\t.\tA\tG\t50\tPASS\t.", b"\t50000\t.\tA\tG\t50\tPASS\tNOTE=caf\xe9"
+        b"\t2500\t.\tA\tG\t50\tPASS\t.", b"\t2500\t.\tA\tG\t50\tPASS\tNOTE=caf\xe9"
     )
     inputs = _inputs(tmp_path)
-    plain = tmp_path / "latin1.vcf"
-    plain.write_bytes(header.encode() + body)
-    inputs["input"] = Path(bgzip_index(plain))
+    raw = header.encode() + body
+    if _pysam is not None:
+        target = tmp_path / "latin1.vcf.gz"
+        fast_bgzip_bytes(target, raw)
+        _pysam.tabix_index(str(target), preset="vcf", force=True)
+        inputs["input"] = target
+    else:
+        plain = tmp_path / "latin1.vcf"
+        plain.write_bytes(raw)
+        inputs["input"] = Path(bgzip_index(plain))
+
+    strip_procs = []
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    def observe_spawn(self, key, command, **kwargs):
+        proc = real_spawn(self, key, command, **kwargs)
+        cmd = [str(part) for part in command]
+        if len(cmd) >= 2 and Path(cmd[0]).stem == "bcftools" and cmd[1] == "annotate":
+            strip_procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", observe_spawn)
     result = api.health.acmg(
         _params(tmp_path, _sa_dir(tmp_path), **inputs), check=False
     )
+    assert strip_procs, "expected upstream bcftools annotate process"
+    strip_rc = strip_procs[-1].returncode
+    assert strip_rc is not None and strip_rc != 0
+    if os.name != "nt":
+        assert is_sigpipe(strip_rc), (
+            f"expected upstream bcftools SIGPIPE, got {strip_rc}"
+        )
     assert result.error is not None
     assert result.error.message.startswith("fastVEP failed: ")
     assert "UTF-8" in result.error.message
@@ -670,8 +738,8 @@ def test_2639_acmg_strip_command_handles_colon_contigs_with_regions_file(
     regions file rather than -r so contig names with ':' (e.g. HLA-*) work."""
     from wgsextract_cli.commands.health import acmg
 
-    plain = tmp_path / "hla.vcf"
-    plain.write_text(
+    vcf = fast_bgzip_index_text(
+        tmp_path / "hla.vcf.gz",
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=chr1,length=1000>\n"
         "##contig=<ID=HLA-A*01:01:01:01,length=1000>\n"
@@ -681,9 +749,7 @@ def test_2639_acmg_strip_command_handles_colon_contigs_with_regions_file(
         "chr1\t10\t.\tA\tG\t.\tPASS\tCSQ=x\n"
         "HLA-A*01:01:01:01\t20\t.\tA\tG\t.\tPASS\tCSQ=y\n"
         "MT\t30\t.\tA\tG\t.\tPASS\tCSQ=z\n",
-        encoding="utf-8",
     )
-    vcf = bgzip_index(plain)
     command = acmg._strip_csq_command(
         vcf, ["chr1", "HLA-A*01:01:01:01"], ["MT"], str(tmp_path)
     )

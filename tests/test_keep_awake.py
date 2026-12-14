@@ -96,19 +96,15 @@ def test_2656_windows_execution_state_binds_explicit_32bit_uint(monkeypatch):
 
 
 def test_config_and_run_specific_disable_override(monkeypatch):
-    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from tests.cli_helpers import parse_wgsextract
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "keep_awake", True)
-    args, _ = parse_args(*build_parser(), ["reads", "extract", "--region", "y"])
+    args, _ = parse_wgsextract("reads", "extract", "--region", "y")
     assert args.keep_awake is True
-    args, _ = parse_args(
-        *build_parser(), ["--no-keep-awake", "reads", "extract", "--region", "y"]
-    )
+    args, _ = parse_wgsextract("--no-keep-awake", "reads", "extract", "--region", "y")
     assert args.keep_awake is False
-    args, _ = parse_args(
-        *build_parser(), ["reads", "extract", "--region", "y", "--no-keep-awake"]
-    )
+    args, _ = parse_wgsextract("reads", "extract", "--region", "y", "--no-keep-awake")
     assert args.keep_awake is False
 
 

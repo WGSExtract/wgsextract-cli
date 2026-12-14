@@ -27,13 +27,13 @@ from tests.consent_worker import (
 )
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve, estimate_adapter
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from tests.test_y_private import (

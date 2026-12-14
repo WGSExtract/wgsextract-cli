@@ -25,257 +25,81 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
-import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Literal
 
 from wgsextract_cli.core.artifact_facts import (
-    GENOMIC_KINDS,
-    ArtifactIndex,
     file_facts,
     index_state,
     read_header,
 )
-from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.artifact_records import (
+    _LIFECYCLES as _LIFECYCLES,
+)
+from wgsextract_cli.core.artifact_records import (
+    GENOMIC_KINDS as GENOMIC_KINDS,
+)
+from wgsextract_cli.core.artifact_records import (
+    ArtifactFingerprint as ArtifactFingerprint,
+)
+from wgsextract_cli.core.artifact_records import (
+    ArtifactIndex as ArtifactIndex,
+)
+from wgsextract_cli.core.artifact_records import (
+    ArtifactRecord as ArtifactRecord,
+)
+from wgsextract_cli.core.artifact_records import (
+    ChildRun as ChildRun,
+)
+from wgsextract_cli.core.artifact_records import (
+    Lifecycle as Lifecycle,
+)
+from wgsextract_cli.core.artifact_records import (
+    Origin as Origin,
+)
+from wgsextract_cli.core.artifact_records import (
+    Producer as Producer,
+)
+from wgsextract_cli.core.artifact_records import (
+    RunId as RunId,
+)
+from wgsextract_cli.core.artifact_records import (
+    RunRecord as RunRecord,
+)
+from wgsextract_cli.core.artifact_records import (
+    SourceEdge as SourceEdge,
+)
+from wgsextract_cli.core.artifact_records import (
+    _edges as _edges,
+)
+from wgsextract_cli.core.artifact_records import (
+    artifact_from_dict as artifact_from_dict,
+)
+from wgsextract_cli.core.artifact_records import (
+    ended_as as ended_as,
+)
+from wgsextract_cli.core.artifact_records import (
+    finished_step as finished_step,
+)
+from wgsextract_cli.core.artifact_records import (
+    lineage_args as lineage_args,
+)
+from wgsextract_cli.core.artifact_records import (
+    new_run_id as new_run_id,
+)
+from wgsextract_cli.core.artifact_records import (
+    producer_from_dict as producer_from_dict,
+)
+from wgsextract_cli.core.artifact_records import (
+    started_step as started_step,
+)
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.results import CommandResult, FileRecord
 
-Lifecycle = Literal["final", "intermediate", "cache", "temp"]
-Origin = Literal["this_run", "recorded", "external"]
-RunId = Annotated[str, Constraints(pattern="^[0-9a-f]{32}$")]
-ArtifactFingerprint = Annotated[
-    str | None,
-    Constraints(description="wgse-fp1 fingerprint, as a file record's."),
-]
-_RUN_ID = re.compile("[0-9a-f]{32}")
 _FULL_DIGEST_LIMIT = 3 << 20  # results.fingerprint hashes whole files this small
-
-
-def new_run_id() -> str:
-    return uuid.uuid4().hex
-
-
-@dataclass
-class ChildRun:
-    """A step of this workflow and the run that did its work."""
-
-    step: str
-    run: Annotated[
-        RunId | None,
-        Constraints(description="The step's command run; null when it left no result."),
-    ] = None
-    command: str | None = None
-    status: Literal["ok", "failed", "cancelled", "reused"] = "ok"
-    reason: Annotated[
-        str, Constraints(description="Why the step ran or was reused.")
-    ] = ""
-
-
-@dataclass
-class RunRecord:
-    """This run's identity in its workflow."""
-
-    id: RunId = field(default_factory=new_run_id)
-    root: Annotated[
-        RunId | None,
-        Constraints(description="The workflow's first run; this run's id at the top."),
-    ] = None
-    parent: Annotated[
-        RunId | None, Constraints(description="The run that started this one.")
-    ] = None
-    step: Annotated[
-        str | None, Constraints(description="This run's step in its parent.")
-    ] = None
-    children: list[ChildRun] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.root = self.root or self.id
-
-    def this_run(self, command: str) -> dict[str, str]:
-        return {"run": self.id, "command": command}
-
-    def record_step(
-        self,
-        step: str,
-        metrics: Mapping[str, object],
-        reason: str,
-        outcome: Literal["ok", "failed", "cancelled", "reused"],
-    ) -> None:
-        """List the command runs that did workflow ``step``'s work (in
-        ``metrics["result_runs"]``), now or, ``reused``, in an earlier run."""
-        runs = metrics.get("result_runs")
-        items = (
-            [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
-        )
-        for item in items or [{}]:
-            status = item.get("status") if outcome != "reused" else None
-            self.children.append(
-                ChildRun(
-                    step=step,
-                    run=item.get("run"),
-                    command=item.get("command"),
-                    status=status
-                    if status in ("ok", "failed", "cancelled")
-                    else outcome,
-                    reason=reason,
-                )
-            )
-
-    def add_child(
-        self,
-        step: str,
-        document: object,
-        *,
-        command: str,
-        reason: str,
-        outcome: Literal["ok", "failed", "cancelled"],
-    ) -> ChildRun:
-        """List the run that did ``step`` from its result ``document``; one
-        that left none (it never started, or was killed) by ``outcome``."""
-        document = document if isinstance(document, dict) else {}
-        run = document.get("run")
-        child = run.get("id") if isinstance(run, dict) else None
-        status = document.get("status")
-        record = ChildRun(
-            step=step,
-            run=child if isinstance(child, str) and _RUN_ID.fullmatch(child) else None,
-            command=str(document.get("command") or command),
-            status=status if status in ("ok", "failed", "cancelled") else outcome,
-            reason=reason,
-        )
-        self.children.append(record)
-        return record
-
-    def join(self, parent: str | None, root: str | None, step: str | None) -> None:
-        """Make this run the ``step`` of ``parent`` in the workflow ``root``
-        (malformed ids are ignored)."""
-        if not parent or not _RUN_ID.fullmatch(parent):
-            return
-        self.parent = parent
-        self.root = root if root and _RUN_ID.fullmatch(root) else parent
-        self.step = step or None
-
-
-def ended_as(error: BaseException) -> Literal["failed", "cancelled"]:
-    """How a step that raised ``error`` ended: ``cancelled`` with its run
-    (its cancel token, an interrupt or a stop signal), else ``failed``."""
-    from wgsextract_cli.core import execution_context
-
-    token = execution_context.current().cancel
-    stopped = (
-        (token is not None and token.cancelled)
-        or isinstance(error, KeyboardInterrupt)
-        or (
-            isinstance(error, SystemExit)
-            and isinstance(error.code, int)
-            and error.code > 128
-        )
-    )
-    return "cancelled" if stopped else "failed"
-
-
-def started_step(metrics: dict[str, object], command: str) -> None:
-    """List a workflow step's ``command`` as it starts, with no run until
-    its result names one (``finished_step``): one that never starts, or
-    leaves no result, isn't credited to the workflow's own run."""
-    runs = metrics.setdefault("result_runs", [])
-    if isinstance(runs, list):
-        runs.append({"run": None, "command": command})
-
-
-def finished_step(
-    metrics: dict[str, object], run: object, command: str, status: object
-) -> None:
-    """Name the run, command and status of a step's command from its result."""
-    runs = metrics.setdefault("result_runs", [])
-    assert isinstance(runs, list)
-    entry = {"run": run, "command": command, "status": status}
-    started = [r for r in runs if r.get("run") is None and "status" not in r]
-    if started:
-        started[-1].update(entry)
-    else:
-        runs.append(entry)
-
-
-def lineage_args(run: RunRecord, step: str | None = None) -> list[str]:
-    """The hidden global options that make a wgsextract subprocess ``step``
-    of ``run``."""
-    args = ["--parent-run", run.id, "--root-run", run.root or run.id]
-    return args + (["--run-step", step] if step else [])
-
-
-@dataclass
-class Producer:
-    """The run that wrote an artifact."""
-
-    run: RunId | None
-    root: RunId | None
-    command: str
-    step: str | None = None
-
-
-@dataclass
-class SourceEdge:
-    """A file an artifact was made from."""
-
-    path: str
-    role: str
-    fingerprint: ArtifactFingerprint = None
-    producer: Annotated[
-        RunId | None,
-        Constraints(description="The run that wrote the source, when recorded."),
-    ] = None
-    lifecycle: Lifecycle | None = None
-    retained: bool = True
-
-
-@dataclass
-class ArtifactRecord:
-    """What a BAM, CRAM, VCF or BCF is, and where it came from."""
-
-    origin: Annotated[
-        Origin,
-        Constraints(
-            description="this_run (written by this run or one of its steps), "
-            "recorded (written by the earlier run named in producer) or "
-            "external (nothing is known)."
-        ),
-    ]
-    lifecycle: Annotated[
-        Lifecycle | None,
-        Constraints(description="final, intermediate, cache or temp; null if unknown."),
-    ] = None
-    retained: Annotated[
-        bool, Constraints(description="False when the run deleted it on purpose.")
-    ] = True
-    digest_kind: Annotated[
-        Literal["full", "sampled"] | None,
-        Constraints(description="Whether the fingerprint read the whole file."),
-    ] = None
-    assembly: Annotated[
-        str | None,
-        Constraints(description="hg19, hg38 or t2t from the header's chr1 length."),
-    ] = None
-    reference: Annotated[
-        ArtifactFingerprint,
-        Constraints(description="Fingerprint of the FASTA it was made with."),
-    ] = None
-    samples: list[str] = field(default_factory=list)
-    index: ArtifactIndex | None = None
-    producer: Producer | None = None
-    sources: list[SourceEdge] = field(default_factory=list)
-    called_from: Annotated[
-        list[SourceEdge],
-        Constraints(
-            description="For a VCF or BCF: the reads wgsextract called it from, "
-            "directly or through filters and annotations that kept their "
-            "samples, so its samples are those reads' @RG SM; empty when unknown."
-        ),
-    ] = field(default_factory=list)
 
 
 def _digest_kind(record: FileRecord) -> Literal["full", "sampled"] | None:
@@ -608,74 +432,3 @@ class Lineage:
             )
         except Exception:  # lineage must never fail a run
             logging.warning("Could not describe the run's artifacts.", exc_info=True)
-
-
-_LIFECYCLES = ("final", "intermediate", "cache", "temp")
-_SOURCE_EDGE_FIELDS = frozenset(f.name for f in fields(SourceEdge))
-
-
-def _run_id(value: object) -> bool:
-    return value is None or (isinstance(value, str) and bool(_RUN_ID.fullmatch(value)))
-
-
-def producer_from_dict(value: object) -> Producer | None:
-    """A producer read back from a document; None for a malformed one."""
-    if not (
-        isinstance(value, dict)
-        and set(value) <= {"run", "root", "command", "step"}
-        and _run_id(value.get("run"))
-        and _run_id(value.get("root"))
-        and isinstance(value.get("command"), str)
-        and isinstance(value.get("step"), str | None)
-    ):
-        return None
-    return Producer(
-        value.get("run"),
-        value.get("root"),
-        value["command"],
-        value.get("step"),
-    )
-
-
-def _edges(value: object) -> list[SourceEdge]:
-    """Edges read back from a document: none if any is malformed, since
-    ancestry is trusted whole or not at all."""
-    edges: list[SourceEdge] = []
-    for item in value if isinstance(value, list) else []:
-        if not (
-            isinstance(item, dict)
-            and item.keys() <= _SOURCE_EDGE_FIELDS
-            and isinstance(item.get("path"), str)
-            and isinstance(item.get("role"), str)
-            and isinstance(item.get("fingerprint"), str | None)
-            and _run_id(item.get("producer"))
-            and item.get("lifecycle") in (*_LIFECYCLES, None)
-            and isinstance(item.get("retained", True), bool)
-        ):
-            return []
-        edges.append(SourceEdge(**item))
-    return edges
-
-
-def artifact_from_dict(value: object) -> ArtifactRecord | None:
-    """An artifact record read back from a result document or step journal."""
-    if not isinstance(value, dict):
-        return None
-    try:
-        index = value.get("index")
-        producer = value.get("producer")
-        return ArtifactRecord(
-            origin=value["origin"],
-            lifecycle=value.get("lifecycle"),
-            retained=bool(value.get("retained", True)),
-            digest_kind=value.get("digest_kind"),
-            assembly=value.get("assembly"),
-            reference=value.get("reference"),
-            samples=[str(s) for s in value.get("samples") or []],
-            index=ArtifactIndex(**index) if isinstance(index, dict) else None,
-            producer=Producer(**producer) if isinstance(producer, dict) else None,
-            sources=[SourceEdge(**e) for e in value.get("sources") or []],
-            called_from=_edges(value.get("called_from")),
-        )
-    except (KeyError, TypeError):
-        return None

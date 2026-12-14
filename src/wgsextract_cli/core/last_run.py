@@ -13,9 +13,10 @@ import collections
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.results import CommandResult
+if TYPE_CHECKING:
+    from wgsextract_cli.core.results import CommandResult
 
 SCHEMA_ID = "wgsextract.last-run/1"
 LOG_TAIL_LINES = 200

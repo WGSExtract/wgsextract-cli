@@ -9,7 +9,7 @@ import pytest
 from tests import test_personal_report as _pr_mod
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
 from tests.test_personal_report import (
     ACMG_SF_TABLE_1 as ACMG_SF_TABLE_1,
 )
