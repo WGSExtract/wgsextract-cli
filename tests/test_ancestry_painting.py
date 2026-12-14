@@ -623,11 +623,24 @@ def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
 
 
 @needs_htslib
-def test_without_paint_a_bam_is_read_directly(_shallow_plain_run):
-    result, outdir = _shallow_plain_run
+def test_without_paint_a_bam_is_read_directly(
+    tmp_path, sample, deep_bam, person_dfasta, run_admixture
+):
+    # A deep (>=15x) alignment without --paint runs targeted read likelihoods
+    # directly instead of calling a full-genome gVCF to create a dFASTA.
+    out_direct = tmp_path / "out-direct"
+    result = run_admixture(sample, deep_bam, out_direct)
     assert result.exit_code == 0, result.error
-    assert not (outdir / "shallow.dfna.gz").exists()
+    assert not (out_direct / f"{deep_bam.stem}.dfna.gz").exists()
     assert "ancestry_painting_sites" not in result.metrics
+
+    # When an up-to-date dFASTA already exists, non-paint admixture reuses it.
+    out_reuse = tmp_path / "out-reuse"
+    out_reuse.mkdir()
+    _copy_dfasta(person_dfasta, out_reuse / f"{deep_bam.stem}.dfna.gz")
+    reused = run_admixture(sample, deep_bam, out_reuse)
+    assert reused.exit_code == 0, reused.error
+    assert any(i.role == _dfasta.ROLE for i in reused.inputs)
 
 
 @needs_htslib

@@ -128,16 +128,12 @@ def dfasta_genotypes(
     )
 
 
-def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
-    """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
-    ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
-    calls a BAM/CRAM's gVCF first)."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+def find_existing_dfasta(path: str, outdir: Path) -> Path | None:
+    """Return an up-to-date whole-genome ``<stem>.dfna.gz`` in ``outdir`` or
+    beside ``path`` when one already exists within read_scope, else ``None``."""
     from wgsextract_cli.commands.consensus.dfasta import (
         _manifest_status_for_source,
         _strip_raw_suffixes,
-        run_to_fasta,
     )
     from wgsextract_cli.core import read_scope
 
@@ -156,11 +152,29 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
             status == "untracked"
             and int(found.stat().st_mtime) >= int(source.stat().st_mtime)
         ):
-            logging.info(f"Reading from the existing diploid FASTA {found.name}.")
-            current_result().add_input(found, ROLE)
-            return str(found)
+            return found
+    return None
+
+
+def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
+    """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
+    ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
+    calls a BAM/CRAM's gVCF first)."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+    from wgsextract_cli.commands.consensus.dfasta import (
+        _strip_raw_suffixes,
+        run_to_fasta,
+    )
+
+    found = find_existing_dfasta(path, outdir)
+    if found is not None:
+        logging.info(f"Reading from the existing diploid FASTA {found.name}.")
+        current_result().add_input(found, ROLE)
+        return str(found)
+    stem = _strip_raw_suffixes(path)
     logging.info(
-        f"Ancestral Roots reads the sample's diploid FASTA; making {stem}.dfna.gz "
+        f"Painting reads the sample's diploid FASTA; making {stem}.dfna.gz "
         f"from {Path(path).name} first (BAM/CRAM -> snp.indel.cnv.g.vcf -> dFASTA). "
         "This is kept and reused by later runs."
     )
