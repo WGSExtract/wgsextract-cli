@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -23,9 +24,10 @@ from tests.test_pgs import (
 )
 from tests.test_pgs import _init_pgs_world_cache as _init_pgs_world_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast
+from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, execution_context, pgs_reference
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.main import main
 
@@ -329,7 +331,7 @@ def test_1630_lowercase_vcf_alleles_keep_pgs_dosages(tmp_path: Path) -> None:
 def _ancestry_gvcf_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[tuple[bool, str, str], tuple[Path, Path]]]:
-    return tmp_path_factory.mktemp("pgs-ancestry-gvcfs"), {}
+    return shared_basetemp_cache(tmp_path_factory, "pgs-ancestry-gvcfs"), {}
 
 
 @needs_htslib
@@ -369,72 +371,98 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     cached_pair = vcf_cache.get(cache_key)
     if cached_pair is None:
         slot = cache_root / f"{int(header_lengths)}_{prefix or 'nochr'}_{marker}"
-        slot.mkdir()
-        # Reference evidence covers chr1-chr11; chr12-chr22's absent sites have
-        # no reads, not a hom-ref genotype.
-        lines = [
-            "##fileformat=VCFv4.2",
-            *(
-                f"##contig=<ID={prefix}{c}{',length=40000' if header_lengths else ''}>"
-                for c in range(1, 23)
-            ),
-            *(
-                [
-                    '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
-                    '##ALT=<ID=*,Description="Any other allele">',
-                ]
-                if marker == "symbolic"
-                else [f"##{marker}=<ID=reference>"]
-            ),
-            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
-            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
-            '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
-            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">',
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
-        ]
-        for i, ((c, pos, ref, alt), g) in enumerate(
-            zip(world["world"]["sites"], genotypes, strict=True)
+        required = ("v.g.vcf.gz", "v.g.vcf.gz.tbi", "v.vcf.gz", "v.vcf.gz.tbi")
+        if not (
+            (slot / "complete").is_file()
+            and all((slot / name).is_file() for name in required)
         ):
-            if g:
-                gt = ("0/1", "1/1")[g - 1]
-                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT:DP:GQ\t{gt}:30:50")  # fmt: skip
-            elif i in uncovered:
-                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ\t0/0:0:0")  # fmt: skip
-            elif i < half:
-                alt, info = (
-                    ("<*>", f"END={pos}") if marker == "symbolic" else (".", ".")
-                )
-                gt = "0" if i == haploid else "0/0"
-                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
-        plain = slot / "v.g.vcf"
-        plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        gvcf_src = Path(bgzip_index_fast(plain))
-        variants = slot / "v.vcf"
-        variants.write_text(
-            "\n".join(
-                line
-                for line in lines
-                if (
-                    line.startswith("#")
-                    and not line.startswith(
-                        (
-                            "##wgseReferenceEvidence",
-                            "##GVCFBlock",
-                            "##INFO=<ID=END",
-                            "##ALT=",
+            cache_root.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(slot) + ".lock"):
+                if not (
+                    (slot / "complete").is_file()
+                    and all((slot / name).is_file() for name in required)
+                ):
+                    staging = cache_root / f"{slot.name}.{os.getpid()}.staging"
+                    if staging.exists():
+                        shutil.rmtree(staging)
+                    staging.mkdir(parents=True)
+                    try:
+                        # Reference evidence covers chr1-chr11; chr12-chr22's
+                        # absent sites have no reads, not a hom-ref genotype.
+                        lines = [
+                            "##fileformat=VCFv4.2",
+                            *(
+                                f"##contig=<ID={prefix}{c}{',length=40000' if header_lengths else ''}>"
+                                for c in range(1, 23)
+                            ),
+                            *(
+                                [
+                                    '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
+                                    '##ALT=<ID=*,Description="Any other allele">',
+                                ]
+                                if marker == "symbolic"
+                                else [f"##{marker}=<ID=reference>"]
+                            ),
+                            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+                            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
+                            '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
+                            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">',
+                            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
+                        ]
+                        for i, ((c, pos, ref, alt), g) in enumerate(
+                            zip(world["world"]["sites"], genotypes, strict=True)
+                        ):
+                            if g:
+                                gt = ("0/1", "1/1")[g - 1]
+                                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT:DP:GQ\t{gt}:30:50")  # fmt: skip
+                            elif i in uncovered:
+                                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ\t0/0:0:0")  # fmt: skip
+                            elif i < half:
+                                alt, info = (
+                                    ("<*>", f"END={pos}")
+                                    if marker == "symbolic"
+                                    else (".", ".")
+                                )
+                                gt = "0" if i == haploid else "0/0"
+                                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
+                        plain = staging / "v.g.vcf"
+                        plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                        bgzip_index_fast(plain)
+                        variants = staging / "v.vcf"
+                        variants.write_text(
+                            "\n".join(
+                                line
+                                for line in lines
+                                if (
+                                    line.startswith("#")
+                                    and not line.startswith(
+                                        (
+                                            "##wgseReferenceEvidence",
+                                            "##GVCFBlock",
+                                            "##INFO=<ID=END",
+                                            "##ALT=",
+                                        )
+                                    )
+                                )
+                                or (
+                                    not line.startswith("#")
+                                    and not line.split("\t")[9].startswith(
+                                        ("0/0:", "0:")
+                                    )
+                                )
+                            )
+                            + "\n",
+                            encoding="utf-8",
                         )
-                    )
-                )
-                or (
-                    not line.startswith("#")
-                    and not line.split("\t")[9].startswith(("0/0:", "0:"))
-                )
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        vcf_src = Path(bgzip_index_fast(variants))
-        cached_pair = (gvcf_src, vcf_src)
+                        bgzip_index_fast(variants)
+                        (staging / "complete").touch()
+                        if slot.exists():
+                            shutil.rmtree(slot)
+                        staging.replace(slot)
+                    except BaseException:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        raise
+        cached_pair = (slot / "v.g.vcf.gz", slot / "v.vcf.gz")
         vcf_cache[cache_key] = cached_pair
     gvcf_src, vcf_src = cached_pair
     for src in (gvcf_src, Path(f"{gvcf_src}.tbi"), vcf_src, Path(f"{vcf_src}.tbi")):
