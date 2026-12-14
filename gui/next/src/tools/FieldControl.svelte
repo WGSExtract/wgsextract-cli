@@ -52,7 +52,7 @@
     isScalar(schema.default) && schema.default !== ""
       ? String(schema.default)
       : schema.format === "path"
-        ? "Absolute path on this computer"
+        ? message("next.ui.tools.fieldControl.absolute-path")
         : ""
   );
   const describedBy = $derived([help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(" ") || undefined);
