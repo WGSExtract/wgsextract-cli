@@ -10,16 +10,19 @@ import re
 import shutil
 import subprocess
 import zipfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     cached_eager_parser,
@@ -39,10 +42,103 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
+
+
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    if bcftools_path is None and tabix_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is real_spawn:
+        return
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        env = kwargs.get("env")
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and (
+                kwargs.get("cwd") is None
+                or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
+            )
+            and (
+                _matches_resolved_tool(cmd_list[0], bcftools_path, env)
+                or _matches_resolved_tool(cmd_list[0], tabix_path, env)
+            )
+        ):
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(scope="module")
@@ -60,7 +156,7 @@ def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) 
     from wgsextract_cli.cli import parser as cli_parser
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
-    install_fast_htslib_queries(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
     real_build_parser = cli_parser.build_parser
 
     def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:

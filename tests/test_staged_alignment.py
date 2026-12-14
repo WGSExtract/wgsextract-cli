@@ -1258,7 +1258,13 @@ def test_issue872_post_merge_validation_reports_retained_workspace(
     if os.name == "posix":
         workspace.chmod(0o700)
     result = results.CommandResult(command="align")
-    with results.collecting(result), pytest.raises(WGSExtractError):
+    with (
+        results.collecting(result),
+        pytest.raises(
+            WGSExtractError,
+            match=r"Alignment read count mismatch: 999 input reads, 280 primary output records",
+        ),
+    ):
         run_streamed_alignment(
             [
                 "bwa",

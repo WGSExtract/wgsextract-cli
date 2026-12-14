@@ -12,7 +12,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -27,12 +27,12 @@ from tests.fakes.in_process_cli import (
 from tests.fast_htslib_queries import (
     _PYSAM_LOCK,
     _pysam,
-    _resolved_tool,
     install_fast_htslib_queries,
 )
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
+from tests.prepared_data import cacheable_tool
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -40,13 +40,12 @@ from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
 
-pytestmark = [
-    needs_htslib,
-    pytest.mark.usefixtures("reuse_tool_versions", "packaged_templates"),
-]
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 V3 = "sample_23andMe_V3.zip"
 V5 = "sample_23andMe_V4.zip"
@@ -54,12 +53,63 @@ KIT = "sample_CombinedKit.txt"
 CALLS = "sample_combined.vcf.gz"
 
 
-def _run_samtools_pysam_query(cmd: list[str]) -> tuple[int, str, str] | None:
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _run_samtools_pysam_query(
+    cmd: list[str],
+    samtools_path: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str] | None:
     """In-process libhts (pysam) handler for read-only samtools BAM header
     and idxstats queries issued repeatedly during microarray runs."""
     if _pysam is None or len(cmd) < 3:
         return None
-    if _resolved_tool(cmd[0], "samtools") is None:
+    if not _matches_resolved_tool(cmd[0], samtools_path, env):
         return None
     args = cmd[1:]
 
@@ -115,7 +165,6 @@ def _run_samtools_pysam_query(cmd: list[str]) -> tuple[int, str, str] | None:
 def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     from wgsextract_cli.cli import parser as cli_parser
 
-    install_fast_htslib_queries(monkeypatch)
     real_build_parser = cli_parser.build_parser
 
     def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
@@ -126,7 +175,17 @@ def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
     if _pysam is None:
         return
-    prev_spawn = process_registry.ProcessRegistry.spawn
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    samtools_path = _resolve_cacheable_tool("samtools")
+    if bcftools_path is None and tabix_path is None and samtools_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
 
     def _spawn(
         self: process_registry.ProcessRegistry,
@@ -139,40 +198,52 @@ def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         cmd_list = [str(part) for part in cmd]
         cwd = kwargs.get("cwd")
         stdin = kwargs.get("stdin")
+        env = kwargs.get("env")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         compatible_stdin = stdin in (None, subprocess.DEVNULL)
-        if same_cwd and compatible_stdin:
-            result = _run_samtools_pysam_query(cmd_list)
-            if result is not None:
-                code, stdout_text, stderr_text = result
-                text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                stdout_target = kwargs.get("stdout")
-                stderr_target = kwargs.get("stderr")
-                if stderr_target == subprocess.STDOUT:
-                    stdout_text += stderr_text
-                    stderr_text = ""
-                    stderr_target = None
-                out_stream, out_data = _deliver_stream(
-                    stdout_target,
-                    stdout_text,
-                    text=text,
-                    fallback_stream=None,
-                )
-                err_stream, err_data = _deliver_stream(
-                    stderr_target,
-                    stderr_text,
-                    text=text,
-                    fallback_stream=None,
-                )
-                return _CompletedProcess(
-                    cmd_list,
-                    code,
-                    out_stream,
-                    err_stream,
-                    stdout_data=out_data,
-                    stderr_data=err_data,
-                )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and same_cwd
+            and compatible_stdin
+        ):
+            if _matches_resolved_tool(cmd_list[0], samtools_path, env):
+                result = _run_samtools_pysam_query(cmd_list, samtools_path, env)
+                if result is not None:
+                    code, stdout_text, stderr_text = result
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target,
+                        stdout_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target,
+                        stderr_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+                return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            if _matches_resolved_tool(
+                cmd_list[0], bcftools_path, env
+            ) or _matches_resolved_tool(cmd_list[0], tabix_path, env):
+                return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
