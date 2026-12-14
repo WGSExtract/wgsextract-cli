@@ -140,8 +140,49 @@ def _run_pysam_samtools_query(cmd: list[str]) -> tuple[int, str, str] | None:
     return None
 
 
+_READONLY_SUFFIXES = frozenset(
+    {".bam", ".bai", ".cram", ".crai", ".fa", ".fai", ".dict"}
+)
+
+
+def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
+    """Create a private writable sample workspace sharing read-only data via hardlinks."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in src_dir.iterdir():
+        if item.name in ("complete", "meta.json") or item.name.endswith(
+            (".lock", ".guard")
+        ):
+            continue
+        target = dst_dir / item.name
+        if item.is_dir():
+            _materialize_sample_dir(item, target)
+            continue
+        if item.suffix.lower() in _READONLY_SUFFIXES:
+            try:
+                os.link(item, target)
+                continue
+            except OSError:
+                pass
+        shutil.copy2(item, target)
+    return dst_dir
+
+
 @pytest.fixture(autouse=True)
 def _fast_vcf_call_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     install_fast_htslib_queries(monkeypatch)
     real_build = cli_parser.build_parser
 
@@ -298,7 +339,7 @@ def test_windows_refuses_sv_as_a_usage_error():
 
 
 @pytest.fixture(scope="module")
-def small_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+def _small_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     work = _session_cache_root(tmp_path_factory) / "small-sample"
     complete = work / "complete"
     if not complete.is_file():
@@ -333,11 +374,20 @@ def small_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
                 sam_to_bam(reads, staging / "sample.bam")
                 (staging / "complete").write_text("ok\n", encoding="utf-8")
                 os.replace(staging, work)
-    return str(work / "sample.bam"), work / "ref.fa"
+    return work
+
+
+@pytest.fixture
+def small_sample(tmp_path: Path, _small_sample_template: Path) -> tuple[str, Path]:
+    private = _materialize_sample_dir(_small_sample_template, tmp_path / "_small_input")
+    return str(private / "sample.bam"), private / "ref.fa"
 
 
 def _call(
-    tmp_path: Path, sample: tuple[str, str | Path], *extra: str
+    tmp_path: Path,
+    sample: tuple[str, str | Path],
+    *extra: str,
+    threads: int = 2,
 ) -> tuple[list[str], dict[str, Any]]:
     bam, fasta = sample
     rc, stdout, stderr = run_cli(
@@ -348,7 +398,7 @@ def _call(
             "--outdir", str(tmp_path),
             "--types", "snp,indel",
             "--ploidy", "2",
-            "--threads", "1",
+            "--threads", str(threads),
             "--json",
             *extra,
         ]
@@ -460,12 +510,12 @@ def _male_cram(root: Path, name: str | None) -> Namespace:
 
 
 @pytest.fixture(scope="module")
-def _male_crams(
+def _male_cram_templates(
     tmp_path_factory: pytest.TempPathFactory,
-) -> dict[str | None, Namespace]:
+) -> dict[str | None, tuple[Path, list[tuple[str, ...]]]]:
     cache_dir = _session_cache_root(tmp_path_factory) / "male-crams"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    samples: dict[str | None, Namespace] = {}
+    templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]] = {}
     for slug, name in (("none", None), ("spaced", "Sample name")):
         slot = cache_dir / slug
         meta = slot / "meta.json"
@@ -484,28 +534,40 @@ def _male_crams(
         calls = [
             tuple(c) for c in json.loads(meta.read_text(encoding="utf-8"))["calls"]
         ]
-        folder = slot / "sample folder"
-        samples[name] = Namespace(
-            ref=str(folder / "ref.fa"),
-            bam=str(folder / "s.bam"),
-            cram=str(folder / "s.cram"),
-            calls=calls,
-        )
-    return samples
+        templates[name] = (slot / "sample folder", calls)
+    return templates
+
+
+def _private_male_cram(
+    templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
+    name: str | None,
+    dest_root: Path,
+) -> Namespace:
+    template_folder, calls = templates[name]
+    folder = _materialize_sample_dir(template_folder, dest_root / "sample folder")
+    return Namespace(
+        ref=str(folder / "ref.fa"),
+        bam=str(folder / "s.bam"),
+        cram=str(folder / "s.cram"),
+        calls=calls,
+    )
 
 
 @needs_htslib
 @pytest.mark.parametrize("name", [None, "Sample name"])
 def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
-    tmp_path: Path, _male_crams: dict[str | None, Namespace], name: str | None
+    tmp_path: Path,
+    _male_cram_templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
+    name: str | None,
 ) -> None:
-    sample = _male_crams[name]
+    sample = _private_male_cram(_male_cram_templates, name, tmp_path)
     out = tmp_path / "gvcf output"
 
     roles, document = _call(
         out, (sample.cram, sample.ref),
         "--ploidy", "GRCh38", "--merge",
         "--reference-evidence=none", "--reference-evidence=gvcf",
+        threads=1,
     )  # fmt: skip
 
     assert roles == ["merged_variants"]
@@ -519,9 +581,10 @@ def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
 
 @needs_htslib
 def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
-    tmp_path: Path, _male_crams: dict[str | None, Namespace]
+    tmp_path: Path,
+    _male_cram_templates: dict[str | None, tuple[Path, list[tuple[str, ...]]]],
 ) -> None:
-    sample = _male_crams["Sample name"]
+    sample = _private_male_cram(_male_cram_templates, "Sample name", tmp_path)
     table = tmp_path / "custom ploidy.txt"
     table.write_text("chrX 1 1300 M 1\nchrX 1 3000 F 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "gvcf output"
@@ -573,7 +636,7 @@ def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
 @needs_htslib
 def test_the_run_counts_every_type_it_called(tmp_path, small_sample):
     # PR 1060 review: each step overwrote the run's count with its own.
-    _roles, document = _call(tmp_path, small_sample)
+    _roles, document = _call(tmp_path, small_sample, threads=1)
     per_type = {o["role"]: o["metrics"]["variants"] for o in document["outputs"]}
     assert per_type["snps"] > 0 and per_type["indels"] > 0
     assert document["metrics"]["variants"] == per_type["snps"] + per_type["indels"]
@@ -582,7 +645,9 @@ def test_the_run_counts_every_type_it_called(tmp_path, small_sample):
 @needs_htslib
 def test_merge_with_one_type_still_writes_the_merged_vcf(tmp_path, small_sample):
     # PR 1060 review: one part used to skip --merge silently.
-    roles, _document = _call(tmp_path, small_sample, "--merge", "--types", "snp")
+    roles, _document = _call(
+        tmp_path, small_sample, "--merge", "--types", "snp", threads=1
+    )
     assert roles == ["merged_variants"]
     assert _vcfs(tmp_path) == ["sample_snp.vcf.gz"]
 

@@ -5,6 +5,7 @@ reach MultiQC as custom content."""
 import json
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -88,10 +89,19 @@ def _run_main(*argv: str) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(["wgsextract", *argv], code, stdout, stderr)
 
 
-def _microarray(
+def _run_subprocess(*argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.main", *argv],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def _microarray_args(
     config: Path, vcf: str, fasta: Path, target: str, outdir: Path, *extra: str
-):
-    return _run_main(
+) -> tuple[str, ...]:
+    return (
         "--config",
         str(config),
         "microarray",
@@ -107,6 +117,12 @@ def _microarray(
         str(outdir),
         *extra,
     )
+
+
+def _microarray(
+    config: Path, vcf: str, fasta: Path, target: str, outdir: Path, *extra: str
+):
+    return _run_main(*_microarray_args(config, vcf, fasta, target, outdir, *extra))
 
 
 def _kit(path: Path) -> dict[str, str]:
@@ -171,7 +187,11 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     missing = _microarray(config, joint, fasta, target, outdir, "--sample", "P3_N")
     assert missing.returncode != 0 and "P3_N" in missing.stderr
 
-    done = _microarray(config, joint, fasta, target, outdir, "--sample", "P2_N")
+    # Real subprocess producer/consumer contract: fresh CLI interpreters export
+    # the kit + manifest and feed it into MultiQC.
+    done = _run_subprocess(
+        *_microarray_args(config, joint, fasta, target, outdir, "--sample", "P2_N")
+    )
     assert done.returncode == 0, done.stderr
     assert _kit(outdir / "joint_germline_P2_N_23andMe_V3.zip") == {
         "rs101": "AC",
@@ -187,7 +207,7 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     assert manifest["metrics"]["sample"] == "P2_N"
 
     # ... and the kit's summary reaches MultiQC under the sample's name.
-    mqc = _run_main(
+    mqc = _run_subprocess(
         "--config",
         str(config),
         "qc",

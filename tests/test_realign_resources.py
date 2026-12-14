@@ -24,6 +24,7 @@ from tests.realign_fixtures import (
     atomic_prepared_dir,
     copy_prepared_tree,
     prepare_realign_sample,
+    realign_session_cache_root,
 )
 from tests.realign_fixtures import (
     reuse_realign_tool_versions as reuse_realign_tool_versions,
@@ -176,6 +177,20 @@ def _fast_realign_resources_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
     if _pysam is None:
         return
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     prev_spawn = process_registry.ProcessRegistry.spawn
 
     def _spawn(
@@ -461,7 +476,9 @@ def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
     assert records[0] == records[1]
 
 
-def _prepare_fast_padded_alignment(dest: Path) -> tuple[str, str]:
+def _prepare_fast_padded_alignment(
+    dest: Path, *, cache_root: Path | None = None
+) -> tuple[str, str]:
     """Build a ~30 MB uncompressed-BGZF padded BAM (> 64 collate buckets at 8M
     budget, < 200 cap, while buggy 16M budget clamps to 64) with compressible
     padding so samtools view/collate avoid spending seconds compressing random
@@ -534,19 +551,18 @@ def _prepare_fast_padded_alignment(dest: Path) -> tuple[str, str]:
                 "\n".join([*header_lines, *first_lines, *second_lines]) + "\n",
                 encoding="utf-8",
             )
-            run_command(
-                ["samtools", "view", "-b", "-l", "0", "-o", str(padded), str(sam_path)]
-            )
+            run_command(["samtools", "view", "-u", "-o", str(padded), str(sam_path)])
             run_command(["samtools", "index", str(padded)])
             sam_path.unlink(missing_ok=True)
         for leftover in (Path(raw), Path(raw + ".bai")):
             leftover.unlink(missing_ok=True)
 
     cached = atomic_prepared_dir(
-        [b"realign-fast-padded-v1"],
+        [b"realign-fast-padded-v2"],
         ["samtools", "bwa"],
         names,
         build,
+        cache_root=cache_root,
     )
     if cached is not None:
         copy_prepared_tree(cached, dest)
@@ -558,7 +574,9 @@ def _prepare_fast_padded_alignment(dest: Path) -> tuple[str, str]:
 @pytest.fixture(scope="module")
 def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     root = tmp_path_factory.mktemp("padded-realign")
-    return _prepare_fast_padded_alignment(root)
+    return _prepare_fast_padded_alignment(
+        root, cache_root=realign_session_cache_root(tmp_path_factory)
+    )
 
 
 @needs_tools("bwa", "samtools", "samblaster")

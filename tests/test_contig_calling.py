@@ -212,10 +212,49 @@ def _run_pysam_samtools_query(cmd: list[str]) -> tuple[int, str, str] | None:
     return None
 
 
+_READONLY_SUFFIXES = frozenset(
+    {".bam", ".bai", ".cram", ".crai", ".fa", ".fai", ".dict"}
+)
+
+
+def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
+    """Create a private writable sample workspace sharing read-only data via hardlinks."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in src_dir.iterdir():
+        if item.name == "complete" or item.name.endswith((".lock", ".guard")):
+            continue
+        target = dst_dir / item.name
+        if item.is_dir():
+            _materialize_sample_dir(item, target)
+            continue
+        if item.suffix.lower() in _READONLY_SUFFIXES:
+            try:
+                os.link(item, target)
+                continue
+            except OSError:
+                pass
+        shutil.copy2(item, target)
+    return dst_dir
+
+
 @pytest.fixture(autouse=True)
 def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     if _pysam is None:
         return
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     base_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
     htslib_spawn = process_registry.ProcessRegistry.spawn
@@ -292,8 +331,7 @@ def _read_vcf_body(path: str | Path) -> str:
     return _read_vcf_parts(path)[1]
 
 
-@pytest.fixture(scope="module")
-def multicontig_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+def _ensure_multicontig_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     def _build(root: Path) -> None:
         rng = random.Random(11)
         contigs = [
@@ -344,13 +382,21 @@ def multicontig_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, s
         bam = _sorted_sam_to_bam(lines, root / "sample.bam")
         run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
 
-    root = _build_session_dir(
+    return _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "contig calls",
         "complete",
         _build,
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+
+
+@pytest.fixture
+def multicontig_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
+    template = _ensure_multicontig_template(tmp_path_factory)
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "contig calls")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 def _call(
@@ -558,15 +604,17 @@ def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
 
 
 @pytest.fixture(scope="module")
-def _parallel_match_inputs(
-    multicontig_sample: tuple[str, str], tmp_path_factory: pytest.TempPathFactory
-) -> dict[tuple[str, str], tuple[str, str]]:
-    male_bam, ref = multicontig_sample
+def _parallel_match_templates(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[tuple[str, str], tuple[Path, str, Path]]:
+    male_template = _ensure_multicontig_template(tmp_path_factory)
+    male_bam = str(male_template / "sample.bam")
+    ref = str(male_template / "reference.fa")
 
     def _build(root: Path) -> None:
         female_dir = root / "female"
         female_dir.mkdir()
-        female_bam, _ = _female(multicontig_sample, female_dir)
+        female_bam, _ = _female((male_bam, ref), female_dir)
         run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
         for sex, bam in (("Male", male_bam), ("Female", female_bam)):
             cram_dir = root / f"{sex.lower()}-cram"
@@ -584,16 +632,54 @@ def _parallel_match_inputs(
         atomic_dir=False,
     )
     return {
-        ("Male", "bam"): (male_bam, ref),
-        ("Female", "bam"): (str(root / "female" / "female.bam"), ref),
-        ("Male", "cram"): (str(root / "male-cram" / "sample.cram"), ref),
-        ("Female", "cram"): (str(root / "female-cram" / "sample.cram"), ref),
+        ("Male", "bam"): (male_template, "sample.bam", male_template / "reference.fa"),
+        ("Female", "bam"): (
+            root / "female",
+            "female.bam",
+            male_template / "reference.fa",
+        ),
+        ("Male", "cram"): (
+            root / "male-cram",
+            "sample.cram",
+            male_template / "reference.fa",
+        ),
+        ("Female", "cram"): (
+            root / "female-cram",
+            "sample.cram",
+            male_template / "reference.fa",
+        ),
     }
+
+
+def _private_match_input(
+    entry: tuple[Path, str, Path], dest_dir: Path
+) -> tuple[str, str]:
+    src_dir, alignment_name, ref_path = entry
+    private = _materialize_sample_dir(src_dir, dest_dir)
+    return str(private / alignment_name), str(ref_path)
+
+
+@pytest.fixture
+def _parallel_match_inputs(
+    tmp_path: Path,
+    _parallel_match_templates: dict[tuple[str, str], tuple[Path, str, Path]],
+) -> dict[tuple[str, str], tuple[str, str]]:
+    class _PrivateMatchLookup(dict[tuple[str, str], tuple[str, str]]):
+        def __missing__(self, key: tuple[str, str]) -> tuple[str, str]:
+            sex, fmt = key
+            value = _private_match_input(
+                _parallel_match_templates[key],
+                tmp_path / "_input" / f"{sex.lower()}-{fmt}",
+            )
+            self[key] = value
+            return value
+
+    return _PrivateMatchLookup()
 
 
 @pytest.fixture(scope="module")
 def _serial_match_baselines(
-    _parallel_match_inputs: dict[tuple[str, str], tuple[str, str]],
+    _parallel_match_templates: dict[tuple[str, str], tuple[Path, str, Path]],
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[tuple[str, str, str], tuple[str, list[str]]]:
     root = _session_cache_root(tmp_path_factory) / "serial-match-baselines"
@@ -608,11 +694,15 @@ def _serial_match_baselines(
             if not cache_file.is_file():
                 with build_lock(str(cache_file) + ".lock"):
                     if not cache_file.is_file():
-                        out_dir = root / f".{slug}.work"
-                        shutil.rmtree(out_dir, ignore_errors=True)
+                        work_dir = root / f".{slug}.work"
+                        shutil.rmtree(work_dir, ignore_errors=True)
+                        sample = _private_match_input(
+                            _parallel_match_templates[(sex, "bam")],
+                            work_dir / "input",
+                        )
                         serial = _call(
-                            _parallel_match_inputs[(sex, "bam")],
-                            out_dir,
+                            sample,
+                            work_dir / "out",
                             kind,
                             1,
                             baq_flag,
@@ -627,7 +717,7 @@ def _serial_match_baselines(
                             encoding="utf-8",
                         )
                         os.replace(tmp_json, cache_file)
-                        shutil.rmtree(out_dir, ignore_errors=True)
+                        shutil.rmtree(work_dir, ignore_errors=True)
             payload = json.loads(cache_file.read_text(encoding="utf-8"))
             value = (payload["body"], payload["headers"])
             self[key] = value
