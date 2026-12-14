@@ -27,6 +27,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
+from wgsextract_cli.policy import require_allowed_use
 
 CLINVAR_ANNOTATED = "clinvar_annotated.vcf.gz"
 CLINVAR_PATHOGENIC = "clinvar_pathogenic.vcf.gz"
@@ -285,6 +286,7 @@ def _vcf_header(vcf: str) -> str:
 
 
 def run_revel(params: AnnotateRevelParams) -> None:
+    require_allowed_use("revel", label="REVEL")
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, REVEL_ANNOTATED)

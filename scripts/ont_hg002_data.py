@@ -60,12 +60,23 @@ SV_INFO = ("SVTYPE", "SVLEN")
 
 def fetch(outdir: Path, names: list[str]) -> None:
     from wgsextract_cli.core.ref_library.downloads import download_file
+    from wgsextract_cli.policy import require_allowed_use
 
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    selected: list[tuple[dict[str, str], bool]] = [
+        (asset, True)
+        for asset in manifest["assets"]
+        if not names or asset["name"] in names
+    ] + [
+        (asset, False)
+        for asset in manifest["truth"]
+        if not names or asset["name"] in names
+    ]
+    for asset, is_ont_read in selected:
+        if is_ont_read:
+            require_allowed_use("benchmark_ont_hg002", label=asset["name"])
     outdir.mkdir(parents=True, exist_ok=True)
-    for asset in manifest["assets"] + manifest["truth"]:
-        if names and asset["name"] not in names:
-            continue
+    for asset, _is_ont_read in selected:
         dest = outdir / asset["name"]
         if dest.exists() and _sha256(dest) == asset["sha256"]:
             print(f"{dest}: verified")
@@ -211,6 +222,9 @@ def _read_provenance(selection: str) -> dict[str, object]:
 
 
 def fixture(cram: str, ref: str) -> None:
+    from wgsextract_cli.policy import require_allowed_use
+
+    require_allowed_use("benchmark_ont_hg002", label="ONT HG002 reads")
     lo, hi = WINDOW
     _window_files(cram, ref, FIXTURE, WINDOW, modifications=True)
 
@@ -245,6 +259,9 @@ def fixture(cram: str, ref: str) -> None:
 
 
 def phasing_fixture(cram: str, ref: str) -> None:
+    from wgsextract_cli.policy import require_allowed_use
+
+    require_allowed_use("benchmark_ont_hg002", label="ONT HG002 reads")
     lo, hi = PHASING_WINDOW
     _window_files(cram, ref, PHASING_FIXTURE, PHASING_WINDOW, modifications=False)
     header = [

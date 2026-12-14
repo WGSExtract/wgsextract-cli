@@ -25,6 +25,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -50,6 +51,30 @@ var (
 		"working_copy_dir":        "storage",
 		"working_copy_max_size":   "storage",
 		"working_copy_idle_hours": "storage",
+	}
+
+	// configAliasOrder preserves the exact deterministic precedence of CONFIG_ALIASES
+	// in src/wgsextract_cli/core/config.py (e.g. dataset_library before genome_library before genomes).
+	configAliasOrder = []struct {
+		alias     string
+		canonical string
+	}{
+		{"input", "input_path"},
+		{"outdir", "output_directory"},
+		{"ref", "reference_fasta"},
+		{"reflib", "reference_library"},
+		{"dataset_library", "mygenomes_library"},
+		{"genome_library", "mygenomes_library"},
+		{"genomes", "mygenomes_library"},
+		{"threads", "cpu_threads"},
+		{"memory", "memory_limit"},
+		{"haplogrep_path", "haplogrep_executable"},
+		{"haplocheck_path", "haplocheck_executable"},
+		{"jar_dir", "jar_directory"},
+		{"vep_cache", "vep_cache_directory"},
+		{"input_vcf", "default_input_vcf"},
+		{"mother_vcf", "mother_vcf_path"},
+		{"father_vcf", "father_vcf_path"},
 	}
 
 	// configAliases mirrors CONFIG_ALIASES in src/wgsextract_cli/core/config.py.
@@ -79,6 +104,7 @@ var (
 		"reference_library":            {},
 		"reference_genome_library":     {},
 		"log_dir":                      {},
+		"use_type":                     {},
 		"atomic_outputs":               {},
 		"keep_awake":                   {},
 		"server_max_jobs":              {},
@@ -91,6 +117,7 @@ var (
 	}
 
 	nextDefaultSettings = map[string]any{
+		"use_type":                     string(defaultDesktopPolicy.DefaultUseType()),
 		"atomic_outputs":               false,
 		"keep_awake":                   false,
 		"server_max_jobs":              int64(defaultDesktopPolicy.Limits.Jobs.ServerMaxJobs),
@@ -635,7 +662,7 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 			target = cfgPath
 		}
 	}
-	doc, err := readConfigTOMLDoc(target)
+	doc, err := s.readEffectiveConfigTOMLDoc(target)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read settings file.", Code: "config_read_failed"}, false)
 		return
@@ -786,11 +813,15 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
 		}
+		machineDoc, merr := s.readMachineConfigTOMLDoc()
+		if merr != nil {
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read machine settings file.", Code: "config_read_failed"}
+		}
 		doc, rerr := readConfigTOMLDoc(lockedTarget)
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml.", Code: "config_read_failed"}
 		}
-		current := extractEditableSettings(doc)
+		current := extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
 		if len(body.Expected) > 0 {
 			for k, expVal := range body.Expected {
 				if _, updating := body.Values[k]; !updating || !settingValuesEqual(current[k], expVal) {
@@ -821,7 +852,7 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 				return werr
 			}
 		}
-		updatedValues = extractEditableSettings(doc)
+		updatedValues = extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
 		return nil
 	})
 	if err != nil {
@@ -1472,9 +1503,9 @@ func extractEditableSettings(doc map[string]any) map[string]any {
 		} else if v, exists := doc[k]; exists {
 			values[k] = v
 		} else {
-			for alias, canonical := range configAliases {
-				if canonical == k {
-					if av, aok := doc[alias]; aok {
+			for _, pair := range configAliasOrder {
+				if pair.canonical == k {
+					if av, aok := doc[pair.alias]; aok {
 						values[k] = av
 						break
 					}
@@ -1517,11 +1548,316 @@ func extractAllowedRoots(doc map[string]any) []string {
 	}
 }
 
+// cliRootForPython locates the single CLI installation root owning pyPath
+// (matching source_checkout_root() in src/wgsextract_cli/core/install_record.py).
+func cliRootForPython(pyPath string) string {
+	pyPath = strings.TrimSpace(pyPath)
+	if pyPath == "" {
+		return ""
+	}
+	if resolved := resolveExecutableFile(pyPath); resolved != "" {
+		pyPath = resolved
+	}
+	if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+		return appDir
+	}
+	cur := filepath.Clean(pyPath)
+	if info, err := os.Stat(cur); err == nil && !info.IsDir() {
+		cur = filepath.Dir(cur)
+	}
+	// Walk ancestors looking for Pixi layout (<root>/.pixi/envs/<env>/...) or
+	// install.toml / pyproject.toml for this CLI installation.
+	for depth := 0; depth < 8 && cur != ""; depth++ {
+		if strings.EqualFold(filepath.Base(cur), ".pixi") {
+			return filepath.Dir(cur)
+		}
+		if info, err := os.Stat(filepath.Join(cur, "install.toml")); err == nil && !info.IsDir() {
+			return cur
+		}
+		if raw, err := os.ReadFile(filepath.Join(cur, "pyproject.toml")); err == nil {
+			var doc map[string]any
+			if toml.Unmarshal(raw, &doc) == nil {
+				if proj, ok := doc["project"].(map[string]any); ok && proj["name"] == "wgsextract-cli" {
+					return cur
+				}
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return filepath.Dir(filepath.Clean(pyPath))
+}
+
+func sameInterpreterFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) || sameCanonicalPath(a, b) {
+		return true
+	}
+	if ea, errA := filepath.EvalSymlinks(a); errA == nil {
+		if eb, errB := filepath.EvalSymlinks(b); errB == nil && filepath.Clean(ea) == filepath.Clean(eb) {
+			return true
+		}
+	}
+	if fiA, errA := os.Stat(a); errA == nil {
+		if fiB, errB := os.Stat(b); errB == nil && os.SameFile(fiA, fiB) {
+			return true
+		}
+	}
+	return false
+}
+
+// cliRootForActivePython resolves the owning CLI root for pyPath, matching it
+// against the installed runtime (including detached Pixi environments and
+// symlinked interpreter aliases like python3 -> python) before falling back
+// to cliRootForPython for unrelated interpreters.
+func (s *Server) cliRootForActivePython(pyPath string) string {
+	pyPath = strings.TrimSpace(pyPath)
+	if pyPath == "" {
+		return ""
+	}
+	resolvedPy := pyPath
+	if r := resolveExecutableFile(pyPath); r != "" {
+		resolvedPy = r
+	}
+	supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
+	if supportDir == "" {
+		supportDir = runner.AppSupportDirectory()
+	}
+	if rtExec, rtAppDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" {
+		resolvedRT := rtExec
+		if r := resolveExecutableFile(rtExec); r != "" {
+			resolvedRT = r
+		}
+		if sameInterpreterFile(resolvedRT, resolvedPy) {
+			return rtAppDir
+		}
+	}
+	return cliRootForPython(resolvedPy)
+}
+
+// activeCLIInstallRoot resolves the SINGLE active CLI installation root once,
+// matching daemon/cmd/wgsextractd/main.go and core/install_record.py so a per-user
+// CLI never falls through to an unrelated machine-wide installation.
+func (s *Server) activeCLIInstallRoot() string {
+	if pyPath := strings.TrimSpace(s.cfg.PythonExecutable); pyPath != "" {
+		return s.cliRootForActivePython(pyPath)
+	}
+	if pyPF, ok := s.cfg.PreflightEvaluator.(*jobs.PythonPreflightEvaluator); ok && pyPF != nil {
+		if pyPath := strings.TrimSpace(pyPF.Executable); pyPath != "" {
+			return s.cliRootForActivePython(pyPath)
+		}
+		if pyPF.ResolvePython != nil {
+			if pyPath, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
+				return s.cliRootForActivePython(pyPath)
+			}
+		}
+	}
+	if cliRoot := strings.TrimSpace(os.Getenv("WGSEXTRACT_CLI_ROOT")); cliRoot != "" {
+		return filepath.Clean(cliRoot)
+	}
+	if appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")); appDir != "" {
+		return filepath.Clean(appDir)
+	}
+	// Exact same default-runtime fallback as daemon/cmd/wgsextractd/main.go:441-453,
+	// preserving the owning app directory even for detached Pixi environments.
+	supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
+	if supportDir == "" {
+		supportDir = runner.AppSupportDirectory()
+	}
+	if supportDir != "" {
+		if _, appDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); appDir != "" {
+			return appDir
+		}
+		defaultAppDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
+		if info, err := os.Stat(defaultAppDir); err == nil && info.IsDir() {
+			return defaultAppDir
+		}
+	}
+	if s.cfg.RepoResourcesDir != "" {
+		return filepath.Clean(filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
+	}
+	return ""
+}
+
+func (s *Server) machineConfigFilePath() string {
+	if s.cfg.MachineConfigFilePath != "" {
+		return s.cfg.MachineConfigFilePath
+	}
+	cliRoot := s.activeCLIInstallRoot()
+	if cliRoot == "" {
+		return ""
+	}
+	recordPath := filepath.Join(cliRoot, "install.toml")
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		return ""
+	}
+	var rec map[string]any
+	if err := toml.Unmarshal(raw, &rec); err != nil {
+		return ""
+	}
+	if scope, _ := rec["scope"].(string); scope != "machine" {
+		return ""
+	}
+	if dataRoot, ok := rec["data_root"].(string); ok && filepath.IsAbs(dataRoot) {
+		return filepath.Join(dataRoot, "config.toml")
+	}
+	if runtime.GOOS == "windows" {
+		progData := strings.TrimSpace(os.Getenv("ProgramData"))
+		if progData == "" || !filepath.IsAbs(progData) {
+			progData = strings.TrimSpace(os.Getenv("ALLUSERSPROFILE"))
+		}
+		if progData == "" || !filepath.IsAbs(progData) {
+			sysDrive := strings.TrimSpace(os.Getenv("SystemDrive"))
+			if sysDrive == "" {
+				sysDrive = "C:"
+			}
+			progData = filepath.Join(sysDrive+string(os.PathSeparator), "ProgramData")
+		}
+		return filepath.Join(progData, "WGSExtract", "config.toml")
+	}
+	return ""
+}
+
+func (s *Server) readMachineConfigTOMLDoc() (map[string]any, error) {
+	machinePath := s.machineConfigFilePath()
+	if machinePath == "" {
+		return nil, nil
+	}
+	resolved := machinePath
+	if r, err := auth.RealPathAllowingMissing(machinePath); err == nil {
+		resolved = r
+	}
+	defaults, err := readConfigTOMLDoc(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("machine config %s: %w", machinePath, err)
+	}
+	return defaults, nil
+}
+
+// normalizeConfigAliases maps legacy config.toml aliases onto canonical keys on
+// a single TOML layer in deterministic Python CONFIG_ALIASES order (matching core/config.py:378-380).
+func normalizeConfigAliases(doc map[string]any) map[string]any {
+	if len(doc) == 0 {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(doc))
+	for k, v := range doc {
+		out[k] = v
+	}
+	for _, pair := range configAliasOrder {
+		if val, hasAlias := out[pair.alias]; hasAlias {
+			if _, hasCanonical := out[pair.canonical]; !hasCanonical {
+				out[pair.canonical] = val
+			}
+			delete(out, pair.alias)
+		}
+	}
+	return out
+}
+
+func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
+	normDefaults := normalizeConfigAliases(defaults)
+	normOverlay := normalizeConfigAliases(overlay)
+	if len(normDefaults) == 0 {
+		return normOverlay
+	}
+	merged := make(map[string]any, len(normDefaults)+len(normOverlay))
+	for k, v := range normDefaults {
+		merged[k] = v
+	}
+	for k, v := range normOverlay {
+		if defTbl, okDef := normDefaults[k].(map[string]any); okDef {
+			if ovTbl, okOv := v.(map[string]any); okOv {
+				sub := make(map[string]any, len(defTbl)+len(ovTbl))
+				for sk, sv := range defTbl {
+					sub[sk] = sv
+				}
+				for sk, sv := range ovTbl {
+					sub[sk] = sv
+				}
+				merged[k] = sub
+				continue
+			}
+		}
+		merged[k] = v
+	}
+	return merged
+}
+
+func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
+	defaults, err := s.readMachineConfigTOMLDoc()
+	if err != nil {
+		return nil, err
+	}
+	userDoc, err := readConfigTOMLDoc(userTarget)
+	if err != nil {
+		return nil, fmt.Errorf("user config %s: %w", userTarget, err)
+	}
+	return mergeConfigTOMLDocs(defaults, userDoc), nil
+}
+
+// activeUseType resolves effective use_type (user config.toml over machine defaults),
+// defaulting to personal ONLY when genuinely absent, and failing closed on read,
+// TOML parse, type, or value errors.
+func (s *Server) activeUseType() (policy.UseType, *auth.HTTPError) {
+	userTarget := ""
+	if cfgPath := s.activeConfigFilePath(); cfgPath != "" {
+		resolved, err := auth.RealPathAllowingMissing(cfgPath)
+		if err != nil {
+			return "", &auth.HTTPError{
+				Status:  http.StatusInternalServerError,
+				Message: "Could not resolve settings file for use_type.",
+				Code:    "config_read_failed",
+			}
+		}
+		userTarget = resolved
+	}
+	doc, err := s.readEffectiveConfigTOMLDoc(userTarget)
+	if err != nil {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Could not read settings file for use_type.",
+			Code:    "config_read_failed",
+		}
+	}
+	rawVal, exists := doc["use_type"]
+	if !exists || rawVal == nil {
+		return defaultDesktopPolicy.DefaultUseType(), nil
+	}
+	rawStr, ok := rawVal.(string)
+	if !ok {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Invalid non-string use_type in config.toml.",
+			Code:    "config_read_failed",
+		}
+	}
+	parsed, valid := defaultDesktopPolicy.ParseUseType(rawStr)
+	if !valid {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: fmt.Sprintf("Invalid use_type %q in config.toml.", rawStr),
+			Code:    "config_read_failed",
+		}
+	}
+	return parsed, nil
+}
+
 func validSettingValue(key string, value any) bool {
 	switch key {
 	case "keep_awake", "atomic_outputs":
 		_, ok := value.(bool)
 		return ok
+	case "use_type":
+		s, ok := value.(string)
+		if !ok {
+			return false
+		}
+		_, valid := defaultDesktopPolicy.ParseUseType(s)
+		return valid
 	case "server_max_jobs":
 		f, ok := value.(float64)
 		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f && f >= 1 && f <= 9007199254740991
@@ -1542,6 +1878,12 @@ func validSettingValue(key string, value any) bool {
 
 func normalizeSettingValueForTOML(key string, value any) any {
 	switch key {
+	case "use_type":
+		if s, ok := value.(string); ok {
+			if parsed, valid := defaultDesktopPolicy.ParseUseType(s); valid {
+				return string(parsed)
+			}
+		}
 	case "server_max_jobs", "server_job_history_min_jobs", "server_job_history_max_bytes":
 		if f, ok := value.(float64); ok {
 			return int64(f)

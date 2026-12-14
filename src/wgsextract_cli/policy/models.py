@@ -10,6 +10,10 @@ PolicyRegionCode = Literal["default", "US", "EU", "GB"]
 PolicyLocaleCode = Literal["en", "de", "fr", "pt-BR"]
 NetworkMode = Literal["off", "low", "full"]
 DesktopConsentState = Literal["pending", "accepted", "deferred"]
+UseType = Literal["personal", "academic", "commercial"]
+LicenseStatus = Literal["verified", "unverified"]
+CommercialStatus = Literal["allowed", "restricted", "unverified"]
+UseDecision = Literal["allowed", "disallowed", "unverified"]
 
 
 @dataclass(frozen=True)
@@ -51,28 +55,50 @@ class ClinicalPolicy:
 
 
 @dataclass(frozen=True)
+class UseTypesPolicy:
+    default_use_type: UseType
+    ordered_use_types: tuple[UseType, ...]
+
+
+@dataclass(frozen=True)
+class PgsRestrictedScoreEntry:
+    allowed_use: tuple[UseType, ...]
+    license_url: str
+    summary: str
+
+
+@dataclass(frozen=True)
 class PgsCatalogPolicy:
+    academic_only_license_regex: str
     attribution_license_regex: str
     catalog_origin: str
     curated_scores: Mapping[str, str]
     default_license: str
+    noncommercial_license_regex: str
+    noncommercial_negation_regex: str
+    restricted_scores: Mapping[str, PgsRestrictedScoreEntry]
     weights_root: str
 
 
 @dataclass(frozen=True)
 class ResourceLicenseEntry:
+    allowed_use: tuple[UseType, ...]
     attribution: str
+    commercial_status: CommercialStatus
     license: str
     license_url: str
     redistributable: bool
     restrictions: str
     summary: str
+    use_status: LicenseStatus
 
 
 @dataclass(frozen=True)
 class CyriusLicensePolicy:
+    allowed_use: tuple[UseType, ...]
     bundle_allowed: bool
     license_name: str
+    license_url: str
     noncommercial_only: bool
     note: str
     pinned_version: str
@@ -80,6 +106,7 @@ class CyriusLicensePolicy:
 
 @dataclass(frozen=True)
 class DoradoLicensePolicy:
+    allowed_use: tuple[UseType, ...]
     consent_version: int
     name: str
     requires_acceptance: bool
@@ -89,15 +116,19 @@ class DoradoLicensePolicy:
 
 @dataclass(frozen=True)
 class GeneIobioLicensePolicy:
+    allowed_use: tuple[UseType, ...]
     consent_version: int
     license_summary: str
+    license_url: str
     not_for_clinical_use: bool
     vendor_contact: str
 
 
 @dataclass(frozen=True)
 class ParaphaseLicensePolicy:
+    allowed_use: tuple[UseType, ...]
     bsd_license: str
+    license_url: str
     pacbio_license: str
     pacbio_required_platform_tag: str
     pinned_bsd_version: str
@@ -117,6 +148,7 @@ class LicensesPolicy:
     readiness_terms_notice_key: str
     resource_licenses: Mapping[str, ResourceLicenseEntry]
     tool_licenses: ToolLicensesPolicy
+    use_types: UseTypesPolicy
 
 
 @dataclass(frozen=True)

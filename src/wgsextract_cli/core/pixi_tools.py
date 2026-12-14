@@ -657,6 +657,19 @@ def _probe_environment(
     return None
 
 
+@lru_cache(maxsize=1)
+def _probe_environment_script() -> str:
+    return (
+        inspect.getsource(_probe_environment)
+        + "\nimport os, sys\n"
+        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
+        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
+        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
+        + "print(found or '')\n"
+        + "raise SystemExit(0 if found else 1)\n"
+    )
+
+
 def _probe_environment_with_pixi(
     pixi_cmd: str, env: str, tool_names: list[str]
 ) -> subprocess.CompletedProcess[str] | None:
@@ -671,15 +684,7 @@ def _probe_environment_with_pixi(
         return None
     # `pixi run --no-install` runs a missing environment's command with the
     # host's Python and PATH; only a finished install has conda-meta/pixi.
-    script = (
-        inspect.getsource(_probe_environment)
-        + "\nimport os, sys\n"
-        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
-        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
-        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
-        + "print(found or '')\n"
-        + "raise SystemExit(0 if found else 1)\n"
-    )
+    script = _probe_environment_script()
     try:
         return _pixi_query(
             [

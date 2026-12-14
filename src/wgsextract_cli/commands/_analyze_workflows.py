@@ -83,6 +83,19 @@ JOURNAL = "analyze.steps.json"
 # The step running now: its subcommands' result documents add the files they
 # read (annotation data, the reference) to its inputs.
 _RUNNING: ContextVar[StepRun | None] = ContextVar("analyze_step", default=None)
+_RESOLVED_REF: ContextVar[dict[str | None, str | None] | None] = ContextVar(
+    "analyze_resolved_ref", default=None
+)
+
+
+@contextlib.contextmanager
+def resolved_reference_scope() -> Iterator[None]:
+    """Reuse BAM-derived reference-library lookup across steps of one run."""
+    token = _RESOLVED_REF.set({})
+    try:
+        yield
+    finally:
+        _RESOLVED_REF.reset(token)
 
 
 @contextlib.contextmanager
@@ -390,13 +403,19 @@ def run_cli_subcommand(
     if not ref_path:
         # Try to resolve for BAM/CRAM inputs
         input_path = job.input
-        md5_sig = (
-            calculate_bam_md5(input_path, None)
-            if input_path and input_path.lower().endswith((".bam", ".cram"))
-            else None
-        )
-        lib = ReferenceLibrary(None, md5_sig, input_path=input_path)
-        ref_path = lib.root
+        resolved_cache = _RESOLVED_REF.get()
+        if resolved_cache is not None and input_path in resolved_cache:
+            ref_path = resolved_cache[input_path]
+        else:
+            md5_sig = (
+                calculate_bam_md5(input_path, None)
+                if input_path and input_path.lower().endswith((".bam", ".cram"))
+                else None
+            )
+            lib = ReferenceLibrary(None, md5_sig, input_path=input_path)
+            ref_path = lib.root
+            if resolved_cache is not None:
+                resolved_cache[input_path] = ref_path
 
     if ref_path:
         cmd.extend(["--ref", ref_path])

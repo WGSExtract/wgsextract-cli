@@ -134,7 +134,7 @@ function isPublishRaceError(error, platform = process.platform) {
   return code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR" || isWindowsBusy(error, platform);
 }
 
-function createOwnerRecord() {
+export function createOwnerRecord() {
   return {
     token: randomBytes(12).toString("hex"),
     hostname: hostname(),
@@ -324,8 +324,8 @@ function isProvablyDeadRunDir(dir, now, staleAgeMs) {
   return !isPidAlive(owner.pid);
 }
 
-function isPrunableStagingDir(dir, now) {
-  if (activeStagingDirs.has(dir)) return false;
+export function isPrunableStagingDir(dir, now, activeDirs = activeStagingDirs) {
+  if (activeDirs.has(dir)) return false;
   let stats;
   try {
     stats = statSync(dir);
@@ -350,7 +350,7 @@ function tryRemoveEntry(fullPath) {
   }
 }
 
-function isPrunablePublishedSeed(fullPath, now) {
+export function isPrunablePublishedSeed(fullPath, now) {
   try {
     return now - statSync(fullPath).mtimeMs > STALE_SEED_AGE_MS;
   } catch {
@@ -392,14 +392,14 @@ export function pruneStaleEntries(root, currentSeedDir, { force = false } = {}) 
   }
 }
 
-function writeOwnerJsonAtomic(dir, owner) {
+export function writeOwnerJsonAtomic(dir, owner) {
   const tmpPath = path.join(dir, `.owner.${owner.token}.tmp`);
   const ownerPath = path.join(dir, ".owner.json");
   writeFileSync(tmpPath, JSON.stringify(owner), "utf8");
   renameSync(tmpPath, ownerPath);
 }
 
-function removeOwnedDir(dir, expectedToken) {
+export function removeOwnedDir(dir, expectedToken) {
   try {
     const owner = readDirOwner(dir);
     if (owner?.token && owner.token !== expectedToken) return;
