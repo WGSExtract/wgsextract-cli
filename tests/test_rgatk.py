@@ -182,6 +182,7 @@ def test_2689_platform_support_resolves_rgatk_on_linux_arm64(
     )
     monkeypatch.setitem(settings, "gatk_engine", "auto")
     checked: list[str] = []
+    monkeypatch.setattr(_platform_support.sys, "platform", "linux")
     monkeypatch.setattr(_platform_support, "require_native_tool", checked.append)
     _platform_support.verify_platform_support(
         SimpleNamespace(_command="call small", caller="gatk", gpu=False)
