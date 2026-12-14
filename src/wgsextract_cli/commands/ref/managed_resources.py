@@ -404,6 +404,17 @@ def _verify_bootstrap(library: str) -> None:
             raise WGSExtractError(
                 f"Bootstrap support file {name} is outside the allowed folders."
             )
+        if (not path.is_file() or path.stat().st_size == 0) and name.endswith(
+            ".chain.gz"
+        ):
+            legacy_name = name[:-3]
+            legacy_path = root / legacy_name
+            if not read_scope.may_follow(legacy_path):
+                raise WGSExtractError(
+                    f"Bootstrap support file {legacy_name} is outside the allowed folders."
+                )
+            if legacy_path.is_file() and legacy_path.stat().st_size > 0:
+                path = legacy_path
         if not path.is_file() or path.stat().st_size == 0:
             raise WGSExtractError(
                 f"The reference library bootstrap is missing required file {name}."
@@ -431,14 +442,26 @@ def _verify_bootstrap(library: str) -> None:
         verify_if_recorded(path)
     for chain, required in bootstrap_raw_verification_chains():
         path = root / chain.name
+        expected_sha256 = chain.sha256
+        label = chain.name
+        if not path.is_file() and chain.legacy_name:
+            legacy_path = root / chain.legacy_name
+            if not read_scope.may_follow(legacy_path):
+                raise WGSExtractError(
+                    f"Bootstrap chain {chain.legacy_name} is outside the allowed folders."
+                )
+            if legacy_path.is_file():
+                path = legacy_path
+                expected_sha256 = chain.legacy_sha256
+                label = chain.legacy_name
         if not required:
             if not read_scope.may_follow(path):
                 raise WGSExtractError(
-                    f"Bootstrap chain {chain.name} is outside the allowed folders."
+                    f"Bootstrap chain {label} is outside the allowed folders."
                 )
             if not path.is_file():
                 continue
-        _verify_chain_digest(path, chain.sha256, chain.name)
+        _verify_chain_digest(path, expected_sha256, label)
     _verify_bootstrap_manifest(root)
 
 

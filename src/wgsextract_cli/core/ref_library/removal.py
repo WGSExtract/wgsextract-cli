@@ -21,7 +21,6 @@ from wgsextract_cli.core import mini_genome, read_scope
 from wgsextract_cli.core.aadr_resources import (
     aadr_2m_path,
     aadr_archive_path,
-    aadr_dir,
     aadr_ho_1240k_path,
     aadr_legacy_2m_path,
     aadr_readme_path,
@@ -105,8 +104,6 @@ def aadr_paths(reflib: str) -> list[Path]:
         aadr_legacy_2m_path(reflib),
         aadr_archive_path(reflib),
         aadr_readme_path(reflib),
-        aadr_dir(reflib) / ".install.lock",
-        aadr_dir(reflib) / ".install.lock.guard",
     ):
         paths.extend(_with_sidecars(target))
     return paths

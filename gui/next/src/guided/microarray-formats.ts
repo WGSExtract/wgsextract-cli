@@ -465,7 +465,8 @@ export function recommendedMicroarraySummary(): string {
 }
 
 export function isFormatEnabled(id: string, opts: { aadr2mInstalled: boolean }): boolean {
-  const spec = specById.get(normalizeFormatKey(id));
+  const norm = normalizeFormatKey(id);
+  const spec = specById.get(extraAadrAliases.has(norm) ? "aadr_1240k" : norm);
   return !(spec?.requiresAadr2m && !opts.aadr2mInstalled);
 }
 

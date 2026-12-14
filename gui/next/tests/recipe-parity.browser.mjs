@@ -260,7 +260,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await customFormats.fill("23andme_v5,aadr_2m");
   await checkButton.click();
   await page
-    .getByText(/Needs the AADR 2M SNP panel/)
+    .getByText(/Needs the AADR SNP panels/)
     .first()
     .waitFor();
   assert.equal(await start.isDisabled(), true);
@@ -269,7 +269,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await customFormats.fill("AADR-2M");
   await checkButton.click();
   await page
-    .getByText(/Needs the AADR 2M SNP panel/)
+    .getByText(/Needs the AADR SNP panels/)
     .first()
     .waitFor();
   assert.equal(aadr2mEstimates.length, 0);

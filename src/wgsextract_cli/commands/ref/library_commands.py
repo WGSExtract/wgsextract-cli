@@ -123,13 +123,31 @@ def _library(ref: Path | None) -> str:
 
 
 def run_aadr(params: RefAadrParams) -> None:
+    from wgsextract_cli.core.aadr_resources import aadr_dir, aadr_install_lock_path
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
     reflib = _library(params.ref)
     if params.delete:
-        _delete(
-            "AADR SNP panels (HO, 1240K, 2M)",
-            library_removal.aadr_paths(reflib),
-            [Path(reflib, "aadr")],
-        )
+        paths = library_removal.aadr_paths(reflib)
+        lock_path = aadr_install_lock_path(reflib)
+        guard_path = lock_path.with_name(f"{lock_path.name}.guard")
+        if (
+            aadr_dir(reflib).exists()
+            or guard_path.exists()
+            or any(p.exists() or p.is_symlink() for p in paths)
+        ):
+            with exclusive_lock(lock_path):
+                _delete(
+                    "AADR SNP panels (HO, 1240K, 2M)",
+                    paths,
+                    [Path(reflib, "aadr")],
+                )
+        else:
+            _delete(
+                "AADR SNP panels (HO, 1240K, 2M)",
+                paths,
+                [Path(reflib, "aadr")],
+            )
         return
     # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
     for installed in install_aadr_panels(reflib):

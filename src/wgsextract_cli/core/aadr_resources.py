@@ -55,6 +55,10 @@ def aadr_dir(reflib_dir: str | None = None) -> Path:
     return Path(resolve_reference_library(reflib_dir), "aadr")
 
 
+def aadr_install_lock_path(reflib_dir: str | None = None) -> Path:
+    return Path(resolve_reference_library(reflib_dir), ".aadr.install.lock")
+
+
 def aadr_ho_1240k_path(reflib_dir: str | None = None) -> Path:
     return aadr_dir(reflib_dir) / AADR_HO_1240K_FILENAME
 
@@ -190,8 +194,8 @@ def _extract_bundle(archive_path: Path, dest_dir: Path) -> None:
 def install_aadr_panels(reflib_dir: str | None = None) -> tuple[Path, Path]:
     """Install the unified CC0 AADR v66.p1 package (HO, 1240K, 2M)."""
     target_dir = aadr_dir(reflib_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    with exclusive_lock(target_dir / ".install.lock"):
+    with exclusive_lock(aadr_install_lock_path(reflib_dir)):
+        target_dir.mkdir(parents=True, exist_ok=True)
         ho_1240k, two_m = aadr_panel_paths(reflib_dir)
         if ho_1240k.is_file() and two_m.is_file():
             try:

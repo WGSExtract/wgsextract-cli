@@ -564,7 +564,7 @@
 "actions.library.databases-tools.pharmgkb-delete.confirm.confirmButtonTitle" = "Löschen"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.pharmgkb-delete.confirm.cancelButtonTitle" = "Abbrechen"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.bootstrap-library.title" = "Bibliothek bootstrappen"  # i18n-source-hash:6f253a73
-"actions.library.databases-tools.bootstrap-library.tooltip" = "Laden und initialisieren Sie die Bootstrap-Ressourcen der Referenzdaten wie Chains, Chip-Vorlagen und Hilfsdaten. Das AADR-2M-SNP-Panel ist ein separater Download auf dieser Seite."  # i18n-source-hash:217673ee
+"actions.library.databases-tools.bootstrap-library.tooltip" = "Laden und initialisieren Sie die Bootstrap-Ressourcen der Referenzdaten wie Chains, Chip-Vorlagen und Hilfsdaten. Die AADR-SNP-Panels (HO, 1240K, 2M) sind ein separater Download auf dieser Seite."  # i18n-source-hash:36b14ed9
 "actions.library.databases-tools.bootstrap-library.confirm.title" = "Referenzdaten bootstrappen?"  # i18n-source-hash:41c5652a
 "actions.library.databases-tools.bootstrap-library.confirm.message" = "Dies lädt die Hilfsdateien der WGS-Extract-Referenzdaten in die ausgewählten Referenzdaten herunter und initialisiert sie."  # i18n-source-hash:9cdb14de
 "actions.library.databases-tools.bootstrap-library.confirm.confirmButtonTitle" = "Bootstrappen"  # i18n-source-hash:89ec4ec2
@@ -680,12 +680,12 @@
 "sections.microarray.post-v063.builds.subtitle" = "AADR exports require GRCh37 or GRCh38. For native CHM13 calling, select the supported pinned CHM13 reference; no generic liftover or extra mode flag is used. Consumer layouts are marker-only unless you supply a matching sequence-defined indel manifest on the command line."  # i18n-ignore; TODO: translate
 
 # TODO: translate the CLI features added after v0.6.3.
-"actions.library.post-v063.aadr-2m.title" = "AADR-2M-SNP-Panel installieren"  # i18n-source-hash:0b64da16
-"actions.library.post-v063.aadr-2m.tooltip" = "Lädt die prüfsummenfixierten CC0-SNP-Metadaten AADR v66.p1 2M (Reich Lab, Harvard Dataverse) ausdrücklich in die Referenzdaten herunter und prüft sie. Die Datei ist etwa 135 MB groß und der Server oft langsam, daher kann dies lange dauern. Das AADR-2M-Format der Microarray-Seite benötigt sie."  # i18n-source-hash:064d2934
-"actions.library.post-v063.aadr-2m-delete.title" = "AADR-2M-SNP-Panel löschen"  # i18n-source-hash:b040e5f1
-"actions.library.post-v063.aadr-2m-delete.tooltip" = "Löschen Sie die installierten AADR-2M-SNP-Metadaten aus den Referenzdaten."  # i18n-source-hash:531d657b
-"actions.library.post-v063.aadr-2m-delete.confirm.title" = "AADR-2M-SNP-Panel löschen?"  # i18n-source-hash:792556f7
-"actions.library.post-v063.aadr-2m-delete.confirm.message" = "Dies entfernt die installierten AADR-v66.p1-2M-SNP-Metadaten aus den ausgewählten Referenzdaten. Das 2M-Format der Microarray-Seite ist erst nach einer erneuten Installation wieder verfügbar."  # i18n-source-hash:269adbe7
+"actions.library.post-v063.aadr-2m.title" = "AADR-SNP-Panels installieren"  # i18n-source-hash:e9226435
+"actions.library.post-v063.aadr-2m.tooltip" = "Lädt die prüfsummenfixierten CC0-SNP-Panels AADR v66.p1 (HO, 1240K und 2M, ~38 MB) ausdrücklich von GitHub in die Referenzdaten herunter und prüft sie. Die AADR-Formate (HO, 1240K und 2M) der Microarray-Seite benötigen sie."  # i18n-source-hash:664cb448
+"actions.library.post-v063.aadr-2m-delete.title" = "AADR-SNP-Panels löschen"  # i18n-source-hash:5631d08e
+"actions.library.post-v063.aadr-2m-delete.tooltip" = "Löschen Sie die installierten AADR-SNP-Panels (HO, 1240K und 2M) aus den Referenzdaten."  # i18n-source-hash:c13a30ce
+"actions.library.post-v063.aadr-2m-delete.confirm.title" = "AADR-SNP-Panels (HO, 1240K, 2M) löschen?"  # i18n-source-hash:3740a32b
+"actions.library.post-v063.aadr-2m-delete.confirm.message" = "Dies entfernt die installierten AADR-v66.p1-SNP-Panels (HO, 1240K und 2M) aus den ausgewählten Referenzdaten. Alle AADR-Formate (HO, 1240K und 2M) der Microarray-Seite sind erst nach einer erneuten Installation wieder verfügbar."  # i18n-source-hash:15d8f29a
 "actions.library.post-v063.aadr-2m-delete.confirm.confirmButtonTitle" = "Löschen"  # i18n-source-hash:f6fdbe48
 "actions.library.post-v063.aadr-2m-delete.confirm.cancelButtonTitle" = "Abbrechen"  # i18n-source-hash:77dfd213
 "actions.library.post-v063.ybrowse.title" = "Install GRCh38 yBrowse Y-SNP targets"  # i18n-ignore; TODO: translate
@@ -836,7 +836,7 @@
 "options.microarray.formats.hov1.title" = "HOv1"  # i18n-ignore i18n-source-hash:fb8ee498
 "options.microarray.formats.1240k.title" = "1240K"  # i18n-ignore i18n-source-hash:33c9e2aa
 "options.microarray.formats.2m.title" = "2M"  # i18n-ignore i18n-source-hash:dcfb6936
-"options.microarray.formats.2m.disabledTooltip" = "Benötigt das AADR-2M-SNP-Panel. Installieren Sie es zuerst auf der Seite „Referenzdaten“."  # i18n-source-hash:e33521c6
+"options.microarray.formats.2m.disabledTooltip" = "Benötigt die AADR-SNP-Panels (HO, 1240K, 2M). Installieren Sie sie zuerst auf der Seite „Referenzdaten“."  # i18n-source-hash:4f5557fa
 "columns.library.genome-management.reference_genomes.code.title" = "Code"  # i18n-ignore i18n-source-hash:adac6937
 "columns.library.genome-management.reference_genomes.sn.title" = "SNs"  # i18n-ignore i18n-source-hash:9a73333a
 "actions.info-bam.info-commands.calculate-coverage.shownTooltip" = "Erzeugen Sie einen vollständigen Bericht zur Abdeckungsbreite und danach die Tiefenklassen (0, 1-3, 4-7 und 8+ Reads) je Chromosom. Dieser berechnet genau, wie viel des Genoms erfolgreich sequenziert wurde. Wird nur angezeigt, da bereits ausgeführt."  # i18n-source-hash:768745db

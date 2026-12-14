@@ -453,3 +453,53 @@ def test_2609_chm13_all_sites_place_chrM_on_chm13s_own_chrM() -> None:
         ("chrM", 4423): "rsM5000",
     }
     assert lost == Counter({"t": 1})
+
+
+def test_2696_legacy_uncompressed_t2t_chains_remain_compatible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline bootstrap v1.0.0-v1.0.2 libraries with uncompressed T2T chains
+    must remain usable for liftover and pass bootstrap verification."""
+    import hashlib
+
+    from wgsextract_cli.commands.ref.managed_resources import _verify_bootstrap
+    from wgsextract_cli.core import liftover_chains
+    from wgsextract_cli.core.microarray.targets import installed_chain_copy
+
+    lib = tmp_path / "reference"
+    lib.mkdir()
+    (lib / "microarray" / "raw_file_templates" / "head").mkdir(parents=True)
+    (
+        lib / "microarray" / "raw_file_templates" / "head" / "MyHeritage_V2.csv"
+    ).write_text("RSID\n", encoding="utf-8")
+    (lib / "xgen_plus_spikein.GRCh38num.bed").write_text("1\t0\t1\n", encoding="utf-8")
+    (lib / "ploidy_hg19.txt").write_text("X 1 100 M 1\n", encoding="utf-8")
+    (lib / "ploidy_hg38.txt").write_text("X 1 100 M 1\n", encoding="utf-8")
+
+    # Populate Ensembl .chain.gz and legacy uncompressed T2T .chain files with patched hashes.
+    patched_chains: dict[tuple[str, str], liftover_chains.ChainSource] = {}
+    for pair, chain in liftover_chains.CHAINS.items():
+        if chain.legacy_name:
+            payload = f"legacy-{chain.legacy_name}\n".encode()
+            (lib / chain.legacy_name).write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            patched_chains[pair] = liftover_chains.ChainSource(
+                chain.name,
+                (),
+                chain.sha256,
+                size=chain.size,
+                legacy_name=chain.legacy_name,
+                legacy_sha256=digest,
+            )
+        else:
+            payload = f"ensembl-{chain.name}\n".encode()
+            (lib / chain.name).write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            patched_chains[pair] = liftover_chains.ChainSource(
+                chain.name, (), digest, size=chain.size
+            )
+
+    monkeypatch.setattr(liftover_chains, "CHAINS", patched_chains)
+    found = installed_chain_copy(patched_chains[("hg19", "t2t")], [lib])
+    assert found == lib / "hg19-chm13v2.chain"
+    _verify_bootstrap(str(lib))

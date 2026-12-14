@@ -215,14 +215,19 @@ test("#2201: AADR opt-in gates all AADR panels (HO, 1240K, 2M) and includes AADR
     sample: "S2",
   });
   assert.deepEqual(filterEnabledFormats(["aadr_2m", "23andme_v5"], { aadr2mInstalled: false }), ["23andme_v5"]);
-  assert.deepEqual(filterEnabledFormats(["AADR_2M", "aadr-2m", "23andme_v5"], { aadr2mInstalled: false }), [
-    "23andme_v5",
-  ]);
-  assert.deepEqual(unavailableFormats(["23andme_v5", "aadr_2m", "AADR-2M"], { aadr2mInstalled: false }), [
-    "aadr_2m",
-    "AADR-2M",
-  ]);
-  assert.deepEqual(unavailableFormats(["aadr_2m"], { aadr2mInstalled: true }), []);
+  assert.deepEqual(
+    filterEnabledFormats(["AADR_2M", "aadr-2m", "aadr_1240k+ho", "aadr_1240k_ho", "23andme_v5"], {
+      aadr2mInstalled: false,
+    }),
+    ["23andme_v5"]
+  );
+  assert.deepEqual(
+    unavailableFormats(["23andme_v5", "aadr_2m", "AADR-2M", "aadr_1240k+ho", "aadr_1240k_ho"], {
+      aadr2mInstalled: false,
+    }),
+    ["aadr_2m", "AADR-2M", "aadr_1240k+ho", "aadr_1240k_ho"]
+  );
+  assert.deepEqual(unavailableFormats(["aadr_2m", "aadr_1240k+ho", "aadr_1240k_ho"], { aadr2mInstalled: true }), []);
   const nonAadr = dnaRequest({ ...options, aadrSampleId: "ignored", aadrSex: "M" });
   assert.equal(nonAadr?.aadr_sample_id, undefined);
   assert.equal(nonAadr?.aadr_sex, undefined);
@@ -395,8 +400,16 @@ test("DNA-test export accepts the backend's BGZF VCF extension", () => {
 });
 
 test("#2238: microarrayResourceError validates saved format strings and arrays against AADR 2M availability", () => {
-  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR 2M/);
-  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR SNP panels/);
+  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR SNP panels/);
+  assert.match(
+    microarrayResourceError(["23andme_v5", "aadr_1240k+ho"], { aadr2mInstalled: false }) ?? "",
+    /AADR SNP panels/
+  );
+  assert.match(
+    microarrayResourceError(["23andme_v5", "aadr_1240k_ho"], { aadr2mInstalled: false }) ?? "",
+    /AADR SNP panels/
+  );
   assert.match(
     microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true, checkFailed: true }) ?? "",
     /Couldn’t check installed data/

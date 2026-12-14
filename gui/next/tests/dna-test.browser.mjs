@@ -208,7 +208,10 @@ test(
           ["FamilyTreeDNA · v1", "Build 36 (NCBI36)"],
           ["FTDNA (Y only) · v4y", "Build 38 (GRCh38)"],
           ["SelfDecode · v1", "Build 38 (GRCh38)"],
-          ["AADR · 2M", "AADR 2M is unavailable until the AADR v66.p1 2M SNP panel (~135 MB) is installed locally."],
+          [
+            "AADR · 2M",
+            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed locally.",
+          ],
         ]) {
           assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
           const checkbox = nodes.find(
@@ -420,9 +423,9 @@ test(
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await aadr2m.isDisabled(), true);
 
-    const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
+    const install = page.getByRole("button", { name: "Install AADR SNP panels…" });
     await install.click();
-    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
     await dialog.getByText("https://dataverse.harvard.edu", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     await dialog.getByRole("link", { name: "Open Settings" }).waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Allow and download" }).count(), 0);
@@ -438,7 +441,7 @@ test(
     // Once the install job finishes and inventory refreshes, AADR 2M unlocks.
     await aadr2m.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
-    await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
 
     await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -523,14 +526,14 @@ test(
 
     await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
+    const install = page.getByRole("button", { name: "Install AADR SNP panels…" });
     const bar = page.locator(".aadr-panel-bar");
 
     for (let i = 0; i < cases.length; i++) {
       index = i;
       const current = cases[i];
       await install.click();
-      const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+      const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
       await dialog.getByRole("button", { name: "Allow and download" }).click();
       await dialog.waitFor({ state: "hidden" });
 
@@ -648,8 +651,8 @@ test(
     assert.equal(await run.isDisabled(), true);
 
     // Start AADR install, follow "View job", and return before it finishes.
-    await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+    await page.getByRole("button", { name: "Install AADR SNP panels…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
     await dialog.getByRole("button", { name: "Allow and download" }).click();
     await dialog.waitFor({ state: "hidden" });
 
@@ -667,7 +670,7 @@ test(
     jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
     aadrState = "installed";
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-    await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
 
     // A microarray-targets install started elsewhere finishes in JobsStore, clearing the missing notice and rechecking preflight.
     targetsState = "installed";
@@ -754,7 +757,7 @@ test(
     });
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor({ timeout: 12_000 });
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await run.isDisabled(), true);
@@ -949,18 +952,18 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
-    await page.getByText(/AADR 2M is unavailable until/).waitFor();
+    await page.getByText(/AADR formats \(HO, 1240K, 2M\) are unavailable until/).waitFor();
     await findJob.click();
 
     const resend = page.getByRole("button", { name: "Resend export" });
     await resend.waitFor();
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(await findJob.isVisible(), true);
     assert.equal(await findJob.isDisabled(), false);
-    assert.equal(await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await page.getByRole("button", { name: "Install AADR SNP panels…" }).isDisabled(), false);
     assert.equal(await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await sourceInput.inputValue(), "/data/aadr-uncertain.vcf.gz");
     assert.equal(attempts.length, 1);
@@ -1184,7 +1187,7 @@ test(
     releaseSlowRead();
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);
     assert.ok(referencesCount >= countAtClick + 1);
@@ -1269,8 +1272,8 @@ test(
     // Retrying once inventory is reachable reveals the removed panel and keeps Resend blocked.
     failReferences = false;
     await retry.click();
-    await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).and(page.locator(":enabled")).waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    await formats.getByRole("button", { name: "Install AADR SNP panels…" }).and(page.locator(":enabled")).waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await retry.count(), 0);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);
