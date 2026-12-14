@@ -6,6 +6,7 @@ tests/test_vcf_acmg.py on chromosome 1; gnomAD's is in the joint release's
 shape. Skipped without fastVEP (`pixi install -e fastvep`)."""
 
 import _thread
+import atexit
 import base64
 import gzip
 import hashlib
@@ -19,9 +20,12 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Sequence
+from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -35,7 +39,7 @@ from tests.tool_version_cache import (
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.api.ref import RefAcmgDataParams, RefStatusParams
@@ -61,6 +65,17 @@ CLINGEN = (
     '"TINY1","HGNC:1","Tiny syndrome","MONDO:0000001","AD","SOP10","Definitive"\n'
 )
 GFF3 = "Homo_sapiens.GRCh38.116.gff3.gz"
+
+
+def _write(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def _bgzf(plain: Path) -> Path:
+    out = plain.with_name(plain.name + ".gz")
+    fast_bgzip_bytes(out, plain.read_bytes())
+    return out
 
 
 def _bgzf_indexed(path: Path, text: str) -> Path:
@@ -101,7 +116,11 @@ def _revel_zip() -> bytes:
 def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
     put_fastvep_on_path(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    monkeypatch.setattr(_acmg_data_tools.time, "sleep", lambda _seconds: None)
+    # Replace only `_acmg_data_tools`'s local `time` binding so stdlib
+    # `time.sleep` (used by `process_registry` polling) stays untouched.
+    monkeypatch.setattr(
+        _acmg_data_tools, "time", SimpleNamespace(sleep=lambda _seconds: None)
+    )
 
 
 @cache
@@ -215,25 +234,33 @@ def _reset_publishers_server(server: RangeServer) -> None:
     server.url = server.url_for("hs38.fa.gz")
 
 
-@pytest.fixture(scope="module")
-def _publishers_server():
-    """One local HTTP RangeServer per module to avoid 0.5 s socketserver
-    shutdown poll waits on every test."""
-    with serving(None, {}) as server:
-        yield server
+_SHARED_PUBLISHERS_SERVER: RangeServer | None = None
+
+
+def _shared_publishers_server() -> RangeServer:
+    """Return one reusable local HTTP RangeServer per worker so tests avoid
+    per-test socketserver shutdown waits and external modules importing
+    ``publishers`` alone need no extra fixture."""
+    global _SHARED_PUBLISHERS_SERVER
+    if _SHARED_PUBLISHERS_SERVER is None:
+        server = RangeServer(None, {})
+        atexit.register(server.close)
+        _SHARED_PUBLISHERS_SERVER = server
+    return _SHARED_PUBLISHERS_SERVER
 
 
 @pytest.fixture
-def publishers(_publishers_server, monkeypatch):
+def publishers(monkeypatch):
     """Every source as its publisher serves it, with the checksum each
     publishes; the module's URLs point there."""
-    _reset_publishers_server(_publishers_server)
+    server = _shared_publishers_server()
+    _reset_publishers_server(server)
     for name, path in _PUBLISHER_ATTRS.items():
-        monkeypatch.setattr(_acmg_data_plan, name, _publishers_server.url_for(path))
+        monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
     try:
-        yield _publishers_server
+        yield server
     finally:
-        _publishers_server.drain()
+        server.drain()
 
 
 def _spliceai(folder: Path) -> Path:
@@ -262,9 +289,22 @@ def library(tmp_path):
     return lib, _write_cached_spliceai(tmp_path)
 
 
+def _rewrite_json_strings(value: Any, replacements: Sequence[tuple[str, str]]) -> Any:
+    if isinstance(value, str):
+        for old, new in replacements:
+            if old:
+                value = value.replace(old, new)
+        return value
+    if isinstance(value, list):
+        return [_rewrite_json_strings(item, replacements) for item in value]
+    if isinstance(value, dict):
+        return {k: _rewrite_json_strings(v, replacements) for k, v in value.items()}
+    return value
+
+
 def _build_library_template(
     root: Path,
-    server: RangeServer,
+    server: RangeServer | None = None,
     *,
     site_data: str = "library",
     use_spliceai_file: bool = True,
@@ -274,13 +314,14 @@ def _build_library_template(
     (lib / "genomes").mkdir(parents=True)
     shutil.copy(GENE / "genome.fa", lib / "genomes" / "genome.fa")
     spliceai = _write_cached_spliceai(root) if use_spliceai_file else None
-    _reset_publishers_server(server)
-    with pytest.MonkeyPatch.context() as mp:
+    server_ctx = nullcontext(server) if server is not None else serving(None, {})
+    with server_ctx as active_server, pytest.MonkeyPatch.context() as mp:
+        _reset_publishers_server(active_server)
         put_fastvep_on_path(mp)
         install_tool_version_cache(mp)
         install_fast_htslib_queries(mp)
         for name, path in _PUBLISHER_ATTRS.items():
-            mp.setattr(_acmg_data_plan, name, server.url_for(path))
+            mp.setattr(_acmg_data_plan, name, active_server.url_for(path))
         api.ref.acmg_data(
             RefAcmgDataParams(
                 ref=lib,
@@ -291,14 +332,13 @@ def _build_library_template(
                 site_data=site_data,
             )
         )
-        server.drain()
-        return lib, spliceai, server.url_for("")
+        active_server.drain()
+        return lib, spliceai, active_server.url_for("")
 
 
 @pytest.fixture(scope="module")
-def _full_library_template(
-    tmp_path_factory: pytest.TempPathFactory, _publishers_server: RangeServer
-):
+def _full_library_template(tmp_path_factory: pytest.TempPathFactory):
+    server = _shared_publishers_server()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         shared = tmp_path_factory.getbasetemp().parent / "_acmg_full_lib_tpl"
         meta = shared / "meta.json"
@@ -313,7 +353,7 @@ def _full_library_template(
                     staging.mkdir(parents=True)
                     try:
                         _, _, url = _build_library_template(
-                            staging, _publishers_server, site_data="library"
+                            staging, server, site_data="library"
                         )
                         # Rebase recorded paths from staging -> shared before atomic rename.
                         rebased.mkdir(parents=True)
@@ -326,7 +366,8 @@ def _full_library_template(
                             template_url=url,
                             dest_url=url,
                         )
-                        # Rewrite rebased -> shared inside acmg_data.json before final rename.
+                        # Rewrite decoded JSON values (not raw text) so Windows
+                        # escaped backslashes are always rebased cleanly.
                         manifest_path = (
                             rebased
                             / "lib"
@@ -335,13 +376,20 @@ def _full_library_template(
                             / "sa"
                             / "acmg_data.json"
                         )
-                        manifest_text = manifest_path.read_text(encoding="utf-8")
-                        for old, new in (
-                            (str(rebased.resolve()), str(shared.resolve())),
-                            (str(rebased), str(shared)),
-                        ):
-                            manifest_text = manifest_text.replace(old, new)
-                        manifest_path.write_text(manifest_text, encoding="utf-8")
+                        loaded_manifest = json.loads(
+                            manifest_path.read_text(encoding="utf-8")
+                        )
+                        rewritten_manifest = _rewrite_json_strings(
+                            loaded_manifest,
+                            (
+                                (str(rebased.resolve()), str(shared.resolve())),
+                                (str(rebased), str(shared)),
+                            ),
+                        )
+                        manifest_path.write_text(
+                            json.dumps(rewritten_manifest, indent=1),
+                            encoding="utf-8",
+                        )
                         (rebased / "meta.json").write_text(
                             json.dumps({"url": url}), encoding="utf-8"
                         )
@@ -353,7 +401,7 @@ def _full_library_template(
         return shared / "lib", shared / "spliceai.vcf.gz", loaded["url"]
     return _build_library_template(
         tmp_path_factory.mktemp("acmg-full-lib"),
-        _publishers_server,
+        server,
         site_data="library",
     )
 
@@ -459,22 +507,22 @@ def _classes(vcf: Path) -> dict[int, str]:
 @pytest.fixture(scope="module")
 def _per_run_no_spliceai_template(
     tmp_path_factory: pytest.TempPathFactory,
-    _publishers_server: RangeServer,
     _full_library_template: tuple[Path, Path | None, str],
 ):
+    server = _shared_publishers_server()
     root = tmp_path_factory.mktemp("acmg-per-run-no-sa")
     lib = root / "lib"
-    _reset_publishers_server(_publishers_server)
+    _reset_publishers_server(server)
     with pytest.MonkeyPatch.context() as mp:
         put_fastvep_on_path(mp)
         install_tool_version_cache(mp)
         install_fast_htslib_queries(mp)
         for name, path in _PUBLISHER_ATTRS.items():
-            mp.setattr(_acmg_data_plan, name, _publishers_server.url_for(path))
+            mp.setattr(_acmg_data_plan, name, server.url_for(path))
         _seed_library(
             _full_library_template,
             (lib, root / "unused_spliceai.vcf.gz"),
-            _publishers_server,
+            server,
             drop_sources=("gnomad", "spliceai"),
             drop_databases=("gnomad_chr1", "spliceai_chr1"),
         )
@@ -493,8 +541,8 @@ def _per_run_no_spliceai_template(
                 site_data="per-run",
             )
         )
-        _publishers_server.drain()
-        return lib, None, _publishers_server.url_for("")
+        server.drain()
+        return lib, None, server.url_for("")
 
 
 @needs_fastvep

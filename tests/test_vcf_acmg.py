@@ -159,16 +159,8 @@ def _sa_dir(
     assembly: str = "GRCh38",
     repeatmasker: bool = False,
 ) -> Path:
-    skips = (skip,) if isinstance(skip, str) else skip
-    if (
-        _BASE_SA is not None
-        and assembly == "GRCh38"
-        and not skips
-        and gnomad_contig == "1"
-        and not repeatmasker
-    ):
-        return _BASE_SA
     sa = tmp_path / "sa"
+    skips = (skip,) if isinstance(skip, str) else skip
     fastvep = get_tool_path("fastvep") or "fastvep"
     if _BASE_SA is not None and assembly == "GRCh38":
         shutil.copytree(_BASE_SA, sa)
@@ -680,9 +672,12 @@ def test_acmg_summary_counts_repeatmasker_and_bp3_when_loaded(tmp_path):
 
 
 @needs_fastvep
-def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
+def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path, monkeypatch):
     # Review of #988: fastVEP stopping while bcftools still fed it was
     # reported as "bcftools failed reading the input" (bcftools's SIGPIPE).
+    from wgsextract_cli.core import process_registry
+    from wgsextract_cli.core.process_registry import is_sigpipe
+
     header = "".join(
         line
         for line in (FIXTURES / "in_vep.vcf")
@@ -690,11 +685,11 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
         .splitlines(keepends=True)
         if line.startswith("#")
     ).replace("#CHROM", '##INFO=<ID=NOTE,Number=1,Type=String,Description="">\n#CHROM')
-    # Past fastVEP's first batches (1024 records/batch), with >750 KB left for
-    # bcftools to write so fastVEP exiting early triggers SIGPIPE on bcftools.
+    # Past fastVEP's first batches (1024 records/batch), with >1 MB uncompressed
+    # left for bcftools to write so fastVEP exiting early triggers SIGPIPE.
     body = b"".join(
         f"1\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n".encode()
-        for pos in range(1, 25_000)
+        for pos in range(1, 35_000)
     ).replace(
         b"\t2500\t.\tA\tG\t50\tPASS\t.", b"\t2500\t.\tA\tG\t50\tPASS\tNOTE=caf\xe9"
     )
@@ -709,9 +704,28 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
         plain = tmp_path / "latin1.vcf"
         plain.write_bytes(raw)
         inputs["input"] = Path(bgzip_index(plain))
+
+    strip_procs = []
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    def observe_spawn(self, key, command, **kwargs):
+        proc = real_spawn(self, key, command, **kwargs)
+        cmd = [str(part) for part in command]
+        if len(cmd) >= 2 and Path(cmd[0]).stem == "bcftools" and cmd[1] == "annotate":
+            strip_procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", observe_spawn)
     result = api.health.acmg(
         _params(tmp_path, _sa_dir(tmp_path), **inputs), check=False
     )
+    assert strip_procs, "expected upstream bcftools annotate process"
+    strip_rc = strip_procs[-1].returncode
+    assert strip_rc is not None and strip_rc != 0
+    if os.name != "nt":
+        assert is_sigpipe(strip_rc), (
+            f"expected upstream bcftools SIGPIPE, got {strip_rc}"
+        )
     assert result.error is not None
     assert result.error.message.startswith("fastVEP failed: ")
     assert "UTF-8" in result.error.message
