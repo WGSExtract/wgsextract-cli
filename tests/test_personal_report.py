@@ -32,7 +32,7 @@ from tests.htslib_helpers import needs_htslib as needs_htslib
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import write_fasta as write_fasta
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_parse_and_dispatch
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api as api
 from wgsextract_cli.core import gene_lists as gene_lists
 from wgsextract_cli.core import personal_report as pr
@@ -272,8 +272,7 @@ def _cli(*argv: str) -> tuple[int, str]:
     code = 0
     with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
         try:
-            reload_settings()
-            fast_parse_and_dispatch(argv)
+            main()
         except SystemExit as e:
             code = int(e.code or 0)
     return code, out.getvalue()

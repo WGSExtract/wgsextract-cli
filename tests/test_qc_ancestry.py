@@ -4,7 +4,6 @@ microarray file, against the pinned ancestry reference."""
 from __future__ import annotations
 
 import csv
-import dataclasses
 import gzip
 import hashlib
 import json
@@ -113,41 +112,12 @@ def raw_kit(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def _ftdna_v2_slice() -> tuple[list[str], tuple[revisions.Revision, ...]]:
-    """Small real-coordinate slice of packaged FTDNA_V2 including rs2754471."""
+def _ftdna_v2_lines() -> list[str]:
+    """Decompress the packaged FTDNA_V2 template once for both coordinate cases."""
     from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
 
     template = _PACKAGED_TEMPLATES / "body" / "FTDNA_V2.csv.gz"
-    picked: list[str] = []
-    target_line: str | None = None
-    with gzip.open(template, "rt", encoding="utf-8") as stream:
-        for line in stream:
-            stripped = line.rstrip("\r\n")
-            if len(picked) < 20:
-                picked.append(stripped)
-            if stripped.startswith("rs2754471\t"):
-                target_line = stripped
-                if len(picked) >= 20:
-                    break
-    assert target_line is not None
-    if target_line not in picked:
-        picked.append(target_line)
-    fp = revisions.fingerprint(
-        (rsid, chrom, pos) for line in picked for rsid, chrom, pos in [line.split("\t")]
-    )
-    catalogue = tuple(
-        dataclasses.replace(
-            rev,
-            markers=fp.markers,
-            ids_sha256=fp.ids_sha256,
-            sites_sha256=fp.sites_sha256,
-            sketch=fp.sketch,
-        )
-        if rev.id == "ftdna_v2"
-        else rev
-        for rev in revisions.load_catalogue()
-    )
-    return picked, catalogue
+    return gzip.decompress(template.read_bytes()).decode("utf-8").splitlines()
 
 
 @pytest.fixture(scope="module")
@@ -350,9 +320,12 @@ def test_low_coverage_widens_the_intervals_without_bias(
 
 @needs_htslib
 def test_all_sites_vcf_and_microarray_file(tmp_path, sample, all_sites_vcf, raw_kit):
-    result = _run(sample, all_sites_vcf, bootstrap=4, outdir=tmp_path / "vcf_out")
+    vcf = tmp_path / "s.vcf.gz"
+    shutil.copyfile(all_sites_vcf, vcf)
+    shutil.copyfile(f"{all_sites_vcf}.tbi", f"{vcf}.tbi")
+    result = _run(sample, vcf, bootstrap=4)
     assert result.exit_code == 0, result.error
-    _close_to_truth(_k7(tmp_path / "vcf_out" / "s.ancestry.tsv"), 0.05)
+    _close_to_truth(_k7(tmp_path / "WGSEv6" / "s.ancestry.tsv"), 0.05)
     # #617: the PCA projection polygenic scores use, from every site.
     assert result.metrics["ancestry_pca_sites_fraction"] == 1.0
     assert "ancestry_pc1" in result.metrics
@@ -369,18 +342,13 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample, all_sites_vcf, raw_
     assert card.count("background:var(--accent)") >= 2
     assert "95% interval" in card
 
+    raw = tmp_path / "kit.txt"
+    shutil.copyfile(raw_kit, raw)
     # The build of a microarray file is found from its positions.
-    result = _run(
-        sample,
-        raw_kit,
-        build=None,
-        ref=sample["reflib"],
-        bootstrap=0,
-        outdir=tmp_path / "raw_out",
-    )
+    result = _run(sample, raw, build=None, ref=sample["reflib"], bootstrap=0)
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_build"] == "hg38"
-    _close_to_truth(_k7(tmp_path / "raw_out" / "kit.ancestry.tsv"), 0.05)
+    _close_to_truth(_k7(tmp_path / "WGSEv6" / "kit.ancestry.tsv"), 0.05)
 
 
 @needs_htslib
@@ -587,14 +555,13 @@ def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
 @needs_htslib
 @pytest.mark.parametrize("shifted", [False, True], ids=["exact", "marker-only"])
 def test_1903_raw_ancestry_matches_chip_coordinates_not_just_marker_ids(
-    tmp_path, sample, monkeypatch, _ftdna_v2_slice, shifted
+    tmp_path, sample, monkeypatch, _ftdna_v2_lines, shifted
 ):
     # Real template coordinates identify the revision without relying on a
     # guessed chip label or mocking the strand-quirk lookup.
     # FTDNA_V2 is a packaged GRCh37 template whose vendor reported rs2754471
     # on the reverse strand (strand.tsv).
-    lines, catalogue = _ftdna_v2_slice
-    monkeypatch.setattr(revisions, "load_catalogue", lambda _path=None: catalogue)
+    lines = _ftdna_v2_lines
     raw = tmp_path / "v2.csv"
     header_prefix = (
         "" if shifted else "# genome build 38\n"

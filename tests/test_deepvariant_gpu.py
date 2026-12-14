@@ -19,6 +19,7 @@ from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     require_runnable,
     snp_sample,
+    vcf_calls,
 )
 from tests.test_deepvariant import (
     CORE_TOOLS,
@@ -66,7 +67,7 @@ from tests.test_deepvariant import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract, read_vcf_calls
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import _platform_support
 from wgsextract_cli.commands.vcf import deepvariant
@@ -274,7 +275,7 @@ def test_ultima_reads_call_on_the_gpu_in_googles_ultima_gpu_image(
 ):
     gpu_call(ultima_gpu, *selection, "-r", "chr1:1-1500,chr1:1501-3000")
 
-    calls = read_vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
+    calls = vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
     assert calls == ultima_gpu.ultima.calls
     # contract: Parabricks has no ULTIMA model, so DeepVariant's own ULTIMA
     # model runs, in Google's GPU image, with call_variants on the GPU.
@@ -309,7 +310,7 @@ def test_v085_journal_with_doubled_image_digest_resumes_without_rerun_597(
     assert ultima_gpu.deepvariant.stages() == []
     assert stage_runs(ultima_gpu) == []
     assert (
-        read_vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
+        vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
         == ultima_gpu.ultima.calls
     )
 
@@ -340,7 +341,7 @@ def test_v085_interrupted_make_examples_keeps_its_shards_597(ultima_gpu):
     (examples,) = ultima_gpu.deepvariant.runs("parallel")
     assert examples["tasks"][0] == "2"  # shards 0 and 1 are kept
     assert (
-        read_vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
+        vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
         == ultima_gpu.ultima.calls
     )
 
@@ -416,7 +417,7 @@ def test_pre601_interrupted_make_examples_keeps_its_shards_601(dv, old_id, resum
     # Only a run of the same build may keep the finished shards.
     (examples,) = dv.deepvariant.runs("parallel")
     assert examples["tasks"] == (resumed or ["0", "1", "2", "3"])
-    assert read_vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
 
 
 def test_pre601_journal_of_a_replaced_tag_reruns_601(dv, _cpu_pinned_out):
@@ -432,11 +433,11 @@ def test_pre601_journal_of_a_replaced_tag_reruns_601(dv, _cpu_pinned_out):
     assert dv.deepvariant.stages() == STAGES
 
 
-def test_replaced_tag_reruns_601(dv, _cpu_pinned_out):
+def test_replaced_tag_reruns_601(dv):
     dv.docker.add_image(
         deepvariant.DEFAULT_IMAGE, image_id=CPU_ID, repo_digests=(CPU_DIGEST,)
     )
-    _clone_run_out(_cpu_pinned_out, dv.out)
+    call(dv)
     new_digest = "google/deepvariant@sha256:" + "f" * 64
     dv.docker.add_image(
         deepvariant.DEFAULT_IMAGE, image_id=OTHER_DIGEST, repo_digests=(new_digest,)

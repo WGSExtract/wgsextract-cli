@@ -21,13 +21,14 @@ from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
     snp_sample,
+    vcf_calls,
     write_fasta,
     write_read_pairs,
 )
 from tests.prepared_data import copy_prepared, sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract, read_vcf_calls
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
@@ -244,7 +245,7 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
                 ploidy="2",
             )
         )
-        calls.append(read_vcf_calls(out / "calls" / f"{output.stem}_snp.vcf.gz"))
+        calls.append(vcf_calls(out / "calls" / f"{output.stem}_snp.vcf.gz"))
         api.reads.extract(
             api.ReadsExtractParams(
                 input=output,
@@ -862,9 +863,7 @@ def test_mito_vcf_calls_haploid_genotypes(tmp_path, _mito_snp_sample):
     fast_run_wgsextract(
         "call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
     )
-    assert read_vcf_calls(out / "s_MT.vcf.gz") == [
-        (*call[:4], "1") for call in sample.calls
-    ]
+    assert vcf_calls(out / "s_MT.vcf.gz") == [(*call[:4], "1") for call in sample.calls]
     assert sorted(os.listdir(out)) == ["s_MT.vcf.gz", "s_MT.vcf.gz.tbi"]
 
 
@@ -1047,13 +1046,14 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
 ):
     from tests.test_native_aligners import _copy_reference_index
 
-    only_tools(
-        request,
-        "bwa",
-        "samtools",
-        *(["samblaster"] if shutil.which("samblaster") else []),
-    )
-    install_tool_version_cache(monkeypatch)
+    if sys.platform != "win32":
+        only_tools(
+            request,
+            "bwa",
+            "samtools",
+            *(["samblaster"] if shutil.which("samblaster") else []),
+        )
+        install_tool_version_cache(monkeypatch)
     fx = _paired_cram_fixture
     cram = str(tmp_path / "in.cram")
     copy_prepared(Path(fx.cram), Path(cram))

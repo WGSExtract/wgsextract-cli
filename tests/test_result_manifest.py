@@ -15,16 +15,13 @@ from types import SimpleNamespace
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.fakes.in_process_cli import (
-    install_in_process_cli_children,
-    install_spawn_hooks,
-)
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import cached_eager_parser, fast_bgzip_index_text
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import results
@@ -222,7 +219,7 @@ def test_fifo_input_is_recorded_without_being_opened(tmp_path):
 
     def command(args):
         # The writer can only finish if something already read the pipe.
-        assert not written.wait(0.05), "the FIFO was drained before the command"
+        assert not written.wait(0.5), "the FIFO was drained before the command"
         with open(fifo, encoding="utf-8") as stream:
             received.append(stream.read())
 
@@ -373,7 +370,7 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
 
 
 def test_every_subcommand_gets_its_full_command_name():
-    parser, _ = cached_lazy_parser()
+    parser, _ = cached_eager_parser()
     args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
@@ -1039,14 +1036,13 @@ def test_vep_records_an_existing_output_it_skips(tmp_path):
 
 @needs_htslib
 def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
-    tmp_path, monkeypatch, _tiny_dataset
+    tmp_path, _tiny_dataset
 ):
     from wgsextract_cli.commands._analyze_workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
 
-    install_in_process_cli_children(monkeypatch)
     step_dir = tmp_path / "qc"
     args = AnalyzeJob(ref=str(_tiny_dataset.ref), threads=1)
     result = results.CommandResult("analyze comprehensive")
@@ -1066,14 +1062,13 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
 
 @needs_htslib
 def test_analyze_steps_show_their_output_and_keep_their_results(
-    tmp_path, monkeypatch, _tiny_dataset, _small_bams, capfd
+    tmp_path, _tiny_dataset, _small_bams, capfd
 ):
     from wgsextract_cli.commands._analyze_workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
 
-    install_in_process_cli_children(monkeypatch)
     bam = _small_bams.a
     out = tmp_path / "out"
     args = AnalyzeJob(threads=1)
