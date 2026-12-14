@@ -1071,13 +1071,13 @@ def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
     b_guard_released = threading.Event()
     release_a = threading.Event()
 
-    real_read_bytes = Path.read_bytes
+    real_read_abandoned = file_lock._read_abandoned_record
     real_open = os.open
     real_unlink = Path.unlink
 
-    def sync_precheck(self: Path) -> bytes:
-        data = real_read_bytes(self)
-        if self == lock_path:
+    def sync_precheck(lock: file_lock._LockFile) -> bytes | None:
+        result = real_read_abandoned(lock)
+        if lock.path == lock_path and result is not None:
             tid = threading.get_ident()
             wait_now = False
             with precheck_lock:
@@ -1086,7 +1086,7 @@ def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
                     wait_now = True
             if wait_now:
                 precheck_barrier.wait()
-        return data
+        return result
 
     def delay_b_guard_open(
         path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
@@ -1110,7 +1110,7 @@ def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
         ):
             b_guard_released.set()
 
-    monkeypatch.setattr(Path, "read_bytes", sync_precheck)
+    monkeypatch.setattr(file_lock, "_read_abandoned_record", sync_precheck)
     monkeypatch.setattr(os, "open", delay_b_guard_open)
     monkeypatch.setattr(Path, "unlink", notice_b_guard_release)
 

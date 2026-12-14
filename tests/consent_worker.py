@@ -74,11 +74,12 @@ def _assert_worker_request_disclosed(
 ) -> None:
     from wgsextract_cli.server.online_only_approval import approval_path_key
 
-    approved_keys = set(
+    raw_approved = (
         request.get("approved_online_only") or ()
         if approved_online_only is None
         else approved_online_only
     )
+    approved_keys = {approval_path_key(item) for item in raw_approved}
     extra_paths = sorted(
         str(path)
         for path in access.opened_paths
