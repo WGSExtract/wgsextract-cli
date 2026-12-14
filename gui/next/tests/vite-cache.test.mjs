@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { exploreSchedules } from "../../app/tests/support/schedule.mjs";
 import {
@@ -28,6 +28,23 @@ import {
 } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
+let sharedWarmedDir = null;
+
+after(() => {
+  if (sharedWarmedDir) {
+    rmSync(sharedWarmedDir, { recursive: true, force: true });
+    sharedWarmedDir = null;
+  }
+});
+
+async function ensureWarmedTemplate(signal) {
+  if (sharedWarmedDir && hasSeedArtifacts(sharedWarmedDir)) return sharedWarmedDir;
+  const canonicalSeed = cacheSeedPath(nextRoot);
+  if (isSeedReady(canonicalSeed)) return canonicalSeed;
+  const clone = await preparePreviewCache(nextRoot, signal);
+  clone.cleanup();
+  return canonicalSeed;
+}
 
 function waitForExit(child) {
   return child.exitCode !== null || child.signalCode !== null
@@ -74,9 +91,7 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const warmDir = path.join(nextRoot, "node_modules", `.vite-test-warm-noport-${process.pid}-${Date.now()}`);
-    t.after(() => {
-      rmSync(warmDir, { recursive: true, force: true });
-    });
+    sharedWarmedDir = warmDir;
     const noBindGuard = `data:text/javascript,${encodeURIComponent(`
       import net from "node:net";
       import dgram from "node:dgram";
@@ -153,12 +168,27 @@ test(
       cleanupMatchingEntries(nodeModules, seedName);
     });
 
+    let warmCalls = 0;
+    let arrived = 0;
+    let releaseRace;
+    const allArrived = new Promise((resolve) => {
+      releaseRace = resolve;
+    });
+    const warmSeed = async (stagingDir) => {
+      warmCalls += 1;
+      writeMinimalSeedFiles(stagingDir);
+      arrived += 1;
+      if (arrived === 3) releaseRace();
+      await allArrived;
+    };
+
     const clones = await Promise.all([
-      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed }),
-      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed }),
-      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed }),
+      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed, warmSeed }),
+      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed, warmSeed }),
+      preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed, warmSeed }),
     ]);
     try {
+      assert.equal(warmCalls, 3);
       assert.equal(isSeedReady(privateSeed), true);
       assert.equal(existsSync(path.join(privateSeed, SEED_READY_FILE)), true);
       const seedEntries = readdirSync(nodeModules).filter((name) => name.startsWith(seedName));
@@ -172,8 +202,9 @@ test(
         assert.notEqual(statSync(path.join(clone.dir, "_svelte_metadata.json")).ino, seedSvelteIno);
       }
       // Subsequent call must reuse the existing published seed without rebuilding it.
-      const warmClone = await preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed });
+      const warmClone = await preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed, warmSeed });
       try {
+        assert.equal(warmCalls, 3);
         assert.equal(statSync(path.join(privateSeed, "deps", "_metadata.json")).ino, seedIno);
       } finally {
         warmClone.cleanup();
@@ -389,8 +420,10 @@ test(
     const realSeed = path.join(nodeModules, realName);
     t.after(() => cleanupMatchingEntries(nodeModules, realName));
 
+    const templateDir = await ensureWarmedTemplate(t.signal);
+
     const previewWorkerScript = `
-      import { statSync } from "node:fs";
+      import { copyFileSync, cpSync, statSync } from "node:fs";
       import path from "node:path";
       import { preparePreviewCache } from ${JSON.stringify(cacheHelper)};
       import { startPreview } from ${JSON.stringify(previewHelper)};
@@ -401,7 +434,16 @@ test(
         const hooks = [];
         let clone = null;
         try {
-          clone = await preparePreviewCache(root, controller.signal, { seedDir: msg.seedDir });
+          clone = await preparePreviewCache(root, controller.signal, {
+            seedDir: msg.seedDir,
+            async warmSeed(stagingDir) {
+              cpSync(path.join(msg.templateDir, "deps"), path.join(stagingDir, "deps"), { recursive: true });
+              copyFileSync(
+                path.join(msg.templateDir, "_svelte_metadata.json"),
+                path.join(stagingDir, "_svelte_metadata.json")
+              );
+            },
+          });
           const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
           const preStartMetaIno = statSync(runMetaPath).ino;
           const url = await startPreview(
@@ -456,7 +498,7 @@ test(
 
     const previewRepliesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
     for (const worker of previewWorkers) {
-      worker.send({ type: "run", seedDir: realSeed });
+      worker.send({ type: "run", seedDir: realSeed, templateDir });
     }
     const previewReplies = await previewRepliesPromise;
     await Promise.all(previewExits);
