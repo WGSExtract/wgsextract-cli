@@ -2,7 +2,9 @@
 
 import gzip
 import json
+import os
 import random
+import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -10,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -18,9 +21,8 @@ from tests.htslib_helpers import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index as bgzip_index,
-)
-from tests.vcf_pipeline_helpers import (
+    cached_eager_parser,
+    cached_lazy_parser,
     fast_bgzip_index_text,
     read_vcf_gt,
     read_vcf_rows,
@@ -33,9 +35,28 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_call_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+    from wgsextract_cli.cli import parser as cli_parser
+
+    real_build_parser = cli_parser.build_parser
+
+    def _cached_build_parser(*, lazy: bool = False):
+        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
+        try:
+            return cached_lazy_parser() if lazy else cached_eager_parser()
+        finally:
+            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -180,9 +201,51 @@ def _vcfs(folder):
     return sorted(p.name for p in folder.glob("*.vcf.gz"))
 
 
+class _SharedPlainRecordsCache:
+    """Share immutable plain-reference VCF records across tests and xdist workers."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._memory: dict[tuple[str, ...], list[list[str]]] = {}
+
+    def _paths(self, key: tuple[str, ...]) -> tuple[Path, Path]:
+        slug = "_".join(part.lstrip("-").replace("-", "_") for part in key)
+        return self._root / f"{slug}.json", self._root / f"{slug}.lock"
+
+    def get(self, key: tuple[str, ...]) -> list[list[str]] | None:
+        if key in self._memory:
+            return self._memory[key]
+        target, _ = self._paths(key)
+        if not target.is_file():
+            return None
+        try:
+            rows: list[list[str]] = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        self._memory[key] = rows
+        return rows
+
+    def put(self, key: tuple[str, ...], rows: list[list[str]]) -> None:
+        self._memory[key] = rows
+        self._root.mkdir(parents=True, exist_ok=True)
+        target, lock = self._paths(key)
+        with build_lock(str(lock)):
+            if target.is_file():
+                return
+            staged = target.with_suffix(f".{os.getpid()}.tmp")
+            staged.write_text(json.dumps(rows), encoding="utf-8")
+            staged.replace(target)
+
+
 @pytest.fixture(scope="module")
-def _plain_records_cache() -> dict[tuple[str, ...], list[list[str]]]:
-    return {}
+def _plain_records_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> _SharedPlainRecordsCache:
+    base = tmp_path_factory.getbasetemp()
+    shared = (
+        base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    ) / "vcf-call-plain-records"
+    return _SharedPlainRecordsCache(shared)
 
 
 def _read_vcf_records(path: Path) -> list[list[str]]:
@@ -201,8 +264,9 @@ def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample, _plain_records
         "chr1",
         "chr2",
     }
-    _plain_records_cache[("--merge",)] = _read_vcf_records(
-        tmp_path / "sample_snp.indel.vcf.gz"
+    _plain_records_cache.put(
+        ("--merge",),
+        _read_vcf_records(tmp_path / "sample_snp.indel.vcf.gz"),
     )
 
 
@@ -217,27 +281,39 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(
         "chr1",
         "chr2",
     }
-    _plain_records_cache[("--reference-evidence", "gvcf")] = _read_vcf_records(
-        tmp_path / "sample_snp.indel.g.vcf.gz"
+    _plain_records_cache.put(
+        ("--reference-evidence", "gvcf"),
+        _read_vcf_records(tmp_path / "sample_snp.indel.g.vcf.gz"),
     )
 
 
-def _male_cram(tmp_path: Path, name: str | None) -> Namespace:
-    read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
-    sample = snp_sample(tmp_path / "sample folder", read_group, contig="chrX")
-    run_wgsextract(
-        "sample", "set", "--input", sample.cram, "--sex", "Male",
-        "--platform", "illumina",
-    )  # fmt: skip
-    return sample
+@pytest.fixture(scope="module")
+def _male_crams(tmp_path_factory: pytest.TempPathFactory):
+    """Build each read-only male chrX CRAM + workspace metadata once per module."""
+    root = tmp_path_factory.mktemp("vcf-call-male-crams")
+    cache: dict[str | None, Namespace] = {}
+
+    def get(name: str | None) -> Namespace:
+        if name not in cache:
+            slot = root / ("unnamed" if name is None else "named")
+            read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
+            sample = snp_sample(slot / "sample folder", read_group, contig="chrX")
+            run_wgsextract(
+                "sample", "set", "--input", sample.cram, "--sex", "Male",
+                "--platform", "illumina",
+            )  # fmt: skip
+            cache[name] = sample
+        return cache[name]
+
+    return get
 
 
 @needs_htslib
 @pytest.mark.parametrize("name", [None, "Sample name"])
 def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
-    tmp_path: Path, name: str | None
+    tmp_path: Path, _male_crams, name: str | None
 ) -> None:
-    sample = _male_cram(tmp_path, name)
+    sample = _male_crams(name)
     out = tmp_path / "gvcf output"
 
     roles, document = _call(
@@ -257,9 +333,9 @@ def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
 
 @needs_htslib
 def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
-    tmp_path: Path,
+    tmp_path: Path, _male_crams
 ) -> None:
-    sample = _male_cram(tmp_path, "Sample name")
+    sample = _male_crams("Sample name")
     table = tmp_path / "custom ploidy.txt"
     table.write_text("chrX 1 1300 M 1\nchrX 1 3000 F 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "gvcf output"
@@ -274,6 +350,21 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     assert f"1550\t{sample.calls[1][3]}\t1/1" in calls
 
 
+@pytest.fixture(scope="module")
+def _masked_fasta(
+    tmp_path_factory: pytest.TempPathFactory, small_sample: tuple[str, Path]
+) -> Path:
+    _, fasta = small_sample
+    sequences = {
+        name: seq[:90] + seq[90:170].lower() + seq[170:]
+        for entry in fasta.read_text(encoding="utf-8").split(">")[1:]
+        for name, seq in [entry.splitlines()]
+    }
+    return write_fasta(
+        tmp_path_factory.mktemp("vcf-call-masked") / "masked.fa", sequences
+    )
+
+
 @needs_htslib
 @pytest.mark.parametrize(
     ("flags", "filename"),
@@ -283,23 +374,18 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     ],
 )
 def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
-    tmp_path, small_sample, _plain_records_cache, flags, filename
+    tmp_path, small_sample, _masked_fasta, _plain_records_cache, flags, filename
 ):
-    bam, fasta = small_sample
-    sequences = {
-        name: seq[:90] + seq[90:170].lower() + seq[170:]
-        for entry in fasta.read_text(encoding="utf-8").split(">")[1:]
-        for name, seq in [entry.splitlines()]
-    }
-    masked = write_fasta(tmp_path / "masked.fa", sequences)
+    bam, _ = small_sample
 
     key = tuple(flags)
-    if key not in _plain_records_cache:
+    original = _plain_records_cache.get(key)
+    if original is None:
         _call(tmp_path / "plain", small_sample, *flags)
-        _plain_records_cache[key] = _read_vcf_records(tmp_path / "plain" / filename)
-    _call(tmp_path / "masked", (bam, masked), *flags)
+        original = _read_vcf_records(tmp_path / "plain" / filename)
+        _plain_records_cache.put(key, original)
+    _call(tmp_path / "masked", (bam, _masked_fasta), *flags)
 
-    original = _plain_records_cache[key]
     assert any(
         len(alt) == len(fields[3]) + 3 and not alt.startswith("<")
         for fields in original
@@ -349,9 +435,25 @@ def _two_callers(folder: Path) -> tuple[str, str]:
     return snps, sv
 
 
+@pytest.fixture(scope="module")
+def _two_callers_inputs(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    return _two_callers(tmp_path_factory.mktemp("vcf-call-two-callers"))
+
+
+def _copy_vcf(source: str, dest_dir: Path) -> str:
+    src = Path(source)
+    dst = dest_dir / src.name
+    shutil.copyfile(src, dst)
+    shutil.copyfile(f"{src}.tbi", f"{dst}.tbi")
+    return str(dst)
+
+
 @needs_htslib
-def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(tmp_path):
-    snps, sv = _two_callers(tmp_path)
+def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(
+    tmp_path, _two_callers_inputs
+):
+    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
+    sv = _copy_vcf(_two_callers_inputs[1], tmp_path)
     rc, stdout, stderr = run_cli(
         ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", sv, "--json"]
     )
@@ -381,29 +483,29 @@ def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(tmp_path):
     ],
 )
 def test_vcf_merge_refuses_vcfs_called_on_different_builds(
-    tmp_path, contig, length, message
+    tmp_path, _two_callers_inputs, contig, length, message
 ):
-    snps, _ = _two_callers(tmp_path)
-    other = tmp_path / "other.vcf"
-    other.write_text(
+    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
+    other = fast_bgzip_index_text(
+        tmp_path / "other.vcf.gz",
         _HEADER.replace("chr1,length=1000", f"{contig},length={length}").format(
             sample="HG002", info=""
         )
         + f"{contig}\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n",
-        encoding="utf-8",
     )
-    rc, _, stderr = run_cli(
-        ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", bgzip_index(other)]
-    )
+    rc, _, stderr = run_cli(["vcf", "merge", "--vcf-input", snps, "--extra-vcf", other])
     assert rc == 2
     assert message in stderr
     assert not list(tmp_path.rglob("*_merged.vcf.gz"))
 
 
 @needs_htslib
-def test_vcf_merge_refuses_an_output_that_is_an_extra_input(tmp_path):
+def test_vcf_merge_refuses_an_output_that_is_an_extra_input(
+    tmp_path, _two_callers_inputs
+):
     # PR 1868 review: a hard link names the extra VCF another way.
-    snps, sv = _two_callers(tmp_path)
+    snps = _copy_vcf(_two_callers_inputs[0], tmp_path)
+    sv = _copy_vcf(_two_callers_inputs[1], tmp_path)
     alias = tmp_path / "alias.vcf.gz"
     alias.hardlink_to(sv)
     before = Path(sv).read_bytes()

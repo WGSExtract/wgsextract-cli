@@ -1,18 +1,21 @@
 import glob
 import gzip
+import io
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.microarray_helpers import kit_text
+from tests.prepared_data import cacheable_tool, prepared_files
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
-    get_cli_command,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
@@ -20,9 +23,15 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    cached_eager_parser,
+    cached_lazy_parser,
+    fast_bgzip,
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+)
 
 pytestmark = [
-    pytest.mark.shared_fake_data,
     pytest.mark.usefixtures("reuse_tool_versions"),
 ]
 
@@ -34,7 +43,7 @@ VEP_MISSING = not check_tool("vep")
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-FAKE_DIR = os.path.join(CLI_ROOT, "out/fake_30x")
+FAKE_DIR = os.path.join(CLI_ROOT, "out/test-fixtures/smoke_basics_cov025")
 
 
 def run_cli(
@@ -43,57 +52,79 @@ def run_cli(
     stdin_str: str | None = None,
     timeout: float | None = None,
 ) -> tuple[int, str, str]:
-    """Run CLI in-process (or as a subprocess when stdin is piped)."""
+    """Run CLI in-process (feeding ``sys.stdin`` when pipe input is provided)."""
+    del timeout
     merged_env = {**os.environ, **env} if env else None
     if stdin_str is not None:
-        proc = subprocess.run(
-            [*get_cli_command(), *args],
-            input=stdin_str,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=merged_env,
-            timeout=30.0 if timeout is None else timeout,
-            check=False,
-        )
-        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sys, "stdin", io.StringIO(stdin_str))
+            return run_cli_in_process(args, env=merged_env)
     return run_cli_in_process(args, env=merged_env)
 
 
 @pytest.fixture(autouse=True)
 def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
     install_spawn_hooks(monkeypatch, cache_bwa_index=True)
+    install_fast_htslib_queries(monkeypatch)
+    from wgsextract_cli.cli import parser as cli_parser
+
+    real_build_parser = cli_parser.build_parser
+
+    def _cached_build_parser(*, lazy: bool = False):
+        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
+        try:
+            return cached_lazy_parser() if lazy else cached_eager_parser()
+        finally:
+            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
 
 
 @pytest.fixture(scope="module")
 def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
-    fastq_dir = str(tmp_path_factory.mktemp("align_fastq"))
-    rc, _stdout, stderr = run_cli_in_process(
-        [
-            "qc",
-            "fake-data",
-            "--outdir",
-            fastq_dir,
-            "--build",
-            "hg38",
-            "--type",
-            "fastq",
-            "--coverage",
-            "0.01",
-            "--seed",
-            "123",
-            "--ref",
-            fastq_dir,
-        ]
+    def _generate(dest: str) -> None:
+        rc, _stdout, stderr = run_cli_in_process(
+            [
+                "qc",
+                "fake-data",
+                "--outdir",
+                dest,
+                "--build",
+                "hg38",
+                "--type",
+                "fastq",
+                "--coverage",
+                "0.01",
+                "--seed",
+                "123",
+                "--ref",
+                dest,
+            ]
+        )
+        assert rc == 0, stderr
+
+    samtools = shutil.which("samtools")
+    if samtools is None or not cacheable_tool(samtools):
+        fastq_dir = str(tmp_path_factory.mktemp("align_fastq"))
+        _generate(fastq_dir)
+        return fastq_dir
+
+    def _build(staging) -> None:
+        _generate(str(staging))
+
+    prepared = prepared_files(
+        b"smoke-align-fastq:hg38:0.01:123",
+        str(os.path.realpath(samtools)),
+        ("fake_R1.fastq.gz", "fake_R2.fastq.gz", "fake_ref_hg38_scaled.fa"),
+        _build,
     )
-    assert rc == 0, stderr
-    return fastq_dir
+    return str(prepared)
 
 
 @pytest.fixture(scope="session", autouse=True)
 def shared_fake_data():
-    """Ensure fake data exists for all tests in this session."""
-    ensure_fake_data(FAKE_DIR)
+    """Ensure compact synthetic smoke data exists for all tests in this module."""
+    ensure_fake_data(FAKE_DIR, coverage=0.25)
 
 
 class TestExtractBasicsSmoke:
@@ -363,11 +394,9 @@ class TestBamAdvancedSmoke:
 
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools missing")
     def test_bam_unindex(self):
-        import shutil
-
         test_bam = os.path.join(self.outdir, "test_unindex.bam")
         shutil.copy(self.fake_bam, test_bam)
-        run_cli(["reads", "index", "--input", test_bam])
+        shutil.copy(self.fake_bam + ".bai", test_bam + ".bai")
         assert os.path.exists(test_bam + ".bai")
 
         rc, stdout, stderr = run_cli(["reads", "unindex", "--input", test_bam])
@@ -505,18 +534,16 @@ class TestMicroarraySmoke:
 
         # Create dummy genome
         self.fake_hg38_fa = os.path.join(self.ref_dir, "genomes", "hg38.fa")
+        genome_text = ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n"
         with open(self.fake_hg38_fa, "w", encoding="utf-8") as f:
-            f.write(">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n")
+            f.write(genome_text)
 
         if check_tool("bgzip"):
-            import subprocess
-
-            subprocess.run(
-                ["bgzip", "-c", self.fake_hg38_fa],
-                stdout=open(self.fake_hg38_fa + ".gz", "wb"),
-            )
+            fast_bgzip(self.fake_hg38_fa + ".gz", genome_text)
             if check_tool("samtools"):
-                subprocess.run(["samtools", "faidx", self.fake_hg38_fa + ".gz"])
+                subprocess.run(
+                    ["samtools", "faidx", self.fake_hg38_fa + ".gz"], check=True
+                )
 
         for chain in (
             "GRCh38_to_GRCh37.chain.gz",
@@ -529,40 +556,36 @@ class TestMicroarraySmoke:
                 f.write("chain 40 chr1 40 + 0 40 chr1 40 + 0 40 1\n40\n\n")
 
         # Create dummy SNP tab file
+        tab_text = (
+            "#CHROM\tPOS\tID\tREF\tALT\nchr1\t10\trs1\tA\tG\nchr1\t20\trs2\tC\tT\n"
+        )
         tab_file = os.path.join(self.ref_dir, "microarray", "All_SNPs_hg38_ref.tab")
-        with open(tab_file, "w", encoding="utf-8") as f:
-            f.write("#CHROM\tPOS\tID\tREF\tALT\n")
-            f.write("chr1\t10\trs1\tA\tG\n")
-            f.write("chr1\t20\trs2\tC\tT\n")
-
-        if check_tool("bgzip"):
-            subprocess.run(["bgzip", "-f", tab_file])
-            if check_tool("tabix"):
-                subprocess.run(["tabix", "-p", "vcf", tab_file + ".gz"])
+        if check_tool("bgzip") and check_tool("tabix"):
+            fast_tabix_tsv(tab_file + ".gz", tab_text)
+        else:
+            with open(tab_file, "w", encoding="utf-8") as f:
+                f.write(tab_text)
 
     @pytest.mark.skipif(
         BCFTOOLS_MISSING or not check_tool("bgzip") or not check_tool("tabix"),
         reason="bcftools, bgzip, or tabix not found in PATH",
     )
     def test_microarray_basics(self):
-        import subprocess
-
         # 1. Create dummy input VCF
-        input_vcf_path = os.path.join(self.outdir, "input.vcf")
-        with open(input_vcf_path, "w", encoding="utf-8") as f:
-            f.write("##fileformat=VCFv4.2\n")
-            f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
-            f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n")
-            f.write("chr1\t10\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n")
-
-        subprocess.run(["bgzip", "-f", input_vcf_path])
-        subprocess.run(["tabix", "-p", "vcf", input_vcf_path + ".gz"])
+        input_vcf_gz = os.path.join(self.outdir, "input.vcf.gz")
+        fast_bgzip_index_text(
+            input_vcf_gz,
+            "##fileformat=VCFv4.2\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "chr1\t10\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n",
+        )
 
         # 2. Run microarray command
         args = [
             "microarray",
             "--input",
-            input_vcf_path + ".gz",
+            input_vcf_gz,
             "--ref",
             self.ref_dir,
             "--outdir",
@@ -595,38 +618,13 @@ class TestRefBasicsSmoke:
     @pytest.fixture(autouse=True)
     def setup_outdir(self, tmp_path):
         self.outdir = str(tmp_path)
-        self.fakerefdir = os.path.join(self.outdir, "fakeref")
-        os.makedirs(self.fakerefdir, exist_ok=True)
 
-    def test_ref_lifecycle(self, tmp_path):
-        # 1. Generate small fake reference
-        run_cli(
-            [
-                "qc",
-                "fake-data",
-                "--outdir",
-                self.fakerefdir,
-                "--build",
-                "hg38",
-                "--type",
-                "fastq",
-                "--coverage",
-                "0.0001",
-                "--seed",
-                "123",
-                "--ref",
-                self.fakerefdir,
-            ]
-        )
-        import glob
-
-        ref_paths = glob.glob(os.path.join(self.fakerefdir, "fake_ref_hg38_*.fa"))
+    def test_ref_lifecycle(self, _small_align_fastq):
+        ref_paths = glob.glob(os.path.join(_small_align_fastq, "fake_ref_hg38_*.fa"))
         assert len(ref_paths) > 0
         ref_path = ref_paths[0]
 
         downloaded = os.path.join(self.outdir, "downloaded.fa")
-        import shutil
-
         shutil.copy(ref_path, downloaded)
 
         # 3. Test 'ref index'

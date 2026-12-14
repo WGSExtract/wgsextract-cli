@@ -14,6 +14,9 @@ from wgsextract_cli.core.alignment.read_counts import (
 )
 from wgsextract_cli.core.constants import SEQUENCERS
 
+_TAG_RE = re.compile(rb"(?:^|\s)([a-z_]+)=")
+_VALUE_RE = re.compile(rb"(?:^|\s)(np|rq)=([^\s]+)")
+
 LONG_READ_MIN_MEDIAN = 1000
 
 
@@ -113,19 +116,20 @@ def fastq_platform(path: str, size: int, mtime: int, ctime: int) -> FastqPlatfor
         bases += len(quality)
         high_quality += sum(q >= 63 for q in quality)
         max_q = max(max_q, max(quality) - 33)
-        tags = set(re.findall(rb"(?:^|\s)([a-z_]+)=", name))
-        ont += bool(
-            tags & {b"runid", b"ch", b"start_time", b"basecall_model_version_id"}
-        )
-        pacbio += bool(tags & {b"np", b"rq"})
-        values = dict(re.findall(rb"(?:^|\s)(np|rq)=([^\s]+)", name))
-        try:
-            if b"rq" in values:
-                pacbio_hifi += float(values[b"rq"]) >= 0.99
-            elif b"np" in values:
-                pacbio_hifi += int(values[b"np"]) >= 2
-        except ValueError:
-            pass
+        if b"=" in name:
+            tags = set(_TAG_RE.findall(name))
+            ont += bool(
+                tags & {b"runid", b"ch", b"start_time", b"basecall_model_version_id"}
+            )
+            pacbio += bool(tags & {b"np", b"rq"})
+            values = dict(_VALUE_RE.findall(name))
+            try:
+                if b"rq" in values:
+                    pacbio_hifi += float(values[b"rq"]) >= 0.99
+                elif b"np" in values:
+                    pacbio_hifi += int(values[b"np"]) >= 2
+            except ValueError:
+                pass
     if not lengths:
         if not exact:
             raise FastqSampleLimit("no complete record within the FASTQ sample budget")
