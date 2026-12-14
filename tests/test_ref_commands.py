@@ -57,6 +57,7 @@ from wgsextract_cli.core.bigwig_resources import GERP_URLS, PHYLOP_URLS
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.gene_map import GENE_MAP_URLS
+from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library import remote_sizes
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
@@ -312,7 +313,7 @@ GENOMES = [
 
 @pytest.fixture
 def genomes(monkeypatch):
-    for module in (core_commands, library_commands):
+    for module in (core_commands, library_commands, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: GENOMES)
     return GENOMES
 
@@ -611,7 +612,7 @@ def server(monkeypatch):
 @pytest.fixture
 def catalog(monkeypatch):
     entries: list[dict[str, str]] = []
-    for module in (core_commands, library_commands):
+    for module in (core_commands, library_commands, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: entries)
     return entries
 

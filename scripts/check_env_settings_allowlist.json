@@ -1,5 +1,5 @@
 {
-  "src/wgsextract_cli/cli/help.py": {
+  "src/wgsextract_cli/cli/_style.py": {
     "environ.get() 'NO_COLOR'": 1,
     "environ.get() 'TERM'": 1
   },

@@ -49,7 +49,7 @@ def _with_config(item: MissingReference, config: str | None) -> MissingReference
 def check_command(argv: list[str]) -> list[MissingReference]:
     """What the command line ``argv`` needs and lacks, read under its own
     ``--config`` and without recording anything in the sample workspace."""
-    from wgsextract_cli.cli.parser import config_path_from_argv
+    from wgsextract_cli.cli.argv import config_path_from_argv
 
     config = config_path_from_argv(argv)
     with command_config(config) as loaded:

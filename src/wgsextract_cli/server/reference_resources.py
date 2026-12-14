@@ -316,15 +316,21 @@ def _ref_yleaf_assets(params: RefYleafParams) -> list[Any]:
 
 
 def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
-    from wgsextract_cli.commands._vep_resources import VEP_MIRRORS
-    from wgsextract_cli.commands._vep_rs_cache import _sources, staging_dir
-    from wgsextract_cli.core.vep_engines import require_assembly
+    from wgsextract_cli.core.vep_engines import VEP_MIRRORS, require_assembly
+    from wgsextract_cli.core.vep_rs_sources import staging_dir_for, vep_rs_sources
 
     engine = params.resolved_engine()
     require_assembly(engine, params.assembly)
     mirror = VEP_MIRRORS[params.mirror]
     if engine.name == "vep-rs":
-        _, sources = _sources(mirror, params, staging_dir(params))
+        _, sources = vep_rs_sources(
+            mirror,
+            species=params.species,
+            vep_version=params.vep_version,
+            assembly=params.assembly,
+            variations=params.variations,
+            work=staging_dir_for(params.species, params.version_dir()),
+        )
         return [(source.url, source.dest) for source in sources]
     filename = f"{params.species}_vep_{params.vep_version}_{params.assembly}.tar.gz"
     return [

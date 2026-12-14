@@ -291,7 +291,7 @@ def _inferred_annotation_tracks(
 def _analyze_annotation_paths(
     params: AnalyzeComprehensiveParams,
 ) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.core.vcf_input import (
         detect_vcf_type,
         vcf_workflow_annotations,
     )
@@ -460,11 +460,11 @@ def _download_staging_paths(path: Path, url: str | None) -> Iterator[Path]:
 
 
 def _genome_checksum_paths(params: RefLibraryParams) -> Iterator[Path]:
-    from wgsextract_cli.commands.ref.library_commands import library_mirrors
     from wgsextract_cli.core.ref_library.assets import (
         genome_restart_target,
         reference_genomes_dir,
     )
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
     if not params.install:
         return
@@ -915,11 +915,11 @@ def _status_checksum_paths(
         BUILDS,
         annotation_verification_files,
     )
-    from wgsextract_cli.commands.ref.status import resolve_status_library
     from wgsextract_cli.core import ancestry_reference, dbsnp
     from wgsextract_cli.core.aadr_resources import aadr_2m_path
     from wgsextract_cli.core.gene_map import gene_map_path
     from wgsextract_cli.core.microarray.targets import genome_wide_target_path
+    from wgsextract_cli.core.ref_library.assets import resolve_status_library
 
     kind, build, release = (
         params.verify_resource,
@@ -1033,8 +1033,8 @@ def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
 
 
 def _health_acmg_paths(params: HealthAcmgParams) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.commands.health.acmg import _DB_SUFFIXES
     from wgsextract_cli.core import acmg_data
+    from wgsextract_cli.core.acmg_data import DB_SUFFIXES as _DB_SUFFIXES
     from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
     from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
     from wgsextract_cli.core.paths import expand_path
@@ -1195,7 +1195,7 @@ def _ref_somalier_paths(params: RefSomalierParams) -> Iterator[tuple[str, Path]]
 
 
 def _vep_checksum_paths(version: Path) -> Iterator[Path]:
-    from wgsextract_cli.commands._vep_rs_cache import checksum_entries
+    from wgsextract_cli.core.vep_rs_sources import checksum_entries
 
     manifest = version / "CHECKSUMS.sha256"
     yield version / "info.json"
@@ -1313,12 +1313,17 @@ def reference_checksum_paths(
                 )
             )
     elif isinstance(params, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import selected_pgs_ids
+        from wgsextract_cli.core.pgs_reference import select_pgs_ids
 
         filled = with_config_defaults(params)
         if not filled.scoring_file and not filled.download:
             pgs_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
-            for pgs_id in selected_pgs_ids(filled, strict=False):
+            for pgs_id in select_pgs_ids(
+                pgs_id=filled.pgs_id,
+                pgs_ids=filled.pgs_ids,
+                trait=filled.trait,
+                strict=False,
+            ):
                 yield "outdir", pgs_dir / f"{pgs_id}.json"
                 yield "outdir", pgs_dir / f"{pgs_id}_{filled.build}.txt.gz"
     elif isinstance(params, RefAcmgDataParams):
@@ -1425,8 +1430,8 @@ def reference_checksum_paths(
                         ("ref", item) for item in _download_paths(download, pinned.url)
                     )
     elif isinstance(params, VepDownloadParams):
-        from wgsextract_cli.commands._vep_resources import VEP_MIRRORS
-        from wgsextract_cli.commands._vep_rs_cache import staged_verification_paths
+        from wgsextract_cli.core.vep_engines import VEP_MIRRORS
+        from wgsextract_cli.core.vep_rs_sources import staged_verification_paths_for
 
         engine = params.resolved_engine()
         if params.assembly not in engine.assemblies:
@@ -1434,8 +1439,13 @@ def reference_checksum_paths(
         if engine.name == "vep-rs":
             yield from (
                 ("vep_cache", path)
-                for path in staged_verification_paths(
-                    params, VEP_MIRRORS[params.mirror]
+                for path in staged_verification_paths_for(
+                    species=params.species,
+                    vep_version=params.vep_version,
+                    assembly=params.assembly,
+                    variations=params.variations,
+                    version_dir=params.version_dir(),
+                    mirror=VEP_MIRRORS[params.mirror],
                 )
             )
         else:

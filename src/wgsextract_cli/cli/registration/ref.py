@@ -5,7 +5,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
 from wgsextract_cli.api._ref_genomes import (
@@ -50,64 +50,8 @@ from wgsextract_cli.api._specs.ref import (
     RefYleafParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _SAM,
-    DOWNLOAD,
-    HOURS,
-    MINUTES,
-    REFERENCE,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.commands._messages.ref import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
-
-NEEDS = {
-    "ref download": _n(DOWNLOAD),
-    "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
-    "ref count-ns": _n(MINUTES, scale=REFERENCE),
-    "ref dense-sa": _n(MINUTES, scale=REFERENCE),
-    "ref clair3-onnx": _n(MINUTES, scale=""),
-    "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
-    "ref library": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
-    "ref status": _n(SECONDS, optional="tabix", scale=""),
-    "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
-    "ref recheck": _n(SECONDS, scale=""),
-    "ref test-genome": _n(DOWNLOAD),
-    "ref bootstrap": _n(DOWNLOAD),
-    "ref aadr": _n(DOWNLOAD),
-    "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
-    "ref somalier": _n(DOWNLOAD),
-    "ref ancestry": _n(DOWNLOAD),
-    "ref yleaf": _n(DOWNLOAD),
-    "ref haplogrep": _n(DOWNLOAD),
-    "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix"),
-    "ref imputation": _n(
-        DOWNLOAD,
-        "bcftools",
-        "GLIMPSE2_chunk",
-        "GLIMPSE2_phase",
-        "GLIMPSE2_split_reference",
-        "tabix",
-    ),  # fmt: skip
-    "ref ybrowse": _n(DOWNLOAD, "bgzip", "tabix", optional="bcftools samtools"),
-    "ref microarray-targets": _n(MINUTES),
-    "ref gene-map": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref cytobands": _n(DOWNLOAD),
-    "ref regulatory": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref gtex": _n(DOWNLOAD),
-    "ref clinvar": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref dbsnp": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref revel": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref phylop": _n(DOWNLOAD),
-    "ref gnomad": _n(DOWNLOAD, optional="bcftools bgzip tabix"),
-    "ref spliceai": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref alphamissense": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref pharmgkb": _n(DOWNLOAD, optional="bgzip tabix"),
-    "ref cadd": _n(DOWNLOAD),
-    "ref gerp": _n(DOWNLOAD),
-}
-
 
 cmd_aadr = command_handler("wgsextract_cli.commands.ref.library_commands", "cmd_aadr")
 cmd_acmg_data = command_handler(

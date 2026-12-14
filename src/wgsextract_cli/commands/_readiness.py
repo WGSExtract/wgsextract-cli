@@ -55,7 +55,7 @@ _FAMILY_TOOLS = {
 
 def inspect_command(argv: list[str]) -> Report:
     """The readiness of the command line ``argv``."""
-    from wgsextract_cli.cli.parser import config_path_from_argv
+    from wgsextract_cli.cli.argv import config_path_from_argv
     from wgsextract_cli.commands.ref.needs import command_config, parse_command_line
     from wgsextract_cli.core import sample_workspace
     from wgsextract_cli.core.results import redact_argv
@@ -171,7 +171,7 @@ def _file_options(
     command: str, args: argparse.Namespace
 ) -> Iterator[tuple[str, str, object]]:
     """Translate the registered parameter schema into named path options."""
-    from wgsextract_cli.api._cli import command_params
+    from wgsextract_cli.api._cli_args import command_params
     from wgsextract_cli.api._params import param_fields
 
     cls = command_params(command)

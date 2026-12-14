@@ -806,6 +806,8 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
         (
             "api/_specs/microarray.py",
             "cli/registration/microarray.py",
+            "server/_layer_probe.py",
+            "main.py",
         ),
     )
     for relative_paths in changes:

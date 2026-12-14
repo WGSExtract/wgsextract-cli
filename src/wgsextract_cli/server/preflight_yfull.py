@@ -23,7 +23,7 @@ from wgsextract_cli.core.yfull_realign import (
     resolve_yfull_mappers,
 )
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .preflight_analysis_data import Asset
 from .reference_probe import t2t_diagnostics
 from .repair_hints import repair_hint

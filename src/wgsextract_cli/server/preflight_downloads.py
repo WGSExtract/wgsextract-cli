@@ -17,7 +17,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_rerun_plan import catalog_files
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .preflight_analysis_data import Asset
 
 

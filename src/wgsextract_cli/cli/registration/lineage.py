@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.lineage import (
     LineageMtParams,
     LineageYParams,
@@ -10,27 +10,7 @@ from wgsextract_cli.api._specs.lineage import (
     YStrParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _SAM,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.core.command_messages.lineage import CLI_HELP
-
-NEEDS = {
-    "lineage y": _n(MINUTES, "bcftools", "samtools"),
-    "lineage y-private": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
-    "lineage y-str": _n(MINUTES, *_SAM, optional="bcftools"),
-    "lineage mt": _n(
-        MINUTES,
-        "bcftools",
-        "haplogrep3",
-        "java",
-        "samtools",
-        optional="haplocheck tabix",
-    ),
-}
-
 
 cmd_mtdna = command_handler("wgsextract_cli.commands.lineage", "cmd_mtdna")
 cmd_ydna = command_handler("wgsextract_cli.commands._lineage.ydna", "cmd_ydna")
