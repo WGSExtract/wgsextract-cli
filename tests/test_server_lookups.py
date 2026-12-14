@@ -30,7 +30,7 @@ from wgsextract_cli.server.operations import (
 _WORK_SEQ = itertools.count(1)
 
 
-@pytest.fixture(scope="module", autouse=True)
+@pytest.fixture(scope="module")
 def _shared_daemon_bin(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[Path]:
@@ -68,9 +68,12 @@ def _lookup_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def _lookup_http(
-    tmp_path_factory: pytest.TempPathFactory, _lookup_root: Path
+    tmp_path_factory: pytest.TempPathFactory,
+    _lookup_root: Path,
+    _shared_daemon_bin: Path,
 ) -> Iterator[Client]:
     """Reuse one wgsextractd HTTP server across stateless lookup tests."""
+    del _shared_daemon_bin
     with _serve(
         tmp_path_factory.mktemp("lookup_http_state"), [_lookup_root]
     ) as http_client:
@@ -78,8 +81,9 @@ def _lookup_http(
 
 
 @pytest.fixture(scope="module")
-def _lookup_mcp(_lookup_root: Path) -> Iterator[Mcp]:
+def _lookup_mcp(_lookup_root: Path, _shared_daemon_bin: Path) -> Iterator[Mcp]:
     """Reuse one read-only MCP server (no --allow-jobs) across lookup tests."""
+    del _shared_daemon_bin
     mcp = Mcp("--allow", str(_lookup_root))
     try:
         yield mcp

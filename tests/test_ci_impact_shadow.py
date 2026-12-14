@@ -54,6 +54,35 @@ def _init_repo(dest: Path, git_template: Path) -> None:
     shutil.copytree(git_template, dest / ".git")
 
 
+def _stage_impact_scripts(root: Path) -> None:
+    """Keep the real scripts' repository-relative discovery in the fixture."""
+    scripts = root / "scripts"
+    scripts.mkdir()
+    names = (
+        "ci_impact_diff",
+        "ci_impact_gate",
+        "ci_impact_observations",
+        "ci_impact_receipt",
+        "ci_impact_results",
+        "ci_impact_scopes",
+        "ci_impact_shadow",
+        "ci_impact_static",
+        "ci_impact_symbols",
+        "ci_run_tests",
+        "ci_scan_cache",
+        "ci_select_tests",
+        "ci_test_cache",
+        "ci_test_dependencies",
+        "ci_test_markers",
+        "ci_test_tiers",
+        "maintainer_git",
+    )
+    for name in names:
+        file = f"{name}.py"
+        shutil.copyfile(ROOT / "scripts" / file, scripts / file)
+    shutil.copyfile(ROOT / "pixi.toml", root / "pixi.toml")
+
+
 def _run(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
     result = subprocess.run(
         [sys.executable, *args],
@@ -66,6 +95,10 @@ def _run(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+def _impact_script(root: Path, name: str, *args: str) -> str:
+    return _run(root, "-m", f"scripts.ci_impact_{name}", *args)
 
 
 @pytest.fixture(scope="module")
@@ -101,6 +134,7 @@ def _enforced_omission_repo(
             _git(staging, "commit", "--allow-empty", "-qm", "Head")
             _git(staging, "switch", "-q", "main")
             _git(staging, "merge", "--no-ff", "-qm", "Synthetic PR tree", "pr")
+            _stage_impact_scripts(staging)
             (staging / "out").mkdir()
             _run(
                 staging,
@@ -146,31 +180,30 @@ def test_1929_nightly_can_attribute_only_enforced_omissions(
             else '{"mode":"symbol",',
             encoding="utf-8",
         )
-    monkeypatch.chdir(repo_dir)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "ci_impact_receipt",
-            "--legacy",
-            "all",
-            "--gate-decision",
-            str(gate_path),
-            "--junit",
-            str(repo_dir / "out" / "pytest.xml"),
-            "--summary",
-            str(summary_path),
-            "--output",
-            str(receipt_path),
-            "--outcome",
-            "success",
-            "--run-id",
-            "321",
-            "--attempt",
-            "1",
-        ],
+    receipt_args = (
+        "--legacy",
+        "all",
+        "--gate-decision",
+        str(gate_path),
+        "--junit",
+        str(repo_dir / "out" / "pytest.xml"),
+        "--summary",
+        str(summary_path),
+        "--output",
+        str(receipt_path),
+        "--outcome",
+        "success",
+        "--run-id",
+        "321",
+        "--attempt",
+        "1",
     )
-    ci_impact_receipt.main()
+    if decision == "symbol":
+        _impact_script(repo_dir, "receipt", *receipt_args)
+    else:
+        monkeypatch.chdir(repo_dir)
+        monkeypatch.setattr(sys, "argv", ["ci_impact_receipt", *receipt_args])
+        ci_impact_receipt.main()
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     assert receipt["actual_results"][kept]["passed"] == 1
     assert omitted not in receipt["actual_results"]

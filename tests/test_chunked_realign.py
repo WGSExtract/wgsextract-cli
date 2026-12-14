@@ -11,13 +11,14 @@ import random
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import pytest
 
@@ -32,8 +33,6 @@ from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment import splice as alignment_splice
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.chunked_alignment import ChunkPlan, chunked_disk
@@ -70,8 +69,16 @@ def _session_cache_entry(
     key: str,
     names: tuple[str, ...],
     build: Callable[[Path], None],
+    *,
+    in_place: bool = False,
 ) -> Path:
-    """Build or reuse a session-local fixture directory atomically across workers."""
+    """Build or reuse a session-local fixture directory atomically across workers.
+
+    Pass ``in_place=True`` when outputs embed absolute paths from the build
+    directory (such as a CRAM's ``@SQ UR:`` pointing at its FASTA) so the
+    final published path is written directly under ``build_lock`` before
+    publishing the ``complete`` marker.
+    """
     cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     entry = cache_dir / digest
@@ -86,20 +93,34 @@ def _session_cache_entry(
     cache_dir.mkdir(parents=True, exist_ok=True)
     with build_lock(str(entry) + ".lock"):
         if not _ready(entry):
-            staging = cache_dir / f"{digest}.{os.getpid()}.staging"
-            if staging.exists():
-                shutil.rmtree(staging)
-            staging.mkdir(parents=True)
-            try:
-                build(staging)
-                (staging / "complete").touch()
+            if in_place:
                 if entry.exists():
                     shutil.rmtree(entry)
-                staging.rename(entry)
-            except BaseException:
+                entry.mkdir(parents=True)
+                try:
+                    build(entry)
+                    marker_tmp = entry / f"complete.{os.getpid()}.tmp"
+                    marker_tmp.touch()
+                    os.replace(marker_tmp, entry / "complete")
+                except BaseException:
+                    if entry.exists():
+                        shutil.rmtree(entry, ignore_errors=True)
+                    raise
+            else:
+                staging = cache_dir / f"{digest}.{os.getpid()}.staging"
                 if staging.exists():
-                    shutil.rmtree(staging, ignore_errors=True)
-                raise
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    build(staging)
+                    (staging / "complete").touch()
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                except BaseException:
+                    if staging.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+                    raise
     return entry
 
 
@@ -177,6 +198,7 @@ def ont(tmp_path_factory):
         "ont-v1",
         ("ref.fa", "ref.fa.fai", "x.bam", "x.bam.bai", "x.cram", "x.cram.crai"),
         _build,
+        in_place=True,
     )
     return {
         "ref": str(root / "ref.fa"),
@@ -607,141 +629,6 @@ def _realign_in_process(argv, *, cwd=None):
     )
 
 
-class _KilledProcess:
-    """Popen-compatible fake that simulates an immediate SIGKILL (exit 137)."""
-
-    def __init__(
-        self,
-        args: list[str],
-        *,
-        stdout_pipe: bool = False,
-        stderr_pipe: bool = False,
-        text_mode: bool = False,
-    ) -> None:
-        self.args = args
-        self.pid = 0
-        self.returncode: int | None = 137
-        self.stdin: Any = None
-        self._text_mode = text_mode
-        self.stdout = self._closed_pipe(text_mode) if stdout_pipe else None
-        self.stderr = self._closed_pipe(text_mode) if stderr_pipe else None
-
-    @staticmethod
-    def _closed_pipe(text_mode: bool) -> Any:
-        r_fd, w_fd = os.pipe()
-        os.close(w_fd)
-        return os.fdopen(r_fd, "r" if text_mode else "rb")
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: object, **_kwargs: object) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        del timeout
-        assert self.returncode is not None
-        return self.returncode
-
-    def communicate(
-        self, input: Any = None, timeout: float | None = None
-    ) -> tuple[Any, Any]:
-        del input, timeout
-        empty: Any = "" if self._text_mode else b""
-        return empty, empty
-
-    def terminate(self) -> None:
-        pass
-
-    def kill(self) -> None:
-        pass
-
-
-def _kill_chunked_in_process(
-    argv: Sequence[str], die: str, after: int, *, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Run ``reads realign`` in-process and abort on the ``after``-th matching tool call."""
-    # Pre-resolve executable paths before installing spawn hooks.
-    resolved_tools: dict[str, str] = {}
-    for tool_name in _LOGGED_TOOLS:
-        found = shutil.which(tool_name)
-        if found is not None:
-            resolved_tools[os.path.normcase(os.path.abspath(found))] = tool_name
-
-    pattern = re.compile(die)
-    matches = 0
-    cli_argv = ["reads", "realign", *argv]
-
-    with (
-        pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(
-            cache_minimap2_index=True,
-            in_process_chunk_groups=True,
-        ),
-    ):
-        install_tool_version_cache(mp)
-        real_spawn = process_registry.ProcessRegistry.spawn
-        real_terminate_trees = process_registry.terminate_trees
-
-        def safe_terminate_trees(processes: Sequence[Any]) -> None:
-            real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-            if not real:
-                return
-            real_terminate_trees(real)
-
-        def killing_spawn(
-            self: process_registry.ProcessRegistry,
-            key: str,
-            command: Sequence[object],
-            **kwargs: Any,
-        ) -> Any:
-            nonlocal matches
-            parts = [str(part) for part in command]
-            if not parts:
-                return real_spawn(self, key, command, **kwargs)
-            exe = parts[0]
-            env = kwargs.get("env")
-            if (env is not None and not os.path.isabs(exe)) or "--version" in parts[1:]:
-                return real_spawn(self, key, command, **kwargs)
-            if os.path.isabs(exe) or os.sep in exe or (os.altsep and os.altsep in exe):
-                resolved_exe: str | None = os.path.normcase(os.path.abspath(exe))
-            else:
-                located = shutil.which(exe)
-                resolved_exe = (
-                    os.path.normcase(os.path.abspath(located)) if located else None
-                )
-            tool_name = resolved_tools.get(resolved_exe) if resolved_exe else None
-            if tool_name is None:
-                return real_spawn(self, key, command, **kwargs)
-            call_line = f"{tool_name} {' '.join(parts[1:])}"
-            if pattern.search(call_line):
-                matches += 1
-                if matches >= after:
-                    text_mode = bool(
-                        kwargs.get("text")
-                        or kwargs.get("encoding")
-                        or kwargs.get("universal_newlines")
-                    )
-                    return _KilledProcess(
-                        parts,
-                        stdout_pipe=kwargs.get("stdout") == subprocess.PIPE,
-                        stderr_pipe=kwargs.get("stderr") == subprocess.PIPE,
-                        text_mode=text_mode,
-                    )
-            return real_spawn(self, key, command, **kwargs)
-
-        mp.setattr(process_registry, "terminate_trees", safe_terminate_trees)
-        mp.setattr(core_utils, "terminate_trees", safe_terminate_trees)
-        mp.setattr(process_registry.ProcessRegistry, "spawn", killing_spawn)
-        returncode, stdout, stderr = run_cli_in_process(cli_argv, cwd=cwd)
-    return subprocess.CompletedProcess(
-        [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],
-        returncode,
-        stdout,
-        stderr,
-    )
-
-
 def _chunked_argv(ont, out):
     return ["--input", ont["cram"], "--ref", ont["ref"], "--outdir", str(out),
             "--platform", "ont", "--threads", "1", "--memory", "256M",
@@ -781,7 +668,12 @@ def clean_chunked_resume(ont, tmp_path_factory):
 
 
 def _kill_chunked_subprocess_fast(
-    tmp_path: Path, argv: Sequence[str], die: str, after: int
+    tmp_path: Path,
+    argv: Sequence[str],
+    die: str,
+    after: int,
+    *,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``reads realign`` in a real subprocess with bash kill-9 shims,
     enabling in-process chunk-group splitting and cached tool versions."""
@@ -789,7 +681,18 @@ def _kill_chunked_subprocess_fast(
     (tmp_path / "count").unlink(missing_ok=True)
     (tmp_path / "die").write_text("", encoding="utf-8")
     cli_argv = ["reads", "realign", *argv]
-    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
+    repo_root = str(Path(__file__).resolve().parents[1])
+    existing_pythonpath = os.environ.get("PYTHONPATH")
+    pythonpath = (
+        f"{repo_root}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else repo_root
+    )
+    env = {
+        **os.environ,
+        "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": pythonpath,
+    }
     bootstrap = (
         "import runpy, pytest\n"
         "from tests.fakes.in_process_cli import spawn_hooks_context\n"
@@ -802,6 +705,7 @@ def _kill_chunked_subprocess_fast(
     with subprocess.Popen(
         [sys.executable, "-c", bootstrap, *cli_argv],
         env=env,
+        cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
@@ -814,16 +718,21 @@ def _kill_chunked_subprocess_fast(
 
 @pytest.fixture(scope="module")
 def killed_chunked_states(ont, tmp_path_factory):
-    """Build reusable killed chunked-realign snapshots once per kill point."""
+    """Build reusable SIGKILL chunked-realign snapshots once per kill point."""
     if platform.system() == "Windows":
         return {}
 
     def _build(root: Path) -> None:
         mid_chunk = root / "mid-chunk"
-        killed = _kill_chunked_in_process(
-            [*_chunked_argv(ont, mid_chunk), "--no-preflight"], MAPPING, 3
+        work_chunk = root / "work-chunk"
+        work_chunk.mkdir()
+        killed = _kill_chunked_subprocess_fast(
+            work_chunk,
+            [*_chunked_argv(ont, mid_chunk), "--no-preflight"],
+            MAPPING,
+            3,
         )
-        assert killed.returncode != 0
+        assert killed.returncode == -signal.SIGKILL, killed.stderr
 
         mid_assembly = root / "mid-assembly"
         shutil.copytree(mid_chunk, mid_assembly)
@@ -835,26 +744,19 @@ def killed_chunked_states(ont, tmp_path_factory):
             GROUP_SORT,
             2,
         )
-        assert killed.returncode != 0
+        assert killed.returncode == -signal.SIGKILL, killed.stderr
 
         mid_index = root / "mid-index"
         shutil.copytree(mid_assembly, mid_index)
-        killed = _kill_chunked_in_process(
-            [*_chunked_argv(ont, mid_index), "--no-preflight"], INDEXING, 1
+        work_idx = root / "work-idx"
+        work_idx.mkdir()
+        killed = _kill_chunked_subprocess_fast(
+            work_idx,
+            [*_chunked_argv(ont, mid_index), "--no-preflight"],
+            INDEXING,
+            1,
         )
-        if killed.returncode == 0:
-            # Fallback when sambamba is absent and samtools index uses restricted_hts_env.
-            shutil.rmtree(mid_index)
-            shutil.copytree(mid_assembly, mid_index)
-            work_idx = root / "work-idx"
-            work_idx.mkdir()
-            killed = _kill_chunked_subprocess_fast(
-                work_idx,
-                [*_chunked_argv(ont, mid_index), "--no-preflight"],
-                INDEXING,
-                1,
-            )
-        assert killed.returncode != 0
+        assert killed.returncode == -signal.SIGKILL, killed.stderr
 
     entry = _session_cache_entry(
         tmp_path_factory,
@@ -1075,9 +977,9 @@ def test_a_url_realigns_in_chunks_like_the_local_file(
         size = _chunk_size(str(local))
         argv = ["--input", url, "--ref", ont["ref"], "--threads", "1",
                 "--memory", "256M", "--chunk-size", size, "--no-preflight"]  # fmt: skip
-        killed = _kill_chunked_in_process(argv, MAPPING, 3, cwd=work)
+        killed = _kill_chunked_subprocess_fast(tmp_path, argv, MAPPING, 3, cwd=work)
         resumed, _ = _realign_in_process(argv, cwd=work)
-    assert killed.returncode != 0
+    assert killed.returncode == -signal.SIGKILL, killed.stderr
     assert resumed.returncode == 0, resumed.stderr
     assert "Detected ont reads" in resumed.stderr
     assert "Resuming the chunked alignment" in resumed.stderr

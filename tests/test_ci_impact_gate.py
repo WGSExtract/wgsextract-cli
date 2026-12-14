@@ -17,7 +17,6 @@ from typing import Any
 import coverage
 import pytest
 
-from scripts import ci_impact_gate
 from scripts.ci_github import GitHub
 from scripts.ci_impact_backstop import (
     attribution,
@@ -458,16 +457,13 @@ def test_backstop_requires_reproduction_after_a_clean_boundary() -> None:
 
 def test_symbol_gate_reports_bad_legacy_selection_without_a_traceback(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     output = tmp_path / "decision.json"
-    monkeypatch.chdir(Path(__file__).resolve().parents[1])
-    monkeypatch.setattr(
-        sys,
-        "argv",
+    result = subprocess.run(
         [
-            "ci_impact_gate",
+            sys.executable,
+            "-m",
+            "scripts.ci_impact_gate",
             "--legacy",
             "tests/test_writer.py",
             "--event",
@@ -479,13 +475,14 @@ def test_symbol_gate_reports_bad_legacy_selection_without_a_traceback(
             "--output",
             str(output),
         ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
-    with pytest.raises(SystemExit) as exited:
-        ci_impact_gate.main()
-    stderr = capsys.readouterr().err
-    assert exited.value.code == 2
-    assert "--legacy" in stderr and "JSON array" in stderr
-    assert "Traceback" not in stderr
+    assert result.returncode == 2
+    assert "--legacy" in result.stderr and "JSON array" in result.stderr
+    assert "Traceback" not in result.stderr
     assert not output.exists()
 
 
