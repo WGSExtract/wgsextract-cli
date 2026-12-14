@@ -344,8 +344,8 @@ import json
 import runpy
 import sys
 
-{redirect_snippet}preloaded = set(sys.modules)
-import wgsextract_cli.main
+preloaded = set(sys.modules)
+{redirect_snippet}import wgsextract_cli.main
 argv = {argv!r}
 with contextlib.redirect_stdout(io.StringIO()):
     if argv is None:

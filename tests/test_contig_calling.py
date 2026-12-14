@@ -135,26 +135,35 @@ def _sorted_sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
     return str(bam_path)
 
 
-def _matches_real_tool(exe: str, expected: Path | None, tool_name: str) -> bool:
-    if expected is None:
-        return False
+def _resolve_cacheable_tool(tool_name: str) -> Path | None:
     configured = get_tool_path(tool_name)
     if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_real_tool(exe: str, expected: Path | None, env: Any = None) -> bool:
+    if expected is None:
+        return False
+    if env is not None and not os.path.isabs(exe):
         return False
     try:
-        if Path(configured).resolve() != expected:
-            return False
         candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
         return bool(candidate and Path(candidate).resolve() == expected)
     except OSError:
         return False
 
 
-def _run_pysam_samtools_query(cmd: list[str]) -> tuple[int, str, str] | None:
+def _run_pysam_samtools_query(
+    cmd: list[str], expected_samtools: Path | None, env: Any = None
+) -> tuple[int, str, str] | None:
     if (
         _pysam is None
         or len(cmd) < 3
-        or not _matches_real_tool(cmd[0], _REAL_SAMTOOLS, "samtools")
+        or not _matches_real_tool(cmd[0], expected_samtools, env)
     ):
         return None
     args = cmd[1:]
@@ -255,6 +264,8 @@ def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             real_terminate(real)
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    expected_samtools = _resolve_cacheable_tool("samtools")
+    expected_bcftools = _resolve_cacheable_tool("bcftools")
     base_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
     htslib_spawn = process_registry.ProcessRegistry.spawn
@@ -272,7 +283,9 @@ def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         if same_cwd and stdin in (None, subprocess.DEVNULL):
-            result = _run_pysam_samtools_query(cmd_list)
+            result = _run_pysam_samtools_query(
+                cmd_list, expected_samtools, kwargs.get("env")
+            )
             if result is not None:
                 code, stdout_text, stderr_text = result
                 text = bool(kwargs.get("text") or kwargs.get("encoding"))
@@ -300,7 +313,9 @@ def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         if (
             cmd_list
             and Path(cmd_list[0]).stem.lower() == "bcftools"
-            and not _matches_real_tool(cmd_list[0], _REAL_BCFTOOLS, "bcftools")
+            and not _matches_real_tool(
+                cmd_list[0], expected_bcftools, kwargs.get("env")
+            )
         ):
             return base_spawn(self, name, cmd, factory=factory, **kwargs)
         return htslib_spawn(self, name, cmd, factory=factory, **kwargs)

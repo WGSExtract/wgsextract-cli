@@ -89,21 +89,36 @@ _SAMTOOLS_LOCK = threading.Lock()
 _BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 
 
-def _is_real_samtools(exe: str) -> bool:
+def _resolve_cacheable_samtools() -> Path | None:
     configured = get_tool_path("samtools")
     if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_samtools(exe: str, expected: Path | None, env: Any = None) -> bool:
+    if expected is None:
+        return False
+    if env is not None and not os.path.isabs(exe):
         return False
     try:
         candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
-        return bool(
-            candidate and Path(candidate).resolve() == Path(configured).resolve()
-        )
+        return bool(candidate and Path(candidate).resolve() == expected)
     except OSError:
         return False
 
 
-def _run_pysam_samtools_query(cmd: list[str]) -> tuple[int, str, str] | None:
-    if _pysam is None or len(cmd) < 3 or not _is_real_samtools(cmd[0]):
+def _run_pysam_samtools_query(
+    cmd: list[str], expected_samtools: Path | None, env: Any = None
+) -> tuple[int, str, str] | None:
+    if (
+        _pysam is None
+        or len(cmd) < 3
+        or not _matches_samtools(cmd[0], expected_samtools, env)
+    ):
         return None
     args = cmd[1:]
     if args[0] == "view" and args[1] == "-H":
@@ -177,6 +192,9 @@ def _fast_realign_resources_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
     if _pysam is None:
         return
+    expected_samtools = _resolve_cacheable_samtools()
+    if expected_samtools is None:
+        return
     real_terminate = process_registry.terminate_trees
 
     def _safe_terminate(processes: Sequence[Any]) -> None:
@@ -206,7 +224,9 @@ def _fast_realign_resources_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         if same_cwd and stdin in (None, subprocess.DEVNULL):
-            result = _run_pysam_samtools_query(cmd_list)
+            result = _run_pysam_samtools_query(
+                cmd_list, expected_samtools, kwargs.get("env")
+            )
             if result is not None:
                 code, stdout_text, stderr_text = result
                 text = bool(kwargs.get("text") or kwargs.get("encoding"))
