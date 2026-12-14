@@ -2,12 +2,12 @@ import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
-import { isIP } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { build, createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { createHostAllowlist } from "./allowed-hosts.mjs";
 import { guidedAncestryBody } from "./mock-ancestry.mjs";
 import { formatToolResponse } from "./preview-tools.mjs";
 import { connectRealApi } from "./real-api.mjs";
@@ -303,32 +303,10 @@ function createPreviewApiMiddleware(getActivePort, isStaticFile = () => false) {
   };
 }
 
-const configuredAllowedHosts = (values["allowed-host"] ?? [])
-  .map((entry) => entry.trim().toLowerCase())
-  .filter(Boolean);
-
-function parseHostHeader(hostHeader) {
-  if (typeof hostHeader !== "string" || hostHeader.length === 0) return null;
-  if (hostHeader.startsWith("[")) {
-    const match = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(hostHeader);
-    if (!match) return null;
-    if (match[2] !== undefined && Number(match[2]) > 65535) return null;
-    return isIP(match[1]) === 6 ? match[1].toLowerCase() : null;
-  }
-  const match = /^([^:\s/]+)(?::(\d{1,5}))?$/.exec(hostHeader);
-  if (!match) return null;
-  if (match[2] !== undefined && Number(match[2]) > 65535) return null;
-  return match[1].toLowerCase();
-}
-
-function isAllowedHost(hostHeader) {
-  const host = parseHostHeader(hostHeader);
-  if (!host) return false;
-  if (isIP(host) !== 0 || host === "localhost" || host.endsWith(".localhost")) return true;
-  return configuredAllowedHosts.some((allowed) =>
-    allowed.startsWith(".") ? host === allowed.slice(1) || host.endsWith(allowed) : host === allowed
-  );
-}
+const isAllowedHost = createHostAllowlist({
+  bindHost: values.host,
+  allowedHosts: values["allowed-host"] ?? [],
+});
 
 let target = real?.target;
 if (!target) {

@@ -176,6 +176,23 @@ async function runBundleBuild(root, outDir, signal) {
   }
 }
 
+async function awaitWithAbort(promise, signal) {
+  if (signal?.aborted) throw new Error("Preview bundle preparation aborted");
+  if (!signal) return promise;
+  let onAbort;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_resolve, reject) => {
+        onAbort = () => reject(new Error("Preview bundle preparation aborted"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /**
  * Prepare a content-addressed prebuilt preview bundle for browser tests (#2297).
  * Built once per source stamp and shared read-only across all browser test files.
@@ -187,19 +204,19 @@ export async function preparePreviewBundle(root, signal, { buildBundle = runBund
   if (readyBundles.has(bundleDir) && isPreviewBundleReady(bundleDir)) return bundleDir;
 
   pruneStaleBundleDirs(resolvedRoot, bundleDir);
-  if (isPreviewBundleReady(bundleDir)) {
-    readyBundles.add(bundleDir);
-    return bundleDir;
-  }
 
-  const existingBuild = inflightBuilds.get(bundleDir);
-  if (existingBuild) {
-    await existingBuild.catch(() => undefined);
+  while (true) {
     if (signal?.aborted) throw new Error("Preview bundle preparation aborted");
     if (isPreviewBundleReady(bundleDir)) {
       readyBundles.add(bundleDir);
       return bundleDir;
     }
+    const existingBuild = inflightBuilds.get(bundleDir);
+    if (!existingBuild) break;
+    await awaitWithAbort(
+      existingBuild.catch(() => undefined),
+      signal
+    );
   }
 
   const stagingOwner = createOwnerRecord();

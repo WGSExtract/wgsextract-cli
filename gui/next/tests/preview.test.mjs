@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { instrumentPage, launchBrowser } from "./browser.mjs";
+import { createHostAllowlist } from "../scripts/allowed-hosts.mjs";
+import { createScopedBrowserHandle, instrumentPage } from "./browser.mjs";
 import { preparePreviewBundle, previewBundlePath, pruneStaleBundleDirs } from "./preview-bundle.mjs";
 import { describePreviewForUrl, startPreview } from "./preview.mjs";
 import { preparePreviewCache, rootCacheTag, writeOwnerJsonAtomic } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
+
+before(
+  async (t) => {
+    await preparePreviewBundle(nextRoot, t.signal);
+  },
+  { timeout: 120_000 }
+);
 
 async function stopsAnswering(url) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -764,28 +772,189 @@ test(
   }
 );
 
+test("createHostAllowlist allows explicit non-wildcard --host while rejecting unrelated hosts (#2297)", () => {
+  const withExplicitHost = createHostAllowlist({ bindHost: "bind.example", allowedHosts: [".trusted.example"] });
+  assert.equal(withExplicitHost("bind.example:5173"), true);
+  assert.equal(withExplicitHost("sub.trusted.example:5173"), true);
+  assert.equal(withExplicitHost("localhost:5173"), true);
+  assert.equal(withExplicitHost("127.0.0.1:5173"), true);
+  assert.equal(withExplicitHost("[::1]:5173"), true);
+  assert.equal(withExplicitHost("evil.example:5173"), false);
+  assert.equal(withExplicitHost(""), false);
+
+  const withWildcardHost = createHostAllowlist({ bindHost: "0.0.0.0", allowedHosts: [] });
+  assert.equal(withWildcardHost("0.0.0.0:5173"), true);
+  assert.equal(withWildcardHost("evil.example:5173"), false);
+
+  const withIpv6Wildcard = createHostAllowlist({ bindHost: "::", allowedHosts: [] });
+  assert.equal(withIpv6Wildcard("evil.example:5173"), false);
+});
+
 test(
-  "scoped Browser handle tracks closed state and detaches listeners without closing the shared browser (#2297)",
+  "preparePreviewBundle waiter abort rejects promptly without aborting the builder and coalesces retries (#2297)",
   { timeout: 30_000 },
   async (t) => {
-    await t.test("closing one test handle marks it closed and detaches listeners", async (sub) => {
-      const browser = await launchBrowser(sub);
-      assert.equal(browser.isConnected(), true);
-      const onDisconnect = () => {};
-      browser.on("disconnected", onDisconnect);
-      await browser.close();
-      assert.equal(browser.isConnected(), false);
-      assert.deepEqual(browser.contexts(), []);
-      await assert.rejects(() => browser.newPage(), /Browser has been closed/);
-      await assert.rejects(() => browser.newContext(), /Browser has been closed/);
-    });
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-waiter-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    mkdirSync(path.join(fakeNext, "node_modules"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "src"), { recursive: true });
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const x = 1;\n", "utf8");
 
-    await t.test("subsequent test still receives a live shared browser handle", async (sub) => {
-      const browser = await launchBrowser(sub);
-      assert.equal(browser.isConnected(), true);
-      const page = await browser.newPage();
-      assert.equal(browser.contexts().length, 1);
-      await page.close();
+    let releaseBuild;
+    let builderSignalAborted = false;
+    let buildStarted;
+    const startedPromise = new Promise((resolve) => {
+      buildStarted = resolve;
     });
+    const slowBuild = async (_root, outDir, buildSignal) => {
+      buildStarted();
+      await new Promise((resolve) => {
+        releaseBuild = resolve;
+      });
+      builderSignalAborted = Boolean(buildSignal?.aborted);
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), "<head></head><body>ok</body>", "utf8");
+    };
+
+    const builderController = new AbortController();
+    const waiterController = new AbortController();
+    const builderPromise = preparePreviewBundle(fakeNext, builderController.signal, { buildBundle: slowBuild });
+    await startedPromise;
+    const waiterPromise = preparePreviewBundle(fakeNext, waiterController.signal, { buildBundle: slowBuild });
+
+    waiterController.abort();
+    await assert.rejects(() => waiterPromise, /Preview bundle preparation aborted/);
+    releaseBuild();
+    const builtDir = await builderPromise;
+    assert.equal(builderSignalAborted, false, "Aborting a waiter must not abort the active builder");
+    assert.equal(statSync(path.join(builtDir, "index.html")).isFile(), true);
+
+    // Retry coalescing after a failed initial build: two waiters share one replacement build.
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const x = 2;\n", "utf8");
+    let attempts = 0;
+    let failFirst;
+    let firstStarted;
+    const firstStartedPromise = new Promise((resolve) => {
+      firstStarted = resolve;
+    });
+    const flakyBuild = async (_root, outDir) => {
+      attempts += 1;
+      if (attempts === 1) {
+        firstStarted();
+        await new Promise((_resolve, reject) => {
+          failFirst = () => reject(new Error("transient build failure"));
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), "<head></head><body>recovered</body>", "utf8");
+    };
+
+    const firstCaller = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    await firstStartedPromise;
+    const waiterA = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    const waiterB = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    failFirst();
+    await assert.rejects(() => firstCaller, /transient build failure/);
+    const [dirA, dirB] = await Promise.all([waiterA, waiterB]);
+    assert.equal(dirA, dirB);
+    assert.equal(attempts, 2, "Concurrent waiters after a failed build must coalesce onto one replacement build");
   }
 );
+
+test("scoped Browser handle closes racing contexts, detaches listeners, and isolates context events (#2297)", async (t) => {
+  function createFakeSharedBrowser() {
+    const emitter = new EventEmitter();
+    let seq = 0;
+    const liveContexts = new Set();
+    let releasePendingContext = null;
+
+    const makeContext = () => {
+      const context = new EventEmitter();
+      context.id = ++seq;
+      context.closed = false;
+      context.close = async () => {
+        if (context.closed) return;
+        context.closed = true;
+        liveContexts.delete(context);
+        context.emit("close");
+      };
+      context.newPage = async () => ({ context: () => context, addInitScript: async () => undefined });
+      liveContexts.add(context);
+      return context;
+    };
+
+    return Object.assign(emitter, {
+      liveContexts,
+      isConnected: () => true,
+      async newContext(options = {}) {
+        if (options.defer) {
+          await new Promise((resolve) => {
+            releasePendingContext = resolve;
+          });
+        }
+        const ctx = makeContext();
+        emitter.emit("context", ctx);
+        return ctx;
+      },
+      async newPage() {
+        const ctx = makeContext();
+        emitter.emit("context", ctx);
+        return ctx.newPage();
+      },
+      releasePending() {
+        releasePendingContext?.();
+        releasePendingContext = null;
+      },
+    });
+  }
+
+  const shared = createFakeSharedBrowser();
+  const hooksA = [];
+  const hooksB = [];
+  const handleA = createScopedBrowserHandle({ after: (fn) => hooksA.push(fn) }, shared);
+  const handleB = createScopedBrowserHandle({ after: (fn) => hooksB.push(fn) }, shared);
+
+  // Two simultaneous handles isolate "context" events per handle.
+  const seenByA = [];
+  const seenByB = [];
+  handleA.on("context", (ctx) => seenByA.push(ctx.id));
+  handleB.on("context", (ctx) => seenByB.push(ctx.id));
+  const ctxA = await handleA.newContext();
+  const ctxB = await handleB.newContext();
+  assert.deepEqual(seenByA, [ctxA.id], "Handle A must only receive its own context events");
+  assert.deepEqual(seenByB, [ctxB.id], "Handle B must only receive its own context events");
+  assert.equal(shared.listenerCount("context"), 0, "Scoped context listeners must not attach to the shared browser");
+
+  // Closing handleA while a newContext() is in flight must close the late-arriving context and never leak it.
+  let disconnectedFired = 0;
+  handleA.on("disconnected", () => {
+    disconnectedFired += 1;
+  });
+  assert.equal(shared.listenerCount("disconnected"), 1);
+
+  const racingContext = handleA.newContext({ defer: true });
+  const closingA = handleA.close();
+  assert.equal(handleA.isConnected(), false);
+  shared.releasePending();
+  await assert.rejects(() => racingContext, /Browser has been closed/);
+  await closingA;
+
+  assert.equal(ctxA.closed, true);
+  assert.equal(shared.liveContexts.size, 1, "Only handle B's context should remain live");
+  assert.equal(shared.liveContexts.has(ctxB), true);
+  assert.equal(shared.listenerCount("disconnected"), 0, "Handle A's listeners must detach on close");
+  shared.emit("disconnected");
+  assert.equal(disconnectedFired, 0);
+  await assert.rejects(() => handleA.newPage(), /Browser has been closed/);
+  await assert.rejects(() => handleA.newContext(), /Browser has been closed/);
+
+  // Handle B remains live and closes cleanly on its own teardown.
+  assert.equal(handleB.isConnected(), true);
+  assert.deepEqual(handleB.contexts(), [ctxB]);
+  await Promise.all(hooksB.map((fn) => fn()));
+  assert.equal(ctxB.closed, true);
+  assert.equal(shared.liveContexts.size, 0);
+  assert.equal(t.signal.aborted, false);
+});

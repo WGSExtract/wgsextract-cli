@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright";
 import { describePreviewForUrl } from "./preview.mjs";
@@ -179,6 +180,161 @@ async function acquireSharedBrowser(targetEngine) {
   }
 }
 
+export function createScopedBrowserHandle(t, shared, prepare = async (page) => page) {
+  const ownedContexts = new Set();
+  const pendingCreations = new Set();
+  const registeredListeners = [];
+  const contextEvents = new EventEmitter();
+  let closed = false;
+  let closePromise = null;
+  const assertOpen = () => {
+    if (closed) throw new Error("Browser has been closed");
+  };
+  const trackContext = (context) => {
+    ownedContexts.add(context);
+    context.once("close", () => ownedContexts.delete(context));
+    return context;
+  };
+  const createTracked = (factory) => {
+    if (closed) return Promise.reject(new Error("Browser has been closed"));
+    const pending = (async () => {
+      const { context, result } = await factory();
+      if (closed) {
+        await context.close().catch(() => undefined);
+        throw new Error("Browser has been closed");
+      }
+      trackContext(context);
+      contextEvents.emit("context", context);
+      return result;
+    })();
+    const settled = pending.catch(() => undefined);
+    pendingCreations.add(settled);
+    void settled.finally(() => pendingCreations.delete(settled));
+    return pending;
+  };
+  const removeTrackedListener = (event, listener) => {
+    if (event === "context") {
+      contextEvents.off("context", listener);
+      return;
+    }
+    for (let index = registeredListeners.length - 1; index >= 0; index--) {
+      const entry = registeredListeners[index];
+      if (entry.event === event && (entry.listener === listener || entry.wrapped === listener)) {
+        registeredListeners.splice(index, 1);
+        shared.off(event, entry.wrapped);
+      }
+    }
+  };
+  const closeOwned = () => {
+    if (!closePromise) {
+      closed = true;
+      contextEvents.removeAllListeners();
+      for (const entry of registeredListeners.splice(0)) {
+        shared.off(entry.event, entry.wrapped);
+      }
+      closePromise = (async () => {
+        while (pendingCreations.size > 0) {
+          await Promise.all([...pendingCreations]);
+        }
+        const contexts = [...ownedContexts];
+        ownedContexts.clear();
+        await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+      })();
+    }
+    return closePromise;
+  };
+  t.after(closeOwned);
+
+  const proxy = new globalThis.Proxy(shared, {
+    get(target, property, receiver) {
+      if (property === "isConnected") {
+        return () => !closed && target.isConnected();
+      }
+      if (property === "newPage") {
+        return (...args) =>
+          createTracked(async () => {
+            const page = await target.newPage(...args);
+            const context = page.context();
+            if (closed) return { context, result: page };
+            try {
+              return { context, result: await prepare(page) };
+            } catch (error) {
+              await context.close().catch(() => undefined);
+              throw error;
+            }
+          });
+      }
+      if (property === "newContext") {
+        return (...args) =>
+          createTracked(async () => {
+            const context = await target.newContext(...args);
+            const originalContextNewPage = context.newPage.bind(context);
+            context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
+            return { context, result: context };
+          });
+      }
+      if (property === "close") {
+        return closeOwned;
+      }
+      if (property === "contexts") {
+        return () => (closed ? [] : [...ownedContexts]);
+      }
+      if (property === "on" || property === "addListener" || property === "prependListener") {
+        return (event, listener) => {
+          assertOpen();
+          if (event === "context") {
+            contextEvents[property]("context", listener);
+            return proxy;
+          }
+          registeredListeners.push({ event, listener, wrapped: listener });
+          target[property](event, listener);
+          return proxy;
+        };
+      }
+      if (property === "once" || property === "prependOnceListener") {
+        return (event, listener) => {
+          assertOpen();
+          if (event === "context") {
+            contextEvents[property]("context", listener);
+            return proxy;
+          }
+          const entry = { event, listener, wrapped: null };
+          entry.wrapped = (...args) => {
+            const index = registeredListeners.indexOf(entry);
+            if (index >= 0) registeredListeners.splice(index, 1);
+            return listener(...args);
+          };
+          registeredListeners.push(entry);
+          target[property](event, entry.wrapped);
+          return proxy;
+        };
+      }
+      if (property === "off" || property === "removeListener") {
+        return (event, listener) => {
+          removeTrackedListener(event, listener);
+          return proxy;
+        };
+      }
+      if (property === "removeAllListeners") {
+        return (event) => {
+          if (event === undefined || event === "context") contextEvents.removeAllListeners("context");
+          for (let index = registeredListeners.length - 1; index >= 0; index--) {
+            const entry = registeredListeners[index];
+            if (event === undefined || entry.event === event) {
+              registeredListeners.splice(index, 1);
+              shared.off(entry.event, entry.wrapped);
+            }
+          }
+          return proxy;
+        };
+      }
+      const value = globalThis.Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return proxy;
+}
+
 /**
  * Pages start with the health task acknowledgement given, so suites that open
  * health tasks test those pages; pass `acknowledgeHealthTasks: false` to test the acknowledgement.
@@ -210,114 +366,5 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
   }
 
   const shared = await acquireSharedBrowser(engine);
-  const ownedContexts = new Set();
-  const registeredListeners = [];
-  let closed = false;
-  let closePromise = null;
-  const assertOpen = () => {
-    if (closed) throw new Error("Browser has been closed");
-  };
-  const trackContext = (context) => {
-    ownedContexts.add(context);
-    context.once("close", () => ownedContexts.delete(context));
-    return context;
-  };
-  const removeTrackedListener = (event, listener) => {
-    for (let index = registeredListeners.length - 1; index >= 0; index--) {
-      const entry = registeredListeners[index];
-      if (entry.event === event && (entry.listener === listener || entry.wrapped === listener)) {
-        registeredListeners.splice(index, 1);
-        shared.off(event, entry.wrapped);
-      }
-    }
-  };
-  const closeOwned = () => {
-    if (!closePromise) {
-      closed = true;
-      for (const entry of registeredListeners.splice(0)) {
-        shared.off(entry.event, entry.wrapped);
-      }
-      const contexts = [...ownedContexts];
-      ownedContexts.clear();
-      closePromise = Promise.all(contexts.map((context) => context.close().catch(() => undefined))).then(
-        () => undefined
-      );
-    }
-    return closePromise;
-  };
-  t.after(closeOwned);
-
-  const proxy = new globalThis.Proxy(shared, {
-    get(target, property, receiver) {
-      if (property === "isConnected") {
-        return () => !closed && target.isConnected();
-      }
-      if (property === "newPage") {
-        return async (...args) => {
-          assertOpen();
-          const page = await target.newPage(...args);
-          trackContext(page.context());
-          return prepare(page);
-        };
-      }
-      if (property === "newContext") {
-        return async (...args) => {
-          assertOpen();
-          const context = trackContext(await target.newContext(...args));
-          const originalContextNewPage = context.newPage.bind(context);
-          context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
-          return context;
-        };
-      }
-      if (property === "close") {
-        return closeOwned;
-      }
-      if (property === "contexts") {
-        return () => (closed ? [] : [...ownedContexts]);
-      }
-      if (property === "on" || property === "addListener" || property === "prependListener") {
-        return (event, listener) => {
-          assertOpen();
-          registeredListeners.push({ event, listener, wrapped: listener });
-          target[property](event, listener);
-          return proxy;
-        };
-      }
-      if (property === "once" || property === "prependOnceListener") {
-        return (event, listener) => {
-          assertOpen();
-          const entry = { event, listener, wrapped: null };
-          entry.wrapped = (...args) => {
-            const index = registeredListeners.indexOf(entry);
-            if (index >= 0) registeredListeners.splice(index, 1);
-            return listener(...args);
-          };
-          registeredListeners.push(entry);
-          target[property](event, entry.wrapped);
-          return proxy;
-        };
-      }
-      if (property === "off" || property === "removeListener") {
-        return (event, listener) => {
-          removeTrackedListener(event, listener);
-          return proxy;
-        };
-      }
-      if (property === "removeAllListeners") {
-        return (event) => {
-          for (let index = registeredListeners.length - 1; index >= 0; index--) {
-            const entry = registeredListeners[index];
-            if (event === undefined || entry.event === event) {
-              registeredListeners.splice(index, 1);
-              shared.off(entry.event, entry.wrapped);
-            }
-          }
-          return proxy;
-        };
-      }
-      const value = globalThis.Reflect.get(target, property, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  return proxy;
+  return createScopedBrowserHandle(t, shared, prepare);
 }
