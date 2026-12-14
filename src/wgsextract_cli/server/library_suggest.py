@@ -28,7 +28,7 @@ from .library_fingerprint import (
     fingerprint,
     load_panels,
 )
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import LibrarySuggestion, LibrarySuggestionEvidence
 
 MAX_COMPARISONS = 6

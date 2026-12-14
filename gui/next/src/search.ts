@@ -2,10 +2,10 @@ import type { GenomeFile, Person } from "./library.ts";
 import { accessText } from "./routes/access/text.ts";
 import { personHref } from "./routes/library/model.ts";
 import { text } from "./strings.ts";
-import { taskGroupName, tasks } from "./tasks/registry.ts";
+import { taskForTool, taskGroupName, tasks } from "./tasks/registry.ts";
 import { taskHref, toolTaskHref } from "./tasks/routes.ts";
 import { taskSearchText } from "./tasks/task-tools.ts";
-import { catalog, toolGroup } from "./tools/catalog.ts";
+import { catalog } from "./tools/catalog.ts";
 import { compatibleFile } from "./tools/context.ts";
 
 export interface SearchEntry {
@@ -75,13 +75,16 @@ export function searchEntries(
   const taskHrefs = new Set(taskEntries.map(({ href }) => href));
   const taskNames = new Set(taskEntries.map(({ name }) => name));
   const tools: SearchEntry[] = catalog
-    .map(({ slug, label, group, keywords, ops }) => ({
-      key: `tool:${slug}`,
-      name: label,
-      detail: toolGroup(group),
-      keywords: [group, keywords ?? "", ...ops].join(" "),
-      href: toolTaskHref(slug),
-    }))
+    .map(({ slug, label, keywords, ops }) => {
+      const match = taskForTool(slug);
+      return {
+        key: `tool:${slug}`,
+        name: label,
+        detail: match?.task.name,
+        keywords: [match ? taskGroupName(match.task.group) : "", keywords ?? "", ...ops].join(" "),
+        href: toolTaskHref(slug),
+      };
+    })
     .filter(({ href, name }) => !taskHrefs.has(href) && !taskNames.has(name));
   return [...destinations, ...files, ...taskEntries, ...tools]
     .filter(

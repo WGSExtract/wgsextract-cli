@@ -2,23 +2,13 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.methylation import (
     MethylationPileupParams,
     MethylationRegionsParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    HOURS,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.commands._messages.methylation import CLI_HELP
-
-NEEDS = {
-    "methylation pileup": _n(HOURS, "modkit", "samtools", "tabix", optional="bcftools"),
-    "methylation regions": _n(MINUTES, "samtools", optional="modkit"),
-}
 
 
 def register(

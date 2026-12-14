@@ -2,18 +2,10 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.report import ReportParams
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.commands._messages.report import CLI_HELP
-
-NEEDS = {
-    "report": _n(SECONDS, scale=" from existing results"),
-}
 
 
 def register(

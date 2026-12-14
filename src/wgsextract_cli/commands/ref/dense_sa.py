@@ -11,6 +11,7 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._ref_genomes import RefDenseSaParams
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
+from wgsextract_cli.core.dense_suffix_array import _native_inputs
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.native_aligners import NativeAligner, NativeAlignerUnusable
 from wgsextract_cli.core.ref_library import removal as library_removal
@@ -50,32 +51,14 @@ def _build_or_none() -> NativeAligner | None:
         return None
 
 
-def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
-    # BWA tries opening .64.bwt before .bwt to choose the index prefix.
-    for prefix in (f"{ref}.64", ref):
-        bwt = Path(f"{prefix}.bwt")
-        yield bwt
-        if bwt.exists():
-            yield dense_suffix_array.sampling_index(prefix)
-            if probe:
-                yield from dense_suffix_array.side_files(prefix)
-
-
 def reference_read_paths(params: RefDenseSaParams, fasta: Path) -> Iterator[Path]:
     """References dense-SA may open, excluding the FASTA used as a prefix."""
-    if params.delete:
-        return
-    ref = str(fasta)
-    files = dense_suffix_array.side_files(ref)
-    if params.list_files and files:
-        if _build_or_none() is not None:
-            yield from _native_inputs(ref, probe=True)
-        return
-    yield dense_suffix_array.sampling_index(ref)
-    if not params.list_files:
-        target = dense_suffix_array.side_file(ref, params.interval)
-        # Building replaces the target; the subsequent probe can read the others.
-        yield from (path for path in _native_inputs(ref, probe=True) if path != target)
+    return dense_suffix_array.dense_sa_read_paths(
+        fasta,
+        delete=params.delete,
+        list_files=params.list_files,
+        interval=params.interval,
+    )
 
 
 def _readable_interval(native: NativeAligner, ref: str) -> int | None:

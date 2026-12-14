@@ -1,16 +1,37 @@
 """VCF input selection and callset kind detection."""
 
 import gzip
+import re
 import subprocess
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from .paths import is_cloud_offline_path
 
+_SV_NAME_TOKENS = {"sv", "svs", "pbsv", "sniffles"}
 _FAST_SCAN_MAX_BYTES = 256 * 1024
 _FIXED_VCF_COLUMNS = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
+
+
+def detect_vcf_type(vcf_path: str) -> str:
+    """Guess SNV/InDel, CNV, or SV from file-name tokens (e.g. sample_sv.vcf.gz)."""
+    tokens = set(re.split(r"[^a-z0-9]+", Path(vcf_path).name.lower()))
+    if "cnv" in tokens:
+        return "cnv"
+    if tokens & _SV_NAME_TOKENS:
+        return "sv"
+    return "snp-indel"
+
+
+def vcf_workflow_annotations(vcf_type: str) -> tuple[str, ...]:
+    if vcf_type == "snp-indel":
+        return (
+            "clinvar", "revel", "phylop", "cadd", "gerp", "gnomad",
+            "spliceai", "alphamissense", "pharmgkb", "vep",
+        )  # fmt: skip
+    return "clinvar", "gnomad"  # CNVs and SVs
 
 
 def vcf_input_option(args: object) -> Literal["vcf_input", "input"] | None:
@@ -36,6 +57,27 @@ def vcf_input_option(args: object) -> Literal["vcf_input", "input"] | None:
 def select_vcf_input(args: object) -> str | None:
     option = vcf_input_option(args)
     return str(getattr(args, option)) if option else None
+
+
+def resolve_vcf_input(args: Any) -> None:
+    """Leave set only the option naming the VCF the command reads, so that
+    only it is checked and recorded as an input: ``vcf_input`` (config
+    default_input_vcf when not given) or ``input``, as ``select_vcf_input``
+    picks; neither when ``vcf trio --proband`` names it. Idempotent."""
+    from .config import settings
+    from .vcf_repair import ftdna_pipe_mode
+
+    explicit: set[str] = getattr(args, "_explicit_dests", set())
+    if getattr(args, "vcf_input", None) is None and "vcf_input" not in explicit:
+        args.vcf_input = settings.get("default_input_vcf")
+    if getattr(args, "proband", None) or ftdna_pipe_mode(args):
+        args.input = args.vcf_input = None
+        return
+    option = vcf_input_option(args)
+    if option != "vcf_input":
+        args.vcf_input = None
+    if option != "input":
+        args.input = None
 
 
 def _is_standard_chrom_header(raw_line: bytes) -> bool:

@@ -3,24 +3,13 @@ from __future__ import annotations
 import argparse
 from functools import wraps
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.analyze import (
     AnalyzeBatchGenParams,
     AnalyzeComprehensiveParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _CALL,
-    HOURS,
-    INSTANT,
-    _n,
-)
 from wgsextract_cli.core.command_messages.analyze import CLI_HELP
-
-NEEDS = {
-    "analyze comprehensive": _n(HOURS, *_CALL, optional="bgzip"),
-    "analyze batch-gen": _n(INSTANT),
-}
 
 
 def register(

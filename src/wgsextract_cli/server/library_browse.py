@@ -37,7 +37,7 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.policy import load_default_policy
 
 from .library import _id, _kind, _linked, _visible, file_stamp, stat_ctime_reliable
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
 if TYPE_CHECKING:

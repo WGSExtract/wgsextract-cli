@@ -92,7 +92,7 @@ def _forbid_open(monkeypatch: pytest.MonkeyPatch, forbidden: Path) -> Iterator[N
 
 def _bind_default_library(ref_lib: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )

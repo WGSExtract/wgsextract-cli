@@ -12,6 +12,7 @@ import { fieldType, groupedFields, type Draft, type Field, type InputSchema, typ
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
 import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { taskRecipeErrors, taskRecipes } from "./task-recipes.ts";
 import { yfullRecipe } from "./yfull-recipe.ts";
 import { validPgsIds } from "./ordered-values.ts";
 
@@ -19,6 +20,7 @@ export const scoresOp = "annotate/chain";
 const registry: Readonly<Record<string, Recipe | undefined>> = {
   ...recipes,
   ...fileRecipes,
+  ...taskRecipes,
 };
 export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
@@ -238,7 +240,7 @@ export function recipeErrors(
   drafts: Record<string, Draft>,
   options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ) {
-  const errors = fileRecipeErrors(op, drafts);
+  const errors = { ...fileRecipeErrors(op, drafts), ...taskRecipeErrors(op, drafts) };
   const recipe = recipeFor(op, slug);
   const rows = resolveRows(schema, recipe, op);
   for (const field of rows) {

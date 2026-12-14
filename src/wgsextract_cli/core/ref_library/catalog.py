@@ -3,12 +3,14 @@ from __future__ import annotations
 import csv
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.utils import WGSExtractError
 
 _ASSETS = absolute_path(__file__).parents[2] / "assets"
 _REFERENCE_TERMS_ALIASES = {
@@ -258,3 +260,15 @@ def is_y_par_masked(code_or_file: str) -> bool | None:
         if genome["final"] == key or genome["code"] == code_or_file:
             return genome.get("y_par_masked")
     return None
+
+
+def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
+    genomes = get_available_genomes()
+    choice = install.upper()
+    # A code names the genome on every mirror that hosts it, in catalog order.
+    targets = [g for g in genomes if g["code"].upper() == choice]
+    if not targets and choice.isdigit() and 0 < int(choice) <= len(genomes):
+        targets = [genomes[int(choice) - 1]]
+    if not targets:
+        raise WGSExtractError(f"Genome '{install}' not found in library.")
+    return targets

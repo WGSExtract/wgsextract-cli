@@ -2,21 +2,14 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.raw import (
     RawCompareParams,
     RawInfoParams,
     RawPhaseParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import MINUTES, SECONDS, _n
 from wgsextract_cli.core.command_messages.raw import CLI_HELP
-
-NEEDS = {
-    "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
-    "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
-    "raw phase": _n(MINUTES, "bgzip", "samtools"),
-}
 
 cmd_info = command_handler("wgsextract_cli.commands.raw_info", "cmd_info")
 cmd_compare = command_handler("wgsextract_cli.commands.raw_compare", "cmd_compare")

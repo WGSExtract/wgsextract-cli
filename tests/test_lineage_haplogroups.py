@@ -4,30 +4,35 @@ import csv
 import gzip
 import json
 import logging
+import os
 import random
 import sys
 import textwrap
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
-    write_fasta,
 )
+from tests.htslib_helpers import write_fasta as _build_fasta
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.commands._lineage.ydna import _yleaf_build
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -42,6 +47,111 @@ from wgsextract_cli.ydna.yleaf_native.trees import MANIFEST
 pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_versions")]
 
 _HAPLOGREP = '"SampleID"\t"Range"\t"Haplogroup"\t"Rank"\t"Quality"\n'
+_REAL_PYTHON = Path(sys.executable).resolve()
+_IN_PROCESS_HAPLOGREP: dict[Path, tuple[str, int]] = {}
+_MITO_BAM_CACHE: dict[tuple[int, tuple[str, ...]], dict[str, bytes]] = {}
+_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
+
+
+def write_fasta(path: Path, sequences: dict[str, str]) -> Path:
+    key = tuple(sorted(sequences.items()))
+    cached = _FASTA_CACHE.get(key)
+    if cached is None:
+        built = _build_fasta(path, sequences)
+        cached = (built.read_bytes(), Path(f"{built}.fai").read_bytes())
+        _FASTA_CACHE[key] = cached
+        return built
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(cached[0])
+    Path(f"{path}.fai").write_bytes(cached[1])
+    return path
+
+
+def _run_in_process_haplogrep(
+    script: Path,
+    argv: list[str],
+    cwd: str | os.PathLike[str] | None,
+    spec: tuple[str, int],
+) -> tuple[int, str, str]:
+    result_text, code = spec
+    if not argv:
+        return 0, "Haplogrep 3 3.2.2\n", ""
+    if "--in" not in argv:
+        return 1, "", "ValueError: '--in' is not in list\n"
+    given = argv[argv.index("--in") + 1]
+    with gzip.open(given, "rt", encoding="utf-8") as stream:
+        lines = [line.rstrip("\n") for line in stream]
+    contigs = [f"{line}\n" for line in lines if line.startswith("##contig")]
+    records = [
+        parts[:2] + parts[3:5] + parts[9:10]
+        for line in lines
+        if line[:1] != "#"
+        for parts in [line.split("\t")]
+    ]
+    cfg_dir = Path(cwd) if cwd is not None else Path.cwd()
+    entry = {
+        "argv": argv,
+        "env": os.environ.get("YLEAF_DATA_DIR"),
+        "records": records,
+        "contigs": contigs,
+        "cfg": (cfg_dir / "haplogrep3.yaml").read_text(encoding="utf-8"),
+    }
+    with (script.parent / "calls.jsonl").open("a", encoding="utf-8") as sink:
+        sink.write(json.dumps(entry) + "\n")
+    Path(argv[argv.index("--out") + 1]).write_text(result_text, encoding="utf-8")
+    return code, "", ""
+
+
+@pytest.fixture(autouse=True)
+def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        if len(command) >= 2:
+            try:
+                exe = Path(command[0]).resolve()
+                script = Path(command[1]).resolve()
+            except OSError:
+                exe = None
+                script = None
+            if exe == _REAL_PYTHON and script is not None:
+                spec = _IN_PROCESS_HAPLOGREP.get(script)
+                if spec is not None:
+                    rc, out_text, err_text = _run_in_process_haplogrep(
+                        script,
+                        [str(part) for part in command[2:]],
+                        kwargs.get("cwd"),
+                        spec,
+                    )
+                    text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_stream, stdout_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    stderr_stream, stderr_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(part) for part in command],
+                        rc,
+                        stdout=stdout_stream,
+                        stderr=stderr_stream,
+                        stdout_data=stdout_data,
+                        stderr_data=stderr_data,
+                    )
+        return real_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
 
 def _fake_tool(path: Path, body: str) -> str:
@@ -73,10 +183,15 @@ def _fake_tool(path: Path, body: str) -> str:
 
 
 def _haplogrep(
-    tmp_path: Path, result=_HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n', code=0
+    tmp_path: Path,
+    result: str = _HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n',
+    code: int = 0,
+    *,
+    in_process: bool = True,
 ) -> str:
-    return _fake_tool(
-        tmp_path / "haplogrep.py",
+    target = tmp_path / "haplogrep.py"
+    path = _fake_tool(
+        target,
         f"""\
         if not argv:
             sys.exit(print("Haplogrep 3 3.2.2"))
@@ -88,6 +203,12 @@ def _haplogrep(
         sys.exit({code})
         """,
     )
+    resolved = target.resolve()
+    if in_process:
+        _IN_PROCESS_HAPLOGREP[resolved] = (result, code)
+    else:
+        _IN_PROCESS_HAPLOGREP.pop(resolved, None)
+    return path
 
 
 def _calls(tmp_path: Path) -> list[dict]:
@@ -102,9 +223,7 @@ def _vcf(path: Path, contigs: dict[str, int], body: str, meta: str = "") -> str:
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n" + body
     )  # fmt: skip
-    plain = path.with_suffix("")
-    plain.write_text(text, encoding="utf-8")
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, text)
 
 
 _HG38 = {"chr1": 248_956_422, "chrX": 156_040_895, "chrY": 57_227_415, "chrM": 16_569}
@@ -748,13 +867,24 @@ def _mito_bam(
     tmp_path: Path, mt_length: int, read_groups: tuple[str, ...] = ()
 ) -> tuple[str, Path]:
     """A BAM with 12 reads carrying ALT C at chrM:150 (and none elsewhere)."""
+    key = (mt_length, read_groups)
+    cached = _MITO_BAM_CACHE.get(key)
+    if cached is not None:
+        for name, data in cached.items():
+            (tmp_path / name).write_bytes(data)
+        return str(tmp_path / "kit.bam"), tmp_path / "ref.fa"
     rng = random.Random(3)
     mito = "".join(rng.choice("AGT") for _ in range(mt_length))
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": mito[:500], "chrM": mito})
     header = ["@SQ\tSN:chr1\tLN:500", f"@SQ\tSN:chrM\tLN:{mt_length}"]
     header += [f"@RG\tID:{sample}\tSM:{sample}" for sample in read_groups]
     reads = _reads("chrM", mito, 12, start=120, snp=149) + _reads("chr1", mito, 5)
-    return sam_to_bam(header + reads, tmp_path / "kit.bam"), ref
+    bam = sam_to_bam(header + reads, tmp_path / "kit.bam")
+    _MITO_BAM_CACHE[key] = {
+        name: (tmp_path / name).read_bytes()
+        for name in ("ref.fa", "ref.fa.fai", "kit.bam", "kit.bam.bai")
+    }
+    return bam, ref
 
 
 def test_mt_haplogroup_from_bam_calls_haploid_mtdna_variants(tmp_path):
@@ -1031,13 +1161,12 @@ def _chm13_vcf(path: Path, samples: list[str], refcall: str) -> str:
         + "\n"
         for pos, ref, alt, gt in rows
     )
-    plain = path.with_suffix("")
-    plain.write_text(
+    text = (
         "##fileformat=VCFv4.2\n" + _CHM13_META
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
-        + header + "\n" + body, encoding="utf-8"
+        + header + "\n" + body
     )  # fmt: skip
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, text)
 
 
 @pytest.mark.parametrize(
@@ -1189,6 +1318,35 @@ def test_mt_haplogroup_refuses_haplogrep_2(tmp_path):
         )  # fmt: skip
 
 
+def test_banner_version_reprobes_opaque_wrapper_when_target_changes(tmp_path):
+    """An unchanged wrapper launcher whose delegated target changes must be
+    probed freshly on every run rather than reusing a cached banner."""
+    target = tmp_path / "target_version.txt"
+    target.write_text("Haplogrep 3 3.2.2\n", encoding="utf-8")
+    expected_tsv = _HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n'
+    wrapper = _fake_tool(
+        tmp_path / "wrapper_haplogrep.py",
+        f"""\
+        if not argv:
+            sys.exit(print(Path({str(target)!r}).read_text(encoding="utf-8").strip()))
+        Path(argv[argv.index("--out") + 1]).write_text(
+            {expected_tsv!r},
+            encoding="utf-8",
+        )
+        """,
+    )
+    wrapper_stat = Path(wrapper).stat()
+    vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
+    first = _classify(vcf, tmp_path / "out1", haplogrep_path=wrapper)
+    assert first.details["haplogrep_version"] == "3.2.2"
+
+    # Mutate only the delegated target; the wrapper file itself is untouched.
+    target.write_text("Haplogrep 3 3.2.9\n", encoding="utf-8")
+    assert Path(wrapper).stat().st_mtime_ns == wrapper_stat.st_mtime_ns
+    second = _classify(vcf, tmp_path / "out2", haplogrep_path=wrapper)
+    assert second.details["haplogrep_version"] == "3.2.9"
+
+
 def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     library = tmp_path / "library"
@@ -1262,7 +1420,7 @@ def test_relative_tool_paths_survive_the_temporary_working_directory(
     tmp_path, monkeypatch
 ):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
-    _haplogrep(tmp_path)
+    _haplogrep(tmp_path, in_process=False)
     monkeypatch.chdir(tmp_path)
     result = _classify(vcf, tmp_path, haplogrep_path="haplogrep.py")
     assert result.metrics["haplogroup"] == "H1c"

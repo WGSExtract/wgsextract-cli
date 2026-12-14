@@ -258,10 +258,11 @@ func (c *referenceProbeCache) getOrProbe(
 		fl.herr = herr
 
 		c.mu.Lock()
-		if c.flight == fl {
+		isLatest := c.flight == fl
+		if isLatest {
 			c.flight = nil
 		}
-		if herr == nil && c.epoch == startEpoch {
+		if isLatest && herr == nil && c.epoch == startEpoch {
 			postKey := computeReferenceCacheKey(ws.generation, startEpoch, snap.Paths)
 			c.hasSnap = true
 			c.key = postKey
@@ -487,10 +488,11 @@ func (c *toolsProbeCache) getOrProbe(
 
 		c.mu.Lock()
 		sl := &c.slots[idx]
-		if sl.flight == fl {
+		isLatest := sl.flight == fl
+		if isLatest {
 			sl.flight = nil
 		}
-		if err == nil && ok && c.epoch == startEpoch {
+		if isLatest && err == nil && ok && c.epoch == startEpoch {
 			sl.hasSnap = true
 			sl.key = keyFn(startEpoch)
 			sl.raw = raw

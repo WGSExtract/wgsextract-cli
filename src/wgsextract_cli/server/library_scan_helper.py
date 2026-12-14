@@ -53,7 +53,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
 from .library_mygenomes import _GENOME_ROLES, canonical_file
-from .operations import RequestError
+from .request_errors import RequestError
 
 _Listing = dict[str, str]
 SCAN_DEPTHS = ("quick", "deep")

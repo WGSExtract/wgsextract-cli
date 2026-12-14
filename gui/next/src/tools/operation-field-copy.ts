@@ -54,7 +54,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   bed: {
     ...forOps(["annotate/chain", "vcf/compare"], ["next.data.field.bed"]),
     ...forOps(["vcf/filter", "vcf/export"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
-    "health/target-cnv": ["next.data.field.target-intervals-bed"],
+    "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
@@ -325,14 +325,27 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
       { input: grch37Or38Alignment },
     ])
   ),
+  "ancestry/roh": {
+    input: ["next.data.recipe.input-file", "next.data.field.roh-input-help"],
+    min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.roh-min-gq-help"],
+  },
   "bam/to-ubam": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-an-aligned-bam-or-cram"],
+  },
+  "extract/hirisplex-s": {
+    input: ["next.data.recipe.input-file", "next.guided.hirisplex.sourceHint"],
   },
   "health/callability": {
     ref: ["next.data.field.reference-library"],
   },
+  "health/paralogs": {
+    input: ["next.data.recipe.input-file", "next.data.field.paralogs-input-help"],
+  },
   "health/pgs": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-vcf-or-gvcf-if"],
+  },
+  "health/target-cnv": {
+    input: ["next.data.recipe.input-file", "next.data.field.target-cnv-input-help"],
   },
   "info/calculate-coverage": {
     status: ["next.data.field.status", "next.data.field.status-help"],
@@ -354,13 +367,23 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
   },
+  "lineage/y-private": {
+    input: ["next.data.recipe.input-file", "next.data.field.y-private-input-help"],
+  },
   "lineage/y-str": {
     min_mapq: ["next.data.field.min-mapq", "next.data.field.ystr-min-mapq-help"],
+  },
+  lookup: {
+    input: ["next.data.recipe.input-file", "next.data.field.lookup-input-help"],
   },
   "methylation/pileup": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-coordinate-sorted-indexed-bam"],
     context: ["next.data.recipe.target-cytosines", "next.data.recipe.choose-cpg-sites-or-all-cytosines"],
     table_format: ["next.data.recipe.table-format", "next.data.recipe.parquet-also-saves-the-individual-sites"],
+  },
+  "methylation/regions": {
+    input: ["next.data.recipe.input-file", "next.data.field.methylation-regions-input-help"],
+    ref: ["next.data.recipe.reference", "next.data.field.methylation-regions-ref-help"],
   },
   microarray: {
     min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.microarray-min-gq-help"],
@@ -390,7 +413,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input: ["next.data.field.reference-alignment", "next.data.field.reference-alignment-help"],
   },
   "reads/archive": {
-    output: ["next.data.field.archive-output"],
+    output: ["next.data.field.archive-output", "next.data.field.archive-output-help"],
   },
   "reads/basecall": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-pod5-file-or-a"],
@@ -399,6 +422,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     inputs: ["next.data.recipe.input-files", "next.data.recipe.choose-two-or-more-coordinate-sorted"],
   },
   "reads/restore": {
+    input: ["next.data.recipe.input-file", "next.data.field.restore-input-help"],
     output: ["next.data.field.restored-read-1", "next.data.field.restored-read-1-help"],
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
@@ -414,6 +438,10 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "call/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
   "call/sv": {
     caller: ["next.data.recipe.caller", "next.data.field.sv-caller-help"],
+  },
+  "vcf/compare": {
+    ref: ["next.data.recipe.reference", "next.data.field.compare-ref-help"],
+    reference_evidence: ["next.data.field.reference-evidence", "next.data.field.compare-reference-evidence-help"],
   },
   "vcf/trio": {
     proband: ["next.data.recipe.child", "next.data.recipe.choose-the-child-s-vcf-or"],

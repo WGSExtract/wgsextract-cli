@@ -91,7 +91,7 @@ _REGION_SCOPE = (
     "Matched gnomAD alleles only; PM2_Supporting has no region veto when unmatched"
 )
 # The files fastVEP 0.5 loads from --sa-dir.
-_DB_SUFFIXES = (".osa", ".osa2", ".osi", ".oga")
+_DB_SUFFIXES = acmg_data.DB_SUFFIXES
 # Leading length-prefixed strings of each v1 header, and which is the assembly.
 _V1_HEADERS = {b"FSTSA_01": (5, 4), b"FSTSI_01": (4, 3), b"FSTGA_01": (4, 3)}
 _V2_CHUNK = re.compile(r"^fastsa/([^/]+)/\d+/")

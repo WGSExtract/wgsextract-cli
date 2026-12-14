@@ -2,18 +2,9 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.support import ReportIssueParams
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    SECONDS,
-    _n,
-)
-
-NEEDS = {
-    "report-issue": _n(SECONDS, scale=""),
-}
-
 
 run = command_handler("wgsextract_cli.commands.report_issue", "run")
 

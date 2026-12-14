@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
 from tests.realign_fixtures import (
     prepare_realign_clean_bam,
@@ -56,12 +57,25 @@ from wgsextract_cli.core.utils import WGSExtractError
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
 
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def resume_sample(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str, str]:
+    root = tmp_path_factory.mktemp("realign-resume")
+    genome, ref, source, _ = prepare_realign_sample(root)
+    return root, genome, source, ref
+
+
 @pytest.fixture(scope="module")
 def resume_input(
-    tmp_path_factory: pytest.TempPathFactory,
+    resume_sample: tuple[Path, str, str, str],
 ) -> tuple[Path, str, str]:
-    root = tmp_path_factory.mktemp("realign-resume")
-    _, ref, source, _ = prepare_realign_sample(root)
+    root, _, source, ref = resume_sample
     return root, source, ref
 
 
@@ -176,9 +190,11 @@ def test_failed_realign_retains_selected_workspace_fastqs_for_recovery(
 
 
 @needs_tools("bwa", "samtools")
-def test_issue1724_repeated_realign_preflight_refusals_keep_the_previous_bam(tmp_path):
+def test_issue1724_repeated_realign_preflight_refusals_keep_the_previous_bam(
+    tmp_path, resume_sample
+):
     resource = pytest.importorskip("resource")
-    genome, ref, source, _ = prepare_realign_sample(tmp_path)
+    _, genome, source, ref = resume_sample
     r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
     write_read_pairs(genome, r1, r2, range(10, 1000, 20))
     out = tmp_path / "out"
@@ -380,8 +396,10 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("bwa", "samtools")
-def test_truncated_outputs_and_changed_settings_redo_their_steps(tmp_path, monkeypatch):
-    _, ref, source, _ = prepare_realign_sample(tmp_path)
+def test_truncated_outputs_and_changed_settings_redo_their_steps(
+    tmp_path, resume_input, monkeypatch
+):
+    _, source, ref = resume_input
     log = tmp_path / "calls.log"
     shims = _dying_tools(tmp_path, log)
     out = tmp_path / "out"
@@ -420,10 +438,10 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(tmp_path, monke
 
 
 @needs_tools("bwa", "samtools")
-def test_a_second_run_into_the_same_output_is_refused(tmp_path):
+def test_a_second_run_into_the_same_output_is_refused(tmp_path, resume_input):
     from wgsextract_cli.core.steps import ResumePolicy, StepJournal
 
-    _, ref, source, _ = prepare_realign_sample(tmp_path)
+    _, source, ref = resume_input
     out = tmp_path / "out"
     journal = out / "x_aligned.bam.steps.json"
     with StepJournal(journal, "realign", ResumePolicy()):
@@ -442,14 +460,14 @@ def _tree(folder: Path) -> dict[str, tuple[int, int]]:
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("signal", ["9", "INT"])
 def test_fastqs_staged_in_the_output_survive_a_kill_and_go_after_the_resume(
-    tmp_path, monkeypatch, signal
+    tmp_path, resume_input, monkeypatch, signal
 ):
     """The staged-command rule: without --tmp-dir, realign's FASTQs (stage 1)
     wait in the output folder. A run killed while aligning keeps them; the
     rerun resumes at the alignment and, once it succeeds, removes them, so
     only the files the user keeps are left. The input's folder is never
     written."""
-    _, ref, source, _ = prepare_realign_sample(tmp_path)
+    _, source, ref = resume_input
     inputs = _tree(Path(source).parent)
     log = tmp_path / "calls.log"
     shims = _dying_tools(tmp_path, log)

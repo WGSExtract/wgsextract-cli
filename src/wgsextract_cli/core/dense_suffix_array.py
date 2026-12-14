@@ -18,6 +18,7 @@ import math
 import re
 import struct
 import subprocess
+from collections.abc import Iterator
 from functools import lru_cache
 from glob import escape
 from pathlib import Path
@@ -243,3 +244,40 @@ def for_alignment(
         )
         return None
     return chosen
+
+
+def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
+    # BWA tries opening .64.bwt before .bwt to choose the index prefix.
+    for prefix in (f"{ref}.64", ref):
+        bwt = Path(f"{prefix}.bwt")
+        yield bwt
+        if bwt.exists():
+            yield sampling_index(prefix)
+            if probe:
+                yield from side_files(prefix)
+
+
+def dense_sa_read_paths(
+    fasta: Path,
+    *,
+    delete: bool = False,
+    list_files: bool = False,
+    interval: int = DEFAULT_INTERVAL,
+) -> Iterator[Path]:
+    """References dense-SA may open, excluding the FASTA used as a prefix."""
+    if delete:
+        return
+    ref = str(fasta)
+    files = side_files(ref)
+    if list_files and files:
+        try:
+            build()
+        except NativeAlignerUnusable:
+            return
+        yield from _native_inputs(ref, probe=True)
+        return
+    yield sampling_index(ref)
+    if not list_files:
+        target = side_file(ref, interval)
+        # Building replaces the target; the subsequent probe can read the others.
+        yield from (path for path in _native_inputs(ref, probe=True) if path != target)

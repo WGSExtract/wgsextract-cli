@@ -53,13 +53,13 @@ from . import (
     working_copies,
 )
 from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
-from .operations import (
+from .operation_specs import find_spec as find
+from .operation_specs import spec_operations as operations
+from .path_guard import (
     REFERENCE_REMOVAL,
     Operation,
     PathGuard,
     RequestError,
-    find,
-    operations,
     params_from_json,
 )
 from .preflight_callers import CALLER_OPERATIONS

@@ -59,7 +59,7 @@ export function pathPicker(op: string, field: Field) {
         (op === "health/callability" && field.name === "ref")));
   const mode = folder
     ? "folder"
-    : /^output(?:_file)?$/.test(field.name)
+    : /^output(?:_file|_r2)?$/.test(field.name)
       ? "output"
       : declared === "file_or_directory"
         ? "file-or-folder"

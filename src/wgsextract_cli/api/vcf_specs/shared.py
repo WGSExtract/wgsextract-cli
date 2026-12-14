@@ -21,7 +21,7 @@ _Public = TypeVar("_Public")
 
 def _public(value: _Public) -> _Public:
     """Keep helper function exports in the public API documentation."""
-    value.__module__ = "wgsextract_cli.api.vcf"
+    value.__module__ = f"{__package__.rpartition('.')[0]}.vcf"
     return value
 
 

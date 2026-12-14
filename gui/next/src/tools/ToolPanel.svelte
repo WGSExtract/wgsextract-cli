@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { formatList, message } from "../locale.ts";
   import { onMount, untrack } from "svelte";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -179,8 +179,12 @@
 {:else if !selected}
   <p>
     {preferred
-      ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", { preferred: preferred })
-      : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", { value1: ops.join(" or ") })}
+      ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", {
+          preferred: operationLabel(preferred),
+        })
+      : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", {
+          value1: formatList(ops.map(operationLabel)),
+        })}
   </p>
   {#if offered.length}<a class="ui-button" data-size="small" href={href()}>
       {message("next.ui.tools.toolsPage.choose-an-available-operation")}
