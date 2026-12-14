@@ -30,6 +30,10 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.policy import (
+    require_allowed_pgs_license_text,
+    require_allowed_pgs_score,
+)
 
 
 def run_pgs(params: HealthPgsParams) -> None:
@@ -228,9 +232,18 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
     warn("pgs_research_only", pgs.DISCLAIMER)
     report("pgs", "Reading scoring files")
     if params.scoring_file:
-        return [pgs.ScoringFile(params.scoring_file, params.build)]
+        scoring = pgs.ScoringFile(params.scoring_file, params.build)
+        if score_id := scoring.metadata.get("pgs_id"):
+            require_allowed_pgs_score(score_id)
+        if license_header := scoring.metadata.get("license"):
+            require_allowed_pgs_license_text(
+                license_header,
+                score_id=scoring.metadata.get("pgs_id") or params.scoring_file.name,
+            )
+        return [scoring]
     scorings = []
     for pgs_id in ids:
+        require_allowed_pgs_score(pgs_id)
         if pgs_id not in pgs.CURATED.values():
             warn(
                 "pgs_uncurated_score",
@@ -244,6 +257,12 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
         if scoring.metadata.get("pgs_id") != pgs_id:
             raise UsageError(
                 "Downloaded scoring file does not match the requested PGS ID."
+            )
+        if license_header := scoring.metadata.get("license"):
+            require_allowed_pgs_license_text(
+                license_header,
+                score_id=pgs_id,
+                license_url=f"{pgs.CATALOG_ORIGIN}/score/{pgs_id}/",
             )
         scorings.append(scoring)
     return scorings

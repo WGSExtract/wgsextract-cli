@@ -39,6 +39,41 @@ const (
 	DesktopConsentDeferred DesktopConsentState = "deferred"
 )
 
+// UseType is the user's self-certified use category (personal, academic, or commercial).
+type UseType string
+
+const (
+	UseTypePersonal   UseType = "personal"
+	UseTypeAcademic   UseType = "academic"
+	UseTypeCommercial UseType = "commercial"
+)
+
+// LicenseStatus indicates whether a resource's allowed_use grant is verified or unverified.
+type LicenseStatus string
+
+const (
+	LicenseStatusVerified   LicenseStatus = "verified"
+	LicenseStatusUnverified LicenseStatus = "unverified"
+)
+
+// CommercialStatus indicates verified commercial availability or restriction.
+type CommercialStatus string
+
+const (
+	CommercialStatusAllowed    CommercialStatus = "allowed"
+	CommercialStatusRestricted CommercialStatus = "restricted"
+	CommercialStatusUnverified CommercialStatus = "unverified"
+)
+
+// UseDecision is the tri-state result of checking a resource/feature against a use_type.
+type UseDecision string
+
+const (
+	UseDecisionAllowed    UseDecision = "allowed"
+	UseDecisionDisallowed UseDecision = "disallowed"
+	UseDecisionUnverified UseDecision = "unverified"
+)
+
 // NOTE: Every struct below declares its fields in strict alphabetical order of
 // its json tags so encoding/json emits canonical key-sorted JSON with zero
 // untyped map conversions.
@@ -81,57 +116,84 @@ type ClinicalPolicy struct {
 	HealthGate      HealthGatePolicy          `json:"health_gate"`
 }
 
+// UseTypesPolicy defines the default and ordered self-certified use_type values.
+type UseTypesPolicy struct {
+	DefaultUseType  UseType   `json:"default_use_type"`
+	OrderedUseTypes []UseType `json:"ordered_use_types"`
+}
+
+// PgsRestrictedScoreEntry describes one PGS Catalog score with verified use-type restrictions.
+type PgsRestrictedScoreEntry struct {
+	AllowedUse []UseType `json:"allowed_use"`
+	LicenseURL string    `json:"license_url"`
+	Summary    string    `json:"summary"`
+}
+
 // PgsCatalogPolicy governs PGS Catalog licence checks and curated non-NC scores.
 type PgsCatalogPolicy struct {
-	AttributionLicenseRegex string            `json:"attribution_license_regex"`
-	CatalogOrigin           string            `json:"catalog_origin"`
-	CuratedScores           map[string]string `json:"curated_scores"`
-	DefaultLicense          string            `json:"default_license"`
-	WeightsRoot             string            `json:"weights_root"`
+	AcademicOnlyLicenseRegex   string                             `json:"academic_only_license_regex"`
+	AttributionLicenseRegex    string                             `json:"attribution_license_regex"`
+	CatalogOrigin              string                             `json:"catalog_origin"`
+	CuratedScores              map[string]string                  `json:"curated_scores"`
+	DefaultLicense             string                             `json:"default_license"`
+	NoncommercialLicenseRegex  string                             `json:"noncommercial_license_regex"`
+	NoncommercialNegationRegex string                             `json:"noncommercial_negation_regex"`
+	RestrictedScores           map[string]PgsRestrictedScoreEntry `json:"restricted_scores"`
+	WeightsRoot                string                             `json:"weights_root"`
 }
 
 // ResourceLicenseEntry describes audited rights metadata for one reference resource.
 type ResourceLicenseEntry struct {
-	Attribution     string `json:"attribution"`
-	License         string `json:"license"`
-	LicenseURL      string `json:"license_url"`
-	Redistributable bool   `json:"redistributable"`
-	Restrictions    string `json:"restrictions"`
-	Summary         string `json:"summary"`
+	AllowedUse       []UseType        `json:"allowed_use"`
+	Attribution      string           `json:"attribution"`
+	CommercialStatus CommercialStatus `json:"commercial_status"`
+	License          string           `json:"license"`
+	LicenseURL       string           `json:"license_url"`
+	Redistributable  bool             `json:"redistributable"`
+	Restrictions     string           `json:"restrictions"`
+	Summary          string           `json:"summary"`
+	UseStatus        LicenseStatus    `json:"use_status"`
 }
 
 // CyriusLicensePolicy records Cyrius's PolyForm Strict non-bundling constraint.
 type CyriusLicensePolicy struct {
-	BundleAllowed     bool   `json:"bundle_allowed"`
-	LicenseName       string `json:"license_name"`
-	NoncommercialOnly bool   `json:"noncommercial_only"`
-	Note              string `json:"note"`
-	PinnedVersion     string `json:"pinned_version"`
+	AllowedUse        []UseType `json:"allowed_use"`
+	BundleAllowed     bool      `json:"bundle_allowed"`
+	LicenseName       string    `json:"license_name"`
+	LicenseURL        string    `json:"license_url"`
+	NoncommercialOnly bool      `json:"noncommercial_only"`
+	Note              string    `json:"note"`
+	PinnedVersion     string    `json:"pinned_version"`
 }
 
 // DoradoLicensePolicy records Dorado's ONT Public License acceptance gate.
 type DoradoLicensePolicy struct {
-	ConsentVersion     int    `json:"consent_version"`
-	Name               string `json:"name"`
-	RequiresAcceptance bool   `json:"requires_acceptance"`
-	Terms              string `json:"terms"`
-	URL                string `json:"url"`
+	AllowedUse         []UseType `json:"allowed_use"`
+	ConsentVersion     int       `json:"consent_version"`
+	Name               string    `json:"name"`
+	RequiresAcceptance bool      `json:"requires_acceptance"`
+	Terms              string    `json:"terms"`
+	URL                string    `json:"url"`
 }
 
 // GeneIobioLicensePolicy records Frameshift Genomics terms for gene.iobio handoff.
 type GeneIobioLicensePolicy struct {
-	ConsentVersion    int    `json:"consent_version"`
-	LicenseSummary    string `json:"license_summary"`
-	NotForClinicalUse bool   `json:"not_for_clinical_use"`
-	VendorContact     string `json:"vendor_contact"`
+	AllowedUse        []UseType `json:"allowed_use"`
+	ConsentVersion    int       `json:"consent_version"`
+	LicenseSummary    string    `json:"license_summary"`
+	LicenseURL        string    `json:"license_url"`
+	NotForClinicalUse bool      `json:"not_for_clinical_use"`
+	VendorContact     string    `json:"vendor_contact"`
 }
 
 // ParaphaseLicensePolicy records Paraphase's dual BSD / PacBio licence constraints.
 type ParaphaseLicensePolicy struct {
-	BSDLicense                string `json:"bsd_license"`
-	PacBioLicense             string `json:"pacbio_license"`
-	PacBioRequiredPlatformTag string `json:"pacbio_required_platform_tag"`
-	PinnedBSDVersion          string `json:"pinned_bsd_version"`
+	AllowedUse                []UseType `json:"allowed_use"`
+	BSDLicense                string    `json:"bsd_license"`
+	LicenseURL                string    `json:"license_url"`
+	PacBioLicense             string    `json:"pacbio_license"`
+	PacBioRequiredPlatformTag string    `json:"pacbio_required_platform_tag"`
+	PinnedBSDVersion          string    `json:"pinned_bsd_version"`
 }
 
 // ToolLicensesPolicy groups managed and external tool licence policies.
@@ -148,6 +210,7 @@ type LicensesPolicy struct {
 	ReadinessTermsNoticeKey string                          `json:"readiness_terms_notice_key"`
 	ResourceLicenses        map[string]ResourceLicenseEntry `json:"resource_licenses"`
 	ToolLicenses            ToolLicensesPolicy              `json:"tool_licenses"`
+	UseTypes                UseTypesPolicy                  `json:"use_types"`
 }
 
 // DocsLinksPolicy holds canonical rendered documentation base URLs and warning codes.

@@ -45,6 +45,7 @@ from wgsextract_cli.core.utils import (
     run_command,
     wait_with_cancel,
 )
+from wgsextract_cli.policy import require_allowed_use
 
 from .ref_library import (
     download_file,
@@ -526,6 +527,7 @@ def download_spliceai(
 ) -> bool:
     """Downloads SpliceAI scores for hg38 (Ensembl) and indexes a manually
     downloaded hg19 file; only ``builds`` when given."""
+    require_allowed_use("spliceai", label="SpliceAI")
     logging.info(SPLICEAI_TERMS)
     return _download_resource(
         _SPLICEAI, reflib_dir, cancel_event, progress_callback, builds
@@ -549,6 +551,7 @@ def download_revel(
     progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Downloads and indexes REVEL pathogenicity scores for hg19 and hg38."""
+    require_allowed_use("revel", label="REVEL")
     return _download_resource(_REVEL, reflib_dir, cancel_event, progress_callback)
 
 
@@ -574,6 +577,7 @@ def download_cadd(
     progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Downloads CADD v1.7 SNV and gnomAD-indel scores, with their tabix indexes."""
+    require_allowed_use("cadd", label="CADD")
     remote_dir, indel_name = CADD_FILES[build]
     target_dir = str(downloads_dir(reflib_dir))
     Path(target_dir).mkdir(parents=True, exist_ok=True)

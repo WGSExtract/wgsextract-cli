@@ -60,6 +60,7 @@ from wgsextract_cli.core.variant_files import (
     is_vcf_path,
     verify_paths_exist,
 )
+from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 from ._lineage import heteroplasmy
 from ._lineage.chm13 import (
@@ -193,6 +194,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             raise WGSExtractError(
                 f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(TREE_IDS)}."
             )
+        require_allowed_haplogrep_tree(tid)
 
     logging.info("Running mtDNA haplogroup analysis...")
 

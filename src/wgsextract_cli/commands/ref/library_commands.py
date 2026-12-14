@@ -188,8 +188,7 @@ def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
     if params.delete:
         _delete(name, [reflib / "haplogrep3"])
         return
-    for tree_id in haplogrep_trees.TREE_IDS:
-        installed = haplogrep_trees.ensure_tree(tree_id, reflib)
+    for installed in haplogrep_trees.ensure_trees(haplogrep_trees.TREE_IDS, reflib):
         current_result().add_output(installed.path, "reference_resource")
     logging.info(f"Installed {name}: {', '.join(haplogrep_trees.TREE_IDS)}")
 
