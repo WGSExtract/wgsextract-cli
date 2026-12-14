@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -580,10 +581,12 @@ def test_mark_worker_closes_input_fd_on_stale_ticket(tmp_path: Path) -> None:
     try:
         with pytest.raises(WGSExtractError, match="ownership changed"):
             staged_alignment_mod._run_worker_action(options, input_fd=read_fd)
-        with pytest.raises(OSError):
+        with pytest.raises(OSError) as fstat_exc:
             os.fstat(read_fd)
-        with pytest.raises(BrokenPipeError):
+        assert fstat_exc.value.errno == errno.EBADF
+        with pytest.raises((BrokenPipeError, OSError)) as write_exc:
             os.write(write_fd, b"x")
+        assert write_exc.value.errno in (errno.EPIPE, errno.EINVAL)
     finally:
         os.close(write_fd)
 

@@ -738,7 +738,7 @@ func (s *Server) Close() error {
 	if closer, ok := s.cfg.PreflightEvaluator.(interface{ Close() }); ok {
 		closer.Close()
 	}
-	s.sessions.DestroyActiveStreams()
+	s.sessions.Close()
 	s.serverCancel()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
