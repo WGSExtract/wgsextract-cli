@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import shutil
 import sys
 import threading
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ from tests.server_fast_runtime import (
     recorded_worker_command,
 )
 from tests.server_helpers import _serve
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core import (
     ancestry_reference,
     pgs_reference,
@@ -36,6 +38,7 @@ from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
 @pytest.fixture(autouse=True)
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
     yield
 
 
@@ -45,7 +48,8 @@ def _populate_files(root: Path, files: dict[str, dict[str, object]]) -> None:
         assert isinstance(size, int)
         target = root / relpath
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"\0" * size)
+        with target.open("wb") as handle:
+            handle.truncate(size)
 
 
 @needs_htslib
@@ -543,17 +547,53 @@ def test_2224_analysis_download_empty_plan_uses_analysis_message(
         assert "original tool" not in refused["error"]["message"].lower()
 
 
-@needs_htslib
-@pytest.mark.parametrize("paint", [False, True], ids=["global", "continental-paint"])
-def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paint: bool
-) -> None:
+@pytest.fixture(scope="module")
+def _ancestry_download_fixture(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, object]:
+    root = tmp_path_factory.mktemp("ancestry_download_parity")
     sample = build(
-        tmp_path / "fixture", [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0], sites_per_contig=1100
+        root / "fixture", [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0], sites_per_contig=1100
     )
     base = ancestry_reference.path(str(sample["reflib"]))
     regions = ancestry_reference.regions_path(str(sample["reflib"]))
     regional_pin = regions_file(sample, regions)
+    fixture_painting = ancestry_reference.painting_path(str(sample["reflib"]))
+    painting_pin = painting_file(regions, fixture_painting, base)
+    calls = raw_23andme(sample, root / "calls.txt")
+    return {
+        "sample": sample,
+        "base": base,
+        "regions": regions,
+        "regional_pin": regional_pin,
+        "fixture_painting": fixture_painting,
+        "painting_pin": painting_pin,
+        "calls": calls,
+    }
+
+
+@needs_htslib
+@pytest.mark.parametrize("paint", [False, True], ids=["global", "continental-paint"])
+def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _ancestry_download_fixture: dict[str, object],
+    paint: bool,
+) -> None:
+    sample = _ancestry_download_fixture["sample"]
+    assert isinstance(sample, dict)
+    base = _ancestry_download_fixture["base"]
+    regions = _ancestry_download_fixture["regions"]
+    regional_pin = _ancestry_download_fixture["regional_pin"]
+    fixture_painting = _ancestry_download_fixture["fixture_painting"]
+    painting_pin = _ancestry_download_fixture["painting_pin"]
+    fixture_calls = _ancestry_download_fixture["calls"]
+    assert isinstance(base, Path)
+    assert isinstance(regions, Path)
+    assert isinstance(regional_pin, str)
+    assert isinstance(fixture_painting, Path)
+    assert isinstance(painting_pin, str)
+    assert isinstance(fixture_calls, Path)
     library = tmp_path / "reference"
     painting = ancestry_reference.painting_path(str(library))
     painting.parent.mkdir(parents=True)
@@ -568,7 +608,8 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     reload_settings()
-    calls = raw_23andme(sample, tmp_path / "calls.txt")
+    calls = tmp_path / "calls.txt"
+    shutil.copyfile(fixture_calls, calls)
     options = {
         "input": str(calls),
         "bootstrap": 0,
@@ -577,9 +618,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
     assets = [("", base, sample["sha256"]), ("REGIONS_", regions, regional_pin)]
     if paint:
         options["paint"] = "continental"
-        fixture_painting = ancestry_reference.painting_path(str(sample["reflib"]))
-        pin = painting_file(regions, fixture_painting, base)
-        assets.append(("PAINTING_", fixture_painting, pin))
+        assets.append(("PAINTING_", fixture_painting, painting_pin))
     else:
         options["outdir"] = str(tmp_path)
     selector = {"kind": "analysis", "id": "ancestry/admixture", "options": options}

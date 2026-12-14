@@ -191,11 +191,11 @@ def test_1766_version_probe_respects_wrapper_pipe_eof(
 ) -> None:
     body = (
         "import subprocess, sys\n"
-        "banner = 'import time; time.sleep(0.4); print(\"samtools 1.21\")'\n"
-        "subprocess.Popen([sys.executable, '-c', banner])\n"
+        "banner = 'import time; time.sleep(0.05); print(\"samtools 1.21\")'\n"
+        "subprocess.Popen([sys.executable, '-S', '-c', banner])\n"
         if inherits_output
         else "import subprocess, sys\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        "subprocess.Popen([sys.executable, '-S', '-c', 'import time; time.sleep(60)'],"
         " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         'print("samtools 1.21")\n'
     )
@@ -232,7 +232,13 @@ def _undecodable_text_calls(tree: ast.AST) -> list[int]:
 def test_text_mode_subprocesses_tolerate_other_encodings() -> None:
     offenders = []
     for source in sorted(PACKAGE.rglob("*.py")):
-        tree = ast.parse(source.read_text(encoding="utf-8"), str(source))
+        text = source.read_text(encoding="utf-8")
+        if text.isascii() and (
+            "subprocess" not in text
+            or ("text" not in text and "universal_newlines" not in text)
+        ):
+            continue
+        tree = ast.parse(text, str(source))
         offenders += [
             f"{source.relative_to(PACKAGE.parent)}:{line}"
             for line in _undecodable_text_calls(tree)
