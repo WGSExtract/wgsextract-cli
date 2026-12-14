@@ -1746,16 +1746,20 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
             "    parse_args(parser, base, list(argv or []))\n"
         ),
         "tests/cli_helpers.py": (
+            "import subprocess\n"
+            "import sys\n"
             "def get_cli_command():\n"
-            '    return ["python", "-m", "wgsextract_cli.main"]\n'
+            '    return [sys.executable, "-m", "wgsextract_cli.main"]\n'
             "def run_cli(args):\n"
-            "    return 0, '', ''\n"
+            "    result = subprocess.run(get_cli_command() + args)\n"
+            "    return result.returncode, '', ''\n"
             "def parse_wgsextract(*argv):\n"
             "    from wgsextract_cli.cli.parser import build_parser, parse_args\n"
             "    return parse_args(*build_parser(lazy=True), list(argv))\n"
             "def run_wgsextract(*argv):\n"
             "    from wgsextract_cli.cli.parser import build_parser, parse_args\n"
-            "    parse_args(*build_parser(lazy=True), list(argv))\n"
+            "    args, _ = parse_args(*build_parser(lazy=True), list(argv))\n"
+            "    args.func(args)\n"
         ),
         **{
             f"{app}/cli/registration/{group}.py": (
@@ -1913,4 +1917,236 @@ def test_2606_cross_module_local_cli_wrapper_verifies_every_importer(
         "tests/test_dynamic_importer.py",
         "tests/test_literal_importer.py",
         "tests/test_owner.py",
+    ]
+
+
+def test_2606_unrecognized_dynamic_boundary_import_fails_closed_never_zero(
+    tmp_path: Path,
+) -> None:
+    """Counterexample #1: aliased import_module('tests.cli_helpers') must fail closed to all groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_aliased_dyn.py": (
+                "from importlib import import_module as load\n"
+                'def test_x(): load("tests.cli_helpers").run_wgsextract("reads")\n'
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_aliased_dyn.py"
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_aliased_dyn.py"
+    ]
+
+
+def test_2606_module_qualified_imported_wrapper_call_is_verified_or_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """Counterexample #2: `import tests.test_owner as owner; owner._run(...)` must not miss."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "def _run(*argv): run_wgsextract(*argv)\n"
+                'def test_o(): _run("ancestry")\n'
+            ),
+            "tests/test_mod_qual_literal.py": (
+                'import tests.test_owner as owner\ndef test_m(): owner._run("reads")\n'
+            ),
+            "tests/test_mod_qual_dynamic.py": (
+                "import tests.test_owner as owner\ndef test_d(cmd): owner._run(cmd)\n"
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_mod_qual_dynamic.py",
+        "tests/test_mod_qual_literal.py",
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_mod_qual_dynamic.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "indirect_parametrize",
+            "import pytest\n"
+            "from tests.cli_helpers import run_wgsextract\n"
+            '@pytest.mark.parametrize("group", ["reads"], indirect=True)\n'
+            "def test_ind(group): run_wgsextract(group)\n",
+        ),
+        (
+            "subscript_mutated_parametrize",
+            "import pytest\n"
+            "from wgsextract_cli.main import main\n"
+            '@pytest.mark.parametrize("argv", [["reads"]])\n'
+            "def test_mut(argv):\n"
+            '    argv[0] = "vcf"\n'
+            "    main(argv)\n",
+        ),
+        (
+            "subscript_mutated_local_list",
+            "from wgsextract_cli.main import main\n"
+            "def test_mut_local():\n"
+            '    argv = ["reads"]\n'
+            '    argv[0] = "vcf"\n'
+            "    main(argv)\n",
+        ),
+        (
+            "unknown_length_concat",
+            "from wgsextract_cli.main import main\n"
+            'def prefix(): return ["cfg.toml", "vcf"]\n'
+            'def test_cat(): main(["--config"] + prefix() + ["ancestry"])\n',
+        ),
+        (
+            "mutating_wrapper_body",
+            "from wgsextract_cli.main import main\n"
+            "def _run(argv):\n"
+            '    argv[0] = "vcf"\n'
+            "    main(argv)\n"
+            'def test_mw(): _run(["reads"])\n',
+        ),
+        (
+            "unpatched_bare_main_wrapper",
+            "from wgsextract_cli.main import main\n"
+            "def _run(*argv):\n"
+            '    _unused = ["wgsextract", *argv]\n'
+            "    main()\n"
+            'def test_bm(): _run("reads")\n',
+        ),
+        (
+            "non_sink_list_copy_get_cli_command",
+            "import subprocess\n"
+            "from tests.cli_helpers import get_cli_command\n"
+            "def test_copy():\n"
+            '    cmd = list([*get_cli_command(), "reads"])\n'
+            '    cmd[-1] = "vcf"\n'
+            "    subprocess.run(cmd)\n",
+        ),
+    ],
+)
+def test_2606_soundness_counterexamples_fail_closed_to_all_groups(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """Counterexamples #3, #4, #5 must all fail closed and select unrelated groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"tests/test_{case_name}.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+
+
+def test_2606_drifted_cli_helpers_disables_lazy_cli_narrowing(tmp_path: Path) -> None:
+    """Counterexample #6a: drifted cli_helpers.py contract must disable narrowing."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/cli_helpers.py": (
+                "def run_wgsextract(*argv):\n"
+                "    from wgsextract_cli.cli.parser import build_parser, parse_args\n"
+                '    args, _ = parse_args(*build_parser(lazy=True), ["vcf"])\n'
+                "    args.func(args)\n"
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    graph = import_graph(root)
+    assert not graph.lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_ancestry.py"
+    ]
+
+
+def test_2606_augmented_command_modules_marks_registry_unsafe(tmp_path: Path) -> None:
+    """Counterexample #6b: rebinding/augmenting COMMAND_MODULES must fail open."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "src/wgsextract_cli/commands/registry.py": (
+                "from importlib import import_module\n"
+                "class CommandRegistration:\n"
+                "    def __init__(self, module: str, name: str) -> None:\n"
+                "        self.module = module\n"
+                "        self.name = name\n"
+                "    def load(self):\n"
+                '        return import_module(f"wgsextract_cli.cli.registration.{self.module}")\n'
+                "COMMAND_MODULES = tuple(\n"
+                '    CommandRegistration(name, name) for name in ("ancestry",)\n'
+                ")\n"
+                'COMMAND_MODULES = COMMAND_MODULES + (CommandRegistration("vcf", "vcf"),)\n'
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    graph = import_graph(root)
+    assert "wgsextract_cli.commands.registry" in graph.unsafe
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == "all"
+
+
+def test_2606_pep562_non_package_short_import_and_internal_getattr_call(
+    tmp_path: Path,
+) -> None:
+    """Counterexample #7: short `from helper import ...` resolves lazy export; direct `__getattr__` call fails open."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/blue.py": "VALUE = 2\n",
+            "tests/helper_blue_target.py": "from wgsextract_cli.blue import VALUE\n",
+            "tests/helper_lazy.py": (
+                "from importlib import import_module\n"
+                '_LAZY_EXPORTS = {"blue": ("tests.helper_blue_target", "VALUE")}\n'
+                "def red_only(): return 1\n"
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is not None:\n"
+                "        mod_name, attr = target\n"
+                "        return getattr(import_module(mod_name, __package__), attr)\n"
+                "    raise AttributeError(name)\n"
+            ),
+            "tests/helper_direct_getattr.py": (
+                "from importlib import import_module\n"
+                '_LAZY_EXPORTS = {"blue": ("tests.helper_blue_target", "VALUE")}\n'
+                'def Sneaky(): return __getattr__("blue")\n'
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is not None:\n"
+                "        mod_name, attr = target\n"
+                "        return getattr(import_module(mod_name, __package__), attr)\n"
+                "    raise AttributeError(name)\n"
+            ),
+            "tests/test_short_import_blue.py": "from helper_lazy import blue\n",
+            "tests/test_short_import_red.py": "from helper_lazy import red_only\n",
+            "tests/test_sneaky.py": "from tests.helper_direct_getattr import Sneaky\n",
+        },
+    )
+    graph = import_graph(root)
+    assert "tests.helper_lazy" in graph.lazy_exports
+    assert "tests.helper_direct_getattr" not in graph.lazy_exports
+    assert "tests.helper_direct_getattr" in graph.unsafe
+    assert select_tests(["src/wgsextract_cli/blue.py"], repository=root) == [
+        "tests/test_short_import_blue.py",
+        "tests/test_sneaky.py",
     ]
