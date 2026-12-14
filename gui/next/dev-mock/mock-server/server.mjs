@@ -206,7 +206,14 @@ export function createMockServer({ state, speed = null, prepareOperation, format
     send(out.status, out.body, out.type || "application/json");
   });
 
-  return { server, storage };
+  const reset = () => {
+    server.closeAllConnections();
+    if (!state) memory.clear();
+    mock.reset();
+    if (speed !== null) mock.clock.setSpeed(speed);
+  };
+
+  return { server, storage, mock, reset };
 }
 
 function main() {

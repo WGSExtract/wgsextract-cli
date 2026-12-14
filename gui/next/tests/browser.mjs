@@ -16,9 +16,28 @@ export function slugFor(id) {
 }
 
 let engine = chromium;
+const sharedBrowsers = new Map();
 
 export function useWebKit() {
   engine = webkit;
+}
+
+async function closeSharedBrowsers() {
+  const launches = [...sharedBrowsers.values()];
+  sharedBrowsers.clear();
+  await Promise.all(
+    launches.map(async (launchPromise) => {
+      const browser = await launchPromise.catch(() => null);
+      await browser?.close().catch(() => undefined);
+    })
+  );
+}
+
+const canPoolInProcess = Boolean(process.env.NODE_TEST_CONTEXT && process.argv[1]);
+
+if (canPoolInProcess) {
+  const { after } = await import("node:test");
+  after(closeSharedBrowsers);
 }
 
 // Wait across animation frames until every locator reports identical non-empty geometry twice in a row.
@@ -133,17 +152,35 @@ export const HEALTH_ACKNOWLEDGED_KEY = clinicalPolicy.health_gate.storage_key;
 /** The current HealthGate consent_version from policy/defaults/clinical.json. */
 export const HEALTH_CONSENT_VERSION = String(clinicalPolicy.health_gate.consent_version);
 
+function launchEngineBrowser(targetEngine) {
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath =
+    targetEngine === chromium && !existsSync(chromium.executablePath()) && existsSync(systemChromium)
+      ? systemChromium
+      : undefined;
+  return targetEngine.launch({ executablePath });
+}
+
+async function acquireSharedBrowser(targetEngine) {
+  const existing = sharedBrowsers.get(targetEngine);
+  if (existing) {
+    const browser = await existing.catch(() => null);
+    if (browser?.isConnected()) return browser;
+    if (sharedBrowsers.get(targetEngine) === existing) sharedBrowsers.delete(targetEngine);
+  }
+  const launching = launchEngineBrowser(targetEngine).catch((error) => {
+    if (sharedBrowsers.get(targetEngine) === launching) sharedBrowsers.delete(targetEngine);
+    throw error;
+  });
+  sharedBrowsers.set(targetEngine, launching);
+  return launching;
+}
+
 /**
  * Pages start with the health task acknowledgement given, so suites that open
  * health tasks test those pages; pass `acknowledgeHealthTasks: false` to test the acknowledgement.
  */
 export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath =
-    engine === chromium && !existsSync(chromium.executablePath()) && existsSync(systemChromium)
-      ? systemChromium
-      : undefined;
-  const browser = await engine.launch({ executablePath });
   const prepare = async (page) => {
     if (acknowledgeHealthTasks)
       await page.addInitScript(
@@ -152,15 +189,62 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
       );
     return instrumentPage(page);
   };
-  const originalNewPage = browser.newPage.bind(browser);
-  browser.newPage = async (...args) => prepare(await originalNewPage(...args));
-  const originalNewContext = browser.newContext.bind(browser);
-  browser.newContext = async (...args) => {
-    const context = await originalNewContext(...args);
-    const originalContextNewPage = context.newPage.bind(context);
-    context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
+
+  const canReuse = canPoolInProcess && typeof t?.test === "function";
+  if (!canReuse) {
+    const browser = await launchEngineBrowser(engine);
+    const originalNewPage = browser.newPage.bind(browser);
+    browser.newPage = async (...args) => prepare(await originalNewPage(...args));
+    const originalNewContext = browser.newContext.bind(browser);
+    browser.newContext = async (...args) => {
+      const context = await originalNewContext(...args);
+      const originalContextNewPage = context.newPage.bind(context);
+      context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
+      return context;
+    };
+    t.after(() => browser.close());
+    return browser;
+  }
+
+  const shared = await acquireSharedBrowser(engine);
+  const ownedContexts = new Set();
+  const trackContext = (context) => {
+    ownedContexts.add(context);
+    context.once("close", () => ownedContexts.delete(context));
     return context;
   };
-  t.after(() => browser.close());
-  return browser;
+  const closeOwnedContexts = async () => {
+    const contexts = [...ownedContexts];
+    ownedContexts.clear();
+    await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+  };
+  t.after(closeOwnedContexts);
+
+  return new globalThis.Proxy(shared, {
+    get(target, property, receiver) {
+      if (property === "newPage") {
+        return async (...args) => {
+          const page = await target.newPage(...args);
+          trackContext(page.context());
+          return prepare(page);
+        };
+      }
+      if (property === "newContext") {
+        return async (...args) => {
+          const context = trackContext(await target.newContext(...args));
+          const originalContextNewPage = context.newPage.bind(context);
+          context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
+          return context;
+        };
+      }
+      if (property === "close") {
+        return closeOwnedContexts;
+      }
+      if (property === "contexts") {
+        return () => [...ownedContexts];
+      }
+      const value = globalThis.Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }

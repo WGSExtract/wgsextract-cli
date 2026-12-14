@@ -147,7 +147,10 @@ test(
   "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
   { timeout: 60_000 },
   async (t) => {
-    const [urlA, urlB] = await Promise.all([startPreview(t), startPreview(t)]);
+    const [urlA, urlB] = await Promise.all([
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+    ]);
     const fetchOptimizedSvelte = async (baseUrl) => {
       const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
       assert.equal(mainRes.status, 200);
@@ -434,5 +437,46 @@ test(
       /requires a loopback mock preview/
     );
     assert.deepEqual(nonCollisionAttempts, [0]);
+  }
+);
+
+test(
+  "bundled mock previews reuse across tests and reset mock state between tests (#2297)",
+  { timeout: 45_000 },
+  async (t) => {
+    let firstUrl;
+    let initialJobCount;
+    await t.test("first test mutates mock jobs", async (sub) => {
+      firstUrl = await startPreview(sub, ["--mock-speed", "10", "--mock-tool-jobs"]);
+      const indexRes = await fetch(`${firstUrl}/next/`);
+      assert.equal(indexRes.status, 200);
+      const html = await indexRes.text();
+      assert.match(html, /__WGSE_PREVIEW_FLAGS__=\{"libraryEdits":false,"realPreview":false,"mockGuided":false\}/);
+
+      const beforeJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
+      initialJobCount = beforeJobs.jobs.length;
+      const submitRes = await fetch(`${firstUrl}/v1/ops/info/coverage-sample`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: "/demo/alex.cram" }),
+      });
+      assert.ok(submitRes.status >= 200 && submitRes.status < 300, `Unexpected submit status ${submitRes.status}`);
+      const afterJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
+      assert.equal(afterJobs.jobs.length, initialJobCount + 1);
+    });
+
+    await t.test("second test reuses the preview with reset mock state", async (sub) => {
+      const secondUrl = await startPreview(sub, ["--mock-speed", "10", "--mock-tool-jobs"]);
+      assert.equal(secondUrl, firstUrl, "Sequential tests with identical mock args should reuse the preview");
+      const resetJobs = await (await fetch(`${secondUrl}/v1/jobs`)).json();
+      assert.equal(resetJobs.jobs.length, initialJobCount, "Mock server state must reset between reused tests");
+    });
+
+    await t.test("distinct preview flags get distinct injected flags", async (sub) => {
+      const guidedUrl = await startPreview(sub, ["--mock-guided"]);
+      assert.notEqual(guidedUrl, firstUrl);
+      const html = await (await fetch(`${guidedUrl}/next/`)).text();
+      assert.match(html, /__WGSE_PREVIEW_FLAGS__=\{"libraryEdits":false,"realPreview":false,"mockGuided":true\}/);
+    });
   }
 );
