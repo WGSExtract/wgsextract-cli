@@ -1,20 +1,24 @@
+import functools
 import json
 import os
 import shutil
 import sys
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
     needs_htslib,
     reference_for_vcf,
     sam_to_bam,
-    snp_sample,
     write_fasta,
 )
+from tests.lineage_test_helpers import snp_bam_sample
 from tests.smoke_utils import (
     REPO_ROOT,
     ensure_fake_data,
@@ -32,7 +36,9 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.analyze import comprehensive
-from wgsextract_cli.core.config import scoped_config
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core import dependencies
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
@@ -40,6 +46,41 @@ pytestmark = [
     pytest.mark.shared_fake_data,
     pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
 ]
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[Any, Any]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Avoid re-running ``pixi info --json`` on every in-process config reload."""
+    real_clear = dependencies.clear_pixi_caches
+    pixi_cfg = tmp_path_factory.mktemp("analyze-pixi") / "config.toml"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PIXI_CONFIG_FILE", str(pixi_cfg))
+        mp.setattr(dependencies, "clear_pixi_caches", lambda: None)
+        try:
+            yield
+        finally:
+            real_clear()
 
 
 @pytest.fixture(scope="module")
@@ -52,6 +93,8 @@ def _share_analyze_xdg_cache(
     monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
 
 
 def _write_vcf(
@@ -212,7 +255,7 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
 @pytest.fixture(scope="module")
 def _test_1220_template(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
     root = tmp_path_factory.mktemp("analyze-1220")
-    sample = snp_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
+    sample = snp_bam_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
     b_call = sample.calls[0]
     sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
     a_ref = sequence[999]
@@ -373,15 +416,17 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         os.makedirs(self.outdir, exist_ok=True)
 
         self.fake_data_dir = str(REPO_ROOT / "out" / "fake_30x")
-        ensure_fake_data(self.fake_data_dir)
-
         self.bam = os.path.join(self.fake_data_dir, "fake.bam")
         self.vcf = os.path.join(self.fake_data_dir, "fake.vcf.gz")
+
+    def _ensure_fake_data(self):
+        ensure_fake_data(self.fake_data_dir)
 
     def test_analyze_comprehensive_bam_only(self):
         """Test analyze comprehensive with only a BAM file."""
         if not yleaf_tables_cached("hg38"):
             self.skipTest("Native Yleaf reference tables are not cached")
+        self._ensure_fake_data()
         # This will trigger variant calling (snp/indel)
 
         args = [
@@ -416,6 +461,7 @@ class TestAnalyzeComprehensive(unittest.TestCase):
 
     def test_analyze_comprehensive_vcf_inputs(self):
         """Test analyze comprehensive with multiple VCF inputs."""
+        self._ensure_fake_data()
         # Create a second dummy VCF
         vcf2 = os.path.join(self.outdir, "fake2.vcf.gz")
         shutil.copy(self.vcf, vcf2)

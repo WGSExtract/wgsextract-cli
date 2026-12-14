@@ -1,6 +1,8 @@
 """Command tiers and the help system: the tiered top-level help, 'help --all',
 'help <command>', typo hints, and the help contract every command meets."""
 
+import concurrent.futures
+import functools
 import io
 import json
 import os
@@ -9,13 +11,15 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
 from wgsextract_cli.cli import help as cli_help
-from wgsextract_cli.cli import hints, parser, stdio
+from wgsextract_cli.cli import help_index, hints, parser, stdio
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
 from wgsextract_cli.commands._help_topics import HELP_TOPICS
@@ -28,6 +32,8 @@ from wgsextract_cli.commands.registry import (
     JOURNEYS,
     Deprecation,
 )
+from wgsextract_cli.core.config import settings, settings_suspended
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, FileRecord
 from wgsextract_cli.core.settings_schema import Settings
 from wgsextract_cli.main import main
@@ -46,16 +52,61 @@ JOURNEY = [
     "vcf",
     "report",
 ]
+_REAL_BUILD_PARSER = parser.build_parser
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[parser.argparse.ArgumentParser, parser.argparse.ArgumentParser]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(
+    *, lazy: bool = False
+) -> tuple[parser.argparse.ArgumentParser, parser.argparse.ArgumentParser]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+def _help_cache_env(cache_dir: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
+    if sys.platform == "win32":
+        env["LOCALAPPDATA"] = str(cache_dir)
+    return env
+
+
+@pytest.fixture(scope="module")
+def _help_cache_dir() -> Path:
+    cache_dir = ROOT / "out" / "test-fixtures" / "cli-help-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
+
+
+@pytest.fixture(autouse=True)
+def _reuse_help_parser_and_cache(
+    monkeypatch: pytest.MonkeyPatch, _help_cache_dir: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_help_cache_dir))
+    if sys.platform == "win32":
+        monkeypatch.setenv("LOCALAPPDATA", str(_help_cache_dir))
+    monkeypatch.setattr(parser, "build_parser", _fast_build_parser)
 
 
 @pytest.fixture(scope="module")
 def built_parser() -> tuple[
     parser.argparse.ArgumentParser, parser.argparse.ArgumentParser
 ]:
-    from wgsextract_cli.core.config import settings_suspended
-
     with settings_suspended():
-        return parser.build_parser()
+        return _fast_build_parser()
 
 
 @pytest.fixture(scope="module")
@@ -204,28 +255,31 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
     assert all("options" not in c and "input_schema" not in c for c in doc["commands"])
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        None,
-        ["--help"],
-        ["--version"],
-        ["help", "--all", "--json"],
-        ["help", "--all", "--json", "--full"],
-        ["info", "--help"],
-        ["serve", "--help"],
-        ["help", "serve"],
-        ["ancestry", "admixture", "--help"],
-        ["health", "pgs", "--help"],
-        ["call", "impute", "--help"],
-    ],
-)
-def test_startup_regression_help_does_not_import_analysis_libraries(
-    argv: list[str] | None, tmp_path: Path
-) -> None:
-    """#1506: discovery must not load analysis, serving, or unrelated API groups."""
-    config_path = tmp_path / "config.toml"
-    config_path.touch()
+def _startup_probe_key(argv: list[str] | None) -> tuple[str, ...] | None:
+    return None if argv is None else tuple(argv)
+
+
+def _warm_help_index(cache_dir: Path) -> None:
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CACHE_HOME", str(cache_dir))
+        if sys.platform == "win32":
+            mp.setenv("LOCALAPPDATA", str(cache_dir))
+        mp.setattr(parser, "build_parser", _fast_build_parser)
+        key = help_index.registry_key()
+        if help_index.read_index(help_index.cache_path(key), key) is not None:
+            return
+        with build_lock(str(cache_dir / "help-index.lock")):
+            if help_index.read_index(help_index.cache_path(key), key) is None:
+                help_index.load_index()
+
+
+def _run_startup_probe(
+    argv: list[str] | None,
+    config_path: Path,
+    cache_dir: Path,
+    *,
+    warm_index: bool = True,
+) -> list[str]:
     code = f"""
 import contextlib
 import io
@@ -294,21 +348,99 @@ print(json.dumps(sorted(
         and name.split(".")[2] not in command_metadata)
 )))
 """
-    if argv == ["help", "--all", "--json"]:
+    if warm_index and argv == ["help", "--all", "--json"]:
         # Source installs materialize discovery on first use. Check warm startup.
-        subprocess.run(
-            [sys.executable, "-m", "wgsextract_cli.cli.help_index"],
-            cwd=ROOT,
-            check=True,
-        )
+        _warm_help_index(cache_dir)
     completed = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
+        env=_help_cache_env(cache_dir),
         capture_output=True,
         encoding="utf-8",
         check=True,
     )
-    assert json.loads(completed.stdout) == []
+    return json.loads(completed.stdout)
+
+
+@pytest.fixture(scope="module")
+def _startup_probe_results(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    _help_cache_dir: Path,
+) -> dict[tuple[str, ...] | None, list[str] | BaseException] | None:
+    """Under serial runs, fan out collected startup subprocess probes concurrently."""
+    if hasattr(request.config, "workerinput"):
+        return None
+    collected: list[list[str] | None] = []
+    for item in request.session.items:
+        if (
+            getattr(item, "originalname", None)
+            == "test_startup_regression_help_does_not_import_analysis_libraries"
+            and hasattr(item, "callspec")
+            and "argv" in item.callspec.params
+        ):
+            collected.append(item.callspec.params["argv"])
+    if len(collected) <= 1:
+        return None
+    if ["help", "--all", "--json"] in collected:
+        _warm_help_index(_help_cache_dir)
+    cfg_root = tmp_path_factory.mktemp("startup-probes")
+    workers = min(4, os.cpu_count() or 1, len(collected))
+    results: dict[tuple[str, ...] | None, list[str] | BaseException] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures: dict[concurrent.futures.Future[list[str]], tuple[str, ...] | None] = {}
+        for idx, argv in enumerate(collected):
+            cfg = cfg_root / f"config-{idx}.toml"
+            cfg.touch()
+            futures[
+                pool.submit(
+                    _run_startup_probe, argv, cfg, _help_cache_dir, warm_index=False
+                )
+            ] = _startup_probe_key(argv)
+        for fut in concurrent.futures.as_completed(futures):
+            key = futures[fut]
+            try:
+                results[key] = fut.result()
+            except BaseException as exc:
+                results[key] = exc
+    return results
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        None,
+        ["--help"],
+        ["--version"],
+        ["help", "--all", "--json"],
+        ["help", "--all", "--json", "--full"],
+        ["info", "--help"],
+        ["serve", "--help"],
+        ["help", "serve"],
+        ["ancestry", "admixture", "--help"],
+        ["health", "pgs", "--help"],
+        ["call", "impute", "--help"],
+    ],
+)
+def test_startup_regression_help_does_not_import_analysis_libraries(
+    argv: list[str] | None,
+    tmp_path: Path,
+    _help_cache_dir: Path,
+    _startup_probe_results: (
+        dict[tuple[str, ...] | None, list[str] | BaseException] | None
+    ),
+) -> None:
+    """#1506: discovery must not load analysis, serving, or unrelated API groups."""
+    key = _startup_probe_key(argv)
+    if _startup_probe_results is not None and key in _startup_probe_results:
+        outcome = _startup_probe_results[key]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        assert outcome == []
+        return
+    config_path = tmp_path / "config.toml"
+    config_path.touch()
+    assert _run_startup_probe(argv, config_path, _help_cache_dir) == []
 
 
 @pytest.mark.parametrize("joined", [False, True])
@@ -468,7 +600,7 @@ def test_piped_help_has_no_colour():
     assert "Start here" in result.stdout and not ANSI.search(result.stdout)
 
 
-def test_help_index_has_no_settings_from_the_users_config(tmp_path):
+def test_help_index_has_no_settings_from_the_users_config(tmp_path, monkeypatch):
     private = "joes-private-dir"
     paths = {
         key: f"/home/{private}/{key}"
@@ -491,51 +623,43 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         + "cpu_threads = 7\n",
         encoding="utf-8",
     )
+    # Use a fresh per-test cache and parser cache so the index is built live
+    # while the user's private config is active.
+    fresh_cache = tmp_path / "help-cache"
+    fresh_cache.mkdir()
+    local_parsers: dict[
+        tuple[tuple[tuple[str, str], ...], bool],
+        tuple[parser.argparse.ArgumentParser, parser.argparse.ArgumentParser],
+    ] = {}
+
+    def _local_build_parser(*, lazy: bool = False) -> Any:
+        snapshot = tuple(
+            sorted(
+                (key, repr(value))
+                for key, value in settings.items()
+                if key != "state_directory"
+            )
+        )
+        cache_key = (snapshot, lazy)
+        if cache_key not in local_parsers:
+            local_parsers[cache_key] = _REAL_BUILD_PARSER(lazy=lazy)
+        return local_parsers[cache_key]
+
+    monkeypatch.setattr(parser, "build_parser", _local_build_parser)
+    env = _help_cache_env(fresh_cache)
     commands = [
         ["help", "--all"],
         ["help", "--all", "--json"],
         ["help", "--all", "--json", "--full"],
         ["help", "vcf", "--json"],
     ]
-    probe = (
-        "import json, os, sys, tempfile\n"
-        "from pathlib import Path\n"
-        "from wgsextract_cli.main import main\n"
-        "config = sys.argv[1]\n"
-        "commands = json.loads(sys.argv[2])\n"
-        "outputs = {}\n"
-        "with tempfile.TemporaryDirectory() as tmp:\n"
-        "    out_path = Path(tmp) / 'stdout.txt'\n"
-        "    for words in commands:\n"
-        "        sys.stdout.flush()\n"
-        "        saved_out = os.dup(1)\n"
-        "        try:\n"
-        "            with out_path.open('wb') as out_f:\n"
-        "                try:\n"
-        "                    os.dup2(out_f.fileno(), 1)\n"
-        "                    main(['--config', config, *words])\n"
-        "                finally:\n"
-        "                    sys.stdout.flush()\n"
-        "                    os.dup2(saved_out, 1)\n"
-        "        finally:\n"
-        "            os.close(saved_out)\n"
-        "        outputs[' '.join(words)] = out_path.read_text(\n"
-        "            encoding='utf-8', errors='replace'\n"
-        "        )\n"
-        "sys.stdout.write(json.dumps(outputs))\n"
-        "sys.stdout.flush()\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", probe, str(config), json.dumps(commands)],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        check=True,
-    )
-    assert result.stdout.startswith("{") and result.stdout.endswith("}"), (
-        f"Unexpected output on batch subprocess stdout: {result.stdout!r}"
-    )
-    outputs = json.loads(result.stdout)
+    outputs = {}
+    for words in commands:
+        code, stdout, stderr = run_cli_in_process(
+            ["--config", str(config), *words], env=env
+        )
+        assert code == 0, stderr
+        outputs[" ".join(words)] = stdout
     for words, out in outputs.items():
         assert private not in out, words
     doc = json.loads(outputs["help --all --json"])

@@ -3,35 +3,50 @@ execution and reporting, fixtures, and machine stats. Nothing touches the
 network; the release dataset zip is rebuilt locally in its published layout
 (see scripts/build_benchmark_dataset.py)."""
 
+import functools
 import gzip
 import hashlib
 import io
 import json
 import os
 import re
+import subprocess
 import sys
+import threading
 import urllib.error
 import zipfile
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.in_process_cli import (
+    _CompletedProcess,
+    _deliver_stream,
+    _is_wgsextract_cli_command,
+    install_spawn_hooks,
+    run_cli_in_process,
+)
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
     write_fasta,
 )
+from tests.prepared_data import copy_prepared
+from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index, prepared_multi_tool_files
 from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import benchmark as benchmark_entry
 from wgsextract_cli.commands.benchmark import (
     datasets,
@@ -40,7 +55,7 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core import dependencies, dev_download_cache, process_registry
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
@@ -56,10 +71,283 @@ from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "packaged_templates")
 
+_REAL_BUILD_PARSER = cli_parser.build_parser
+_FAKE_DATA_CACHE_FILES = (
+    "benchmark_ref.fa",
+    "benchmark_ref.fa.fai",
+    "fake.bam",
+    "fake.bam.bai",
+    "manifests/fake_data.manifest.json",
+    "build_root.json",
+    "stdout.txt",
+    "stderr.txt",
+)
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[Any, Any]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+def _rebase_json_strings(value: Any, old_root: str, new_root: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(old_root, new_root)
+    if isinstance(value, list):
+        return [_rebase_json_strings(item, old_root, new_root) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rebase_json_strings(item, old_root, new_root)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _parse_benchmark_fake_data_args(
+    argv: Sequence[str],
+) -> tuple[Path, Path, str, str, str, bool] | None:
+    """Match benchmark's deterministic ``qc fake-data --type bam`` invocation."""
+    try:
+        idx = list(argv).index("qc")
+    except ValueError:
+        return None
+    if idx + 1 >= len(argv) or argv[idx + 1] != "fake-data":
+        return None
+    rest = list(argv[idx + 2 :])
+    outdir: Path | None = None
+    ref: Path | None = None
+    build: str | None = None
+    coverage: str | None = None
+    seed: str | None = None
+    data_type: str | None = None
+    full_size = False
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--full-size":
+            full_size = True
+            i += 1
+        elif tok in {
+            "--outdir",
+            "--ref",
+            "--build",
+            "--coverage",
+            "--type",
+            "--seed",
+            "--threads",
+            "--memory",
+        }:
+            if i + 1 >= len(rest):
+                return None
+            val = rest[i + 1]
+            if tok == "--outdir":
+                outdir = Path(val)
+            elif tok == "--ref":
+                ref = Path(val)
+            elif tok == "--build":
+                build = val
+            elif tok == "--coverage":
+                coverage = val
+            elif tok == "--type":
+                data_type = val
+            elif tok == "--seed":
+                seed = val
+            i += 2
+        else:
+            return None
+    if (
+        outdir is None
+        or ref is None
+        or build is None
+        or coverage is None
+        or seed is None
+        or data_type != "bam"
+        or ref.parent != outdir
+        or ref.name != "benchmark_ref.fa"
+    ):
+        return None
+    return outdir, ref, build, coverage, seed, full_size
+
+
+def _install_cached_fake_data_hook(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fail: Sequence[str] = (),
+    noop: bool = False,
+) -> None:
+    """Reuse deterministic ``00-generate-bam`` synthetic inputs atomically."""
+    if noop:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        cmd = [os.fspath(part) for part in command]
+        stdin = kwargs.get("stdin")
+        if (
+            threading.current_thread() is threading.main_thread()
+            and stdin in (None, subprocess.DEVNULL)
+            and _is_wgsextract_cli_command(cmd)
+        ):
+            argv = cmd[3:]
+            joined = " ".join(argv)
+            if not any(f" {broken} " in f"{joined} " for broken in fail):
+                parsed = _parse_benchmark_fake_data_args(argv)
+                if parsed is not None:
+                    outdir, _ref, build, coverage, seed, full_size = parsed
+                    samtools = get_tool_path("samtools")
+                    if samtools is not None:
+                        from wgsextract_cli.commands.qc import bam_writer, fake_data
+
+                        def _build(dest: Path) -> None:
+                            code, out_text, err_text = run_cli_in_process(
+                                [
+                                    "qc",
+                                    "fake-data",
+                                    "--outdir",
+                                    str(dest),
+                                    "--ref",
+                                    str(dest / "benchmark_ref.fa"),
+                                    "--build",
+                                    build,
+                                    "--coverage",
+                                    coverage,
+                                    "--type",
+                                    "bam",
+                                    "--seed",
+                                    seed,
+                                    *(["--full-size"] if full_size else []),
+                                    "--threads",
+                                    "2",
+                                ]
+                            )
+                            if code != 0:
+                                raise RuntimeError(
+                                    f"fake-data failed ({code}): {err_text}"
+                                )
+                            (dest / "build_root.json").write_text(
+                                json.dumps(str(dest)), encoding="utf-8"
+                            )
+                            (dest / "stdout.txt").write_text(out_text, encoding="utf-8")
+                            (dest / "stderr.txt").write_text(err_text, encoding="utf-8")
+
+                        cache_key = (
+                            f"bench-fake-data\0{build}\0{coverage}\0{seed}\0{int(full_size)}"
+                        ).encode()
+                        prepared = prepared_multi_tool_files(
+                            cache_key,
+                            [samtools],
+                            _FAKE_DATA_CACHE_FILES,
+                            _build,
+                            extra_sources=(
+                                Path(__file__),
+                                Path(fake_data.__file__),
+                                Path(bam_writer.__file__),
+                            ),
+                        )
+                        if prepared is not None:
+                            old_root = json.loads(
+                                (prepared / "build_root.json").read_text(
+                                    encoding="utf-8"
+                                )
+                            )
+                            for rel in _FAKE_DATA_CACHE_FILES:
+                                if rel in {
+                                    "build_root.json",
+                                    "stdout.txt",
+                                    "stderr.txt",
+                                }:
+                                    continue
+                                copy_prepared(prepared / rel, outdir / rel)
+                            manifest_path = (
+                                outdir / "manifests" / "fake_data.manifest.json"
+                            )
+                            document = json.loads(
+                                manifest_path.read_text(encoding="utf-8")
+                            )
+                            manifest_path.write_text(
+                                json.dumps(
+                                    _rebase_json_strings(
+                                        document, old_root, str(outdir)
+                                    )
+                                ),
+                                encoding="utf-8",
+                            )
+                            stdout_text = (prepared / "stdout.txt").read_text(
+                                encoding="utf-8"
+                            )
+                            stderr_text = (prepared / "stderr.txt").read_text(
+                                encoding="utf-8"
+                            )
+                            text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                            stderr_target = kwargs.get("stderr")
+                            if stderr_target == subprocess.STDOUT:
+                                stdout_text += stderr_text
+                                stderr_text = ""
+                                stderr_target = None
+                            out_stream, out_data = _deliver_stream(
+                                kwargs.get("stdout"),
+                                stdout_text,
+                                text=text,
+                                fallback_stream=sys.stdout,
+                            )
+                            err_stream, err_data = _deliver_stream(
+                                stderr_target,
+                                stderr_text,
+                                text=text,
+                                fallback_stream=sys.stderr,
+                            )
+                            return _CompletedProcess(
+                                cmd,
+                                0,
+                                out_stream,
+                                err_stream,
+                                stdout_data=out_data,
+                                stderr_data=err_data,
+                            )
+        return prev_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Avoid re-running ``pixi info --json`` on every benchmark run."""
+    real_clear = dependencies.clear_pixi_caches
+    pixi_cfg = tmp_path_factory.mktemp("bench-pixi") / "config.toml"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PIXI_CONFIG_FILE", str(pixi_cfg))
+        mp.setattr(dependencies, "clear_pixi_caches", lambda: None)
+        try:
+            yield
+        finally:
+            real_clear()
+
 
 @pytest.fixture(autouse=True)
 def _in_process_benchmark_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(environment, "get_tool_version", cached_tool_version)
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    install_fast_htslib_queries(monkeypatch)
     install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
+    _install_cached_fake_data_hook(monkeypatch)
 
 
 DATASET_DIR = "wgsextract-benchmark-hg19-mini"
@@ -795,6 +1083,7 @@ def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
         fail=fail,
         noop=noop,
     )
+    _install_cached_fake_data_hook(monkeypatch, fail=fail, noop=noop)
 
 
 def _report(tmp_path: Path) -> dict:
@@ -951,7 +1240,7 @@ def test_trio_inputs_are_renamed_copies_with_indexes(tmp_path):
         "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
         encoding="utf-8",
     )
-    source = Path(bgzip_index(plain))
+    source = Path(fast_bgzip_index(plain))
     outputs = {
         name: tmp_path / f"{name}.vcf.gz" for name in ("child", "mother", "father")
     }

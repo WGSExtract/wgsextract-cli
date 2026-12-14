@@ -1,12 +1,15 @@
 """Focused personal_report clinvar regressions."""
 
+import functools
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
+from tests.prepared_data import copy_prepared
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.test_personal_report import (
     ACMG_SF_TABLE_1 as ACMG_SF_TABLE_1,
@@ -53,10 +56,93 @@ from tests.test_personal_report import (
 from tests.test_personal_report import (
     served_lists as served_lists,
 )
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    prepared_multi_tool_files,
+)
 from wgsextract_cli import api
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import gene_lists
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+_PHASED_MUTYH_FILES = (
+    "HG002.vcf.gz",
+    "HG002.vcf.gz.tbi",
+    "clinvar/clinvar_annotated.vcf.gz",
+    "clinvar/clinvar_annotated.vcf.gz.tbi",
+    "clinvar/clinvar_conflicts.confidence.tsv",
+    "clinvar/clinvar_conflicts.vcf.gz",
+    "clinvar/clinvar_conflicts.vcf.gz.tbi",
+    "clinvar/clinvar_pathogenic.confidence.tsv",
+    "clinvar/clinvar_pathogenic.vcf.gz",
+    "clinvar/clinvar_pathogenic.vcf.gz.tbi",
+    "clinvar/manifests/clinvar_pathogenic.vcf.manifest.json",
+    "build_root.json",
+)
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[Any, Any]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+def _fast_bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
+    text = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+        + info
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows)
+    )
+    return fast_bgzip_index_text(path, text)
+
+
+def _fast_vcf_on_1(path: Path, header: str, rows: list[str]) -> str:
+    text = (
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n"
+        + header
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows)
+    )
+    return fast_bgzip_index_text(path, text)
+
+
+def _rebase_json_strings(value: Any, old_root: str, new_root: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(old_root, new_root)
+    if isinstance(value, list):
+        return [_rebase_json_strings(item, old_root, new_root) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rebase_json_strings(item, old_root, new_root)
+            for key, item in value.items()
+        }
+    return value
 
 
 @pytest.fixture(scope="module")
@@ -69,6 +155,8 @@ def _share_normalized_resource_cache(
     monkeypatch: pytest.MonkeyPatch, _clinvar_cache_dir: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +169,7 @@ def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, 
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _bgzipped_vcf(
+    clinvar = _fast_bgzipped_vcf(
         root / "clinvar.vcf.gz",
         info,
         [f"{p} {i} A {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
@@ -100,7 +188,7 @@ def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Pat
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _vcf_on_1(
+    clinvar = _fast_vcf_on_1(
         root / "clinvar.vcf.gz",
         info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
         [
@@ -118,6 +206,10 @@ def _phased_mutyh_runs(
     _mutyh_resources: tuple[str, Path],
     _clinvar_cache_dir: Path,
 ) -> dict[str, tuple[str, Path]]:
+    from wgsextract_cli.commands.annotate import clinvar_revel
+    from wgsextract_cli.commands.vcf import annotation_helpers, matching
+    from wgsextract_cli.core import variant_confidence
+
     clinvar, reference = _mutyh_resources
     (first_pos, first_ref, first_alt), (pos, ref, alt) = MUTYH_CALLS
     header = "".join(
@@ -130,10 +222,23 @@ def _phased_mutyh_runs(
             ("AD", "R", "Integer"),
         )
     )
+    tools = [
+        tool for name in ("bcftools", "bgzip", "tabix") if (tool := get_tool_path(name))
+    ]
+    extra_sources = (
+        Path(__file__),
+        Path(clinvar_revel.__file__),
+        Path(annotation_helpers.__file__),
+        Path(matching.__file__),
+        Path(variant_confidence.__file__),
+    )
     runs: dict[str, tuple[str, Path]] = {}
     root = tmp_path_factory.mktemp("phased-mutyh-runs")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
+        mp.setattr(cli_parser, "build_parser", _fast_build_parser)
         for second in ("0|1", "1|0"):
             case_dir = root / second.replace("|", "_")
             case_dir.mkdir()
@@ -141,14 +246,66 @@ def _phased_mutyh_runs(
                 f"{first_pos} . {first_ref} {first_alt} 50 PASS . GT:PS:DP:GQ:AD 0|1:45329439:30:99:15,15",
                 f"{pos} . {ref} {alt} 50 PASS . GT:PS:DP:GQ:AD {second}:45329439:30:99:15,15",
             ]
-            vcf = _vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
-            results = case_dir / "clinvar"
-            code, log = _cli(
-                "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
-                "--outdir", str(results), "--ref", str(reference),
-            )  # fmt: skip
-            assert code == 0, log
-            runs[second] = (vcf, results)
+
+            def _build_case(dest: Path, *, _rows: list[str] = rows) -> None:
+                vcf = _fast_vcf_on_1(dest / "HG002.vcf.gz", header, _rows)
+                results = dest / "clinvar"
+                code, log = _cli(
+                    "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                    "--outdir", str(results), "--ref", str(reference),
+                )  # fmt: skip
+                assert code == 0, log
+                (dest / "build_root.json").write_text(
+                    json.dumps(
+                        {
+                            "root": str(dest),
+                            "clinvar": clinvar,
+                            "reference": str(reference),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            cache_key = (
+                f"phased-mutyh\0{second}\0".encode()
+                + Path(clinvar).read_bytes()
+                + b"\0"
+                + reference.read_bytes()
+            )
+            prepared = (
+                prepared_multi_tool_files(
+                    cache_key,
+                    tools,
+                    _PHASED_MUTYH_FILES,
+                    _build_case,
+                    extra_sources=extra_sources,
+                )
+                if len(tools) == 3
+                else None
+            )
+            if prepared is None:
+                _build_case(case_dir)
+            else:
+                meta = json.loads(
+                    (prepared / "build_root.json").read_text(encoding="utf-8")
+                )
+                for rel in _PHASED_MUTYH_FILES:
+                    if rel == "build_root.json":
+                        continue
+                    copy_prepared(prepared / rel, case_dir / rel)
+                for manifest in (case_dir / "clinvar" / "manifests").glob(
+                    "*.manifest.json"
+                ):
+                    document = json.loads(manifest.read_text(encoding="utf-8"))
+                    document = _rebase_json_strings(
+                        document, meta["root"], str(case_dir)
+                    )
+                    document = _rebase_json_strings(document, meta["clinvar"], clinvar)
+                    document = _rebase_json_strings(
+                        document, meta["reference"], str(reference)
+                    )
+                    manifest.write_text(json.dumps(document), encoding="utf-8")
+            runs[second] = (str(case_dir / "HG002.vcf.gz"), case_dir / "clinvar")
     return runs
 
 
@@ -327,7 +484,7 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(
 ):
     _, pos = _mid("MUTYH")
     fields = {"pos": pos, "next": pos + 5}
-    vcf = _bgzipped_vcf(
+    vcf = _fast_bgzipped_vcf(
         sample / "calls.vcf.gz", "", [c.format(**fields) for c in calls]
     )
     clinvar, reference = _two_alts_resources
