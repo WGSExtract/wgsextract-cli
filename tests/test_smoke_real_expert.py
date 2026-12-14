@@ -84,13 +84,9 @@ def shared_fake_data():
     ensure_fake_data(FAKE_DIR)
 
 
-@pytest.fixture(scope="module")
-def _sliced_fake_bam(
-    tmp_path_factory: pytest.TempPathFactory, shared_fake_data
-) -> Path:
+def _ensure_sliced_fake_bam(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A small region slice of FAKE_DIR/fake.bam with the full hg38 @SQ header,
     shared across xdist workers under basetemp."""
-    del shared_fake_data
     cache_dir = shared_basetemp_cache(tmp_path_factory, "smoke-expert-slice")
     root = cache_dir / "chr1-10k"
     target = root / "fake.bam"
@@ -144,6 +140,7 @@ class TestPerformanceBoostSmoke:
 
     @pytest.fixture(autouse=True)
     def setup_outdir(self, tmp_path):
+        _require_tools("bwa", "samtools")
         self.outdir = str(tmp_path)
         self.r1 = os.path.join(self.outdir, "fake_R1.fastq.gz")
         self.r2 = os.path.join(self.outdir, "fake_R2.fastq.gz")
@@ -254,13 +251,14 @@ class TestExpertScenariosSmoke:
         assert rc == 0
         assert verify_vcf(os.path.join(outdir, "filtered.vcf.gz"), allow_empty=True)
 
-    def test_bam_cram_consistency(self, tmp_path, _sliced_fake_bam):
+    def test_bam_cram_consistency(self, tmp_path, tmp_path_factory):
         _require_tools("samtools")
+        sliced_bam = _ensure_sliced_fake_bam(tmp_path_factory)
         in_dir = tmp_path / "in"
         in_dir.mkdir()
         bam = in_dir / "fake.bam"
-        shutil.copyfile(_sliced_fake_bam, bam)
-        shutil.copyfile(f"{_sliced_fake_bam}.bai", f"{bam}.bai")
+        shutil.copyfile(sliced_bam, bam)
+        shutil.copyfile(f"{sliced_bam}.bai", f"{bam}.bai")
 
         out_dir = tmp_path / "out"
         out_dir.mkdir()
@@ -306,15 +304,18 @@ class TestExpertScenariosSmoke:
 class TestSpecialPathsSmoke:
     """Ported from test_special_paths.sh"""
 
-    def test_space_and_special_chars(self, tmp_path, _sliced_fake_bam):
+    def test_space_and_special_chars(self, tmp_path, tmp_path_factory):
+        if _pysam is None:
+            _require_tools("samtools")
+        sliced_bam = _ensure_sliced_fake_bam(tmp_path_factory)
         # Create a directory with spaces and @#
         special_dir = os.path.join(tmp_path, "space dir @#")
         os.makedirs(special_dir)
 
         # Copy fake data there
         special_bam = os.path.join(special_dir, "fake data.bam")
-        shutil.copyfile(_sliced_fake_bam, special_bam)
-        shutil.copyfile(f"{_sliced_fake_bam}.bai", special_bam + ".bai")
+        shutil.copyfile(sliced_bam, special_bam)
+        shutil.copyfile(f"{sliced_bam}.bai", special_bam + ".bai")
 
         rc, stdout, stderr = run_cli(["info", "--input", special_bam])
         assert rc == 0
