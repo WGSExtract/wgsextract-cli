@@ -8,16 +8,21 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 import zipfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes import pixi as fakes_pixi
 from tests.fakes.pixi import FakePixi, ObservedCancelToken, gate_pixi_query
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fakes.pixi_cli import run_pixi
 from wgsextract_cli import api
 from wgsextract_cli.core import (
     dependency_checks,
@@ -68,6 +73,57 @@ def _in_environment(monkeypatch, name: str, prefix: Path, *, windows: bool) -> N
     monkeypatch.setattr(runtime, "is_windows_host", lambda: windows)
 
 
+@pytest.fixture
+def real_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
+    """Real subprocess FakePixi for end-to-end probe-script coverage."""
+    root = runtime.source_checkout_root()
+    pixi = FakePixi(tmp_path / "pixi", root / "pixi.toml" if root else None)
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setenv("PATH", str(pixi.host_bin))
+    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    return pixi
+
+
+def _install_fast_pixi_queries(
+    monkeypatch: pytest.MonkeyPatch,
+    *pixis: FakePixi,
+    target_module: Any = pixi_tools,
+) -> None:
+    """Route FakePixi ``info``/``list`` queries in-process without wrapping twice."""
+    existing_states: dict[str, Path] | None = getattr(
+        target_module.run_captured, "_fast_fake_pixi_states", None
+    )
+    if existing_states is not None:
+        for pixi in pixis:
+            existing_states[os.path.normcase(os.path.abspath(pixi.exe))] = pixi._state
+        return
+
+    states = {os.path.normcase(os.path.abspath(p.exe)): p._state for p in pixis}
+    capture = target_module.run_captured
+
+    def query(
+        command: Sequence[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if len(command) >= 2 and command[1] in {"info", "list"}:
+            cwd = Path(kwargs["cwd"]) if kwargs.get("cwd") else Path.cwd()
+            exe_key = os.path.normcase(os.path.abspath(cwd / command[0]))
+            state_file = states.get(exe_key)
+            if state_file is not None:
+                checkpoint = kwargs.get("checkpoint")
+                if checkpoint is not None:
+                    checkpoint()
+                result = run_pixi(state_file, command[1:], cwd)
+                if checkpoint is not None:
+                    checkpoint()
+                return subprocess.CompletedProcess(
+                    command, result.returncode, result.stdout, result.stderr
+                )
+        return capture(command, **kwargs)
+
+    query._fast_fake_pixi_states = states  # type: ignore[attr-defined]
+    monkeypatch.setattr(target_module, "run_captured", query)
+
+
 # Through pixi, in another environment.
 
 
@@ -83,8 +139,8 @@ def test_1766_cancelled_pixi_metadata_query_propagates_cancellation(fake_pixi):
 
 
 @posix_pixi
-def test_a_tool_on_its_environments_path_runs_through_pixi(fake_pixi):
-    prefix = fake_pixi.env("default")
+def test_a_tool_on_its_environments_path_runs_through_pixi(real_fake_pixi):
+    prefix = real_fake_pixi.env("default")
     python_tool(prefix / "bin", "samtools", 'print("samtools 1.21")')
 
     command = pixi_tools.pixi_env_tool("samtools")
@@ -269,6 +325,7 @@ def test_embedded_pixi_is_used_only_in_an_install_layout(
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     embedded = FakePixi(tmp_path / "e", app / "pixi.toml", tmp_path / ".pixi" / "bin")
     on_path = FakePixi(tmp_path / "p", app / "pixi.toml")
+    _install_fast_pixi_queries(monkeypatch, embedded, on_path)
     for pixi in (embedded, on_path):
         pixi.env("gatk", locked=("gatk4",), installed=False)
     monkeypatch.setenv("PATH", str(on_path.exe.parent))
@@ -290,6 +347,7 @@ def test_without_another_pixi_the_users_own_is_used(tmp_path, monkeypatch):
     assert pixi_tools.pixi_env_prefix("gatk") is None
 
     own = FakePixi(tmp_path / "own", None, Path.home() / ".pixi" / "bin")
+    _install_fast_pixi_queries(monkeypatch, own)
     own.env("gatk", locked=("gatk4",), installed=False)
     command = pixi_tools.pixi_install_command("gatk")
     assert command is not None and shlex.split(command)[0] == str(own.exe)
@@ -307,6 +365,7 @@ def test_pixi_installed_in_its_own_home_folder_is_found(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: None)
 
     own = FakePixi(tmp_path / "own", None, home / "bin")
+    _install_fast_pixi_queries(monkeypatch, own)
     own.env("gatk", locked=("gatk4",), installed=False)
     command = pixi_tools.pixi_install_command("gatk")
     assert command is not None and shlex.split(command)[0] == str(own.exe)
@@ -324,6 +383,7 @@ def test_pixi_in_its_default_home_is_found_when_pixi_home_names_another(
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: None)
 
     own = FakePixi(tmp_path / "own", None, Path.home() / ".pixi" / "bin")
+    _install_fast_pixi_queries(monkeypatch, own)
     own.env("gatk", locked=("gatk4",), installed=False)
     command = pixi_tools.pixi_install_command("gatk")
     assert command is not None and shlex.split(command)[0] == str(own.exe)
@@ -336,6 +396,7 @@ def test_the_repair_command_installs_from_any_directory(tmp_path, monkeypatch):
     (app / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
+    _install_fast_pixi_queries(monkeypatch, pixi)
     pixi.env("gatk", locked=("gatk4",), installed=False)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
 
@@ -360,6 +421,7 @@ def test_the_repair_command_is_offered_from_a_large_working_directory(
         (app / ".pixi" / f"file{i}").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
+    _install_fast_pixi_queries(monkeypatch, pixi)
     pixi.env("gatk", locked=("gatk4",), installed=False)
     pixi.set(list_walk_limit=10)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
@@ -376,6 +438,7 @@ def test_the_repair_command_is_offered_with_a_relative_pixi_path(tmp_path, monke
     (app / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
+    _install_fast_pixi_queries(monkeypatch, pixi)
     pixi.env("gatk", locked=("gatk4",), installed=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIXI_EXE", os.path.relpath(pixi.exe, tmp_path))
@@ -393,6 +456,7 @@ def test_without_a_checkout_the_repair_command_installs_into_this_workspace(
     (workspace / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path / "app")
     pixi = FakePixi(tmp_path / "pixi", workspace / "pixi.toml")
+    _install_fast_pixi_queries(monkeypatch, pixi)
     pixi.env("gatk", locked=("gatk4",), installed=False)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.chdir(workspace)
@@ -434,6 +498,7 @@ def test_1723_pixi_prefixes_are_reused_until_workspace_changes(tmp_path, monkeyp
     manifest = app / "pixi.toml"
     manifest.write_text("", encoding="utf-8")
     pixi = FakePixi(tmp_path / "pixi", manifest)
+    _install_fast_pixi_queries(monkeypatch, pixi)
     gatk = pixi.env("gatk")
     java = pixi.env("java17")
     pixi_home = tmp_path / "pixi-home"
@@ -466,6 +531,7 @@ def test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch):
     manifest = app / "pixi.toml"
     manifest.write_text("", encoding="utf-8")
     pixi = FakePixi(tmp_path / "pixi", manifest)
+    _install_fast_pixi_queries(monkeypatch, pixi)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi.env("gatk", locked=("gatk4",), installed=False)
@@ -540,21 +606,35 @@ def test_1723_platform_change_and_recovered_pixi_query_are_visible(
 
 
 def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeypatch):
-    starts = tmp_path / "list-starts"
-    pixi = python_tool(
-        tmp_path / "bin",
-        "pixi",
-        f"""\
-import sys, time
-if sys.argv[1] == "info":
-    print('{{"environments_info": []}}')
-elif sys.argv[1] == "list":
-    with open({str(starts)!r}, "a") as started:
-        started.write("started\\n")
-    time.sleep(0.3)
-    print('[{{"name": "t1k"}}]')
-""",
-    )
+    starts: list[str] = []
+    starts_lock = threading.Lock()
+    pixi = tmp_path / "bin" / "pixi"
+    pixi.parent.mkdir(parents=True)
+    pixi.write_text("", encoding="utf-8")
+    pixi_key = os.path.normcase(os.path.abspath(pixi))
+    real_run_captured = pixi_tools.run_captured
+
+    def stub_query(
+        command: Sequence[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if (
+            len(command) >= 2
+            and os.path.normcase(os.path.abspath(command[0])) == pixi_key
+        ):
+            if command[1] == "info":
+                return subprocess.CompletedProcess(
+                    command, 0, '{"environments_info": []}\n', ""
+                )
+            if command[1] == "list":
+                with starts_lock:
+                    starts.append("started")
+                time.sleep(0.03)
+                return subprocess.CompletedProcess(
+                    command, 0, '[{"name": "t1k"}]\n', ""
+                )
+        return real_run_captured(command, **kwargs)
+
+    monkeypatch.setattr(pixi_tools, "run_captured", stub_query)
     monkeypatch.setenv("PIXI_EXE", str(pixi))
     ready = threading.Barrier(2)
 
@@ -567,7 +647,7 @@ elif sys.argv[1] == "list":
             True,
             True,
         ]
-    assert starts.read_text(encoding="utf-8").splitlines() == ["started"]
+    assert starts == ["started"]
 
 
 @pytest.mark.parametrize("blocked_command", ["info", "list"])
@@ -587,6 +667,7 @@ def test_1938_cancelling_pixi_queries_is_local_to_each_caller(
     (app / "pixi.lock").touch()
     pixi = FakePixi(tmp_path / "pixi", manifest)
     prefix = pixi.env("t1k", locked=("t1k",))
+    _install_fast_pixi_queries(monkeypatch, pixi, target_module=fakes_pixi)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
 
@@ -755,12 +836,12 @@ def test_default_env_probe_does_not_leak_system_path_multiqc(
 
 @posix_pixi
 def test_probe_environment_with_pixi_uses_conda_prefix_for_pythonless_envs(
-    tmp_path, monkeypatch, fake_pixi
+    tmp_path, monkeypatch, real_fake_pixi
 ):
     """PR #1463: no-default-feature Pixi envs (verifybamid2, somalier, imputation)
     run the host Python where sys.prefix != CONDA_PREFIX; probing must search
     CONDA_PREFIX, not sys.prefix."""
-    vb_prefix = fake_pixi.env("verifybamid2")
+    vb_prefix = real_fake_pixi.env("verifybamid2")
     python_tool(vb_prefix / "bin", "verifybamid2", 'print("verifybamid2")')
     # Ensure the fake env does not ship its own python so fake_pixi uses host python
     # (whose sys.prefix differs from CONDA_PREFIX == vb_prefix).
@@ -771,7 +852,7 @@ def test_probe_environment_with_pixi_uses_conda_prefix_for_pythonless_envs(
     default_prefix = tmp_path / "envs" / "default"
     (default_prefix / "bin").mkdir(parents=True)
     monkeypatch.setattr(runtime, "is_windows_host", lambda: False)
-    monkeypatch.setenv("PIXI_EXE", str(fake_pixi.exe))
+    monkeypatch.setenv("PIXI_EXE", str(real_fake_pixi.exe))
     _in_environment(monkeypatch, "default", default_prefix, windows=False)
 
     command = pixi_tools.pixi_env_tool("verifybamid2")

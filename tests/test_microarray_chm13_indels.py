@@ -1,14 +1,29 @@
 import hashlib
 import json
+import os
 import random
+import shutil
+import subprocess
+import tempfile
+import threading
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts.build_microarray_chm13_map import write_site_map
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.microarray_helpers import microarray_params
+from tests.prepared_data import cacheable_tool
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.microarray import chm13_indels
 from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
 from wgsextract_cli.core.microarray.chm13_indels import (
     FlankedSite,
@@ -23,6 +38,455 @@ from wgsextract_cli.core.microarray.chm13_indels import (
 )
 from wgsextract_cli.core.microarray.indel_probes import IndelProbe, IndelSite
 from wgsextract_cli.core.microarray.site_map import SiteProjection, load_site_map
+
+_pysam: Any
+try:
+    import pysam as _pysam
+    import pysam.bcftools as _pysam_bcftools
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+    _pysam_bcftools = None
+
+_PYSAM_LOCK = threading.Lock()
+
+
+def _resolved_cacheable_tool(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str | None) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Filter synthetic in-process handles (pid <= 0) before OS signal calls."""
+    if getattr(process_registry.terminate_trees, "_filters_nonpositive_pid", False):
+        return
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        live = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if live:
+            real_terminate(live)
+
+    _safe_terminate._filters_nonpositive_pid = True  # type: ignore[attr-defined]
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _run_pysam_indel_tool(
+    cmd: list[str],
+    *,
+    tools: dict[str, Path | None],
+    path_env: str | None,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or _pysam_bcftools is None or len(cmd) < 2:
+        return None
+    exe = cmd[0]
+    stem = Path(exe).stem.lower()
+    if stem not in tools or not _matches_tool(exe, tools[stem], path_env):
+        return None
+    args = cmd[1:]
+
+    if stem == "samtools":
+        if len(args) == 4 and args[0] == "faidx" and args[1] == "-r":
+            regions_path, fasta = Path(args[2]), Path(args[3])
+            if not regions_path.is_file() or not fasta.is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    regions = [
+                        line.strip()
+                        for line in regions_path.read_text(
+                            encoding="utf-8"
+                        ).splitlines()
+                        if line.strip()
+                    ]
+                    with _pysam.FastaFile(str(fasta)) as fa:
+                        out = "".join(
+                            f">{region}\n{fa.fetch(region=region)}\n"
+                            for region in regions
+                        )
+                    return (0, out, "")
+                except (OSError, ValueError, KeyError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if len(args) >= 3 and args[0] == "view" and args[-1] != "-":
+            target = Path(args[-1])
+            if not target.is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    out = _pysam.view(*args[1:])
+                    return (0, str(out), "")
+                except (OSError, ValueError, _pysam.SamtoolsError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if stem == "bgzip":
+        if len(args) == 2 and args[0] == "-f" and Path(args[1]).is_file():
+            src = Path(args[1])
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam.tabix_compress(str(src), f"{src}.gz", force=True)
+                    src.unlink()
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if stem == "tabix":
+        if len(args) == 7 and args[:6] == ["-s", "1", "-b", "2", "-e", "2"]:
+            target = Path(args[6])
+            if not target.is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam.tabix_index(
+                        str(target), seq_col=0, start_col=1, end_col=1, force=True
+                    )
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if stem == "bcftools":
+        if (
+            len(args) == 5
+            and args[0] == "query"
+            and args[1] == "-u"
+            and args[2] == "-f"
+        ):
+            target = Path(args[4])
+            if not target.is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    out = _pysam_bcftools.query(*args[1:])
+                    return (0, str(out), "")
+                except (OSError, ValueError, _pysam.SamtoolsError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if (
+            len(args) == 7
+            and args[0] == "norm"
+            and args[1] == "-f"
+            and args[3] == "-Ov"
+            and args[4] == "-o"
+        ):
+            fasta, out_path, in_path = Path(args[2]), Path(args[5]), Path(args[6])
+            if not fasta.is_file() or not in_path.is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam_bcftools.norm(
+                        "-f",
+                        str(fasta),
+                        "-Ov",
+                        "-o",
+                        str(out_path),
+                        str(in_path),
+                        catch_stdout=False,
+                    )
+                    return (0, "", "")
+                except (OSError, ValueError, _pysam.SamtoolsError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+    return None
+
+
+def _hash_file_with_sidecars(hasher: Any, path: Path) -> None:
+    hasher.update(path.read_bytes())
+    for ext in (".bai", ".csi", ".crai", ".fai", ".gzi", ".tbi"):
+        sidecar = Path(f"{path}{ext}")
+        if sidecar.is_file():
+            hasher.update(ext.encode())
+            hasher.update(sidecar.read_bytes())
+
+
+def _run_pysam_chm13_pipeline(
+    stages: Sequence[Sequence[object]],
+    cache_dir: Path,
+    bcftools_expected: Path | None,
+) -> bool:
+    """Execute the 3-stage bcftools mpileup|call|norm pipeline via pysam + content cache."""
+    if _pysam is None or _pysam_bcftools is None or bcftools_expected is None:
+        return False
+    if len(stages) != 3:
+        return False
+    cmd_stages = [[str(part) for part in stage] for stage in stages]
+    if not all(
+        len(s) >= 2 and _matches_tool(s[0], bcftools_expected, None) for s in cmd_stages
+    ):
+        return False
+    mpileup, call, norm = cmd_stages
+    if (
+        mpileup[1] != "mpileup"
+        or call[1] != "call"
+        or norm[1] != "norm"
+        or "-o" not in norm
+    ):
+        return False
+    out_idx = norm.index("-o")
+    if out_idx + 1 >= len(norm):
+        return False
+    out_vcf = Path(norm[out_idx + 1])
+
+    # Build content hash including all input files and their sidecar indexes.
+    stage_file_flags = (
+        {"-f", "-T", "-R"},
+        {"-T", "--ploidy-file", "--samples-file"},
+        {"-f"},
+    )
+    hasher = hashlib.sha256()
+    hasher.update(str(bcftools_expected).encode())
+    stat = bcftools_expected.stat()
+    hasher.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
+    for stage_idx, stage in enumerate(cmd_stages):
+        file_flags = stage_file_flags[stage_idx]
+        hasher.update(f"stage:{stage_idx}".encode())
+        i = 1
+        while i < len(stage):
+            tok = stage[i]
+            if stage_idx == 2 and tok == "-o" and i + 1 < len(stage):
+                hasher.update(b"-o:<OUT>")
+                i += 2
+                continue
+            if tok in file_flags and i + 1 < len(stage):
+                file_path = Path(stage[i + 1])
+                if not file_path.is_file():
+                    return False
+                hasher.update(tok.encode())
+                _hash_file_with_sidecars(hasher, file_path)
+                i += 2
+                continue
+            if stage_idx == 0 and i == len(stage) - 1:
+                bam_path = Path(tok)
+                if not bam_path.is_file():
+                    return False
+                hasher.update(b"<INPUT>")
+                _hash_file_with_sidecars(hasher, bam_path)
+                i += 1
+                continue
+            hasher.update(tok.encode())
+            i += 1
+
+    cached = cache_dir / f"{hasher.hexdigest()}.vcf.gz"
+    if cached.is_file():
+        shutil.copy2(cached, out_vcf)
+        return True
+
+    # Strip --threads from mpileup (single-threaded in-process avoids pool setup)
+    mp_args = []
+    i = 2
+    while i < len(mpileup):
+        if mpileup[i] == "--threads" and i + 1 < len(mpileup):
+            i += 2
+            continue
+        mp_args.append(mpileup[i])
+        i += 1
+    bam_arg = mp_args.pop()
+    call_args = call[2:]
+    norm_args = norm[2:]
+
+    with tempfile.TemporaryDirectory(prefix="wgse-chm13-pysam-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        mp_bcf = tmp / "mpileup.bcf"
+        call_bcf = tmp / "call.bcf"
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                _pysam_bcftools.mpileup(
+                    *mp_args, "-o", str(mp_bcf), bam_arg, catch_stdout=False
+                )
+                _pysam_bcftools.call(
+                    *call_args, "-o", str(call_bcf), str(mp_bcf), catch_stdout=False
+                )
+                _pysam_bcftools.norm(*norm_args, str(call_bcf), catch_stdout=False)
+            except (OSError, ValueError, _pysam.SamtoolsError):
+                return False
+            finally:
+                _pysam.set_verbosity(prev)
+    if not out_vcf.is_file():
+        return False
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging = cache_dir / f"{cached.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    shutil.copy2(out_vcf, staging)
+    os.replace(staging, cached)
+    return True
+
+
+@pytest.fixture(scope="module")
+def _chm13_pipeline_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "chm13-indel-pipeline")
+
+
+@pytest.fixture(scope="module")
+def _chm13_chrom_fixtures(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, dict[str, Any]]:
+    """Build immutable per-chromosome FASTA/manifest/mapping once per module."""
+    root_base = tmp_path_factory.mktemp("chm13-chroms")
+    built: dict[str, dict[str, Any]] = {}
+    for suffix in ("1", "X", "Y", "MT"):
+        chrom = "chrM" if suffix == "MT" else "chr" + suffix
+        cdir = root_base / chrom
+        cdir.mkdir()
+        rng = random.Random(220)
+        sequence = "".join(rng.choices("ACGT", k=2000))
+        sequence = sequence[:799] + "CGTA" + sequence[803:]
+        fasta = write_fasta(cdir / "native.fa", {chrom: sequence})
+        templates = cdir / "templates"
+        (templates / "raw_file_templates/body").mkdir(parents=True)
+        (templates / "raw_file_templates/body/23andMe_V4.txt").write_text(
+            f"rsProbe\t{suffix}\t700\nrsAlias\t{suffix}\t700\n", encoding="utf-8"
+        )
+        context = sequence[740:800] + "[GT/-]" + sequence[802:862]
+        manifest = cdir / "manifest.csv"
+        manifest.write_text(
+            "Name,SNP,GenomeBuild,Chr,MapInfo,SourceSeq\n"
+            f"rsProbe,[I/D],37,{suffix},700,{context}\n",
+            encoding="utf-8",
+        )
+        mapping = load_site_map(
+            write_site_map(
+                [SiteProjection(chrom, 700, chrom, 800, False, "mapped", "ref_equal")],
+                {chrom: 2000},
+                {chrom: 2000},
+                cdir / "map",
+                {},
+            )
+        )
+        contigs = {
+            chrom: ReferenceContig(2000, hashlib.md5(sequence.encode()).hexdigest())
+        }
+        built[suffix] = {
+            "chrom": chrom,
+            "sequence": sequence,
+            "fasta": fasta,
+            "templates": templates,
+            "manifest": manifest,
+            "mapping": mapping,
+            "contigs": contigs,
+        }
+    return built
+
+
+@pytest.fixture(autouse=True)
+def _fast_chm13_htslib(
+    monkeypatch: pytest.MonkeyPatch, _chm13_pipeline_cache: Path
+) -> None:
+    if _pysam is None:
+        return
+    _install_safe_terminate_trees(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    tools = {
+        name: _resolved_cacheable_tool(name)
+        for name in ("samtools", "bcftools", "bgzip", "tabix")
+    }
+    if not any(tools.values()):
+        return
+
+    if not getattr(
+        process_registry.ProcessRegistry.spawn, "_chm13_pysam_wrapped", False
+    ):
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            cmd_list = [str(part) for part in cmd]
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            if same_cwd and stdin in (None, subprocess.DEVNULL):
+                env = kwargs.get("env")
+                path_env = env.get("PATH") if isinstance(env, Mapping) else None
+                result = _run_pysam_indel_tool(cmd_list, tools=tools, path_env=path_env)
+                if result is not None:
+                    code, stdout_text, stderr_text = result
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target, stdout_text, text=text, fallback_stream=None
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target, stderr_text, text=text, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        _spawn._chm13_pysam_wrapped = True  # type: ignore[attr-defined]
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+    if not getattr(chm13_indels.run_pipeline, "_chm13_pysam_wrapped", False):
+        real_run_pipeline = chm13_indels.run_pipeline
+        bcftools_expected = tools["bcftools"]
+
+        def _fast_run_pipeline(stages: Sequence[Any], **kwargs: Any) -> None:
+            if (
+                kwargs.get("stdin") is None
+                and kwargs.get("stdout") is None
+                and kwargs.get("env") is None
+                and kwargs.get("cancel_event") is None
+                and _run_pysam_chm13_pipeline(
+                    stages, _chm13_pipeline_cache, bcftools_expected
+                )
+            ):
+                return
+            real_run_pipeline(stages, **kwargs)
+
+        _fast_run_pipeline._chm13_pysam_wrapped = True  # type: ignore[attr-defined]
+        monkeypatch.setattr(chm13_indels, "run_pipeline", _fast_run_pipeline)
+
 
 LEFT = "ACCGTGACTGCATGC"
 RIGHT = "GACTACGTAGCTGCA"
@@ -271,38 +735,20 @@ def test_par_boundaries_masked_y_and_mt_are_not_diploid_or_reference_filled(tmp_
 )
 def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     tmp_path: Path,
+    _chm13_chrom_fixtures: dict[str, dict[str, Any]],
     kind: str,
     policy: dict,
     expected: str,
 ):
-    rng = random.Random(220)
     suffix = kind.split("_")[-1] if "_" in kind else "1"
-    chrom = "chrM" if suffix == "MT" else "chr" + suffix
-    sequence = "".join(rng.choices("ACGT", k=2000))
-    sequence = sequence[:799] + "CGTA" + sequence[803:]
-    fasta = write_fasta(tmp_path / "native.fa", {chrom: sequence})
-    root = tmp_path / "templates"
-    (root / "raw_file_templates/body").mkdir(parents=True)
-    (root / "raw_file_templates/body/23andMe_V4.txt").write_text(
-        f"rsProbe\t{suffix}\t700\nrsAlias\t{suffix}\t700\n", encoding="utf-8"
-    )
-    context = sequence[740:800] + "[GT/-]" + sequence[802:862]
-    manifest = tmp_path / "manifest.csv"
-    manifest.write_text(
-        "Name,SNP,GenomeBuild,Chr,MapInfo,SourceSeq\n"
-        f"rsProbe,[I/D],37,{suffix},700,{context}\n",
-        encoding="utf-8",
-    )
-    mapping = load_site_map(
-        write_site_map(
-            [SiteProjection(chrom, 700, chrom, 800, False, "mapped", "ref_equal")],
-            {chrom: 2000},
-            {chrom: 2000},
-            tmp_path / "map",
-            {},
-        )
-    )
-    contigs = {chrom: ReferenceContig(2000, hashlib.md5(sequence.encode()).hexdigest())}
+    fixture = _chm13_chrom_fixtures[suffix]
+    chrom = fixture["chrom"]
+    sequence = fixture["sequence"]
+    fasta = fixture["fasta"]
+    root = fixture["templates"]
+    manifest = fixture["manifest"]
+    mapping = fixture["mapping"]
+    contigs = fixture["contigs"]
     names: dict[str, str] = {chrom: chrom}
     if kind.startswith("unmaskedPAR"):
         # #2609's names, imported here so the other cases run where they're absent.
