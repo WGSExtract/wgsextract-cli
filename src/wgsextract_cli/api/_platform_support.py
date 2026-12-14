@@ -160,9 +160,10 @@ def _require_for_option(tool: str) -> None:
 
 
 def _rgatk_bypasses_java_gatk_block(args: Params | argparse.Namespace) -> bool:
-    """Whether a GATK-backed command resolves to native Rust ``rgatk``."""
+    """Whether a CPU GATK-backed command resolves to native Rust ``rgatk``."""
     if (
-        getattr(args, "pair_hmm_neon", None) is not None
+        getattr(args, "gpu", False)
+        or getattr(args, "pair_hmm_neon", None) is not None
         or getattr(args, "pair_hmm_cuda", None) is not None
     ):
         return False

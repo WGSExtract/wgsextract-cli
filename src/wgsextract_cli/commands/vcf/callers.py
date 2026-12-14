@@ -337,7 +337,11 @@ def run_gatk(params: VcfGatkParams) -> None:
 
     from .caller_ploidy import GvcfEngine, call_partitioned
 
-    require_java = params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
+    require_java = (
+        params.gpu
+        or params.pair_hmm_neon is not None
+        or params.pair_hmm_cuda is not None
+    )
     _require_gatk_platform(require_java=require_java)
     if params.gpu and params.scatter:
         raise UsageError("GATK --scatter cannot be combined with --gpu.")
@@ -450,7 +454,7 @@ def _run_gatk(
     ``read_index`` replaces the CRAM's own index when GATK reads it as is."""
     scatter = params.scatter
     if params.gpu:
-        _require_gatk_platform()
+        require_native_tool("gatk")
         if scatter:
             raise UsageError("GATK --scatter cannot be combined with --gpu.")
         _gatk_gpu(params, setup)

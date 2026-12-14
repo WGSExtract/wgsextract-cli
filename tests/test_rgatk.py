@@ -190,6 +190,13 @@ def test_2689_platform_support_resolves_rgatk_on_linux_arm64(
         SimpleNamespace(_command="reads align", platform="ultima", gpu=False)
     )
     assert checked == ["rgatk", "rgatk"]
+    # Even when rgatk is installed on PATH, --gpu does not use rgatk and still
+    # checks native Java GATK support before Parabricks/input setup.
+    checked.clear()
+    _platform_support.verify_platform_support(
+        SimpleNamespace(_command="call small", caller="gatk", gpu=True)
+    )
+    assert checked[:1] == ["gatk"]
 
 
 def test_2689_call_partitioned_allows_cram31_for_rgatk(
