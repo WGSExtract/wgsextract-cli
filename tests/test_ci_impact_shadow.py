@@ -705,14 +705,13 @@ def test_2292_real_gui_paths_match_static_selector_with_zero_misses(
     # Exhaustive zero-miss check across every tracked gui/ file in the repository.
     tracked_gui = _git(ROOT, "ls-files", "gui").splitlines()
     assert tracked_gui
-    assert all(p.startswith("gui/") for p in tracked_gui)
+    assert all(p.partition("/")[0] == "gui" for p in tracked_gui)
 
     # For paths under gui/, patterns without a wildcard in the top segment and
     # outside gui/ can never match; pre-filtering preserves exact semantics.
     def _can_match_gui(pattern: str) -> bool:
-        return pattern.startswith("gui/") or any(
-            ch in pattern.partition("/")[0] for ch in "*?["
-        )
+        top = pattern.partition("/")[0]
+        return top == "gui" or any(ch in top for ch in "*?[")
 
     gui_inputs = {
         pat: owners
