@@ -295,7 +295,8 @@ def test_2606_operation_specs_match_operations_catalog() -> None:
         get_operation_spec,
         spec_operations,
     )
-    from wgsextract_cli.server.operations import QUERIES, operations
+    from wgsextract_cli.server.operations import operations
+    from wgsextract_cli.server.path_guard import QUERIES
 
     public_groups = [
         value

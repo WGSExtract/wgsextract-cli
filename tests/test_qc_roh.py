@@ -22,12 +22,8 @@ from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core import results, roh_regions
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.panel import load_annotations
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
 pytestmark = needs_htslib
 

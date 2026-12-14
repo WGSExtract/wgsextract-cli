@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import bgzip_index, sam_to_bam, write_fasta
-from tests.smoke_utils import REPO_ROOT, run_cli
+from tests.smoke_utils import REPO_ROOT
 
 
 @pytest.mark.parametrize(

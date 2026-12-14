@@ -16,7 +16,8 @@ from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove_genome
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
-from wgsextract_cli.server.operations import RequestError, find, params_from_json
+from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.path_guard import RequestError, params_from_json
 
 
 def test_ref_library_list_is_a_query_with_the_listing_as_details(client, work):

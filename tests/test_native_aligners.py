@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.alignment_test_helpers import _args as _realign_args
+from tests.alignment_test_helpers import _old_alignment
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import only_tools, python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
@@ -34,8 +36,6 @@ from tests.prepared_data import (
     sparse_truncate,
 )
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
-from tests.test_realign import _args as _realign_args
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import realign
 from wgsextract_cli.core import bwa_mem2, native_aligners, results

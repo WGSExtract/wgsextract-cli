@@ -8,9 +8,10 @@ import os
 import pytest
 
 from tests.http_server import RangeServer
+from tests.online_only_helpers import _forbid_reads
 from tests.test_online_only_approvals import _offline
-from tests.test_online_only_files import _forbid_reads
 from tests.test_online_only_files_remaining import _write_download_manifest
+from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -35,6 +36,7 @@ def server(monkeypatch):
 def segmented_server(server, monkeypatch):
     """Ranged downloads in 1000-byte pieces, one attempt each."""
     server.data = DATA[:10_000]
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)

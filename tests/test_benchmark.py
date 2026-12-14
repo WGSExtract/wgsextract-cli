@@ -18,6 +18,9 @@ from tests.fake_tool_launchers import (
 )
 from tests.fakes.in_process_cli import run_cli_in_process, spawn_hooks_context
 from tests.htslib_helpers import needs_tools
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import CancelToken

@@ -238,6 +238,7 @@ def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:
         for path in (
             "scripts/ci_select_tests.py",
             "scripts/ci_test_tiers.py",
+            "tests/cli_helpers.py",
             "tests/conftest.py",
             "tests/home_isolation.py",
             "tests/smoke_utils.py",
@@ -250,7 +251,7 @@ def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:
             **harness,
             "src/wgsextract_cli/main.py": "from wgsextract_cli.commands import leaf",
             leaf: "",
-            "tests/test_cli.py": "from tests.smoke_utils import run_cli",
+            "tests/test_cli.py": "from tests.cli_helpers import run_cli",
             "tests/test_unrelated.py": "import json",
         },
     )
@@ -1233,7 +1234,16 @@ def test_2393_pre_commit_config_selects_agent_text_test(
             "tests/test_table_writer.py",
         ),
         # Some tests import it by bare name through pytest's tests/ pythonpath.
-        ("tests/smoke_utils.py", {"tests/test_gtex.py"}, "tests/test_ci_capacity.py"),
+        (
+            "tests/smoke_utils.py",
+            {"tests/test_e2e_helpers.py"},
+            "tests/test_ci_capacity.py",
+        ),
+        (
+            "tests/cli_helpers.py",
+            {"tests/test_gtex.py"},
+            "tests/test_ci_capacity.py",
+        ),
     ],
 )
 def test_2292_shared_test_modules_select_their_importers(

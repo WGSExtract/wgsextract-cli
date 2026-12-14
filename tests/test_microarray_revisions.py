@@ -8,10 +8,15 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import write_fasta
 from tests.microarray_cli_helpers import cached_cli as cached_cli
-from tests.microarray_template_cache import cached_packaged_raw_export
-from tests.smoke_utils import run_cli
+from tests.microarray_template_cache import (
+    cached_packaged_raw_export,
+)
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.templates import (

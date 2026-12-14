@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.lineage_test_helpers import run_cli_in_process
-from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")

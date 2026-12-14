@@ -4,6 +4,7 @@ import sys
 import threading
 from pathlib import Path
 
+from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import config, constants
@@ -205,7 +206,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
     from tests.server_helpers import _serve
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.utils import WGSExtractError
-    from wgsextract_cli.server.operations import PathGuard, RequestError
+    from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
     library = tmp_path / "library"
     outside = tmp_path / "outside"

@@ -6,13 +6,13 @@ import subprocess
 
 import pytest
 
+from tests.cli_helpers import get_cli_command
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
 from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
-    get_cli_command,
     vep_cache_dir,
     verify_bam,
     verify_fastq,

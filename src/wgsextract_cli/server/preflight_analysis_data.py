@@ -457,8 +457,8 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     single = next(
         (
             (track, option)
-            for kind, track, option in INDEXED_ANNOTATIONS
-            if isinstance(params, kind)
+            for cmd, track, option in INDEXED_ANNOTATIONS
+            if params.COMMAND == cmd
         ),
         None,
     )

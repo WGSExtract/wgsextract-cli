@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
+from wgsextract_cli.core.result_context import warn
 from wgsextract_cli.core.result_warnings import CLOUD_SYNCED_STORAGE, NETWORK_STORAGE
-from wgsextract_cli.core.results import warn
 
 StorageKind = Literal["cloud", "network"]
 StorageRole = Literal["scratch", "reference", "output"]

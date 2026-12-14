@@ -14,8 +14,7 @@ from uuid import uuid4
 import pytest
 
 from tests.htslib_helpers import needs_tools
-from tests.server_helpers import _serve, estimate_adapter
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -23,6 +22,7 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_reference_probe_bounds import _admission_library
 from wgsextract_cli.core import execution_context, online_only
 from wgsextract_cli.core import paths as core_paths
@@ -35,7 +35,8 @@ from wgsextract_cli.server.online_only_approval import (
     online_only_digest,
     require_online_only_approval,
 )
-from wgsextract_cli.server.operations import PathGuard, RequestError, find, operations
+from wgsextract_cli.server.operations import find, operations
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 _WORKER = """
 import json, sys

@@ -246,7 +246,7 @@ class Heartbeat:
                     cores,
                 )
             else:
-                from wgsextract_cli.core.results import warn
+                from wgsextract_cli.core.result_context import warn
 
                 warn(
                     "aligner_stalled",
