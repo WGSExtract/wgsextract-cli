@@ -1232,6 +1232,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w, r = wrapEarlyErrorBodyDrain(w, r)
 	auth.ApplySecurityHeaders(w)
 
 	pathname := r.URL.Path
