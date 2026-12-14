@@ -65,9 +65,9 @@
   const cliVersion = $derived(inventory?.status === "ok" ? inventory.cliVersion : undefined);
   const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
-  const { useType } = desktopLocation();
+  const { installed, useType } = desktopLocation();
   const currentUseType = $derived(
-    settings ? resolveUseTypeState({ installed: true, settings, settingsError: false }) : useType()
+    installed || !settings ? useType() : resolveUseTypeState({ installed: true, settings })
   );
   const canDownload = $derived(installAllowed(settings?.network));
   let filter = $state<ToolFilter>("all");

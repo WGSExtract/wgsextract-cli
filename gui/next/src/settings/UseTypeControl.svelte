@@ -1,6 +1,7 @@
 <script lang="ts">
   import { useTypesPolicy, type PolicyUseType } from "../../../app/shared/policy.ts";
-  import { activeUseType } from "../use-type.ts";
+  import { message } from "../locale.ts";
+  import { parseSettingsUseType } from "../use-type.ts";
   import { desktop, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
 
@@ -16,9 +17,10 @@
 
   const groupName = $props.id();
   const options = useTypesPolicy().ordered_use_types;
-  const current = $derived(activeUseType(settings.values.use_type));
+  const current = $derived(parseSettingsUseType(settings.values.use_type));
   let pending = $state<PolicyUseType>();
   const displayed = $derived(pending ?? current);
+  const invalidStored = $derived(current === undefined && !pending);
   let busy = $state(false);
   let saved = $state(false);
   let error = $state(false);
@@ -69,6 +71,9 @@
           </label>
         {/each}
       </fieldset>
+      {#if invalidStored && !error}<p class="use-type-feedback" role="alert">
+          {message("next.policy.useTypeLoadFailed")}
+        </p>{/if}
       {#if saved}<p class="use-type-feedback" role="status">{t.useTypeSaved}</p>{/if}
       {#if error}<p class="use-type-feedback" role="alert">{t.useTypeError}</p>{/if}
     </div>

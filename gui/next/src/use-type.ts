@@ -54,31 +54,48 @@ export function activeUseType(raw?: string | null): PolicyUseType {
 }
 
 /**
+ * Parse a `values.use_type` value strictly matching daemon semantics:
+ * - Absent (`undefined` or `null`) defaults to central policy default (`personal`).
+ * - Explicitly present blank/whitespace, unknown, or non-string values return `undefined`.
+ */
+export function parseSettingsUseType(raw: unknown): PolicyUseType | undefined {
+  if (raw === undefined || raw === null) {
+    return useTypesPolicy().default_use_type;
+  }
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return undefined;
+  }
+  return parseUseType(raw);
+}
+
+/**
  * Resolve desktop settings into a tri-state UseTypeState.
- * Defaults to `personal` ONLY once settings have loaded with an unset `use_type`
+ * Defaults to `personal` ONLY once settings have loaded with an absent `use_type`
  * (or in offline demo mode without a desktop host). Never defaults to `personal`
- * while settings are still loading, failed to load, or hold an invalid value.
+ * while settings are loading, after a failed initial load or refresh, or when
+ * `use_type` is explicitly present as a blank, unknown, or non-string value.
  */
 export function resolveUseTypeState({
   installed,
   settings,
+  settingsStatus,
   settingsError = false,
 }: {
   installed: boolean;
   settings?: Pick<DesktopSettings, "values">;
+  settingsStatus?: "loading" | "ready" | "error";
   settingsError?: boolean;
 }): UseTypeState {
   if (!installed) {
     return { status: "ready", useType: useTypesPolicy().default_use_type };
   }
-  if (!settings) {
-    return { status: settingsError ? "error" : "loading" };
+  if (settingsStatus === "error" || settingsError) {
+    return { status: "error" };
   }
-  const raw = settings.values.use_type;
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
-    return { status: "ready", useType: useTypesPolicy().default_use_type };
+  if (settingsStatus === "loading" || !settings) {
+    return { status: "loading" };
   }
-  const parsed = typeof raw === "string" ? parseUseType(raw) : undefined;
+  const parsed = parseSettingsUseType(settings.values.use_type);
   if (!parsed) {
     return { status: "error" };
   }

@@ -18,6 +18,7 @@ import {
   disallowedUse,
   distinctLicenseName,
   effectiveToolDrafts,
+  parseSettingsUseType,
   resolveUseTypeState,
 } from "../src/use-type.ts";
 
@@ -29,7 +30,7 @@ test("activeUseType defaults to central policy default and normalizes valid inpu
   assert.equal(activeUseType("enterprise"), "personal");
 });
 
-test("resolveUseTypeState distinguishes loading, error, invalid value, and loaded unset default", () => {
+test("resolveUseTypeState distinguishes loading, error, failed refresh, blank/invalid value, and absent default", () => {
   assert.deepEqual(resolveUseTypeState({ installed: false }), { status: "ready", useType: "personal" });
   assert.deepEqual(resolveUseTypeState({ installed: true, settings: undefined, settingsError: false }), {
     status: "loading",
@@ -37,21 +38,53 @@ test("resolveUseTypeState distinguishes loading, error, invalid value, and loade
   assert.deepEqual(resolveUseTypeState({ installed: true, settings: undefined, settingsError: true }), {
     status: "error",
   });
-  assert.deepEqual(resolveUseTypeState({ installed: true, settings: { values: { keep_awake: false } } }), {
-    status: "ready",
-    useType: "personal",
-  });
+  // A failed or in-flight refresh after a prior successful read must NOT reuse cached personal state.
   assert.deepEqual(
-    resolveUseTypeState({ installed: true, settings: { values: { keep_awake: false, use_type: "commercial" } } }),
-    { status: "ready", useType: "commercial" }
+    resolveUseTypeState({
+      installed: true,
+      settings: { values: { keep_awake: false, use_type: "personal" } },
+      settingsStatus: "error",
+    }),
+    { status: "error" }
   );
   assert.deepEqual(
     resolveUseTypeState({
       installed: true,
-      settings: { values: { keep_awake: false, use_type: "enterprise" as never } },
+      settings: { values: { keep_awake: false, use_type: "personal" } },
+      settingsStatus: "loading",
     }),
-    { status: "error" }
+    { status: "loading" }
   );
+  // Absent key defaults to personal; explicitly present blank/whitespace or unknown values fail closed.
+  assert.equal(parseSettingsUseType(undefined), "personal");
+  assert.equal(parseSettingsUseType(null), "personal");
+  assert.equal(parseSettingsUseType(""), undefined);
+  assert.equal(parseSettingsUseType("   "), undefined);
+  assert.equal(parseSettingsUseType("bogus"), undefined);
+  assert.equal(parseSettingsUseType(42), undefined);
+
+  assert.deepEqual(
+    resolveUseTypeState({ installed: true, settings: { values: { keep_awake: false } }, settingsStatus: "ready" }),
+    { status: "ready", useType: "personal" }
+  );
+  assert.deepEqual(
+    resolveUseTypeState({
+      installed: true,
+      settings: { values: { keep_awake: false, use_type: "commercial" } },
+      settingsStatus: "ready",
+    }),
+    { status: "ready", useType: "commercial" }
+  );
+  for (const bad of ["", "   ", "enterprise", 42]) {
+    assert.deepEqual(
+      resolveUseTypeState({
+        installed: true,
+        settings: { values: { keep_awake: false, use_type: bad as never } },
+        settingsStatus: "ready",
+      }),
+      { status: "error" }
+    );
+  }
 
   // Pending and failed settings fail closed ONLY for use-type-gated items, never unrestricted items.
   assert.equal(disallowedUse("cadd", { status: "loading" })?.status, "loading");
@@ -201,28 +234,43 @@ test("effectiveToolDrafts overlays untouched schema defaults while respecting ex
   assert.deepEqual(disallowedForDrafts("annotate/chain", removedRevel, "commercial"), {});
 });
 
-test("Clair3 Rerio pinned models are gated under commercial without blocking non-Rerio models", () => {
+test("Clair3 Rerio pinned models and local directory paths are gated under commercial without blocking non-Rerio models", () => {
   assert.equal(clair3ModelPolicyId("r1041_e82_400bps_sup_v500"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("clair3:r1041_e82_400bps_sup_v500"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("/models/r1041_e82_400bps_sup_v500"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("/models/r1041_e82_400bps_sup_v500/"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("C:\\models\\r1041_e82_400bps_sup_v500\\"), "clair3_models_rerio");
   assert.equal(clair3ModelPolicyId("r104_e81_hac_g5015"), "clair3_models_rerio");
   assert.equal(clair3ModelPolicyId("ont"), undefined);
+  assert.equal(clair3ModelPolicyId("/models/ont"), undefined);
+  assert.equal(clair3ModelPolicyId("C:\\models\\ont\\"), undefined);
   assert.equal(clair3ModelPolicyId("ont_guppy5"), undefined);
   assert.equal(clair3ModelPolicyId("r941_prom_sup_g5014"), undefined);
 
   const rerioCommercial = disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "commercial", "en");
   assert.equal(rerioCommercial?.id, "clair3_models_rerio");
   assert.equal(rerioCommercial?.licenseUrl, resourceLicense("clair3_models_rerio")?.license_url);
+  assert.equal(
+    disallowedForChoice("call/small", "model", "/models/r1041_e82_400bps_sup_v500", "commercial", "en")?.id,
+    "clair3_models_rerio"
+  );
+  assert.equal(
+    disallowedForChoice("call/small", "model", "C:\\models\\r1041_e82_400bps_sup_v500\\", "commercial", "en")?.id,
+    "clair3_models_rerio"
+  );
 
   assert.equal(disallowedForChoice("call/small", "model", "ont", "commercial", "en"), undefined);
+  assert.equal(disallowedForChoice("call/small", "model", "/models/ont", "commercial", "en"), undefined);
   assert.equal(disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "personal", "en"), undefined);
   assert.equal(disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "academic", "en"), undefined);
 
   const draftBlocked = disallowedForDrafts(
     "call/small",
-    { caller: "clair3", model: "r1041_e82_400bps_sup_v500" },
+    { caller: "clair3", model: "/models/r1041_e82_400bps_sup_v500/" },
     "commercial"
   );
   assert.equal(draftBlocked.model?.id, "clair3_models_rerio");
-  assert.deepEqual(disallowedForDrafts("call/small", { caller: "clair3", model: "ont" }, "commercial"), {});
+  assert.deepEqual(disallowedForDrafts("call/small", { caller: "clair3", model: "/models/ont" }, "commercial"), {});
 });
 
 test("disallowedForChoice and disallowedForDrafts gate restricted options per use_type", () => {

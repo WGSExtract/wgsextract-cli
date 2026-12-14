@@ -1718,12 +1718,18 @@ export function usePolicyDecision(
     return "unverified";
 }
 
-/** Resolve a pinned Clair3 model name to its central policy ID if Rerio-derived, else undefined. */
+/**
+ * Resolve a pinned Clair3 model name or local model directory path (`NAME|DIR`)
+ * to its central policy ID if its final path component is a Rerio-derived model.
+ */
 export function clair3ModelPolicyId(modelName: string | null | undefined): string | undefined {
     const raw = (modelName ?? "").trim();
     if (!raw) return undefined;
-    const normalized = raw.startsWith("clair3:") ? raw.slice("clair3:".length).trim() : raw;
-    if (CLAIR3_RERIO_MODEL_SET.has(normalized)) {
+    const unprefixed = raw.startsWith("clair3:") ? raw.slice("clair3:".length).trim() : raw;
+    const stripped = unprefixed.replace(/[/\\]+$/, "");
+    if (!stripped) return undefined;
+    const base = stripped.split(/[/\\]/).pop() ?? "";
+    if (CLAIR3_RERIO_MODEL_SET.has(base)) {
         return "clair3_models_rerio";
     }
     return undefined;

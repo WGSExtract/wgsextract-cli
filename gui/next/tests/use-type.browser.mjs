@@ -202,6 +202,217 @@ test(
 );
 
 test(
+  "#2615: failed settings refresh after a prior personal load fails closed across Reference data and Installed programs",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1024, height: 860 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let settingsCalls = 0;
+    let savedLang = "en";
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route(/\/v1\/library(\?|$)/, (route) =>
+      route.fulfill({ json: { people: [], unassigned: [], unlisted: [] } })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/manifest", (route) =>
+      route.fulfill({ json: { localizationCode: savedLang, bundleState: { localizationCode: savedLang } } })
+    );
+    await page.route("**/api/state/save", (route) => {
+      savedLang = route.request().postDataJSON().state.localizationCode ?? "en";
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/next/settings", (route) => {
+      settingsCalls += 1;
+      if (settingsCalls === 1) {
+        return route.fulfill({
+          json: {
+            ui: "next",
+            appVersion: "1.0.0",
+            setupRevision: 4,
+            workspace: "/fixture",
+            bundleWorkspace: "/fixture/app",
+            path: "/fixture/config.toml",
+            target: "/fixture/config.toml",
+            network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+            values: { keep_awake: false, use_type: "personal" },
+          },
+        });
+      }
+      return route.fulfill({ status: 500, json: { error: "Could not read settings file." } });
+    });
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixture/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {
+              cadd: { hg38: { installed: false }, hg19: { installed: false } },
+              clinvar: { hg38: { installed: false }, hg19: { installed: false } },
+            },
+            vepCache: { versions: [], path: "/fixture/vep" },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          resourceRemovalAllowed: true,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            {
+              name: "dorado",
+              group: "optional",
+              status: "missing",
+              environment: "jartools",
+              canInstall: true,
+              licenseAcceptanceRequired: true,
+              license: {
+                name: "Oxford Nanopore Technologies PLC. Public License Version 2.0",
+                terms: "research purposes only",
+                url: "https://github.com/nanoporetech/dorado/blob/v2.2.0/LICENCE.txt",
+              },
+            },
+          ],
+        },
+      })
+    );
+
+    // 1. Initial load succeeds with personal -> CADD Install is enabled.
+    await page.goto(`${url}/next/references/data`);
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    await dataTable.waitFor();
+    const caddRow = dataTable
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+
+    // 2. Trigger a settings refresh that fails (HTTP 500) while cached settings still hold personal.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
+    const failedRefresh = page.waitForResponse(
+      (response) => response.url().endsWith("/api/next/settings") && response.status() === 500
+    );
+    await page.getByRole("combobox", { name: "Language" }).selectOption("");
+    await failedRefresh;
+    assert.equal(settingsCalls, 2);
+
+    // 3. Gated CADD download and Dorado install must now fail closed (disabled) while ClinVar stays enabled.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
+    await caddRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").waitFor();
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+    const clinvarRow = dataTable
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "ClinVar", exact: true }) });
+    assert.equal(await clinvarRow.getByRole("button", { name: "Install ClinVar" }).isDisabled(), false); // locator-guard: dynamic — composed reference name
+
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Manage installed programs" }).click();
+    const doradoRow = page
+      .getByRole("table", { name: "Required and optional programs" })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "dorado", exact: true }) }); // locator-guard: dynamic — fixture program name
+    await doradoRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").first().waitFor();
+    await doradoRow.getByText("Review license for dorado", { exact: true }).click();
+    assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), true);
+  }
+);
+
+test(
+  "#2615: explicitly blank use_type fails closed with no radio selected and can be repaired by clicking Personal",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1024, height: 860 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let values = { keep_awake: false, use_type: "   " };
+    const saved = [];
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route(/\/v1\/library(\?|$)/, (route) =>
+      route.fulfill({ json: { people: [], unassigned: [], unlisted: [] } })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: "1.0.0",
+          setupRevision: 4,
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+          values,
+        },
+      })
+    );
+    await page.route("**/api/next/settings/save", (route) => {
+      const body = route.request().postDataJSON();
+      saved.push(body);
+      values = { ...values, ...body.values };
+      return route.fulfill({ json: { values } });
+    });
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixture/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: { cadd: { hg38: { installed: false } } },
+            vepCache: { versions: [], path: "/fixture/vep" },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          resourceRemovalAllowed: true,
+          downloadsAvailable: true,
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/settings`);
+    const group = page.getByRole("group", { name: "Intended use" });
+    await group.waitFor();
+    // Explicitly present blank/whitespace use_type selects NO radio and warns the user.
+    assert.equal(await group.getByRole("radio", { name: /Personal/ }).isChecked(), false);
+    assert.equal(await group.getByRole("radio", { name: /Academic/ }).isChecked(), false);
+    assert.equal(await group.getByRole("radio", { name: /Commercial/ }).isChecked(), false);
+    await page.getByRole("alert").filter({ hasText: "Couldn’t load your intended use." }).waitFor();
+
+    // While invalid, CADD download fails closed.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
+    const caddRow = page
+      .getByRole("table", { name: "Reference data" })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+
+    // Clicking Personal repairs the invalid setting and unlocks CADD immediately in-app.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
+    await group.getByRole("radio", { name: /Personal/ }).click();
+    await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].values, { use_type: "personal" });
+    assert.equal(await group.getByRole("radio", { name: /Personal/ }).isChecked(), true);
+
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+  }
+);
+
+test(
   "#2615: Settings preserves unsaved edits, gates commercial downloads/tools/defaults/guided/Clair3/gene.iobio, opens licence URLs offline-safely, and re-enables in-app",
   { timeout: 60_000 },
   async (t) => {
@@ -533,8 +744,12 @@ test(
     assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
     // Actionable licence terms link opens through desktop /api/docs/open with zero direct outbound fetches.
     const caddTermsBtn = caddRow.getByRole("button", { name: "https://cadd.gs.washington.edu/license" }); // locator-guard: dynamic — policy licence URL
-    await caddTermsBtn.click();
-    await page.waitForFunction(() => true);
+    const [docResponse] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith("/api/docs/open")),
+      caddTermsBtn.click(),
+    ]);
+    assert.equal(docResponse.ok(), true);
+    assert.deepEqual(docResponse.request().postDataJSON(), { url: "https://cadd.gs.washington.edu/license" });
     assert.deepEqual(openedDocs, [{ url: "https://cadd.gs.washington.edu/license" }]);
 
     const clinvarRow = dataTable
@@ -583,21 +798,30 @@ test(
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /SpliceAI/ }).isDisabled(), true);
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /AlphaMissense/ }).isDisabled(), false);
 
-    // 6. Clair3 pinned Rerio model vs unrestricted ONT model.
+    // 6. Clair3 pinned Rerio model (name, POSIX path, Windows path) vs unrestricted ONT directory.
     await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
     await page.getByRole("link", { name: /Find variants/ }).click();
     await page
       .getByRole("navigation", { name: "Choose what to do" })
       .getByRole("link", { name: /Clair3/ })
       .click();
-    await page.locator("#tool-field-model").waitFor();
+    const modelInput = page.locator("#tool-field-model");
+    const rerioTermsBtn = page.getByRole("button", {
+      name: "https://github.com/nanoporetech/rerio/blob/master/LICENSE.txt", // locator-guard: dynamic — policy licence URL
+    });
+    await modelInput.waitFor();
     assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), false);
-    await page.locator("#tool-field-model").fill("r1041_e82_400bps_sup_v500");
-    await page
-      .getByRole("button", { name: "https://github.com/nanoporetech/rerio/blob/master/LICENSE.txt" }) // locator-guard: dynamic — policy licence URL
-      .waitFor();
-    assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
-    await page.locator("#tool-field-model").fill("ont");
+    for (const restrictedModel of [
+      "r1041_e82_400bps_sup_v500",
+      "/models/r1041_e82_400bps_sup_v500",
+      "C:\\models\\r1041_e82_400bps_sup_v500\\",
+    ]) {
+      await modelInput.fill(restrictedModel);
+      await rerioTermsBtn.waitFor();
+      assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
+    }
+    await modelInput.fill("/models/ont");
+    await rerioTermsBtn.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), false);
 
     // 7. Guided maternal-line analysis with production-shaped free-text lineage/mt.tree input.
