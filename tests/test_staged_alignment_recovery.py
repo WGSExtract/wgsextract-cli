@@ -12,13 +12,21 @@ from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import sparse_truncate
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import _prepared_short_reads
-from tests.test_staged_alignment import _align, _stage_reads
+from tests.test_staged_alignment import (
+    _align,
+    _stage_reads,
+)
+from tests.test_staged_alignment import (
+    _in_process_staged_worker as _in_process_staged_worker,
+)
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
 from wgsextract_cli.core import results
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.staged_alignment import (
     run_staged_alignment,
@@ -37,12 +45,39 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="module")
 def _staged_bwa_baseline(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    root = tmp_path_factory.mktemp("staged-bwa-baseline")
-    with pytest.MonkeyPatch.context() as mp:
-        install_tool_version_cache(mp)
-        reads = _prepared_short_reads(root, index_bwa=True)
-        baseline, _ = _align(reads, reads.ref, root / "baseline")
-    return _samtools("view", baseline), _samtools("view", "-h", baseline)
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "staged-recovery-baseline")
+    root = cache_dir / "v1"
+    records_file = root / "records.sam"
+    header_file = root / "with_header.sam"
+    ready = root / "complete"
+    if not ready.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"v1.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not ready.is_file():
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    with pytest.MonkeyPatch.context() as mp:
+                        install_tool_version_cache(mp)
+                        reads = _prepared_short_reads(staging, index_bwa=True)
+                        baseline, _ = _align(reads, reads.ref, staging / "baseline")
+                    (staging / "records.sam").write_text(
+                        _samtools("view", baseline), encoding="utf-8"
+                    )
+                    (staging / "with_header.sam").write_text(
+                        _samtools("view", "-h", baseline), encoding="utf-8"
+                    )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    return (
+        records_file.read_text(encoding="utf-8"),
+        header_file.read_text(encoding="utf-8"),
+    )
 
 
 @pytest.mark.parametrize(
