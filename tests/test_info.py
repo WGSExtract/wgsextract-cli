@@ -115,8 +115,8 @@ def _run_pysam_samtools_query(
     ):
         return None
 
-    # samtools view -H [--no-PG] [-T <ref> | --reference <ref>] <path>
-    if args[0] == "view" and "-H" in args[1:]:
+    # samtools view -H --no-PG [-T <ref> | --reference <ref>] <path>
+    if args[0] == "view" and "-H" in args[1:] and "--no-PG" in args[1:]:
         rest = args[1:]
         ref: str | None = None
         target: str | None = None
@@ -214,21 +214,25 @@ def _run_pysam_samtools_query(
 
 @pytest.fixture(autouse=True)
 def _fast_samtools_queries(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_pr_terminate = process_registry.terminate_trees
-    real_utils_terminate = core_utils.terminate_trees
+    real_terminate = process_registry.terminate_trees
 
-    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
         if real:
-            real_pr_terminate(real)
+            real_terminate(real)
 
-    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
-        if real:
-            real_utils_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or not mod_name.startswith("wgsextract_cli"):
+            continue
+        for attr, value in list(vars(mod).items()):
+            if value is real_terminate:
+                monkeypatch.setattr(mod, attr, _safe_terminate)
 
     samtools_path = _pre_resolved_tool("samtools")
     if _pysam is None or samtools_path is None:
@@ -771,7 +775,7 @@ def _tiny_bam_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
 
     return atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "test-info"),
+        shared_basetemp_cache(tmp_path_factory, "test-info-tiny"),
         b"tiny-bam-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
@@ -960,7 +964,7 @@ def _half_n_genome_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
 
     return atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "test-info"),
+        shared_basetemp_cache(tmp_path_factory, "test-info-half-n"),
         b"half-n-genome-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
@@ -985,7 +989,7 @@ def _half_n_genome_with_bins_template(tmp_path_factory: pytest.TempPathFactory) 
         )
 
     return atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "test-info"),
+        shared_basetemp_cache(tmp_path_factory, "test-info-half-n-bins"),
         b"half-n-genome-bins-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools",),

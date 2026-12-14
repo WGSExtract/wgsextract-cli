@@ -97,8 +97,8 @@ def _run_pysam_samtools_query(
     ):
         return None
 
-    # samtools view -H [--no-PG] [-T <ref>] <bam_path>
-    if args[0] == "view" and "-H" in args[1:]:
+    # samtools view -H --no-PG [-T <ref>] <bam_path>
+    if args[0] == "view" and "-H" in args[1:] and "--no-PG" in args[1:]:
         rest = args[1:]
         ref: str | None = None
         target: str | None = None
@@ -168,21 +168,25 @@ def _run_pysam_samtools_query(
 
 @pytest.fixture(autouse=True)
 def _fast_samtools_queries(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_pr_terminate = process_registry.terminate_trees
-    real_utils_terminate = core_utils.terminate_trees
+    real_terminate = process_registry.terminate_trees
 
-    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
         if real:
-            real_pr_terminate(real)
+            real_terminate(real)
 
-    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
-        if real:
-            real_utils_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or not mod_name.startswith("wgsextract_cli"):
+            continue
+        for attr, value in list(vars(mod).items()):
+            if value is real_terminate:
+                monkeypatch.setattr(mod, attr, _safe_terminate)
 
     samtools_path = _pre_resolved_tool("samtools")
     if _pysam is None or samtools_path is None:
@@ -286,7 +290,7 @@ def _reads_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
 
     return atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "align-read-loss"),
+        shared_basetemp_cache(tmp_path_factory, "align-read-loss-reads"),
         b"reads-ref-bwa-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools", "bwa"),
@@ -317,7 +321,7 @@ def _baseline_alignment_template(
         )
 
     cached = atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "align-read-loss"),
+        shared_basetemp_cache(tmp_path_factory, "align-read-loss-baseline"),
         b"baseline-align-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools", "bwa"),
@@ -583,14 +587,22 @@ def test_named_fifo_reads_are_staged_without_losing_input(tmp_path, reads):
         assert (tmp_path / "aligned/pipe_aligned.bam").is_file()
         assert not list((tmp_path / "aligned").glob(".wgse_reads_*"))
     finally:
-        if writer.is_alive():
-            for target in (fifo1, fifo2):
+        rescue_fds: list[int] = []
+        try:
+            if writer.is_alive():
+                for target in (fifo1, fifo2):
+                    try:
+                        rescue_fds.append(os.open(target, os.O_RDONLY | os.O_NONBLOCK))
+                    except OSError:
+                        pass
+            writer.join(timeout=5)
+        finally:
+            for fd in rescue_fds:
                 try:
-                    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK)
                     os.close(fd)
                 except OSError:
                     pass
-        writer.join(timeout=5)
+        assert not writer.is_alive()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX standard input")

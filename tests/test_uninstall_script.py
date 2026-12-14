@@ -4,8 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -36,25 +34,19 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def tmp_path(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """Use a shallow temp directory and short HOME so uninstall.sh's
-    per-component symlink walk forks far fewer ``dirname`` processes."""
-    candidates: list[Path] = []
-    if os.name == "posix" and Path("/tmp").is_dir() and os.access("/tmp", os.W_OK):
-        candidates.append(Path("/tmp").resolve())
-    candidates.append(Path(tempfile.gettempdir()).resolve())
-    base = min(candidates, key=lambda p: len(p.parts))
-    root = Path(tempfile.mkdtemp(prefix="u", dir=str(base)))
+def tmp_path(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Use a short temp directory under pytest's basetemp and short HOME so
+    uninstall.sh's per-component symlink walk forks fewer ``dirname`` processes."""
+    root = tmp_path_factory.mktemp("u")
     default_home = root / "h"
     default_home.mkdir()
     monkeypatch.setenv("HOME", str(default_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(default_home / ".config"))
     monkeypatch.setenv("PATH", _FAST_PATH)
     monkeypatch.setenv("LC_ALL", "C")
-    try:
-        yield root
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+    return root
 
 
 def make_fake_install(root: Path) -> Path:
