@@ -1706,3 +1706,211 @@ def test_2292_editor_and_review_tool_configs_skip_full_cli_suite(path: str) -> N
 def test_2292_gitleaks_config_routes_to_ci_policy_not_cli() -> None:
     assert ci_path(".gitleaks.toml")
     assert not routes([".gitleaks.toml"])["cli"]
+
+
+def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, str]:
+    app = "src/wgsextract_cli"
+    files = {
+        f"{app}/commands/registry.py": (
+            "from importlib import import_module\n"
+            "class CommandRegistration:\n"
+            "    def __init__(self, module: str, name: str) -> None:\n"
+            "        self.module = module\n"
+            "        self.name = name\n"
+            "    def load(self):\n"
+            '        return import_module(f"wgsextract_cli.cli.registration.{self.module}")\n'
+            "COMMAND_MODULES = tuple(\n"
+            "    CommandRegistration(\n"
+            "        name,\n"
+            '        {"examples": "example-genome"}.get(name, name),\n'
+            "    )\n"
+            '    for name in ("ancestry", "reads", "vcf", "examples")\n'
+            ")\n"
+        ),
+        f"{app}/cli/parser.py": (
+            "from wgsextract_cli.commands.registry import COMMAND_MODULES\n"
+            "def build_parser(*, lazy: bool = False):\n"
+            "    if lazy:\n"
+            "        return None, None\n"
+            "    else:\n"
+            "        for m in COMMAND_MODULES:\n"
+            "            m.load()\n"
+            "    return None, None\n"
+            "def parse_args(parser, base, argv):\n"
+            "    return None, set()\n"
+        ),
+        f"{app}/main.py": (
+            "from .cli.parser import build_parser, parse_args\n"
+            "def main(argv=None):\n"
+            "    parser, base = build_parser(lazy=True)\n"
+            "    parse_args(parser, base, list(argv or []))\n"
+        ),
+        "tests/cli_helpers.py": (
+            "def get_cli_command():\n"
+            '    return ["python", "-m", "wgsextract_cli.main"]\n'
+            "def run_cli(args):\n"
+            "    return 0, '', ''\n"
+            "def parse_wgsextract(*argv):\n"
+            "    from wgsextract_cli.cli.parser import build_parser, parse_args\n"
+            "    return parse_args(*build_parser(lazy=True), list(argv))\n"
+            "def run_wgsextract(*argv):\n"
+            "    from wgsextract_cli.cli.parser import build_parser, parse_args\n"
+            "    parse_args(*build_parser(lazy=True), list(argv))\n"
+        ),
+        **{
+            f"{app}/cli/registration/{group}.py": (
+                "from wgsextract_cli.cli._lazy import command_handler\n"
+                f'cmd = command_handler("wgsextract_cli.commands.{group}", "run")\n'
+            )
+            for group in ("ancestry", "reads", "vcf", "examples")
+        },
+        **{
+            f"{app}/commands/{group}.py": f'NAME = "{group}"\n'
+            for group in ("ancestry", "reads", "vcf", "examples")
+        },
+        **extra_files,
+    }
+    return repository(tmp_path, files), app
+
+
+def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
+    tmp_path: Path,
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_single_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("--outdir", "o", "ancestry", "relate")\n'
+            ),
+            "tests/test_multi_reads_vcf.py": (
+                "from tests.cli_helpers import parse_wgsextract\n"
+                "from wgsextract_cli.main import main\n"
+                'def test_r(): parse_wgsextract("reads", "align")\n'
+                'def test_v(): main(["--json", "vcf", "info"])\n'
+            ),
+            "tests/test_renamed_cli_name.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_e(): run_wgsextract("example-genome", "list")\n'
+            ),
+            "tests/test_immutable_tuple_argv.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "def test_t():\n"
+                '    argv = ("reads", "align", "--threads", "1")\n'
+                '    run_wgsextract(*argv, "--sample", "s")\n'
+            ),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    graph = import_graph(root)
+    assert graph.lazy_cli_verified
+    assert select_tests([f"{app}/commands/ancestry.py"], repository=root) == [
+        "tests/test_single_ancestry.py"
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_immutable_tuple_argv.py",
+        "tests/test_multi_reads_vcf.py",
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_multi_reads_vcf.py"
+    ]
+    assert select_tests([f"{app}/commands/examples.py"], repository=root) == [
+        "tests/test_renamed_cli_name.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "dynamic_var",
+            "from tests.cli_helpers import run_wgsextract\n"
+            "def test_d(cmd): run_wgsextract(cmd)\n",
+        ),
+        (
+            "help_flag",
+            'from wgsextract_cli.main import main\ndef test_h(): main(["--help"])\n',
+        ),
+        (
+            "full_help_flag",
+            "from wgsextract_cli.main import main\n"
+            'def test_fh(): main(["--full-help"])\n',
+        ),
+        (
+            "help_subcommand",
+            "from tests.cli_helpers import run_wgsextract\n"
+            'def test_hs(): run_wgsextract("help", "ancestry")\n',
+        ),
+        (
+            "eager_build_parser",
+            "from wgsextract_cli.cli.parser import build_parser\n"
+            "def test_bp(): build_parser()\n",
+        ),
+        (
+            "unknown_or_alias_command",
+            "from tests.cli_helpers import run_wgsextract\n"
+            'def test_u(): run_wgsextract("legacy-alias", "sub")\n',
+        ),
+        (
+            "mutated_local_list",
+            "from wgsextract_cli.main import main\n"
+            "def test_m():\n"
+            '    argv = ["ancestry"]\n'
+            '    argv.append("--full-help")\n'
+            "    main(argv)\n",
+        ),
+        (
+            "no_args_main",
+            "from wgsextract_cli.main import main\ndef test_na(): main()\n",
+        ),
+    ],
+)
+def test_2606_ambiguous_or_dynamic_cli_calls_fail_closed_to_all_groups(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"tests/test_{case_name}.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+
+
+def test_2606_cross_module_local_cli_wrapper_verifies_every_importer(
+    tmp_path: Path,
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "def _run(*argv): run_wgsextract(*argv)\n"
+                'def test_o(): _run("ancestry")\n'
+            ),
+            "tests/test_literal_importer.py": (
+                'from tests.test_owner import _run\ndef test_l(): _run("reads")\n'
+            ),
+            "tests/test_dynamic_importer.py": (
+                "from tests.test_owner import _run\ndef test_d(cmd): _run(cmd)\n"
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_dynamic_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_dynamic_importer.py",
+        "tests/test_literal_importer.py",
+    ]
+    assert select_tests([f"{app}/commands/ancestry.py"], repository=root) == [
+        "tests/test_dynamic_importer.py",
+        "tests/test_literal_importer.py",
+        "tests/test_owner.py",
+    ]

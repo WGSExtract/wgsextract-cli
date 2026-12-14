@@ -31,7 +31,6 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
-_LAZY_PARSER: tuple[object, object] | None = None
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -138,13 +137,9 @@ def _vcf(path: Path, records: str = "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n") ->
 
 
 def _vep(*argv: str) -> None:
-    global _LAZY_PARSER
-    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from tests.vcf_pipeline_helpers import fast_run_wgsextract
 
-    if _LAZY_PARSER is None:
-        _LAZY_PARSER = build_parser(lazy=True)
-    args, _ = parse_args(*_LAZY_PARSER, ["annotate", "vep", *argv])  # type: ignore[arg-type]
-    args.func(args)
+    fast_run_wgsextract("annotate", "vep", *argv)
 
 
 def _value(cmd: list[str], flag: str) -> str:

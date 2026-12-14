@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from scripts.ci_select_tests import ImportGraph, import_graph, selection_context
+from scripts.ci_select_tests import (
+    CLI_MAIN,
+    CLI_PARSER,
+    ImportGraph,
+    import_graph,
+    selection_context,
+)
 from scripts.ci_test_dependencies import (
     ROOT,
     STRUCTURAL_TEST_INPUTS,
@@ -175,7 +181,7 @@ def select_moves(
         )
         for test, closure in context.closures.items():
             if closure & graph.unsafe:
-                if {"wgsextract_cli.main", "wgsextract_cli.cli.parser"} & closure:
+                if {CLI_MAIN, CLI_PARSER} & closure:
                     return None
                 tests.add(test)
         return MoveSelection(sorted(tests), sorted(modules))

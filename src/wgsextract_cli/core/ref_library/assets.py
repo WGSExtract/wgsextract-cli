@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
+from wgsextract_cli.core._header_parsing import (
+    _parse_sq_line as _parse_sq_line,
+)
+from wgsextract_cli.core._header_parsing import (
+    header_sequences as header_sequences,
+)
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -149,25 +155,6 @@ def genome_asset_bytes(fasta: Path) -> int:
         if stat.S_ISREG(metadata.st_mode):
             sizes += metadata.st_size
     return sizes
-
-
-def _parse_sq_line(line: str) -> dict[str, str] | None:
-    if not line.startswith("@SQ"):
-        return None
-    return dict(
-        field.split(":", 1)
-        for field in line.rstrip("\r\n").split("\t")[1:]
-        if ":" in field
-    )
-
-
-def header_sequences(header: str) -> list[dict[str, str]]:
-    """The tags (SN, LN, M5, ...) of each @SQ line in a SAM header or .dict."""
-    rows: list[dict[str, str]] = []
-    for line in header.splitlines():
-        if (row := _parse_sq_line(line)) is not None:
-            rows.append(row)
-    return rows
 
 
 def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:

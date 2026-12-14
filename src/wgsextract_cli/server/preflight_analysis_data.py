@@ -660,7 +660,7 @@ def analysis_data_diagnostics(
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
             if name == "annotate/chain":
-                from wgsextract_cli.commands.annotate.chain import (
+                from wgsextract_cli.api.vcf_specs.annotations import (
                     MANDATORY_CHAIN_TRACKS,
                 )
 

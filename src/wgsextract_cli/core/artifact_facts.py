@@ -118,7 +118,7 @@ def _packed_record_stream(
             return None
         text = header.decode("utf-8", "replace").rstrip("\0")
         if bam_sequences:
-            from wgsextract_cli.core.ref_library.assets import header_sequences
+            from wgsextract_cli.core._header_parsing import header_sequences
 
             if not header_sequences(text):
                 return _bam_sequence_header(stream, text, text_limit - length)
@@ -269,24 +269,26 @@ def read_header(
 
 
 def header_lengths(header: str) -> dict[str, int]:
-    from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
+    from wgsextract_cli.core._header_parsing import (
+        sequence_lengths as header_contig_lengths,
+    )
 
     return header_contig_lengths(header)
 
 
 def header_samples(header: str, kind: str) -> list[str]:
     if kind in ("bam", "cram"):
-        from wgsextract_cli.core.alignment.metadata import read_group_samples
+        from wgsextract_cli.core._header_parsing import read_group_samples
 
         return sorted(read_group_samples(header))
-    from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
+    from wgsextract_cli.core._header_parsing import vcf_header_samples
 
     return vcf_header_samples(header)
 
 
 def alignment_samples_complete(header: str) -> bool:
     """Whether all read groups have an SM tag; independent of the known names."""
-    from wgsextract_cli.core.alignment.metadata import read_groups
+    from wgsextract_cli.core._header_parsing import read_groups
 
     groups = read_groups(header)
     return bool(groups) and all(group.get("SM", "").strip() for group in groups)
@@ -294,7 +296,7 @@ def alignment_samples_complete(header: str) -> bool:
 
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
     """Read alignment SMs offline. Whole-file evidence needs every group named."""
-    from wgsextract_cli.core.alignment.metadata import read_groups
+    from wgsextract_cli.core._header_parsing import read_groups
 
     if not path.is_file():
         return None

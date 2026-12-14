@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib.util import resolve_name
@@ -57,11 +57,87 @@ OS_WORKFLOWS = {
 APP_PACKAGE = "wgsextract_cli"
 APP_PREFIX = APP_PACKAGE + "."
 CLI_MAIN = APP_PREFIX + "main"
+CLI_DUNDER_MAIN = APP_PREFIX + "__main__"
 CLI_PARSER = APP_PREFIX + "cli.parser"
+CLI_HELP = APP_PREFIX + "cli.help"
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
 HELP_INDEX = APP_PREFIX + "cli.help_index"
+CLI_HELPERS = "tests.cli_helpers"
+IN_PROCESS_CLI = "tests.fakes.in_process_cli"
+VCF_CLI_HELPERS = "tests._vcf_cli_helpers"
+VCF_PIPELINE_HELPERS = "tests.vcf_pipeline_helpers"
+VEP_PGS_HELPERS = "tests.vep_pgs_helpers"
+CLI_BOUNDARY = frozenset(
+    {
+        COMMAND_REGISTRY,
+        CLI_PARSER,
+        CLI_MAIN,
+        CLI_DUNDER_MAIN,
+        CLI_HELP,
+        HELP_INDEX,
+        CLI_HELPERS,
+        IN_PROCESS_CLI,
+        VCF_CLI_HELPERS,
+    }
+)
+_CLI_ALWAYS_ALL_BOUNDARY = frozenset(
+    {COMMAND_REGISTRY, CLI_HELP, HELP_INDEX, CLI_DUNDER_MAIN}
+)
+_SAFE_PARSER_NON_BUILDER_EXPORTS = frozenset(
+    {
+        "DEFAULT_CONFIG",
+        "GLOBAL_OPTIONS_TITLE",
+        "add_shared_arguments",
+        "bootstrap_default_config",
+        "config_path_from_argv",
+        "run_config",
+    }
+)
+_GLOBAL_VALUE_FLAGS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--outdir",
+        "-o",
+        "--genome",
+        "--ref",
+        "--threads",
+        "-t",
+        "--memory",
+        "-m",
+        "--tmp-dir",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+        "--log-file",
+        "--config",
+        "--network",
+        "--allow-online-only",
+        "--result-file",
+        "--parent-run",
+        "--root-run",
+        "--run-step",
+        "--read-scope",
+        "--parent-pid",
+    }
+)
+_GLOBAL_BOOL_FLAGS = frozenset(
+    {
+        "--json",
+        "--card",
+        "--no-card",
+        "--quiet",
+        "--debug",
+        "--keep-awake",
+        "--no-keep-awake",
+        "--atomic-output",
+        "--no-atomic-output",
+        "--allow-large-download",
+    }
+)
 PACKAGE_SMOKE_FILES = frozenset(
     {
         "pyproject.toml",
@@ -482,6 +558,33 @@ def _is_module_level(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
     return True
 
 
+def _top_level_defined_names(tree: ast.Module) -> list[str]:
+    """Names statically bound in module globals (not deleted), so PEP 562 __getattr__ never runs for them."""
+    defined: set[str] = set()
+    deleted: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Del):
+            deleted.add(node.id)
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    defined.add(target.id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            if stmt.value is not None:
+                defined.add(stmt.target.id)
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                defined.add(alias.asname or alias.name.partition(".")[0])
+        elif isinstance(stmt, ast.ImportFrom):
+            for alias in stmt.names:
+                if alias.name != "*":
+                    defined.add(alias.asname or alias.name)
+    return sorted(defined - deleted)
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
@@ -498,11 +601,14 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     shadowed_names, names_by_id = _index_name_uses(nodes, parents)
     lazy_table: dict[str, str] = {}
+    lazy_defined: list[str] = []
     authorized_lazy_call: ast.Call | None = None
-    if is_package:
-        verified = _lazy_export_table(package, nodes, parents, tree)
-        if verified is not None:
-            lazy_table, authorized_lazy_call = verified
+    verified = _lazy_export_table(package, nodes, parents, tree)
+    if verified is not None:
+        lazy_table, authorized_lazy_call = verified
+        lazy_defined = [
+            sym for sym in _top_level_defined_names(tree) if sym not in lazy_table
+        ]
     builtin_names = {"__import__"}
     dynamic_names: set[str] = set()
     lazy_names = {"command_handler"}
@@ -671,13 +777,30 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 ):
                     add("unsafe")
             elif name == COMMAND_REGISTRY:
-                targets = registry_targets(tree, argument)
-                if targets is None:
+                pairs = registry_command_map(tree, argument)
+                if pairs is None:
                     add("unsafe")
                 else:
-                    add("registry", targets)
+                    add("registry", pairs)
             else:
                 add("unsafe")
+    lazy_entrypoint: str | None = None
+    if name == CLI_MAIN and _is_verified_lazy_main(nodes):
+        lazy_entrypoint = "main"
+    elif name == CLI_PARSER and _is_verified_lazy_parser(tree):
+        lazy_entrypoint = "parser"
+    elif name == CLI_HELPERS and _is_verified_cli_helpers(tree, nodes):
+        lazy_entrypoint = "cli_helpers"
+    elif name == IN_PROCESS_CLI and _is_verified_in_process_cli(tree):
+        lazy_entrypoint = "in_process_cli"
+    elif name == VCF_CLI_HELPERS and _is_verified_vcf_cli_helpers(tree):
+        lazy_entrypoint = "vcf_cli_helpers"
+    cli_groups: list[str] | None = None
+    local_cli_wrappers: dict[str, str] = {}
+    if name not in CLI_BOUNDARY:
+        cli_groups, local_cli_wrappers = _scan_cli_groups(
+            name, package, tree, nodes, parents, shadowed_names, names_by_id
+        )
     return {
         "ops": [
             [
@@ -687,20 +810,1463 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                     list(value[1]) if isinstance(value[1], tuple) else value[1],
                 ]
                 if kind == "bound_module"
-                else (list(value) if isinstance(value, tuple) else value),
+                else (
+                    [list(item) for item in value]
+                    if kind == "registry"
+                    else (list(value) if isinstance(value, tuple) else value)
+                ),
             ]
             for kind, value in ops
         ],
         "strings": sorted(strings),
         "lazy_exports": lazy_table,
+        "lazy_defined": lazy_defined,
         "module_exports": [list(entry) for entry in module_exports],
+        "lazy_cli_entrypoint": lazy_entrypoint,
+        "cli_groups": cli_groups,
+        "local_cli_wrappers": local_cli_wrappers,
     }
 
 
-def registry_targets(
+def _is_build_parser_call(call: ast.Call) -> bool:
+    func = call.func
+    return (isinstance(func, ast.Name) and func.id == "build_parser") or (
+        isinstance(func, ast.Attribute) and func.attr == "build_parser"
+    )
+
+
+def _is_lazy_true_build_parser(call: ast.Call) -> bool:
+    if call.args or len(call.keywords) != 1:
+        return False
+    kw = call.keywords[0]
+    return (
+        kw.arg == "lazy"
+        and isinstance(kw.value, ast.Constant)
+        and kw.value.value is True
+    )
+
+
+def _is_verified_lazy_main(nodes: list[ast.AST]) -> bool:
+    """Verify wgsextract_cli.main builds its parser lazily and never eagerly."""
+    seen_lazy = False
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module in {
+            COMMAND_REGISTRY,
+            "commands.registry",
+        }:
+            return False
+        if isinstance(node, ast.Call) and _is_build_parser_call(node):
+            if not _is_lazy_true_build_parser(node):
+                return False
+            seen_lazy = True
+    return seen_lazy
+
+
+def _is_verified_lazy_parser(tree: ast.Module) -> bool:
+    """Verify wgsextract_cli.cli.parser only eagerly registers when lazy=False."""
+    builders = [
+        stmt
+        for stmt in tree.body
+        if isinstance(stmt, ast.FunctionDef) and stmt.name == "build_parser"
+    ]
+    if len(builders) != 1:
+        return False
+    fn = builders[0]
+    has_lazy_param = any(
+        arg.arg == "lazy" for arg in (*fn.args.args, *fn.args.kwonlyargs)
+    )
+    if not has_lazy_param:
+        return False
+    # Every `for ... in COMMAND_MODULES:` loop must sit inside the `else:` of `if lazy:`.
+    eager_loops = [
+        node
+        for node in ast.walk(fn)
+        if isinstance(node, ast.For)
+        and isinstance(node.iter, ast.Name)
+        and node.iter.id == "COMMAND_MODULES"
+    ]
+    if not eager_loops:
+        return False
+    lazy_ifs = [
+        node
+        for node in ast.walk(fn)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Name)
+        and node.test.id == "lazy"
+    ]
+    else_nodes = {
+        sub
+        for if_node in lazy_ifs
+        for sub in ast.walk(ast.Module(body=if_node.orelse, type_ignores=[]))
+    }
+    return all(loop in else_nodes for loop in eager_loops)
+
+
+def _is_verified_cli_helpers(tree: ast.Module, nodes: list[ast.AST]) -> bool:
+    """Verify tests.cli_helpers only exposes the expected lazy CLI wrappers."""
+    allowed_funcs = {
+        "get_cli_command",
+        "run_cli",
+        "parse_wgsextract",
+        "run_wgsextract",
+    }
+    defined: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef):
+            if stmt.name not in allowed_funcs:
+                return False
+            defined.add(stmt.name)
+        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            continue
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str)
+        ):
+            continue
+        else:
+            return False
+    if not defined:
+        return False
+    for node in nodes:
+        if isinstance(node, ast.Call) and _is_build_parser_call(node):
+            if not _is_lazy_true_build_parser(node):
+                return False
+    return True
+
+
+def _is_verified_in_process_cli(tree: ast.Module) -> bool:
+    """Verify tests.fakes.in_process_cli dispatches run_cli_in_process via wgsextract_cli.main."""
+    funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
+    fn = funcs.get("run_cli_in_process")
+    if fn is None:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_build_parser_call(node):
+            return False
+    return any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == APP_PACKAGE
+        and any(alias.name == "main" for alias in node.names)
+        for node in ast.walk(fn)
+    )
+
+
+def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
+    """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers pass lazy=True."""
+    funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
+    for required in (
+        "cached_lazy_parser",
+        "fast_run_wgsextract",
+        "fast_parse_and_dispatch",
+    ):
+        if required not in funcs:
+            return False
+    # cached_lazy_parser must pass literal True as the 3rd arg to _cached_parser_for.
+    clp_calls = [
+        n
+        for n in ast.walk(funcs["cached_lazy_parser"])
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "_cached_parser_for"
+    ]
+    if (
+        len(clp_calls) != 1
+        or len(clp_calls[0].args) != 3
+        or not (
+            isinstance(clp_calls[0].args[2], ast.Constant)
+            and clp_calls[0].args[2].value is True
+        )
+    ):
+        return False
+    for wrapper in ("fast_run_wgsextract", "fast_parse_and_dispatch"):
+        if any(
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id in {"cached_eager_parser", "build_parser"}
+            for n in ast.walk(funcs[wrapper])
+        ):
+            return False
+    return True
+
+
+def _enclosing_function(
+    node: ast.AST, parents: dict[ast.AST, ast.AST]
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    current = parents.get(node)
+    while current is not None:
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return current
+        current = parents.get(current)
+    return None
+
+
+def _resolve_local_unmutated_seq(
+    name_node: ast.Name,
+    parents: dict[ast.AST, ast.AST],
+    safe_load_nodes: set[ast.Name],
+    *,
+    depth: int = 0,
+) -> list[ast.AST] | None:
+    """Resolve a single-assignment, provably unmutated local tuple/list variable."""
+    if depth > 2:
+        return None
+    fn = _enclosing_function(name_node, parents)
+    if fn is None:
+        return None
+    var_id = name_node.id
+    param_names = {
+        arg.arg
+        for arg in (
+            *fn.args.posonlyargs,
+            *fn.args.args,
+            *fn.args.kwonlyargs,
+            *([fn.args.vararg] if fn.args.vararg else ()),
+            *([fn.args.kwarg] if fn.args.kwarg else ()),
+        )
+    }
+    if var_id in param_names:
+        return None
+    stores: list[ast.AST] = []
+    loads: list[ast.Name] = []
+    for sub in ast.walk(fn):
+        if sub is not fn and isinstance(
+            sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            if sub.name == var_id:
+                return None
+        elif isinstance(sub, (ast.Global, ast.Nonlocal)) and var_id in sub.names:
+            return None
+        elif isinstance(sub, ast.Name) and sub.id == var_id:
+            if isinstance(sub.ctx, ast.Del):
+                return None
+            if isinstance(sub.ctx, ast.Store):
+                stores.append(sub)
+            elif isinstance(sub.ctx, ast.Load):
+                loads.append(sub)
+    if len(stores) != 1:
+        return None
+    store_parent = parents.get(stores[0])
+    if isinstance(store_parent, ast.Assign) and len(store_parent.targets) == 1:
+        rhs = store_parent.value
+    elif isinstance(store_parent, ast.AnnAssign) and store_parent.value is not None:
+        rhs = store_parent.value
+    else:
+        return None
+    if _enclosing_function(stores[0], parents) is not fn:
+        return None
+    is_immutable_tuple = isinstance(rhs, ast.Tuple)
+    if not is_immutable_tuple:
+        # For a list (or list concat), every Load in the function must be
+        # provably non-mutating (no subscript, no attribute method like .append,
+        # no AugAssign, and only consumed as a direct CLI argv or starred into one).
+        for load_node in loads:
+            if load_node in safe_load_nodes:
+                continue
+            lp = parents.get(load_node)
+            if isinstance(lp, (ast.Subscript, ast.Attribute, ast.AugAssign)):
+                return None
+            # Reject any non-CLI use (e.g. passing list to another function that could mutate it).
+            return None
+    return _flatten_seq_expr(rhs, parents, safe_load_nodes, depth=depth + 1)
+
+
+def _flatten_seq_expr(
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    safe_load_nodes: set[ast.Name],
+    *,
+    depth: int = 0,
+) -> list[ast.AST] | None:
+    """Flatten an inline list/tuple, `+` chain, or provably unmutated local variable."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        expanded: list[ast.AST] = []
+        for elt in node.elts:
+            if isinstance(elt, ast.Starred) and isinstance(elt.value, ast.Name):
+                sub = _resolve_local_unmutated_seq(
+                    elt.value, parents, safe_load_nodes, depth=depth + 1
+                )
+                if sub is not None:
+                    expanded.extend(sub)
+                    continue
+            expanded.append(elt)
+        return expanded
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _flatten_seq_expr(node.left, parents, safe_load_nodes, depth=depth)
+        if left is None:
+            return None
+        right = _flatten_seq_expr(node.right, parents, safe_load_nodes, depth=depth)
+        if right is None:
+            return [*left, node.right]
+        return [*left, *right]
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        return _resolve_local_unmutated_seq(
+            node, parents, safe_load_nodes, depth=depth + 1
+        )
+    return None
+
+
+def _flatten_inline_seq(node: ast.AST) -> list[ast.AST] | None:
+    """Flatten an inline list/tuple (or `+` chain of them); reject variables."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return list(node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _flatten_inline_seq(node.left)
+        if left is None:
+            return None
+        right = _flatten_inline_seq(node.right)
+        if right is None:
+            return [*left, node.right]
+        return [*left, *right]
+    return None
+
+
+def _extract_argv_group(elts: Sequence[ast.AST]) -> str | None:
+    """Return the literal CLI command name for ``elts``, ``""`` for no-reg built-ins, or None to fail closed."""
+    if not elts:
+        return None
+    for item in elts:
+        if isinstance(item, ast.Constant) and item.value == "--full-help":
+            return None
+    idx = 0
+    while idx < len(elts):
+        item = elts[idx]
+        if isinstance(item, ast.Starred) or not (
+            isinstance(item, ast.Constant) and isinstance(item.value, str)
+        ):
+            return None
+        token = item.value
+        if token in _GLOBAL_VALUE_FLAGS:
+            if idx + 1 >= len(elts) or isinstance(elts[idx + 1], ast.Starred):
+                return None
+            idx += 2
+            continue
+        if (
+            token.startswith("-")
+            and "=" in token
+            and token.partition("=")[0] in _GLOBAL_VALUE_FLAGS
+        ):
+            idx += 1
+            continue
+        if token in _GLOBAL_BOOL_FLAGS:
+            idx += 1
+            continue
+        if token in {"--version", "-V"} and idx == 0 and len(elts) == 1:
+            return ""
+        if token.startswith("-"):
+            return None
+        if token == "config":
+            return ""
+        if token == "help":
+            return None
+        return token
+    return None
+
+
+def _is_inline_call_arg(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    """True when ``node`` is passed inline into a call (cannot be mutated via a variable)."""
+    if isinstance(node, ast.Tuple):
+        return True
+    current = node
+    while True:
+        parent = parents.get(current)
+        if parent is None:
+            return False
+        if isinstance(parent, ast.Call):
+            return current in parent.args
+        if isinstance(parent, ast.keyword):
+            return isinstance(parents.get(parent), ast.Call)
+        if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Add):
+            current = parent
+            continue
+        return False
+
+
+def _parametrized_param_variants(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef, var_id: str
+) -> list[list[ast.AST]] | None:
+    """Return all literal sequence values for ``var_id`` from ``@pytest.mark.parametrize``, or None."""
+    # Ensure var_id is never reassigned, deleted, subscripted, or mutated in fn.
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.Name) and sub.id == var_id:
+            if isinstance(sub.ctx, (ast.Store, ast.Del)):
+                return None
+    for dec in fn.decorator_list:
+        if not isinstance(dec, ast.Call):
+            continue
+        func = dec.func
+        is_param = (
+            isinstance(func, ast.Attribute)
+            and func.attr == "parametrize"
+            and isinstance(func.value, ast.Attribute)
+            and func.value.attr == "mark"
+        )
+        if not is_param or len(dec.args) < 2:
+            continue
+        names_node, values_node = dec.args[0], dec.args[1]
+        if isinstance(names_node, ast.Constant) and isinstance(names_node.value, str):
+            param_list = [p.strip() for p in names_node.value.split(",") if p.strip()]
+        elif isinstance(names_node, (ast.Tuple, ast.List)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str)
+            for e in names_node.elts
+        ):
+            param_list = [
+                e.value
+                for e in names_node.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            ]
+        else:
+            continue
+        if var_id not in param_list:
+            continue
+        if not isinstance(values_node, (ast.List, ast.Tuple)) or not values_node.elts:
+            return None
+        col = param_list.index(var_id)
+        multi = len(param_list) > 1
+        variants: list[list[ast.AST]] = []
+        for entry in values_node.elts:
+            # Unwrap pytest.param(..., id=...)
+            val_node = entry
+            if (
+                isinstance(entry, ast.Call)
+                and isinstance(entry.func, ast.Attribute)
+                and entry.func.attr == "param"
+            ):
+                if multi:
+                    if col >= len(entry.args):
+                        return None
+                    val_node = entry.args[col]
+                else:
+                    if len(entry.args) != 1:
+                        return None
+                    val_node = entry.args[0]
+            elif multi:
+                if not isinstance(entry, (ast.Tuple, ast.List)) or col >= len(
+                    entry.elts
+                ):
+                    return None
+                val_node = entry.elts[col]
+            if isinstance(val_node, (ast.List, ast.Tuple)):
+                variants.append(list(val_node.elts))
+            elif isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
+                variants.append([val_node])
+            else:
+                return None
+        return variants
+    return None
+
+
+def _extract_groups_from_elts(
+    elts: Sequence[ast.AST],
+    parents: dict[ast.AST, ast.AST],
+) -> set[str] | None:
+    """Like _extract_argv_group, but also expands @pytest.mark.parametrize literal variants."""
+    # Check if the first token (after global flags) is a parametrized var or *var.
+    direct = _extract_argv_group(elts)
+    if direct is not None:
+        return {direct} if direct else set()
+    # Try expanding a single parametrized variable (either `var` or `*var`) at the failing position.
+    for idx, item in enumerate(elts):
+        var_node: ast.Name | None = None
+        is_star = False
+        if isinstance(item, ast.Starred) and isinstance(item.value, ast.Name):
+            var_node = item.value
+            is_star = True
+        elif isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load):
+            var_node = item
+        if var_node is None:
+            continue
+        fn = _enclosing_function(var_node, parents)
+        if fn is None:
+            return None
+        variants = _parametrized_param_variants(fn, var_node.id)
+        if variants is None:
+            return None
+        out: set[str] = set()
+        for variant in variants:
+            expanded = (
+                [*elts[:idx], *variant, *elts[idx + 1 :]]
+                if is_star
+                else [*elts[:idx], *variant, *elts[idx + 1 :]]
+            )
+            grp = _extract_argv_group(expanded)
+            if grp is None:
+                return None
+            if grp:
+                out.add(grp)
+        return out
+    return None
+
+
+def _scan_cli_groups(
+    name: str,
+    package: str,
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+) -> tuple[list[str] | None, dict[str, str]]:
+    """Return ``(verified_cli_groups_or_None, {local_wrapper_name: kind})``.
+
+    Returns ``([], {})`` if the module has no direct interaction with ``CLI_BOUNDARY``
+    (or only imports safe non-parser-building helpers from ``cli.parser``).
+    """
+    result = _scan_cli_groups_inner(
+        name, package, tree, nodes, parents, shadowed, by_name
+    )
+    return (None, {}) if result is None else result
+
+
+def _scan_cli_groups_inner(
+    name: str,
+    package: str,
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+) -> tuple[list[str], dict[str, str]] | None:
+
+    def resolve_import_prefix(node: ast.ImportFrom) -> str:
+        prefix = node.module or ""
+        if node.level:
+            parts = package.split(".")
+            prefix = ".".join(parts[: len(parts) - node.level + 1])
+            if node.module:
+                prefix += "." + node.module
+        if prefix == "cli_helpers":
+            return CLI_HELPERS
+        if prefix == "vcf_pipeline_helpers":
+            return VCF_PIPELINE_HELPERS
+        if prefix == "vep_pgs_helpers":
+            return VEP_PGS_HELPERS
+        return prefix
+
+    # Track direct bindings to CLI_MAIN, CLI_HELPERS, CLI_PARSER, IN_PROCESS_CLI, VCF_CLI_HELPERS.
+    # bound_funcs[local] = kind in {"run_wgsextract", "parse_wgsextract", "run_cli",
+    #   "get_cli_command", "main", "build_parser", "lazy_parser_factory", "parse_args", "safe_parser"}
+    # bound_mods[local] = "cli_helpers" | "main" | "parser" | "in_process_cli" | "vcf_cli_helpers"
+    bound_funcs: dict[str, str] = {}
+    bound_mods: dict[str, str] = {}
+    touched_boundary = False
+
+    def bind_func(local: str, kind: str) -> bool:
+        if local in shadowed or local in bound_mods:
+            return False
+        prev = bound_funcs.get(local)
+        if prev is not None and prev != kind:
+            return False
+        bound_funcs[local] = kind
+        return True
+
+    def bind_mod(local: str, kind: str) -> bool:
+        if local in shadowed or local in bound_funcs:
+            return False
+        prev = bound_mods.get(local)
+        if prev is not None and prev != kind:
+            return False
+        bound_mods[local] = kind
+        return True
+
+    # Detect top-level single-file lazy parser helpers:
+    #   def _lazy_parser():
+    #       from wgsextract_cli.cli.parser import build_parser
+    #       return build_parser(lazy=True)
+    local_lazy_parser_factories: dict[str, ast.Call] = {}
+    for stmt in tree.body:
+        if (
+            isinstance(stmt, ast.FunctionDef)
+            and not stmt.args.args
+            and not stmt.args.posonlyargs
+            and not stmt.args.kwonlyargs
+            and stmt.args.vararg is None
+            and stmt.args.kwarg is None
+        ):
+            body_stmts = [
+                s
+                for s in stmt.body
+                if not (
+                    isinstance(s, ast.Expr)
+                    and isinstance(s.value, ast.Constant)
+                    and isinstance(s.value.value, str)
+                )
+                and not (
+                    isinstance(s, ast.ImportFrom)
+                    and s.module == CLI_PARSER
+                    and all(a.name == "build_parser" for a in s.names)
+                )
+            ]
+            if (
+                len(body_stmts) == 1
+                and isinstance(body_stmts[0], ast.Return)
+                and isinstance(body_stmts[0].value, ast.Call)
+                and _is_build_parser_call(body_stmts[0].value)
+                and _is_lazy_true_build_parser(body_stmts[0].value)
+            ):
+                local_lazy_parser_factories[stmt.name] = body_stmts[0].value
+    factory_internal_bp_calls = set(local_lazy_parser_factories.values())
+
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                target = CLI_HELPERS if alias.name == "cli_helpers" else alias.name
+                if target in _CLI_ALWAYS_ALL_BOUNDARY:
+                    return None
+                if target in {
+                    CLI_HELPERS,
+                    CLI_MAIN,
+                    CLI_PARSER,
+                    IN_PROCESS_CLI,
+                    VCF_CLI_HELPERS,
+                }:
+                    touched_boundary = True
+                    if alias.asname is None and "." in alias.name:
+                        return None
+                    local = alias.asname or alias.name
+                    kind = (
+                        "cli_helpers"
+                        if target == CLI_HELPERS
+                        else (
+                            "main"
+                            if target == CLI_MAIN
+                            else (
+                                "parser"
+                                if target == CLI_PARSER
+                                else (
+                                    "in_process_cli"
+                                    if target == IN_PROCESS_CLI
+                                    else "vcf_cli_helpers"
+                                )
+                            )
+                        )
+                    )
+                    if not bind_mod(local, kind):
+                        return None
+        elif isinstance(node, ast.ImportFrom):
+            prefix = resolve_import_prefix(node)
+            if prefix in _CLI_ALWAYS_ALL_BOUNDARY:
+                return None
+            for alias in node.names:
+                full = f"{prefix}.{alias.name}" if prefix else alias.name
+                if full in _CLI_ALWAYS_ALL_BOUNDARY:
+                    return None
+                if prefix in {
+                    CLI_HELPERS,
+                    CLI_MAIN,
+                    CLI_PARSER,
+                    IN_PROCESS_CLI,
+                    VCF_CLI_HELPERS,
+                }:
+                    touched_boundary = True
+                    if alias.name == "*":
+                        return None
+                    local = alias.asname or alias.name
+                    if prefix == CLI_HELPERS:
+                        if alias.name not in {
+                            "run_wgsextract",
+                            "parse_wgsextract",
+                            "run_cli",
+                            "get_cli_command",
+                        }:
+                            return None
+                        if not bind_func(local, alias.name):
+                            return None
+                    elif prefix == IN_PROCESS_CLI:
+                        if alias.name != "run_cli_in_process":
+                            return None
+                        if not bind_func(local, "run_cli"):
+                            return None
+                    elif prefix == VCF_CLI_HELPERS:
+                        if alias.name == "fast_run_wgsextract":
+                            if not bind_func(local, "run_wgsextract"):
+                                return None
+                        elif alias.name == "fast_parse_and_dispatch":
+                            if not bind_func(local, "main"):
+                                return None
+                        elif alias.name == "cached_lazy_parser":
+                            if not bind_func(local, "lazy_parser_factory"):
+                                return None
+                        else:
+                            return None
+                    elif prefix == CLI_MAIN:
+                        if alias.name != "main":
+                            return None
+                        if not bind_func(local, "main"):
+                            return None
+                    else:  # CLI_PARSER
+                        if alias.name in {"build_parser", "parse_args"}:
+                            if not bind_func(local, alias.name):
+                                return None
+                        elif alias.name in _SAFE_PARSER_NON_BUILDER_EXPORTS:
+                            if not bind_func(local, "safe_parser"):
+                                return None
+                        else:
+                            return None
+                elif prefix in {VCF_PIPELINE_HELPERS, VEP_PGS_HELPERS}:
+                    if alias.name == "*":
+                        return None
+                    local = alias.asname or alias.name
+                    if alias.name == "run_cli_in_process":
+                        touched_boundary = True
+                        if not bind_func(local, "run_cli"):
+                            return None
+                    elif (
+                        prefix == VCF_PIPELINE_HELPERS
+                        and alias.name == "fast_run_wgsextract"
+                    ):
+                        touched_boundary = True
+                        if not bind_func(local, "run_wgsextract"):
+                            return None
+                    elif (
+                        prefix == VCF_PIPELINE_HELPERS
+                        and alias.name == "fast_parse_and_dispatch"
+                    ):
+                        touched_boundary = True
+                        if not bind_func(local, "main"):
+                            return None
+                    elif (
+                        prefix == VCF_PIPELINE_HELPERS
+                        and alias.name == "cached_lazy_parser"
+                    ):
+                        touched_boundary = True
+                        if not bind_func(local, "lazy_parser_factory"):
+                            return None
+                    elif prefix == VCF_PIPELINE_HELPERS and alias.name in {
+                        "cached_eager_parser",
+                        "_cached_parser_for",
+                        "in_process_cli_children",
+                        "install_in_process_cli_children",
+                        "_is_wgsextract_cli_command",
+                    }:
+                        return None
+                elif full in {
+                    CLI_HELPERS,
+                    CLI_MAIN,
+                    CLI_PARSER,
+                    IN_PROCESS_CLI,
+                    VCF_CLI_HELPERS,
+                }:
+                    touched_boundary = True
+                    local = alias.asname or alias.name
+                    kind = (
+                        "cli_helpers"
+                        if full == CLI_HELPERS
+                        else (
+                            "main"
+                            if full == CLI_MAIN
+                            else (
+                                "parser"
+                                if full == CLI_PARSER
+                                else (
+                                    "in_process_cli"
+                                    if full == IN_PROCESS_CLI
+                                    else "vcf_cli_helpers"
+                                )
+                            )
+                        )
+                    )
+                    if not bind_mod(local, kind):
+                        return None
+        elif isinstance(node, ast.Call):
+            func = node.func
+            is_dyn = (
+                isinstance(func, ast.Name)
+                and func.id in {"import_module", "__import__"}
+            ) or (
+                isinstance(func, ast.Attribute)
+                and func.attr in {"import_module", "__import__"}
+            )
+            if is_dyn:
+                arg = _call_argument(node, 0, "name")
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    target = CLI_HELPERS if arg.value == "cli_helpers" else arg.value
+                    if target in CLI_BOUNDARY:
+                        return None
+
+    # Detect single-file local forwarding CLI wrappers, e.g.:
+    #   def run_wgsextract(*argv): args, _ = parse_args(*_cli_parser(), list(argv)); ...
+    #   def _run(*argv): ... run_wgsextract(*argv)
+    #   def _run_cli(*argv): with patch.object(sys, "argv", ["wgsextract", *argv]): main()
+    #   def _run(argv): ... main(argv) / run_cli(argv)
+    # Cross-module safety is enforced in ImportGraph._init_lazy_cli_dispatch:
+    # if ANY other module imports a local wrapper (or `*` / escaped module), we fail closed.
+    local_wrappers: dict[str, str] = {}  # fn_name -> "run_wgsextract" | "run_cli"
+    wrapper_internal_calls: set[ast.Call] = set()
+    wrapper_internal_seqs: set[ast.AST] = set()
+
+    def _is_argv_expr(expr: ast.AST, param_name: str, *, vararg: bool) -> bool:
+        if isinstance(expr, ast.Name) and expr.id == param_name:
+            return True
+        if (
+            vararg
+            and isinstance(expr, ast.Call)
+            and isinstance(expr.func, ast.Name)
+            and expr.func.id in {"list", "tuple"}
+            and len(expr.args) == 1
+            and not expr.keywords
+            and isinstance(expr.args[0], ast.Name)
+            and expr.args[0].id == param_name
+        ):
+            return True
+        return False
+
+    def _is_cli_call_kind(call: ast.Call) -> str | None:
+        fn = call.func
+        if isinstance(fn, ast.Name):
+            if fn.id in local_lazy_parser_factories:
+                return "lazy_parser_factory"
+            return bound_funcs.get(fn.id)
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+            mk = bound_mods.get(fn.value.id)
+            if mk == "cli_helpers" and fn.attr in {
+                "run_wgsextract",
+                "parse_wgsextract",
+                "run_cli",
+                "get_cli_command",
+            }:
+                return fn.attr
+            if mk == "in_process_cli" and fn.attr == "run_cli_in_process":
+                return "run_cli"
+            if mk == "main" and fn.attr == "main":
+                return "main"
+            if mk == "parser" and fn.attr in {"build_parser", "parse_args"}:
+                return fn.attr
+            if mk == "vcf_cli_helpers" and fn.attr == "fast_run_wgsextract":
+                return "run_wgsextract"
+            if mk == "vcf_cli_helpers" and fn.attr == "fast_parse_and_dispatch":
+                return "main"
+            if mk == "vcf_cli_helpers" and fn.attr == "cached_lazy_parser":
+                return "lazy_parser_factory"
+        return None
+
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.FunctionDef):
+            continue
+        if stmt.name in local_lazy_parser_factories:
+            continue
+        if stmt.name in bound_funcs or stmt.name in bound_mods:
+            continue
+        vararg_name: str | None = None
+        first_pos_name: str | None = None
+        if (
+            stmt.args.vararg is not None
+            and not stmt.args.posonlyargs
+            and not stmt.args.args
+        ):
+            vararg_name = stmt.args.vararg.arg
+        elif stmt.args.args:
+            first_pos_name = stmt.args.args[0].arg
+        else:
+            continue
+        # Find all CLI calls inside this function body.
+        cli_calls_in_fn = [
+            sub
+            for sub in ast.walk(stmt)
+            if isinstance(sub, ast.Call) and _is_cli_call_kind(sub) is not None
+        ]
+        if not cli_calls_in_fn:
+            continue
+        # Ensure the forwarded param is never reassigned/deleted inside the wrapper.
+        fwd_name = vararg_name or first_pos_name
+        assert fwd_name is not None
+        if any(
+            isinstance(sub, ast.Name)
+            and sub.id == fwd_name
+            and isinstance(sub.ctx, (ast.Store, ast.Del))
+            for sub in ast.walk(stmt)
+        ):
+            continue
+        # Case A: def F(*argv): ... parse_args(*_cli_parser(), list(argv))
+        if (
+            vararg_name is not None
+            and len(cli_calls_in_fn) == 2
+            and any(_is_cli_call_kind(c) == "parse_args" for c in cli_calls_in_fn)
+            and any(
+                _is_cli_call_kind(c) in {"lazy_parser_factory", "build_parser"}
+                for c in cli_calls_in_fn
+            )
+        ):
+            pa_call = next(
+                c for c in cli_calls_in_fn if _is_cli_call_kind(c) == "parse_args"
+            )
+            lp_call = next(c for c in cli_calls_in_fn if c is not pa_call)
+            lp_kind = _is_cli_call_kind(lp_call)
+            if (
+                (
+                    lp_kind == "lazy_parser_factory"
+                    and not lp_call.args
+                    and not lp_call.keywords
+                )
+                or (lp_kind == "build_parser" and _is_lazy_true_build_parser(lp_call))
+            ) and (
+                len(pa_call.args) >= 2
+                and isinstance(pa_call.args[0], ast.Starred)
+                and pa_call.args[0].value is lp_call
+                and _is_argv_expr(pa_call.args[1], vararg_name, vararg=True)
+            ):
+                local_wrappers[stmt.name] = "run_wgsextract"
+                wrapper_internal_calls.update(cli_calls_in_fn)
+                continue
+        # Case B: single CLI call inside wrapper
+        if len(cli_calls_in_fn) == 1:
+            call = cli_calls_in_fn[0]
+            ck = _is_cli_call_kind(call)
+            if (
+                vararg_name is not None
+                and ck in {"run_wgsextract", "parse_wgsextract"}
+                and len(call.args) == 1
+                and not call.keywords
+                and isinstance(call.args[0], ast.Starred)
+                and isinstance(call.args[0].value, ast.Name)
+                and call.args[0].value.id == vararg_name
+            ):
+                local_wrappers[stmt.name] = "run_wgsextract"
+                wrapper_internal_calls.add(call)
+                continue
+            if (
+                vararg_name is not None
+                and ck in {"run_cli", "main"}
+                and (
+                    a0 := _call_argument(call, 0, "args" if ck == "run_cli" else "argv")
+                )
+                is not None
+                and _is_argv_expr(a0, vararg_name, vararg=True)
+            ):
+                local_wrappers[stmt.name] = "run_wgsextract"
+                wrapper_internal_calls.add(call)
+                continue
+            if (
+                vararg_name is not None
+                and ck == "main"
+                and not call.args
+                and not call.keywords
+            ):
+                # Pattern: patch.object(sys, "argv", ["wgsextract", *argv]) / monkeypatch.setattr(sys, "argv", ["wgsextract", *argv]) + main()
+                argv_patches = [
+                    sub
+                    for sub in ast.walk(stmt)
+                    if isinstance(sub, (ast.List, ast.Tuple))
+                    and len(sub.elts) == 2
+                    and isinstance(sub.elts[0], ast.Constant)
+                    and sub.elts[0].value
+                    in {"wgsextract", "wgsextract-cli", "wgsextract_cli"}
+                    and isinstance(sub.elts[1], ast.Starred)
+                    and isinstance(sub.elts[1].value, ast.Name)
+                    and sub.elts[1].value.id == vararg_name
+                ]
+                if len(argv_patches) == 1:
+                    local_wrappers[stmt.name] = "run_wgsextract"
+                    wrapper_internal_calls.add(call)
+                    wrapper_internal_seqs.add(argv_patches[0])
+                    continue
+            if (
+                first_pos_name is not None
+                and ck in {"run_cli", "main"}
+                and (
+                    a0 := _call_argument(call, 0, "args" if ck == "run_cli" else "argv")
+                )
+                is not None
+                and _is_argv_expr(a0, first_pos_name, vararg=False)
+            ):
+                local_wrappers[stmt.name] = "run_cli"
+                wrapper_internal_calls.add(call)
+                continue
+            if (
+                first_pos_name is not None
+                and ck in {"run_wgsextract", "parse_wgsextract"}
+                and len(call.args) == 1
+                and not call.keywords
+                and isinstance(call.args[0], ast.Starred)
+                and isinstance(call.args[0].value, ast.Name)
+                and call.args[0].value.id == first_pos_name
+            ):
+                local_wrappers[stmt.name] = "run_cli"
+                wrapper_internal_calls.add(call)
+                continue
+
+    # Pre-collect ast.Name loads that sit directly in CLI argv positions so
+    # _resolve_local_unmutated_seq can prove a local list variable has no other uses.
+    safe_argv_loads: set[ast.Name] = set()
+
+    def _collect_safe_loads(expr: ast.AST) -> None:
+        if isinstance(expr, ast.Name) and isinstance(expr.ctx, ast.Load):
+            safe_argv_loads.add(expr)
+        elif isinstance(expr, (ast.List, ast.Tuple)):
+            for elt in expr.elts:
+                if isinstance(elt, ast.Starred) and isinstance(elt.value, ast.Name):
+                    safe_argv_loads.add(elt.value)
+        elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            _collect_safe_loads(expr.left)
+            _collect_safe_loads(expr.right)
+
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        ckind: str | None = None
+        if isinstance(fn, ast.Name):
+            ckind = bound_funcs.get(fn.id) or local_wrappers.get(fn.id)
+        elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+            mk = bound_mods.get(fn.value.id)
+            if mk == "cli_helpers" and fn.attr in {
+                "run_wgsextract",
+                "parse_wgsextract",
+                "run_cli",
+            }:
+                ckind = fn.attr
+            elif mk == "in_process_cli" and fn.attr == "run_cli_in_process":
+                ckind = "run_cli"
+            elif mk == "main" and fn.attr == "main":
+                ckind = "main"
+            elif mk == "parser" and fn.attr == "parse_args":
+                ckind = "parse_args"
+            elif mk == "vcf_cli_helpers" and fn.attr == "fast_run_wgsextract":
+                ckind = "run_wgsextract"
+            elif mk == "vcf_cli_helpers" and fn.attr == "fast_parse_and_dispatch":
+                ckind = "main"
+        if ckind in {"run_wgsextract", "parse_wgsextract"}:
+            for arg in node.args:
+                if isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
+                    safe_argv_loads.add(arg.value)
+        elif ckind in {"run_cli", "main"}:
+            a0 = _call_argument(node, 0, "args" if ckind == "run_cli" else "argv")
+            if a0 is not None:
+                _collect_safe_loads(a0)
+        elif ckind == "parse_args":
+            a1 = _call_argument(node, 1, "argv")
+            if a1 is not None:
+                _collect_safe_loads(a1)
+
+    groups: set[str] = set()
+    verified_calls: dict[str, int] = {}
+    verified_mod_calls: dict[str, int] = {}
+    verified_parse_args_calls: set[ast.Call] = {
+        c for c in wrapper_internal_calls if _is_cli_call_kind(c) == "parse_args"
+    }
+
+    def verify_lazy_parser_call(
+        call: ast.Call, *, require_lazy_arg: bool
+    ) -> set[str] | None:
+        if require_lazy_arg and not _is_lazy_true_build_parser(call):
+            return None
+        if not require_lazy_arg and (call.args or call.keywords):
+            return None
+        parent = parents.get(call)
+        # Pattern 1: parse_args(*build_parser(lazy=True), <argv>)
+        if isinstance(parent, ast.Starred) and parent.value is call:
+            outer = parents.get(parent)
+            if not (
+                isinstance(outer, ast.Call)
+                and len(outer.args) >= 1
+                and outer.args[0] is parent
+            ):
+                return None
+            outer_func = outer.func
+            ok_pa = (
+                isinstance(outer_func, ast.Name)
+                and bound_funcs.get(outer_func.id) == "parse_args"
+            ) or (
+                isinstance(outer_func, ast.Attribute)
+                and outer_func.attr == "parse_args"
+                and isinstance(outer_func.value, ast.Name)
+                and bound_mods.get(outer_func.value.id) == "parser"
+            )
+            if not ok_pa:
+                return None
+            argv_node = _call_argument(outer, 1, "argv")
+            if argv_node is None:
+                return None
+            elts = _flatten_seq_expr(argv_node, parents, safe_argv_loads)
+            if elts is None:
+                return None
+            grps = _extract_groups_from_elts(elts, parents)
+            if grps is None:
+                return None
+            verified_parse_args_calls.add(outer)
+            return grps
+        # Pattern 2: build_parser(lazy=True)[0].parse_args(<argv>)
+        if (
+            isinstance(parent, ast.Subscript)
+            and parent.value is call
+            and isinstance(parent.slice, ast.Constant)
+            and parent.slice.value == 0
+        ):
+            attr = parents.get(parent)
+            if (
+                isinstance(attr, ast.Attribute)
+                and attr.value is parent
+                and attr.attr == "parse_args"
+            ):
+                outer = parents.get(attr)
+                if isinstance(outer, ast.Call) and outer.func is attr:
+                    argv_node = _call_argument(outer, 0, "args")
+                    if argv_node is None:
+                        return None
+                    elts = _flatten_seq_expr(argv_node, parents, safe_argv_loads)
+                    if elts is None:
+                        return None
+                    return _extract_groups_from_elts(elts, parents)
+        return None
+
+    def verify_get_cli_command_use(call: ast.Call) -> set[str] | None:
+        if call.args or call.keywords:
+            return None
+        parent = parents.get(call)
+        if isinstance(parent, ast.Starred) and parent.value is call:
+            seq = parents.get(parent)
+            if (
+                isinstance(seq, (ast.List, ast.Tuple))
+                and seq.elts
+                and seq.elts[0] is parent
+                and _is_inline_call_arg(seq, parents)
+            ):
+                return _extract_groups_from_elts(seq.elts[1:], parents)
+            return None
+        if (
+            isinstance(parent, ast.BinOp)
+            and isinstance(parent.op, ast.Add)
+            and parent.left is call
+            and _is_inline_call_arg(parent, parents)
+        ):
+            elts = _flatten_inline_seq(parent.right)
+            if elts is not None:
+                return _extract_groups_from_elts(elts, parents)
+        return None
+
+    def verify_call(kind: str, call: ast.Call) -> set[str] | None:
+        if kind in {"run_wgsextract", "parse_wgsextract"}:
+            if call.keywords:
+                return None
+            expanded: list[ast.AST] = []
+            for arg in call.args:
+                if isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
+                    sub = _resolve_local_unmutated_seq(
+                        arg.value, parents, safe_argv_loads
+                    )
+                    if sub is not None:
+                        expanded.extend(sub)
+                        continue
+                expanded.append(arg)
+            return _extract_groups_from_elts(expanded, parents)
+        if kind in {"run_cli", "main"}:
+            arg_node = _call_argument(call, 0, "args" if kind == "run_cli" else "argv")
+            if arg_node is None:
+                return None
+            elts = _flatten_seq_expr(arg_node, parents, safe_argv_loads)
+            if elts is None:
+                # Could be a parametrized parameter name (e.g. main(argv))!
+                if isinstance(arg_node, ast.Name) and isinstance(
+                    arg_node.ctx, ast.Load
+                ):
+                    return _extract_groups_from_elts([arg_node], parents)
+                return None
+            return _extract_groups_from_elts(elts, parents)
+        if kind == "get_cli_command":
+            return verify_get_cli_command_use(call)
+        if kind == "build_parser":
+            return verify_lazy_parser_call(call, require_lazy_arg=True)
+        if kind == "lazy_parser_factory":
+            return verify_lazy_parser_call(call, require_lazy_arg=False)
+        return None
+
+    # Validate every occurrence of each bound function name.
+    for local, kind in bound_funcs.items():
+        if kind == "safe_parser":
+            continue
+        if kind == "parse_args":
+            continue
+        uses = by_name.get(local, ())
+        if not uses:
+            return None
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (isinstance(parent, ast.Call) and parent.func is name_node):
+                return None
+            if (
+                kind == "build_parser" and parent in factory_internal_bp_calls
+            ) or parent in wrapper_internal_calls:
+                verified_calls[local] = verified_calls.get(local, 0) + 1
+                continue
+            grps = verify_call(kind, parent)
+            if grps is None:
+                return None
+            verified_calls[local] = verified_calls.get(local, 0) + 1
+            groups.update(grps)
+
+    # Validate every occurrence of each local lazy parser factory.
+    for factory_name in local_lazy_parser_factories:
+        uses = by_name.get(factory_name, ())
+        if not uses:
+            return None
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (isinstance(parent, ast.Call) and parent.func is name_node):
+                return None
+            if parent in wrapper_internal_calls:
+                continue
+            grps = verify_lazy_parser_call(parent, require_lazy_arg=False)
+            if grps is None:
+                return None
+            groups.update(grps)
+
+    # Validate every occurrence of each local forwarding CLI wrapper.
+    for wrapper_name, wrapper_kind in local_wrappers.items():
+        uses = by_name.get(wrapper_name, ())
+        if not uses:
+            return None
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (isinstance(parent, ast.Call) and parent.func is name_node):
+                return None
+            grps = verify_call(wrapper_kind, parent)
+            if grps is None:
+                return None
+            groups.update(grps)
+
+    # Validate every occurrence of each bound module alias.
+    for local, mod_kind in bound_mods.items():
+        uses = by_name.get(local, ())
+        if not uses:
+            return None
+        has_action = False
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (isinstance(parent, ast.Attribute) and parent.value is name_node):
+                return None
+            attr = parent.attr
+            if mod_kind == "parser" and attr in _SAFE_PARSER_NON_BUILDER_EXPORTS:
+                continue
+            if mod_kind == "parser" and attr == "parse_args":
+                continue
+            call_node = parents.get(parent)
+            if not (isinstance(call_node, ast.Call) and call_node.func is parent):
+                return None
+            if (
+                mod_kind == "parser"
+                and attr == "build_parser"
+                and call_node in factory_internal_bp_calls
+            ) or call_node in wrapper_internal_calls:
+                has_action = True
+                verified_mod_calls[local] = verified_mod_calls.get(local, 0) + 1
+                continue
+            if mod_kind == "cli_helpers" and attr in {
+                "run_wgsextract",
+                "parse_wgsextract",
+                "run_cli",
+                "get_cli_command",
+            }:
+                grps = verify_call(attr, call_node)
+            elif mod_kind == "in_process_cli" and attr == "run_cli_in_process":
+                grps = verify_call("run_cli", call_node)
+            elif mod_kind == "vcf_cli_helpers" and attr == "fast_run_wgsextract":
+                grps = verify_call("run_wgsextract", call_node)
+            elif mod_kind == "vcf_cli_helpers" and attr == "fast_parse_and_dispatch":
+                grps = verify_call("main", call_node)
+            elif mod_kind == "vcf_cli_helpers" and attr == "cached_lazy_parser":
+                grps = verify_call("lazy_parser_factory", call_node)
+            elif mod_kind == "main" and attr == "main":
+                grps = verify_call("main", call_node)
+            elif mod_kind == "parser" and attr == "build_parser":
+                grps = verify_call("build_parser", call_node)
+            else:
+                return None
+            if grps is None:
+                return None
+            has_action = True
+            verified_mod_calls[local] = verified_mod_calls.get(local, 0) + 1
+            groups.update(grps)
+        if not has_action and mod_kind != "parser":
+            return None
+
+    # Now verify every parse_args load belongs to a verified build_parser(lazy=True) call.
+    for local, kind in bound_funcs.items():
+        if kind != "parse_args":
+            continue
+        uses = by_name.get(local, ())
+        if not uses:
+            return None
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (
+                isinstance(parent, ast.Call)
+                and parent.func is name_node
+                and parent in verified_parse_args_calls
+            ):
+                return None
+    for local, mod_kind in bound_mods.items():
+        if mod_kind != "parser":
+            continue
+        for name_node in by_name.get(local, ()):
+            parent = parents.get(name_node)
+            if isinstance(parent, ast.Attribute) and parent.attr == "parse_args":
+                call_node = parents.get(parent)
+                if not (
+                    isinstance(call_node, ast.Call)
+                    and call_node.func is parent
+                    and call_node in verified_parse_args_calls
+                ):
+                    return None
+
+    # Validate every string constant referencing CLI_BOUNDARY or subprocess CLI names.
+    for node in nodes:
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        val = node.value
+        parent = parents.get(node)
+        if (
+            name.startswith("tests.")
+            and val in {"wgsextract", "wgsextract-cli", "wgsextract_cli"}
+            and isinstance(parent, (ast.List, ast.Tuple))
+        ):
+            touched_boundary = True
+            if parent in wrapper_internal_seqs:
+                continue
+            if not _is_inline_call_arg(parent, parents):
+                return None
+            idx = parent.elts.index(node)
+            grps = _extract_groups_from_elts(parent.elts[idx + 1 :], parents)
+            if grps is None:
+                return None
+            groups.update(grps)
+        elif val.startswith(APP_PREFIX):
+            # Check if this string reference points into CLI_BOUNDARY.
+            hits_always = any(
+                val == b or val.startswith(b + ".") for b in _CLI_ALWAYS_ALL_BOUNDARY
+            )
+            if hits_always:
+                return None
+            if val == CLI_PARSER or val.startswith(CLI_PARSER + "."):
+                return None
+            if val == CLI_MAIN or val.startswith(CLI_MAIN + "."):
+                touched_boundary = True
+                if (
+                    val == CLI_MAIN
+                    and isinstance(parent, (ast.List, ast.Tuple))
+                    and _is_inline_call_arg(parent, parents)
+                ):
+                    idx = parent.elts.index(node)
+                    grps = _extract_groups_from_elts(parent.elts[idx + 1 :], parents)
+                    if grps is None:
+                        return None
+                    groups.update(grps)
+                else:
+                    return None
+
+    used_wrappers: dict[str, str] = {
+        **local_wrappers,
+        **dict.fromkeys(local_lazy_parser_factories, "lazy_parser_factory"),
+    }
+    if not touched_boundary:
+        return [], {}
+    return sorted(groups), used_wrappers
+
+
+def _verify_imported_wrapper_calls(
+    tree: ast.Module,
+    target_mod: str,
+    wrapper_kinds: dict[str, str],
+) -> set[str] | None:
+    """Verify every call in ``tree`` to wrappers imported from ``target_mod``."""
+    nodes = _runtime_nodes(tree)
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    shadowed, by_name = _index_name_uses(nodes, parents)
+    short_mod = (
+        target_mod.removeprefix("tests.") if target_mod.startswith("tests.") else ""
+    )
+    bound: dict[str, str] = {}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom):
+            pref = node.module or ""
+            if pref not in {target_mod, short_mod}:
+                continue
+            for alias in node.names:
+                if alias.name == "*":
+                    return None
+                if alias.name in wrapper_kinds:
+                    local = alias.asname or alias.name
+                    if local in shadowed:
+                        return None
+                    bound[local] = wrapper_kinds[alias.name]
+    if not bound:
+        return set()
+    safe_loads: set[ast.Name] = set()
+    for node in nodes:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            kind = bound.get(node.func.id)
+            if kind == "run_wgsextract":
+                for arg in node.args:
+                    if isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
+                        safe_loads.add(arg.value)
+            elif kind == "run_cli" and node.args:
+                a0 = node.args[0]
+                if isinstance(a0, ast.Name) and isinstance(a0.ctx, ast.Load):
+                    safe_loads.add(a0)
+                elif isinstance(a0, (ast.List, ast.Tuple)):
+                    for elt in a0.elts:
+                        if isinstance(elt, ast.Starred) and isinstance(
+                            elt.value, ast.Name
+                        ):
+                            safe_loads.add(elt.value)
+    groups: set[str] = set()
+    for local, kind in bound.items():
+        if kind not in {"run_wgsextract", "run_cli"}:
+            return None
+        uses = by_name.get(local, ())
+        if not uses:
+            return None
+        for name_node in uses:
+            if not isinstance(name_node.ctx, ast.Load):
+                return None
+            parent = parents.get(name_node)
+            if not (isinstance(parent, ast.Call) and parent.func is name_node):
+                return None
+            if kind == "run_wgsextract":
+                if parent.keywords:
+                    return None
+                expanded: list[ast.AST] = []
+                for arg in parent.args:
+                    if isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
+                        sub = _resolve_local_unmutated_seq(
+                            arg.value, parents, safe_loads
+                        )
+                        if sub is not None:
+                            expanded.extend(sub)
+                            continue
+                    expanded.append(arg)
+                grps = _extract_groups_from_elts(expanded, parents)
+            else:
+                if not parent.args:
+                    return None
+                a0 = parent.args[0]
+                elts = _flatten_seq_expr(a0, parents, safe_loads)
+                if elts is None:
+                    if isinstance(a0, ast.Name) and isinstance(a0.ctx, ast.Load):
+                        grps = _extract_groups_from_elts([a0], parents)
+                    else:
+                        return None
+                else:
+                    grps = _extract_groups_from_elts(elts, parents)
+            if grps is None:
+                return None
+            groups.update(grps)
+    return groups
+
+
+def registry_command_map(
     tree: ast.Module, argument: ast.AST | None
-) -> tuple[str, ...] | None:
-    """Resolve #804's finite CommandRegistration comprehension explicitly."""
+) -> tuple[tuple[str, str], ...] | None:
+    """Resolve #804's finite CommandRegistration comprehension into ``(cli_name, module)`` pairs."""
     if not (
         isinstance(argument, ast.JoinedStr)
         and len(argument.values) == 2
@@ -731,13 +2297,55 @@ def registry_targets(
             or not isinstance(generator.iter, (ast.Tuple, ast.List))
         ):
             return None
-        targets = []
+        overrides: dict[str, str] = {}
+        if len(node.elt.args) == 2 and not node.elt.keywords:
+            name_expr = node.elt.args[1]
+            if not (
+                isinstance(name_expr, ast.Call)
+                and isinstance(name_expr.func, ast.Attribute)
+                and name_expr.func.attr == "get"
+                and isinstance(name_expr.func.value, ast.Dict)
+                and len(name_expr.args) == 2
+                and isinstance(name_expr.args[0], ast.Name)
+                and name_expr.args[0].id == generator.target.id
+                and isinstance(name_expr.args[1], ast.Name)
+                and name_expr.args[1].id == generator.target.id
+                and not name_expr.keywords
+            ):
+                return None
+            for k_node, v_node in zip(
+                name_expr.func.value.keys, name_expr.func.value.values, strict=True
+            ):
+                if not (
+                    isinstance(k_node, ast.Constant)
+                    and isinstance(k_node.value, str)
+                    and isinstance(v_node, ast.Constant)
+                    and isinstance(v_node.value, str)
+                ):
+                    return None
+                overrides[k_node.value] = v_node.value
+        elif len(node.elt.args) != 1 or node.elt.keywords:
+            return None
+        pairs: list[tuple[str, str]] = []
+        seen_names: set[str] = set()
         for item in generator.iter.elts:
             if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
                 return None
-            targets.append(REGISTRATION_PREFIX + item.value)
-        return tuple(targets)
+            cli_name = overrides.get(item.value, item.value)
+            if cli_name in seen_names:
+                return None
+            seen_names.add(cli_name)
+            pairs.append((cli_name, REGISTRATION_PREFIX + item.value))
+        return tuple(pairs)
     return None
+
+
+def registry_targets(
+    tree: ast.Module, argument: ast.AST | None
+) -> tuple[str, ...] | None:
+    """Resolve #804's finite CommandRegistration comprehension explicitly."""
+    pairs = registry_command_map(tree, argument)
+    return None if pairs is None else tuple(target for _, target in pairs)
 
 
 def _scan_files(files: dict[str, Path]) -> dict[str, FileScan | None]:
@@ -789,12 +2397,19 @@ class ImportGraph:
         self.files = self.checkout_files(root) if files is None else files
         self.edges: dict[str, set[str]] = {}
         self.import_edges: dict[str, set[str]] = {}
+        self.edges_no_registry: dict[str, set[str]] = {}
+        self.import_edges_no_registry: dict[str, set[str]] = {}
         self.fixture_cache: dict[tuple[Path, bool], set[str]] = {}
         self.reach_cache: dict[tuple[str, bool], frozenset[str]] = {}
         self.unsafe: set[str] = set()
         self.scans: dict[str, FileScan | None] = {}
         self.lazy_exports: dict[str, dict[str, str]] = {}
+        self.lazy_defined: dict[str, set[str]] = {}
         self.lazy_bindings: dict[str, dict[str, set[str]]] = {}
+        self.registry_map: dict[str, str] = {}
+        self.module_cli_groups: dict[str, frozenset[str] | None] = {}
+        self.extra_cli_callers: set[str] = set()
+        self._parse_fn = parse
         if parse is None:
             self.scans = _scan_files(self.files)
         else:
@@ -808,16 +2423,156 @@ class ImportGraph:
         for name, scan in self.scans.items():
             if scan is not None and (table := scan.get("lazy_exports")):
                 self.lazy_exports[name] = table
+                self.lazy_defined[name] = set(scan.get("lazy_defined") or ())
         self._resolve_lazy_bindings()
         for name, file in self.files.items():
             scan = self.scans[name]
             if scan is None:
                 self.edges[name] = set()
+                self.import_edges[name] = set()
                 self.unsafe.add(name)
                 continue
             imports, references = self.resolve(name, file, scan)
             self.import_edges[name] = imports
             self.edges[name] = imports | references
+        self._init_lazy_cli_dispatch()
+
+    def _init_lazy_cli_dispatch(self) -> None:
+        """Prepare command-scoped registry edges when all CLI entrypoints verify lazy."""
+        self.lazy_cli_verified = (
+            bool(self.registry_map)
+            and COMMAND_REGISTRY not in self.unsafe
+            and (
+                CLI_PARSER not in self.files
+                or (
+                    (ps := self.scans.get(CLI_PARSER)) is not None
+                    and ps.get("lazy_cli_entrypoint") == "parser"
+                )
+            )
+            and (
+                CLI_MAIN not in self.files
+                or (
+                    (ms := self.scans.get(CLI_MAIN)) is not None
+                    and ms.get("lazy_cli_entrypoint") == "main"
+                )
+            )
+            and (
+                CLI_HELPERS not in self.files
+                or (
+                    (hs := self.scans.get(CLI_HELPERS)) is not None
+                    and hs.get("lazy_cli_entrypoint") == "cli_helpers"
+                )
+            )
+            and (
+                IN_PROCESS_CLI not in self.files
+                or (
+                    (ips := self.scans.get(IN_PROCESS_CLI)) is not None
+                    and ips.get("lazy_cli_entrypoint") == "in_process_cli"
+                )
+            )
+            and (
+                VCF_CLI_HELPERS not in self.files
+                or (
+                    (vcs := self.scans.get(VCF_CLI_HELPERS)) is not None
+                    and vcs.get("lazy_cli_entrypoint") == "vcf_cli_helpers"
+                )
+            )
+        )
+        if not self.lazy_cli_verified:
+            self.edges_no_registry = self.edges
+            self.import_edges_no_registry = self.import_edges
+            return
+        reg_targets = set(self.registry_map.values())
+        self.edges_no_registry = {
+            mod: (es - reg_targets if mod == COMMAND_REGISTRY else es)
+            for mod, es in self.edges.items()
+        }
+        self.import_edges_no_registry = {
+            mod: (es - reg_targets if mod == COMMAND_REGISTRY else es)
+            for mod, es in self.import_edges.items()
+        }
+        # Track any symbol imported/accessed from another module so local CLI
+        # wrappers are verified at every cross-module call site (fail closed on
+        # star imports, escaped module bindings, or unverified external calls).
+        external_uses: dict[str, dict[str, set[str] | None]] = {}
+        for other_mod, scan in self.scans.items():
+            if scan is None:
+                continue
+            for kind, value in scan["ops"]:
+                if kind == "from_attr":
+                    prefix, attr = value
+                    canon = self._canonical_name(prefix)
+                    if canon == other_mod:
+                        continue
+                    mod_map = external_uses.setdefault(canon, {})
+                    if attr == "*":
+                        mod_map[other_mod] = None
+                    else:
+                        bucket = mod_map.setdefault(other_mod, set())
+                        if bucket is not None:
+                            bucket.add(attr)
+                elif kind == "bound_module":
+                    target_mod, attrs = value
+                    canon = self._canonical_name(target_mod)
+                    if canon == other_mod:
+                        continue
+                    mod_map = external_uses.setdefault(canon, {})
+                    if attrs is None:
+                        mod_map[other_mod] = None
+                    else:
+                        bucket = mod_map.setdefault(other_mod, set())
+                        if bucket is not None:
+                            bucket.update(attrs)
+        known_cmds = set(self.registry_map)
+        for mod, scan in self.scans.items():
+            if mod in CLI_BOUNDARY:
+                continue
+            if scan is None or scan.get("cli_groups") is None:
+                self.module_cli_groups[mod] = None
+                continue
+            raw_groups = scan["cli_groups"]
+            if all(cmd in known_cmds for cmd in raw_groups):
+                self.module_cli_groups[mod] = frozenset(raw_groups)
+            else:
+                self.module_cli_groups[mod] = None
+        # Verify cross-module imports of any local CLI wrappers.
+        for mod, scan in self.scans.items():
+            if mod in CLI_BOUNDARY or scan is None:
+                continue
+            wrappers: dict[str, str] = scan.get("local_cli_wrappers") or {}
+            if not wrappers or self.module_cli_groups.get(mod) is None:
+                continue
+            importers = external_uses.get(mod, {})
+            for other_mod, attrs in importers.items():
+                if attrs is None:
+                    # Star import or escaped module binding: fail both closed.
+                    self.module_cli_groups[mod] = None
+                    self.module_cli_groups[other_mod] = None
+                    self.extra_cli_callers.add(other_mod)
+                    break
+                used = {w: wrappers[w] for w in attrs if w in wrappers}
+                if not used:
+                    continue
+                self.extra_cli_callers.add(other_mod)
+                if self.module_cli_groups.get(other_mod) is None:
+                    continue
+                try:
+                    file_path = self.files[other_mod]
+                    other_tree = (
+                        self._parse_fn(file_path)
+                        if self._parse_fn is not None
+                        else ast.parse(file_path.read_text(encoding="utf-8"))
+                    )
+                except (SyntaxError, ValueError, OSError):
+                    self.module_cli_groups[other_mod] = None
+                    continue
+                extra = _verify_imported_wrapper_calls(other_tree, mod, used)
+                if extra is None or not all(cmd in known_cmds for cmd in extra):
+                    self.module_cli_groups[other_mod] = None
+                else:
+                    existing = self.module_cli_groups[other_mod]
+                    assert existing is not None
+                    self.module_cli_groups[other_mod] = existing | extra
 
     @staticmethod
     def checkout_files(root: Path) -> dict[str, Path]:
@@ -975,6 +2730,8 @@ class ImportGraph:
             return targets
         if attr in table:
             return self.module(table[attr])
+        if attr in self.lazy_defined.get(pkg, ()):
+            return set()
         if f"{pkg}.{attr}" in self.files:
             return self.module(f"{pkg}.{attr}")
         targets = set()
@@ -1032,26 +2789,82 @@ class ImportGraph:
                             )
                         else:
                             references.update(self._lazy_targets_under(target))
-            elif kind == "registry" and all(target in self.files for target in value):
-                for target in value:
+            elif kind == "registry" and all(
+                target in self.files for _, target in value
+            ):
+                if name == COMMAND_REGISTRY:
+                    self.registry_map = dict(value)
+                for _, target in value:
                     result.update(self.module(target))
             else:
                 self.unsafe.add(name)
         return result, references
 
-    def reaches(self, name: str, *, imports_only: bool = False) -> frozenset[str]:
-        key = (name, imports_only)
-        if key in self.reach_cache:
-            return self.reach_cache[key]
-        edges = self.import_edges if imports_only else self.edges
-        seen: set[str] = set()
-        pending = [name]
+    @staticmethod
+    def _traverse(
+        edges: dict[str, set[str]], seeds: set[str] | list[str], seen: set[str]
+    ) -> None:
+        pending = [node for node in seeds if node not in seen]
         while pending:
             current = pending.pop()
             if current in seen:
                 continue
             seen.add(current)
             pending.extend(edges.get(current, set()) - seen)
+
+    def reaches(self, name: str, *, imports_only: bool = False) -> frozenset[str]:
+        key = (name, imports_only)
+        if key in self.reach_cache:
+            return self.reach_cache[key]
+        full_edges = self.import_edges if imports_only else self.edges
+        if not self.lazy_cli_verified or name in CLI_BOUNDARY:
+            seen: set[str] = set()
+            self._traverse(full_edges, [name], seen)
+            self.reach_cache[key] = frozenset(seen)
+            return self.reach_cache[key]
+        base_edges = (
+            self.import_edges_no_registry if imports_only else self.edges_no_registry
+        )
+        seen = set()
+        self._traverse(base_edges, [name], seen)
+        if COMMAND_REGISTRY not in seen:
+            self.reach_cache[key] = frozenset(seen)
+            return self.reach_cache[key]
+        # Soundness fixpoint: expand only the CLI command groups invoked by
+        # every reachable caller of CLI_BOUNDARY; fail closed to all groups if
+        # any caller is unverified or invokes dynamic/help/unknown commands.
+        expanded_callers: set[str] = set()
+        expanded_regs: set[str] = set()
+        while True:
+            callers = {
+                mod
+                for mod in seen - CLI_BOUNDARY - expanded_callers
+                if (base_edges.get(mod, set()) & CLI_BOUNDARY)
+                or mod in self.extra_cli_callers
+            }
+            if not callers:
+                if not expanded_callers:
+                    self._traverse(full_edges, list(self.registry_map.values()), seen)
+                break
+            expanded_callers.update(callers)
+            new_regs: set[str] = set()
+            fail_closed = False
+            for caller in callers:
+                groups = self.module_cli_groups.get(caller)
+                if groups is None:
+                    fail_closed = True
+                    break
+                for cmd in groups:
+                    reg_mod = self.registry_map[cmd]
+                    if reg_mod not in expanded_regs:
+                        new_regs.add(reg_mod)
+            if fail_closed:
+                self._traverse(full_edges, list(self.registry_map.values()), seen)
+                break
+            if not new_regs:
+                break
+            expanded_regs.update(new_regs)
+            self._traverse(base_edges, new_regs, seen)
         self.reach_cache[key] = frozenset(seen)
         return self.reach_cache[key]
 
