@@ -48,9 +48,16 @@ interface InflightPhoto {
   promise: Promise<CachedPhoto | null>;
 }
 
+interface SiblingWaiter {
+  personId: string;
+  baseKey: string;
+  invalidated: boolean;
+}
+
 const photoCache = new Map<string, CachedPhoto>();
 const inflight = new Map<string, InflightPhoto>();
 const photoGeneration = new Map<string, number>();
+const siblingWaiters = new Set<SiblingWaiter>();
 
 function bumpGeneration(personId: string): void {
   photoGeneration.set(personId, (photoGeneration.get(personId) ?? 0) + 1);
@@ -228,6 +235,9 @@ export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): P
 
 export function invalidatePersonPhoto(personId: string): void {
   bumpGeneration(personId);
+  for (const waiter of siblingWaiters) {
+    if (waiter.personId === personId) waiter.invalidated = true;
+  }
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (entry.personId === personId) {
       evictEntry(slot, entry);
@@ -247,6 +257,12 @@ export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avata
     activeKeys.set(person.id, person.avatar ? basePhotoKey(person.id, person.avatar) : null);
   }
   const invalidated = new Set<string>();
+  for (const waiter of siblingWaiters) {
+    if (!activeKeys.has(waiter.personId) || activeKeys.get(waiter.personId) !== waiter.baseKey) {
+      waiter.invalidated = true;
+      invalidated.add(waiter.personId);
+    }
+  }
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
       invalidated.add(entry.personId);
@@ -396,9 +412,16 @@ async function loadPersonPhotoEntry(
     const sibling = siblingInflight(remote, baseKey, size);
     if (sibling) {
       const generation = photoGeneration.get(personId) ?? 0;
-      await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
+      const waiter: SiblingWaiter = { personId, baseKey, invalidated: false };
+      siblingWaiters.add(waiter);
+      try {
+        await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
+      } finally {
+        siblingWaiters.delete(waiter);
+      }
       if (
         signal.aborted ||
+        waiter.invalidated ||
         sibling.entry.controller.signal.aborted ||
         (photoGeneration.get(personId) ?? 0) !== generation
       ) {

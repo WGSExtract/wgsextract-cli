@@ -4,12 +4,13 @@ import test from "node:test";
 import { isUseAllowed, resourceLicenseSummary, usePolicyDecision } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
-import type { Inventory } from "../src/references/api.ts";
+import { cachedReferences, clearReferencesCache, readReferences, type Inventory } from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
 import { buildDataRows, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
+import { expectFulfilled, exploreSchedules, installDesktopGlobals } from "./schedule.ts";
 
 test("#2180: referenceSection resolves only canonical reference routes", () => {
   assert.equal(referenceSection("references/genomes"), "genomes");
@@ -514,4 +515,95 @@ test("#2615: desktop datasetPolicyLicenseId resolves gnomAD v4.1 vs v2.1.1 witho
   } finally {
     setLocale(originalLocale);
   }
+});
+
+test("#2224: racing readReferences snapshots, clearReferencesCache, and token switches never cache stale or cross-token inventory", async (t) => {
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
+  const globals = installDesktopGlobals(t, () => fetchImpl, "tok-1");
+  t.after(() => clearReferencesCache());
+
+  const makeInventory = (installed: boolean): Inventory => ({
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: { clinvar: { hg38: { installed } } },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  });
+
+  // Scenario 1: slower read1 (stale missing) racing with newer forced read2 (installed) and clearReferencesCache().
+  const schedules = await exploreSchedules(({ hold }) => {
+    globals.setToken("tok-1");
+    clearReferencesCache();
+    const controller = new AbortController();
+
+    fetchImpl = async (_input, init) => {
+      const parsed = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { force?: boolean };
+      if (parsed.force) {
+        await hold("fresh:reply");
+        return Response.json(makeInventory(true));
+      }
+      await hold("stale:reply");
+      return Response.json(makeInventory(false));
+    };
+
+    const stalePromise = readReferences(controller.signal);
+    return {
+      operations: {
+        staleRead: () => stalePromise,
+        freshRead: () => readReferences(controller.signal, { force: true }),
+        clear: () => {
+          clearReferencesCache();
+        },
+      },
+      check(outcomes, trace) {
+        expectFulfilled(outcomes.staleRead);
+        expectFulfilled(outcomes.freshRead);
+        const cached = cachedReferences();
+        const clearIndex = trace.indexOf("clear:start");
+        const freshStartIndex = trace.indexOf("freshRead:start");
+        if (clearIndex > freshStartIndex) {
+          assert.equal(cached, undefined, "reads started before clearReferencesCache must never repopulate the cache");
+        } else {
+          assert.equal(
+            cached?.status.annotations.clinvar?.hg38?.installed,
+            true,
+            "stale read finishing after newer forced read must never overwrite fresh inventory"
+          );
+        }
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+
+  // Scenario 2: session token switches while readReferences is in flight -> never tag tok-1 data under tok-2.
+  const tokenSchedules = await exploreSchedules(({ hold }) => {
+    globals.setToken("tok-1");
+    clearReferencesCache();
+    const controller = new AbortController();
+
+    fetchImpl = async () => {
+      await hold("read:reply");
+      return Response.json(makeInventory(false));
+    };
+
+    const read = readReferences(controller.signal);
+    return {
+      operations: {
+        finishRead: () => read,
+        switchToken: () => {
+          globals.setToken("tok-2");
+        },
+      },
+      check(outcomes) {
+        expectFulfilled(outcomes.finishRead);
+        assert.equal(cachedReferences(), undefined, "in-flight read from tok-1 must never be cached under tok-2");
+      },
+    };
+  });
+  assert.ok(tokenSchedules > 1);
 });
