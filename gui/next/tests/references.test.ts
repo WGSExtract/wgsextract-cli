@@ -554,14 +554,13 @@ test("#2224: racing readReferences snapshots, clearReferencesCache, and token sw
     const stalePromise = readReferences(controller.signal);
     return {
       operations: {
-        staleRead: () => stalePromise,
         freshRead: () => readReferences(controller.signal, { force: true }),
         clear: () => {
           clearReferencesCache();
         },
       },
-      check(outcomes, trace) {
-        expectFulfilled(outcomes.staleRead);
+      async check(outcomes, trace) {
+        await stalePromise;
         expectFulfilled(outcomes.freshRead);
         const cached = cachedReferences();
         const clearIndex = trace.indexOf("clear:start");
@@ -605,21 +604,18 @@ test("#2224: racing readReferences snapshots, clearReferencesCache, and token sw
       const readA = readReferences(cA.signal);
       const readB = readReferences(cB.signal, { force: true });
       const both = Promise.allSettled([readA, readB]);
+      const operations: Record<string, () => unknown> =
+        failureMode === "abort"
+          ? {
+              abortB: () => {
+                cB.abort();
+              },
+            }
+          : {};
       return {
-        operations: {
-          settle: () => both,
-          ...(failureMode === "abort"
-            ? {
-                abortB: () => {
-                  cB.abort();
-                },
-              }
-            : {}),
-        },
-        check(outcomes) {
-          const [outcomeA, outcomeB] = expectFulfilled<
-            [PromiseSettledResult<Inventory>, PromiseSettledResult<Inventory>]
-          >(outcomes.settle);
+        operations,
+        async check() {
+          const [outcomeA, outcomeB] = await both;
           assert.equal(outcomeA.status, "fulfilled");
           assert.equal(outcomeB.status, "rejected");
           assert.equal(
@@ -647,13 +643,12 @@ test("#2224: racing readReferences snapshots, clearReferencesCache, and token sw
     const read = readReferences(controller.signal);
     return {
       operations: {
-        finishRead: () => read,
         switchToken: () => {
           globals.setToken("tok-2");
         },
       },
-      check(outcomes) {
-        expectFulfilled(outcomes.finishRead);
+      async check() {
+        await read;
         assert.equal(cachedReferences(), undefined, "in-flight read from tok-1 must never be cached under tok-2");
       },
     };

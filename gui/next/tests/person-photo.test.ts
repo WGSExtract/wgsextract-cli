@@ -11,7 +11,6 @@ import {
   photoEndpoint,
   retainPersonPhoto,
   syncPersonPhotoCache,
-  type PhotoLease,
 } from "../src/person-photo.ts";
 import { expectFulfilled, exploreSchedules } from "./schedule.ts";
 
@@ -665,15 +664,14 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
 
         return {
           operations: {
-            settle: () => Promise.all([p64, p256]),
             invalidate: () => {
               invalidated = true;
               if (mode === "invalidate-200") invalidatePersonPhoto(personId);
               else syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
             },
           },
-          check(outcomes) {
-            const [lease64, lease256] = expectFulfilled<[PhotoLease | null, PhotoLease | null]>(outcomes.settle);
+          async check(outcomes) {
+            const [lease64, lease256] = await Promise.all([p64, p256]);
             lease64?.release();
             lease256?.release();
             expectFulfilled(outcomes.invalidate);
@@ -738,16 +736,13 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
 
     return {
       operations: {
-        settle: () => Promise.all([a64, a256, b64, b256]),
         syncB: () => {
           syncedB = true;
           syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
         },
       },
-      check(outcomes) {
-        const [la64, la256, lb64, lb256] = expectFulfilled<
-          [PhotoLease | null, PhotoLease | null, PhotoLease | null, PhotoLease | null]
-        >(outcomes.settle);
+      async check() {
+        const [la64, la256, lb64, lb256] = await Promise.all([a64, a256, b64, b256]);
         assert.ok(lb64, "syncing avatar B must keep B's 64px load alive");
         assert.ok(lb256, "syncing avatar B while A's waiter exits must not cancel B's valid 256px sibling waiter");
         assert.equal(cachedPersonPhoto(personId, updatedAvatar, 256), lb256.url);
@@ -809,11 +804,9 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
       const lib = readLibrary(scope.signal, false, true);
 
       return {
-        operations: {
-          settle: () => Promise.all([p64, p256, lib]),
-        },
-        check(outcomes) {
-          const [lease64, lease256] = expectFulfilled<[PhotoLease | null, PhotoLease | null, unknown]>(outcomes.settle);
+        operations: {},
+        async check() {
+          const [lease64, lease256] = await Promise.all([p64, p256, lib]);
           lease64?.release();
           lease256?.release();
           assert.equal(
@@ -944,14 +937,13 @@ test("#2191: racing readLibrary snapshots never let a slower stale snapshot over
     const readNew = readLibrary(scope.signal, false, false);
     return {
       operations: {
-        snapshots: () => Promise.all([readOld, readNew]),
         loadGrace: async () => {
           const lease = await acquirePersonPhoto(graceId, graceAvatar, false, scope.signal);
           lease?.release();
         },
       },
-      check(outcomes) {
-        expectFulfilled(outcomes.snapshots);
+      async check(outcomes) {
+        await Promise.all([readOld, readNew]);
         expectFulfilled(outcomes.loadGrace);
         assert.ok(
           cachedPersonPhoto(graceId, graceAvatar),
