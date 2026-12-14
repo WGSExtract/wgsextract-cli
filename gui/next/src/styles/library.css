@@ -2,6 +2,7 @@
   max-inline-size: 63ch;
 }
 .library-notice {
+  flex-wrap: wrap;
   align-items: center;
   padding: 12px 14px;
   margin-bottom: var(--section-gap);
@@ -9,23 +10,32 @@
   background: color-mix(in srgb, var(--c-warn-soft) 26%, var(--c-surface));
 }
 .library-notice > svg {
-  align-self: center;
+  align-self: flex-start;
+  margin-top: 3px;
   color: var(--c-warn);
 }
-.library-notice > div {
-  flex: 1;
-  min-inline-size: 0;
+.library-notice > div:not(.library-notice-actions) {
+  flex: 1 1 16rem;
+  min-inline-size: min(16rem, calc(100% - 28px));
   overflow-wrap: anywhere;
+}
+.library-notice > .library-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 .library-notice span {
   margin-top: 2px;
 }
-.library-notice:has(p:not([hidden])) {
-  flex-wrap: wrap;
-}
 .library-notice p {
   flex: 1 0 100%;
   margin: 0;
+}
+.page > .library-actions {
+  margin-block-end: var(--sp-2);
 }
 .library-toolbar {
   margin-block-end: var(--sp-3);
@@ -194,6 +204,12 @@
   font-variant-numeric: tabular-nums;
 }
 @media (min-width: 721px) {
+  .library-people-table {
+    min-inline-size: 46rem;
+  }
+  .person-files-cell {
+    min-inline-size: 13ch;
+  }
   .person-build-cell {
     white-space: nowrap;
   }
@@ -385,11 +401,6 @@
   margin: 0;
 }
 
-@media (max-width: 740px) {
-  .library-notice {
-    flex-wrap: wrap;
-  }
-}
 @media (max-width: 720px) {
   .library-toolbar {
     align-items: stretch;
@@ -402,6 +413,7 @@
     inline-size: 100%;
   }
   .library-people-sheet {
+    overflow-x: visible;
     border: 0;
     background: transparent;
     border-radius: 0;

@@ -623,11 +623,98 @@ def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
 
 
 @needs_htslib
-def test_without_paint_a_bam_is_read_directly(_shallow_plain_run):
-    result, outdir = _shallow_plain_run
+def test_without_paint_a_bam_is_read_directly(
+    tmp_path, sample, deep_bam, person_dfasta, run_admixture
+):
+    from wgsextract_cli.core import read_scope
+
+    # A deep (>=15x) alignment without --paint runs targeted read likelihoods
+    # directly instead of calling a full-genome gVCF to create a dFASTA.
+    out_direct = tmp_path / "out-direct"
+    result = run_admixture(sample, deep_bam, out_direct)
     assert result.exit_code == 0, result.error
-    assert not (outdir / "shallow.dfna.gz").exists()
+    assert not (out_direct / f"{deep_bam.stem}.dfna.gz").exists()
     assert "ancestry_painting_sites" not in result.metrics
+
+    # An untracked <stem>.dfna.gz (e.g. from another sample in a shared output
+    # folder) must NEVER be auto-reused by stem+mtime alone without provenance.
+    out_untracked = tmp_path / "out-untracked"
+    out_untracked.mkdir()
+    _copy_dfasta(person_dfasta, out_untracked / f"{deep_bam.stem}.dfna.gz")
+    untracked_run = run_admixture(sample, deep_bam, out_untracked)
+    assert untracked_run.exit_code == 0, untracked_run.error
+    assert not any(i.role == _dfasta.ROLE for i in untracked_run.inputs)
+
+    # A manifest-verified dFASTA produced from this exact BAM and reference IS
+    # reused on non-paint admixture, while a different same-named BAM in the
+    # same shared output folder or a changed reference declines reuse.
+    from dataclasses import asdict
+
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    out_shared = tmp_path / "out-shared"
+    out_shared.mkdir()
+    tracked_dfasta = out_shared / f"{deep_bam.stem}.dfna.gz"
+    _copy_dfasta(person_dfasta, tracked_dfasta)
+    manifests_dir = out_shared / MANIFESTS_DIR
+    manifests_dir.mkdir()
+    ref_desc = FileRecord.describe(sample["fasta"], role="reference")
+    (manifests_dir / f"consensus_dfasta{MANIFEST_SUFFIX}").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "inputs": [asdict(FileRecord.describe(deep_bam, role="input"))],
+                "outputs": [asdict(FileRecord.describe(tracked_dfasta, role="output"))],
+                "provenance": {
+                    "reference": {
+                        "path": str(sample["fasta"]),
+                        "fingerprint": ref_desc.fingerprint,
+                    },
+                    "params": {"uncalled": "n"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    reused = run_admixture(sample, deep_bam, out_shared)
+    assert reused.exit_code == 0, reused.error
+    assert any(i.role == _dfasta.ROLE for i in reused.inputs)
+
+    # Second same-named BAM at a different path sharing out_shared must NOT
+    # misattribute the first BAM's dFASTA.
+    other_dir = tmp_path / "other_person"
+    other_dir.mkdir()
+    other_bam = other_dir / deep_bam.name
+    shutil.copy2(deep_bam, other_bam)
+    shutil.copy2(Path(f"{deep_bam}.bai"), Path(f"{other_bam}.bai"))
+    other_run = run_admixture(sample, other_bam, out_shared)
+    assert other_run.exit_code == 0, other_run.error
+    assert not any(i.role == _dfasta.ROLE for i in other_run.inputs)
+
+    # A changed reference path declines manifest reuse.
+    alt_ref = tmp_path / "alt_ref.fa"
+    alt_ref.write_bytes(sample["fasta"].read_bytes())
+    assert (
+        _dfasta.find_existing_dfasta(
+            str(deep_bam), out_shared, ref=str(alt_ref), require_provenance=True
+        )
+        is None
+    )
+
+    # If the BGZF .gzi sidecar falls outside read_scope, decline reuse cleanly.
+    gzi = out_shared / f"{deep_bam.stem}.dfna.gz.gzi"
+    with read_scope.limited_to(lambda p: Path(p).resolve() != gzi.resolve()):
+        assert (
+            _dfasta.find_existing_dfasta(
+                str(deep_bam),
+                out_shared,
+                ref=str(sample["fasta"]),
+                require_provenance=True,
+            )
+            is None
+        )
 
 
 @needs_htslib

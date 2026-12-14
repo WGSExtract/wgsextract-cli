@@ -1387,3 +1387,70 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
     library_suggest._compare(req_without_reference, result)  # type: ignore[arg-type]
     assert result["status"] == "insufficient_data"
     assert result["reason"] == "panel_unavailable"
+
+
+def test_run_serve_loop_reuses_worker_isolates_stdout_and_reloads_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_a = tmp_path / "a.toml"
+    cfg_a.write_text("output_dir = 'out-a'\n", encoding="utf-8")
+    cfg_b = tmp_path / "b.toml"
+    cfg_b.write_text("output_dir = 'out-b'\n", encoding="utf-8")
+
+    observed_outdirs: list[str] = []
+    real_handle = plan_helper.handle_request
+
+    def noisy_handle(req: dict[str, object]) -> plan_helper.HelperResponse:
+        print("stray diagnostic stdout that must not corrupt NDJSON framing")
+        observed_outdirs.append(str(plan_helper.settings.get("output_dir")))
+        return real_handle(req)
+
+    monkeypatch.setattr(plan_helper, "handle_request", noisy_handle)
+
+    lines = "\n".join(
+        [
+            json.dumps(
+                {
+                    "action": "list_ops",
+                    "context": {"allowed": [], "config_path": str(cfg_a)},
+                }
+            ),
+            json.dumps(
+                {
+                    "action": "list_ops",
+                    "context": {"allowed": [], "config_path": str(cfg_b)},
+                }
+            ),
+            "not-valid-json",
+            json.dumps(
+                {
+                    "action": "list_lookups",
+                    "context": {"allowed": []},
+                }
+            ),
+        ]
+    )
+    out = io.StringIO()
+    assert plan_helper.run_serve_loop(io.StringIO(lines + "\n"), out) == 0
+    responses = [json.loads(line) for line in out.getvalue().splitlines() if line]
+    assert responses[0] == {"ready": True, "protocol": 1}
+    assert len(responses) == 5
+    assert responses[1]["ok"] is True
+    assert responses[2]["ok"] is True
+    assert responses[3]["ok"] is False and responses[3]["error"]["status"] == 400
+    assert responses[4]["ok"] is True
+    assert observed_outdirs[0].endswith("out-a")
+    assert observed_outdirs[1].endswith("out-b")
+
+
+def test_run_serve_loop_clears_catalog_allowlist_cache_between_requests(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.server import library_mygenomes
+
+    sentinel = tmp_path / "mygenomes"
+    library_mygenomes._ALLOWED_CACHE[sentinel] = ((), frozenset(), frozenset())
+    req = json.dumps({"action": "list_lookups", "context": {"allowed": []}}) + "\n"
+    out = io.StringIO()
+    assert plan_helper.run_serve_loop(io.StringIO(req), out) == 0
+    assert sentinel not in library_mygenomes._ALLOWED_CACHE

@@ -1555,6 +1555,7 @@ type PythonPreflightEvaluator struct {
 	sem       chan struct{}
 	openapiMu sync.Mutex
 	openapi   map[string]any
+	pool      preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -2155,6 +2156,25 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode preflight request."}
 	}
 	payload = append(payload, '\n')
+
+	if len(e.Args) == 0 && len(iopts.extraArgs) == 0 {
+		action := ""
+		if br, ok := req.(preflightBridgeRequest); ok {
+			action = br.Action
+		} else if m, ok := req.(map[string]any); ok {
+			if s, ok := m["action"].(string); ok {
+				action = s
+			}
+		}
+		bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
+		data, werr := e.invokeWarm(runCtx, resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, action, payload, maxStdout)
+		if !errors.Is(werr, errServeUnsupported) {
+			return data, werr
+		}
+		if e.pool.isClosed() {
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+		}
+	}
 
 	cmd := exec.Command(resolved.Executable, resolved.Args...)
 	if e.Cwd != "" {

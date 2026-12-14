@@ -443,6 +443,9 @@
     td[data-actions] {
       width: 1%;
     }
+    td[data-actions] {
+      min-inline-size: 12rem;
+    }
     .state-col:not(.has-transfer) :global(.status) {
       white-space: nowrap;
     }
@@ -465,6 +468,13 @@
     list-style: none;
     padding: 0;
     margin: 0;
+  }
+  .unmatched-list .sheet-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .unmatched-list .sheet-row-main {
+    flex: 1 1 14rem;
   }
   .unmatched-files {
     margin: 3px 0 0;
