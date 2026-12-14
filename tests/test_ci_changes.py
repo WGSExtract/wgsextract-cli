@@ -941,6 +941,7 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
         (["gui/resources/BuiltinStrings/strings.en.toml"], False, True),
         (["daemon/cmd/wgsextractd/main.go"], False, True),
         (["policy/defaults/clinical.json"], False, True),
+        (["scripts/ancestry_reference/regions.py"], False, True),
         (["src/wgsextract_cli/server/openapi.py"], False, True),
         (["unknown/gui-input.txt"], False, True),
     ],

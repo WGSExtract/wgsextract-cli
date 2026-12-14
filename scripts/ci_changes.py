@@ -335,6 +335,12 @@ GUI_NEXT_BROWSER_SERVER_FILES = frozenset(
         "src/wgsextract_cli/server/openapi.py",
     }
 )
+GUI_NEXT_BROWSER_SCRIPT_FILES = frozenset(
+    {
+        "scripts/ancestry_reference/regions.py",
+        "scripts/gen_server_openapi.py",
+    }
+)
 
 
 def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
@@ -363,7 +369,7 @@ def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
             )
         ):
             continue
-        if path.startswith("scripts/") and path != "scripts/gen_server_openapi.py":
+        if path.startswith("scripts/") and path not in GUI_NEXT_BROWSER_SCRIPT_FILES:
             continue
         # Fail open for gui/next, gui/app sources/scripts/locks, gui/resources,
         # daemon, policy, contracts, gui-ci.yml, setup-gui actions, or unknowns.

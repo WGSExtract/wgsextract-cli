@@ -305,6 +305,7 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("gui/app/scripts/run-tauri.mjs", True),
         ("gui/app/web/packagers/tauri/src/main.rs", True),
         ("gui/examples/WGSExtract/manifest.json", True),
+        ("gui/resources/BuiltinStrings/strings.en.toml", True),
         ("scripts/gen_server_openapi.py", True),
         ("daemon/go.mod", True),
         (".github/workflows/gui-dev-setup.yml", True),
@@ -313,7 +314,7 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("gui/app/web/src/server/action-runner.ts", False),
         ("gui/app/tests/conformance.test.mjs", False),
         ("gui/examples/WGSExtract/pages/library.json", False),
-        ("gui/resources/BuiltinStrings/strings.en.toml", False),
+        ("gui/resources/BuiltinStrings/strings.de.toml", False),
     ],
 )
 def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
@@ -325,6 +326,13 @@ def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
 
 def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:
     paths = ["policy/defaults/clinical.json"]
+    selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
+    assert "gui-ci.yml" in selected
+    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
+
+
+def test_2292_ancestry_regions_change_triggers_gui_ci_and_next_browser() -> None:
+    paths = ["scripts/ancestry_reference/regions.py"]
     selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
     assert "gui-ci.yml" in selected
     assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
