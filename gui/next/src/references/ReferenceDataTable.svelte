@@ -7,8 +7,15 @@
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { activeLocale } from "../locale.ts";
   import { text } from "../strings.ts";
-  import { canRemoveReferenceResource, type DownloadSelection, type Inventory } from "./api.ts";
-  import { filterDataRows, sortDataRows, type DataFilter, type DataRow, type DataSortColumn } from "./data-rows.ts";
+  import { canRemoveReferenceResource, type DownloadSelection, type GnomadRelease, type Inventory } from "./api.ts";
+  import {
+    dataRowLicense,
+    filterDataRows,
+    sortDataRows,
+    type DataFilter,
+    type DataRow,
+    type DataSortColumn,
+  } from "./data-rows.ts";
   import DataRowActions from "./DataRowActions.svelte";
   import { resourceText } from "./resource-text.ts";
   import RowTransferProgress from "./RowTransferProgress.svelte";
@@ -37,6 +44,7 @@
   let filter = $state<DataFilter>("all");
   let query = $state("");
   let sort = $state<TableSort<DataSortColumn> | null>(null);
+  let selectedReleases = $state<Record<string, GnomadRelease>>({});
 
   const r = $derived(resourceText());
   const library = $derived(inventory.status.referenceLibrary.path);
@@ -108,6 +116,11 @@
         <tbody>
           {#each visible as row (row.id)}
             {@const actionEmpty = !row.activeJob && row.kind === "vep" && !row.manageable}
+            {@const activeRelease =
+              row.kind === "annotation" && row.mode === "release-select"
+                ? (selectedReleases[row.id] ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
+                : undefined}
+            {@const displayedLicense = dataRowLicense(row, activeRelease)}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
@@ -132,7 +145,7 @@
                       .join(", ")}
                   </small>
                 {/if}
-                {#if row.source || row.license || row.version || row.note || (row.kind === "managed" && row.scopeNote)}
+                {#if row.source || displayedLicense || row.version || row.note || (row.kind === "managed" && row.scopeNote)}
                   <details class="row-details">
                     <summary>{t.details}</summary>
                     {#if row.version}
@@ -141,8 +154,8 @@
                     {#if row.source}
                       <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
                     {/if}
-                    {#if row.license}
-                      <small class="detail-line"><strong>{r.metaLicense}:</strong> {row.license}</small>
+                    {#if displayedLicense}
+                      <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
                     {/if}
                     {#if row.diskBytes}
                       <small class="detail-line">
@@ -240,6 +253,10 @@
                   {stopping}
                   {store}
                   copy={r}
+                  selectedRelease={activeRelease}
+                  onSelectRelease={(next) => {
+                    selectedReleases[row.id] = next;
+                  }}
                   {review}
                   {changed}
                   {stopTransfer}

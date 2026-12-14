@@ -1524,18 +1524,39 @@ func extractAllowedRoots(doc map[string]any) []string {
 	}
 }
 
-func appendAncestorDirs(candidates *[]string, seen map[string]struct{}, start string, maxDepth int) {
-	if strings.TrimSpace(start) == "" {
-		return
+// cliRootForPython locates the single CLI installation root owning pyPath
+// (matching source_checkout_root() in src/wgsextract_cli/core/install_record.py).
+func cliRootForPython(pyPath string) string {
+	pyPath = strings.TrimSpace(pyPath)
+	if pyPath == "" {
+		return ""
 	}
-	cur := filepath.Clean(start)
+	if resolved := resolveExecutableFile(pyPath); resolved != "" {
+		pyPath = resolved
+	}
+	if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+		return appDir
+	}
+	cur := filepath.Clean(pyPath)
 	if info, err := os.Stat(cur); err == nil && !info.IsDir() {
 		cur = filepath.Dir(cur)
 	}
-	for depth := 0; depth < maxDepth && cur != ""; depth++ {
-		if _, dup := seen[cur]; !dup {
-			seen[cur] = struct{}{}
-			*candidates = append(*candidates, cur)
+	// Walk ancestors looking for Pixi layout (<root>/.pixi/envs/<env>/...) or
+	// install.toml / pyproject.toml for this CLI installation.
+	for depth := 0; depth < 8 && cur != ""; depth++ {
+		if strings.EqualFold(filepath.Base(cur), ".pixi") {
+			return filepath.Dir(cur)
+		}
+		if info, err := os.Stat(filepath.Join(cur, "install.toml")); err == nil && !info.IsDir() {
+			return cur
+		}
+		if raw, err := os.ReadFile(filepath.Join(cur, "pyproject.toml")); err == nil {
+			var doc map[string]any
+			if toml.Unmarshal(raw, &doc) == nil {
+				if proj, ok := doc["project"].(map[string]any); ok && proj["name"] == "wgsextract-cli" {
+					return cur
+				}
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -1543,106 +1564,88 @@ func appendAncestorDirs(candidates *[]string, seen map[string]struct{}, start st
 		}
 		cur = parent
 	}
+	return filepath.Dir(filepath.Clean(pyPath))
+}
+
+// activeCLIInstallRoot resolves the SINGLE active CLI installation root once,
+// matching daemon/cmd/wgsextractd/main.go and core/install_record.py so a per-user
+// CLI never falls through to an unrelated machine-wide installation.
+func (s *Server) activeCLIInstallRoot() string {
+	if pyPath := strings.TrimSpace(s.cfg.PythonExecutable); pyPath != "" {
+		return cliRootForPython(pyPath)
+	}
+	if pyPF, ok := s.cfg.PreflightEvaluator.(*jobs.PythonPreflightEvaluator); ok && pyPF != nil {
+		if pyPath := strings.TrimSpace(pyPF.Executable); pyPath != "" {
+			return cliRootForPython(pyPath)
+		}
+		if pyPF.ResolvePython != nil {
+			if pyPath, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
+				return cliRootForPython(pyPath)
+			}
+		}
+	}
+	if cliRoot := strings.TrimSpace(os.Getenv("WGSEXTRACT_CLI_ROOT")); cliRoot != "" {
+		return filepath.Clean(cliRoot)
+	}
+	if appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")); appDir != "" {
+		return filepath.Clean(appDir)
+	}
+	// Exact same default-runtime fallback as daemon/cmd/wgsextractd/main.go:441-453.
+	supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
+	if supportDir == "" {
+		supportDir = runner.AppSupportDirectory()
+	}
+	if supportDir != "" {
+		if pyPath, _ := jobs.ResolveInstalledRuntimePython(supportDir); pyPath != "" {
+			return cliRootForPython(pyPath)
+		}
+		defaultAppDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
+		if info, err := os.Stat(defaultAppDir); err == nil && info.IsDir() {
+			return defaultAppDir
+		}
+	}
+	if s.cfg.RepoResourcesDir != "" {
+		return filepath.Clean(filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
+	}
+	return ""
 }
 
 func (s *Server) machineConfigFilePath() string {
 	if s.cfg.MachineConfigFilePath != "" {
 		return s.cfg.MachineConfigFilePath
 	}
-	candidates := make([]string, 0, 16)
-	seen := make(map[string]struct{}, 16)
-	addDir := func(dir string) {
-		dir = strings.TrimSpace(dir)
-		if dir == "" {
-			return
-		}
-		clean := filepath.Clean(dir)
-		if _, dup := seen[clean]; dup {
-			return
-		}
-		seen[clean] = struct{}{}
-		candidates = append(candidates, clean)
+	cliRoot := s.activeCLIInstallRoot()
+	if cliRoot == "" {
+		return ""
 	}
-
-	// Active CLI installation roots first (matching core/install_record.py):
-	// explicit CLI root/app dir, configured Python / PreflightEvaluator executable,
-	// and installed desktop CLI runtime.
-	addDir(os.Getenv("WGSEXTRACT_CLI_ROOT"))
-	addDir(os.Getenv("WGSEXTRACT_APP_DIR"))
-	if pyPath := strings.TrimSpace(s.cfg.PythonExecutable); pyPath != "" {
-		if resolved := resolveExecutableFile(pyPath); resolved != "" {
-			pyPath = resolved
-		}
-		if appDir := pixiAppDirForPython(pyPath); appDir != "" {
-			addDir(appDir)
-		}
-		appendAncestorDirs(&candidates, seen, pyPath, 8)
+	recordPath := filepath.Join(cliRoot, "install.toml")
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		return ""
 	}
-	if pyPF, ok := s.cfg.PreflightEvaluator.(*jobs.PythonPreflightEvaluator); ok && pyPF != nil {
-		if pyPath := strings.TrimSpace(pyPF.Executable); pyPath != "" {
-			if resolved := resolveExecutableFile(pyPath); resolved != "" {
-				pyPath = resolved
-			}
-			if appDir := pixiAppDirForPython(pyPath); appDir != "" {
-				addDir(appDir)
-			}
-			appendAncestorDirs(&candidates, seen, pyPath, 8)
-		}
+	var rec map[string]any
+	if err := toml.Unmarshal(raw, &rec); err != nil {
+		return ""
 	}
-	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
-		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
-			if appDir := pixiAppDirForPython(pyPath); appDir != "" {
-				addDir(appDir)
-			}
-			appendAncestorDirs(&candidates, seen, pyPath, 8)
-		}
-		if strings.TrimSpace(s.cfg.AppSupportDir) != "" {
-			addDir(filepath.Join(s.cfg.AppSupportDir, "runtime", "wgsextract-cli", "app"))
-		}
+	if scope, _ := rec["scope"].(string); scope != "machine" {
+		return ""
 	}
-	if s.cfg.RepoResourcesDir != "" {
-		// RepoResourcesDir is typically <repo>/gui/resources.
-		addDir(filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
-	}
-	if exe, err := os.Executable(); err == nil && exe != "" {
-		appendAncestorDirs(&candidates, seen, exe, 4)
+	if dataRoot, ok := rec["data_root"].(string); ok && filepath.IsAbs(dataRoot) {
+		return filepath.Join(dataRoot, "config.toml")
 	}
 	if runtime.GOOS == "windows" {
-		if progFiles := strings.TrimSpace(os.Getenv("ProgramFiles")); progFiles != "" && filepath.IsAbs(progFiles) {
-			addDir(filepath.Join(progFiles, "WGSExtract", "CLI"))
+		progData := strings.TrimSpace(os.Getenv("ProgramData"))
+		if progData == "" || !filepath.IsAbs(progData) {
+			progData = strings.TrimSpace(os.Getenv("ALLUSERSPROFILE"))
 		}
-	}
-
-	for _, root := range candidates {
-		recordPath := filepath.Join(root, "install.toml")
-		raw, err := os.ReadFile(recordPath)
-		if err != nil {
-			continue
-		}
-		var rec map[string]any
-		if err := toml.Unmarshal(raw, &rec); err != nil {
-			continue
-		}
-		if scope, _ := rec["scope"].(string); scope != "machine" {
-			continue
-		}
-		if dataRoot, ok := rec["data_root"].(string); ok && filepath.IsAbs(dataRoot) {
-			return filepath.Join(dataRoot, "config.toml")
-		}
-		if runtime.GOOS == "windows" {
-			progData := strings.TrimSpace(os.Getenv("ProgramData"))
-			if progData == "" || !filepath.IsAbs(progData) {
-				progData = strings.TrimSpace(os.Getenv("ALLUSERSPROFILE"))
+		if progData == "" || !filepath.IsAbs(progData) {
+			sysDrive := strings.TrimSpace(os.Getenv("SystemDrive"))
+			if sysDrive == "" {
+				sysDrive = "C:"
 			}
-			if progData == "" || !filepath.IsAbs(progData) {
-				sysDrive := strings.TrimSpace(os.Getenv("SystemDrive"))
-				if sysDrive == "" {
-					sysDrive = "C:"
-				}
-				progData = filepath.Join(sysDrive+string(os.PathSeparator), "ProgramData")
-			}
-			return filepath.Join(progData, "WGSExtract", "config.toml")
+			progData = filepath.Join(sysDrive+string(os.PathSeparator), "ProgramData")
 		}
+		return filepath.Join(progData, "WGSExtract", "config.toml")
 	}
 	return ""
 }
@@ -1663,20 +1666,39 @@ func (s *Server) readMachineConfigTOMLDoc() (map[string]any, error) {
 	return defaults, nil
 }
 
-func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
-	if len(defaults) == 0 {
-		out := make(map[string]any, len(overlay))
-		for k, v := range overlay {
-			out[k] = v
-		}
-		return out
+// normalizeConfigAliases maps legacy config.toml aliases onto canonical keys on
+// a single TOML layer (matching core/config.py:378-380) without dropping canonical keys.
+func normalizeConfigAliases(doc map[string]any) map[string]any {
+	if len(doc) == 0 {
+		return map[string]any{}
 	}
-	merged := make(map[string]any, len(defaults)+len(overlay))
-	for k, v := range defaults {
+	out := make(map[string]any, len(doc))
+	for k, v := range doc {
+		out[k] = v
+	}
+	for alias, canonical := range configAliases {
+		if val, hasAlias := out[alias]; hasAlias {
+			if _, hasCanonical := out[canonical]; !hasCanonical {
+				out[canonical] = val
+			}
+			delete(out, alias)
+		}
+	}
+	return out
+}
+
+func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
+	normDefaults := normalizeConfigAliases(defaults)
+	normOverlay := normalizeConfigAliases(overlay)
+	if len(normDefaults) == 0 {
+		return normOverlay
+	}
+	merged := make(map[string]any, len(normDefaults)+len(normOverlay))
+	for k, v := range normDefaults {
 		merged[k] = v
 	}
-	for k, v := range overlay {
-		if defTbl, okDef := defaults[k].(map[string]any); okDef {
+	for k, v := range normOverlay {
+		if defTbl, okDef := normDefaults[k].(map[string]any); okDef {
 			if ovTbl, okOv := v.(map[string]any); okOv {
 				sub := make(map[string]any, len(defTbl)+len(ovTbl))
 				for sk, sv := range defTbl {

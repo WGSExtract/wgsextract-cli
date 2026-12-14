@@ -6,7 +6,7 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import type { Inventory } from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
-import { buildDataRows, filterDataRows } from "../src/references/data-rows.ts";
+import { buildDataRows, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
@@ -471,6 +471,46 @@ test("#2615: desktop datasetPolicyLicenseId resolves gnomAD v4.1 vs v2.1.1 witho
     assert.equal(datasetPolicyLicenseId("gerp", { build: "hg19" }), "gerp_hg19");
     assert.equal(isUseAllowed(datasetPolicyLicenseId("gerp", { build: "hg38" }), "commercial"), true);
     assert.equal(isUseAllowed(datasetPolicyLicenseId("gerp", { build: "hg19" }), "commercial"), false);
+
+    // Switching gnomAD release updates the displayed licence summary cleanly.
+    const inv: Inventory = {
+      status: {
+        referenceLibrary: { path: "/fixtures/ref", exists: true },
+        referenceGenomeLibrary: { available: true },
+        genomes: [],
+        annotations: { gnomad: { hg38: { installed: false }, hg19: { installed: false } } },
+        gnomadReleases: {
+          "2.1.1": { hg38: { installed: false }, hg19: { installed: false } },
+          "4.1": { hg38: { installed: false }, hg19: { installed: false } },
+        },
+        vepCache: { versions: [] },
+      },
+      listing: { genomes: [] },
+      removalAllowed: false,
+      downloadsAvailable: true,
+    };
+    const [gnomadRow] = buildDataRows(inv, []).filter((row) => row.id === "annotation-gnomad");
+    assert.ok(gnomadRow, "expected annotation-gnomad row");
+    assert.equal(gnomadRow.license, resourceLicenseSummary("gnomad_v2", { locale: "en" }));
+    assert.equal(dataRowLicense(gnomadRow, "2.1.1"), resourceLicenseSummary("gnomad_v2", { locale: "en" }));
+    assert.equal(dataRowLicense(gnomadRow, "4.1"), resourceLicenseSummary("gnomad_v4", { locale: "en" }));
+    assert.notEqual(dataRowLicense(gnomadRow, "4.1"), dataRowLicense(gnomadRow, "2.1.1"));
+
+    // When v4.1 is installed, the initial row licence reflects gnomad_v4 until switched.
+    const invV4: Inventory = {
+      ...inv,
+      status: {
+        ...inv.status,
+        gnomadReleases: {
+          "2.1.1": { hg38: { installed: false }, hg19: { installed: false } },
+          "4.1": { hg38: { installed: true }, hg19: { installed: false } },
+        },
+      },
+    };
+    const [gnomadV4Row] = buildDataRows(invV4, []).filter((row) => row.id === "annotation-gnomad");
+    assert.ok(gnomadV4Row);
+    assert.equal(gnomadV4Row.license, resourceLicenseSummary("gnomad_v4", { locale: "en" }));
+    assert.equal(dataRowLicense(gnomadV4Row, "2.1.1"), resourceLicenseSummary("gnomad_v2", { locale: "en" }));
   } finally {
     setLocale(originalLocale);
   }

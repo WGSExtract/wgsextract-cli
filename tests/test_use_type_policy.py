@@ -710,6 +710,12 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         "CC BY 4.0. Commercial use needs the authors' permission."
     ) == ("personal", "academic")
     assert pgs_license_text_allowed_use(
+        "Commercial use requires a separate license."
+    ) == ("personal", "academic")
+    assert pgs_license_text_allowed_use(
+        "Commercial use requires prior written permission."
+    ) == ("personal", "academic")
+    assert pgs_license_text_allowed_use(
         "Academic research only; commercial use requires permission."
     ) == ("academic",)
     assert pgs_license_text_allowed_use(
@@ -743,6 +749,16 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         (
             "PGS999998",
             "PGS obtained from the Catalog should be cited appropriately. Academic use only.",
+            True,
+        ),
+        (
+            "PGS999996",
+            "Commercial use requires a separate license.",
+            True,
+        ),
+        (
+            "PGS999995",
+            "Commercial use requires prior written permission.",
             True,
         ),
         (

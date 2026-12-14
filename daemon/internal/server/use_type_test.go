@@ -11,6 +11,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
@@ -427,5 +428,200 @@ func TestSettingsSavePreservesMachineDefaultsAndChecksMergedExpected(t *testing.
 	}
 	if !strings.Contains(string(rawUserCfg), "output_directory") {
 		t.Fatalf("user config.toml missing saved output_directory override: %q", string(rawUserCfg))
+	}
+}
+
+func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
+	// 1. Default runtime discovery (no PythonExecutable, no AppSupportDir, no MachineConfigFilePath).
+	t.Run("default runtime discovery", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("WGSEXTRACT_CLI_ROOT", "")
+		t.Setenv("WGSEXTRACT_APP_DIR", "")
+		t.Setenv("XDG_DATA_HOME", tmp)
+		t.Setenv("LOCALAPPDATA", tmp)
+		t.Setenv("HOME", tmp)
+		t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "wgse-default-runtime-test")
+
+		supportDir := runner.AppSupportDirectory()
+		appDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
+		pyDir := filepath.Join(appDir, ".pixi", "envs", "default", "bin")
+		if err := os.MkdirAll(pyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pyName := "python"
+		if filepath.Separator == '\\' {
+			pyDir = filepath.Join(appDir, ".pixi", "envs", "default")
+			pyName = "python.exe"
+		}
+		if err := os.WriteFile(filepath.Join(pyDir, pyName), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		machineData := filepath.Join(tmp, "machine-data")
+		if err := os.MkdirAll(machineData, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		installRecord := "scope = \"machine\"\ndata_root = \"" + filepath.ToSlash(machineData) + "\"\n"
+		if err := os.WriteFile(filepath.Join(appDir, "install.toml"), []byte(installRecord), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(machineData, "config.toml"), []byte("use_type = \"commercial\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		userCfg := filepath.Join(tmp, "user-config.toml")
+		appSettingsFile := filepath.Join(tmp, "settings.json")
+		if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			ConfigFilePath:      userCfg,
+			AppSettingsFilePath: appSettingsFile,
+			DetectNetworkCost:   func() string { return "unconstrained" },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+		resp, iobioErr := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+			"consentVersion": geneIobioConsentVer,
+			"gene":           "BRCA1",
+			"build":          "hg38",
+		}, desktopHdr)
+		if resp.StatusCode != http.StatusForbidden || iobioErr["code"] != "use_type_disallowed" {
+			t.Fatalf("default runtime machine discovery = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, iobioErr)
+		}
+	})
+
+	// 2. Per-user CLI MUST NOT fall through to an unrelated machine-wide install.
+	t.Run("per-user CLI does not inherit unrelated machine install", func(t *testing.T) {
+		tmp := t.TempDir()
+		unrelatedMachineRoot := filepath.Join(tmp, "unrelated-machine-cli")
+		unrelatedMachineData := filepath.Join(tmp, "unrelated-machine-data")
+		if err := os.MkdirAll(unrelatedMachineRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(unrelatedMachineData, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		installRecord := "scope = \"machine\"\ndata_root = \"" + filepath.ToSlash(unrelatedMachineData) + "\"\n"
+		if err := os.WriteFile(filepath.Join(unrelatedMachineRoot, "install.toml"), []byte(installRecord), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(unrelatedMachineData, "config.toml"), []byte("use_type = \"commercial\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Point unrelated env/RepoResourcesDir at the machine install.
+		t.Setenv("WGSEXTRACT_CLI_ROOT", unrelatedMachineRoot)
+
+		// Active CLI is a separate per-user Pixi checkout with NO install.toml!
+		perUserCLI := filepath.Join(tmp, "per-user-cli")
+		perUserPyDir := filepath.Join(perUserCLI, ".pixi", "envs", "default", "bin")
+		if err := os.MkdirAll(perUserPyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		perUserPy := filepath.Join(perUserPyDir, "python")
+		if err := os.WriteFile(perUserPy, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		userCfg := filepath.Join(tmp, "user-config.toml")
+		appSettingsFile := filepath.Join(tmp, "settings.json")
+		if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var opened []string
+		launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+			opened = append(opened, strings.Join(cmd.Args, " "))
+			return nil
+		}
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			ConfigFilePath:      userCfg,
+			PythonExecutable:    perUserPy,
+			RepoResourcesDir:    filepath.Join(unrelatedMachineRoot, "gui", "resources"),
+			AppSettingsFilePath: appSettingsFile,
+			OpenerLauncher:      launcher,
+			DetectNetworkCost:   func() string { return "unconstrained" },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+		resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+		}
+		values, _ := settingsBody["values"].(map[string]any)
+		if values["use_type"] != "personal" {
+			t.Fatalf("per-user CLI inherited unrelated machine use_type=%v, want personal", values["use_type"])
+		}
+		resp, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+			"consentVersion": geneIobioConsentVer,
+			"gene":           "BRCA1",
+			"build":          "hg38",
+		}, desktopHdr)
+		if resp.StatusCode != http.StatusOK || len(opened) != 1 {
+			t.Fatalf("per-user CLI gene.iobio = (%d, opened=%d), want (200, 1)", resp.StatusCode, len(opened))
+		}
+	})
+}
+
+func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
+	tmp := t.TempDir()
+	machineCfg := filepath.Join(tmp, "machine-config.toml")
+	userCfg := filepath.Join(tmp, "user-config.toml")
+	machineOut := filepath.ToSlash(filepath.Join(tmp, "machine-A"))
+	userAliasOut := filepath.ToSlash(filepath.Join(tmp, "user-B"))
+	userFinalOut := filepath.ToSlash(filepath.Join(tmp, "user-C"))
+
+	if err := os.WriteFile(machineCfg, []byte("output_directory = \""+machineOut+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userCfg, []byte("outdir = \""+userAliasOut+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{
+		APIToken:              testDesktopToken,
+		ConfigFilePath:        userCfg,
+		MachineConfigFilePath: machineCfg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	// User's legacy alias outdir="B" must override machine's canonical output_directory="A".
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	values, _ := settingsBody["values"].(map[string]any)
+	if values["output_directory"] != userAliasOut {
+		t.Fatalf("merged output_directory = %v, want user alias %q (not machine %q)", values["output_directory"], userAliasOut, machineOut)
+	}
+
+	// Saving with expected=userAliasOut succeeds and replaces alias with canonical key.
+	pathStr, _ := settingsBody["path"].(string)
+	targetStr, _ := settingsBody["target"].(string)
+	resp, saveBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":     pathStr,
+		"target":   targetStr,
+		"expected": map[string]any{"output_directory": userAliasOut},
+		"values":   map[string]any{"output_directory": userFinalOut},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+	savedValues, _ := saveBody["values"].(map[string]any)
+	if savedValues["output_directory"] != userFinalOut {
+		t.Fatalf("saved output_directory = %v, want %q", savedValues["output_directory"], userFinalOut)
 	}
 }
