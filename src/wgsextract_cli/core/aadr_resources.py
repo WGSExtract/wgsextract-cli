@@ -193,6 +193,8 @@ def _extract_bundle(archive_path: Path, dest_dir: Path) -> None:
 
 def install_aadr_panels(reflib_dir: str | None = None) -> tuple[Path, Path]:
     """Install the unified CC0 AADR v66.p1 package (HO, 1240K, 2M)."""
+    library_root = Path(resolve_reference_library(reflib_dir))
+    library_root.mkdir(parents=True, exist_ok=True)
     target_dir = aadr_dir(reflib_dir)
     with exclusive_lock(aadr_install_lock_path(reflib_dir)):
         target_dir.mkdir(parents=True, exist_ok=True)

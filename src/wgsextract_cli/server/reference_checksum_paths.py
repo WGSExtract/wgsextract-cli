@@ -709,13 +709,22 @@ def _bootstrap_verification_paths(
     )
 
     for name in BOOTSTRAP_SUPPORT_SENTINELS:
-        yield from _recorded_verification_paths(root / name)
+        path = root / name
+        if not _candidate(path) and name.endswith(".chain.gz"):
+            legacy_path = root / name[:-3]
+            if _candidate(legacy_path):
+                path = legacy_path
+        yield from _recorded_verification_paths(path)
     for name in PLOIDY_FILENAMES:
         path = root / name
         yield path
         yield manifest_path(path)
     for chain, _ in bootstrap_raw_verification_chains():
         path = root / chain.name
+        if not _candidate(path) and chain.legacy_name:
+            legacy_path = root / chain.legacy_name
+            if _candidate(legacy_path):
+                path = legacy_path
         if _candidate(path):
             yield path
             yield manifest_path(path)
