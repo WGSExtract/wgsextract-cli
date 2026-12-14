@@ -6,29 +6,225 @@ conflicts, missing files)."""
 
 from __future__ import annotations
 
+import base64
 import csv
+import functools
 import gzip
 import hashlib
 import json
+import os
+import platform
+import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands import lineage as lineage_cmd
+from wgsextract_cli.core import dependency_checks, operation_signals
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 RCRS = pinned_sequences()[0]
 MT = "lineage mt"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_MT_JAVA_CACHE_DIR = _REPO_ROOT / "out" / "test-fixtures" / "mt-heteroplasmy-java"
+_TOOL_VERSION_DISK_DIR = _REPO_ROOT / "out" / "test-fixtures" / "tool-versions"
+_TOOL_VERSION_MEM: dict[str, str] = {}
+
+
+def _mt_disk_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
+    if reason := (
+        dependency_checks.unsupported_windows_arm64_tool(tool)
+        or dependency_checks.tool_unsupported_reason(tool)
+    ):
+        return f"Error: {reason}"
+    cmd_base = dependency_checks.get_tool_path(tool)
+    if not cmd_base or not cacheable_tool(cmd_base):
+        return cached_tool_version(tool, full_banner=full_banner)
+    try:
+        dependency_checks.assert_native_windows_command([cmd_base])
+    except (OSError, ValueError) as error:
+        return f"Error: {error}"
+    resolved = Path(cmd_base).resolve()
+    exe_stamp = file_stamp(resolved)
+    lock_path = _REPO_ROOT / "pixi.lock"
+    key = hashlib.sha256(
+        json.dumps(
+            [
+                tool,
+                str(resolved),
+                exe_stamp,
+                _raw_file_sha256(str(resolved), exe_stamp),
+                _raw_file_sha256(str(lock_path), file_stamp(lock_path)),
+                dependency_checks.sys.platform,
+                platform.machine(),
+            ],
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+    version = _TOOL_VERSION_MEM.get(key)
+    if version is None:
+        cache_file = _TOOL_VERSION_DISK_DIR / f"{key}.txt"
+        if cache_file.is_file():
+            with open(cache_file, encoding="utf-8") as stream:
+                version = stream.read()
+            _TOOL_VERSION_MEM[key] = version
+    if version is not None:
+        operation_signals.checkpoint()
+        return version if full_banner else version.partition("\n")[0]
+    version = cached_tool_version(tool, full_banner=True)
+    if version is None or version.startswith("Error:"):
+        return version
+    _TOOL_VERSION_MEM[key] = version
+    _TOOL_VERSION_DISK_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_file = (
+        _TOOL_VERSION_DISK_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        with open(tmp_file, "w", encoding="utf-8") as stream:
+            stream.write(version)
+        os.replace(tmp_file, _TOOL_VERSION_DISK_DIR / f"{key}.txt")
+    except OSError:
+        tmp_file.unlink(missing_ok=True)
+    return version if full_banner else version.partition("\n")[0]
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch, reuse_tool_versions: None) -> None:
+    del reuse_tool_versions
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(dependency_checks, "get_tool_version", _mt_disk_tool_version)
+
+
+@functools.cache
+def _raw_file_sha256(path_str: str, stamp: object = None) -> str:
+    del stamp
+    with open(path_str, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _encode_stream(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {"kind": "none", "data": None}
+    if isinstance(value, bytes):
+        return {"kind": "bytes", "data": base64.b64encode(value).decode("ascii")}
+    return {"kind": "str", "data": str(value)}
+
+
+def _decode_stream(payload: dict[str, Any]) -> Any:
+    kind = payload["kind"]
+    if kind == "none":
+        return None
+    if kind == "bytes":
+        return base64.b64decode(payload["data"].encode("ascii"))
+    return str(payload["data"])
+
+
+def _disk_cache_digest(exe: Path, jar: Path, key: tuple[Any, ...]) -> str:
+    payload = json.dumps(
+        {
+            "v": 1,
+            "pixi_lock": _raw_file_sha256(str(_REPO_ROOT / "pixi.lock")),
+            "test_file": _raw_file_sha256(str(Path(__file__).resolve())),
+            "exe_sha256": _raw_file_sha256(str(exe)),
+            "jar_sha256": _raw_file_sha256(str(jar)),
+            "key": key,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _read_disk_java_entry(
+    entry_dir: Path,
+) -> tuple[int, Any, Any, dict[str, bytes], bytes | None] | None:
+    if not (entry_dir / "complete").is_file():
+        return None
+    meta_path = entry_dir / "meta.json"
+    if not meta_path.is_file():
+        return None
+    with open(meta_path, encoding="utf-8") as stream:
+        meta = json.load(stream)
+    cwd_files: dict[str, bytes] = {}
+    cwd_root = entry_dir / "cwd"
+    for rel_name in meta["cwd_files"]:
+        file_path = cwd_root / rel_name
+        if not file_path.is_file():
+            return None
+        with open(file_path, "rb") as stream:
+            cwd_files[rel_name] = stream.read()
+    abs_out_bytes: bytes | None = None
+    if meta["has_abs_out"]:
+        abs_path = entry_dir / "abs_out.bin"
+        if not abs_path.is_file():
+            return None
+        with open(abs_path, "rb") as stream:
+            abs_out_bytes = stream.read()
+    return (
+        int(meta["returncode"]),
+        _decode_stream(meta["stdout"]),
+        _decode_stream(meta["stderr"]),
+        cwd_files,
+        abs_out_bytes,
+    )
+
+
+def _write_disk_java_entry(
+    entry_dir: Path,
+    entry: tuple[int, Any, Any, dict[str, bytes], bytes | None],
+) -> None:
+    rc, stdout, stderr, cwd_files, abs_out_bytes = entry
+    staging = entry_dir.with_name(f"{entry_dir.name}.staging.{os.getpid()}")
+    _clear_path(entry_dir)
+    _clear_path(staging)
+    staging.mkdir(parents=True)
+    try:
+        if cwd_files:
+            cwd_root = staging / "cwd"
+            cwd_root.mkdir()
+            for rel_name, payload in cwd_files.items():
+                with open(cwd_root / rel_name, "wb") as stream:
+                    stream.write(payload)
+        if abs_out_bytes is not None:
+            with open(staging / "abs_out.bin", "wb") as stream:
+                stream.write(abs_out_bytes)
+        meta = {
+            "returncode": rc,
+            "stdout": _encode_stream(stdout),
+            "stderr": _encode_stream(stderr),
+            "cwd_files": sorted(cwd_files),
+            "has_abs_out": abs_out_bytes is not None,
+        }
+        with open(staging / "meta.json", "w", encoding="utf-8") as stream:
+            json.dump(meta, stream)
+        with open(staging / "complete", "wb") as stream:
+            stream.write(b"")
+        staging.rename(entry_dir)
+    except BaseException:
+        _clear_path(staging)
+        raise
 
 
 def _reads(pos: int, n: int, alt: str | None = None, *, both: bool = True) -> list[str]:
@@ -207,10 +403,11 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
             candidate = Path(out_tok)
             if candidate.is_absolute():
                 out_path = candidate
-        key = _java_call_key(exe, jar, rest, cwd_path)
-        entry = _mt_java_cache.get(key)
-        if entry is not None:
-            rc, stdout, stderr, cwd_files, abs_out_bytes = entry
+
+        def _replay(
+            cached: tuple[int, Any, Any, dict[str, bytes], bytes | None],
+        ) -> subprocess.CompletedProcess[Any]:
+            rc, stdout, stderr, cwd_files, abs_out_bytes = cached
             if cwd_path is not None:
                 for rel_name, payload in cwd_files.items():
                     with open(cwd_path / rel_name, "wb") as stream:
@@ -221,34 +418,65 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
                     stream.write(abs_out_bytes)
             return subprocess.CompletedProcess(cmd, rc, stdout, stderr)
 
-        before: dict[str, tuple[int, int]] = {}
-        if cwd_path is not None and cwd_path.is_dir():
-            before = {
-                p.name: (p.stat().st_size, p.stat().st_mtime_ns)
-                for p in cwd_path.iterdir()
-                if p.is_file()
-            }
-        completed = real_run_command(cmd, *args, **kwargs)
-        cwd_files = {}
-        if cwd_path is not None and cwd_path.is_dir():
-            for p in cwd_path.iterdir():
-                if not p.is_file():
-                    continue
-                stamp = (p.stat().st_size, p.stat().st_mtime_ns)
-                if before.get(p.name) != stamp:
-                    with open(p, "rb") as stream:
-                        cwd_files[p.name] = stream.read()
-        abs_out_bytes = None
-        if out_path is not None and out_path.is_file():
-            with open(out_path, "rb") as stream:
-                abs_out_bytes = stream.read()
-        _mt_java_cache[key] = (
-            completed.returncode,
-            completed.stdout,
-            completed.stderr,
-            cwd_files,
-            abs_out_bytes,
-        )
+        def _execute_and_capture() -> tuple[
+            subprocess.CompletedProcess[Any],
+            tuple[int, Any, Any, dict[str, bytes], bytes | None],
+        ]:
+            before: dict[str, tuple[int, int]] = {}
+            if cwd_path is not None and cwd_path.is_dir():
+                before = {
+                    p.name: (p.stat().st_size, p.stat().st_mtime_ns)
+                    for p in cwd_path.iterdir()
+                    if p.is_file()
+                }
+            completed = real_run_command(cmd, *args, **kwargs)
+            cwd_files: dict[str, bytes] = {}
+            if cwd_path is not None and cwd_path.is_dir():
+                for p in cwd_path.iterdir():
+                    if not p.is_file():
+                        continue
+                    stamp = (p.stat().st_size, p.stat().st_mtime_ns)
+                    if before.get(p.name) != stamp:
+                        with open(p, "rb") as stream:
+                            cwd_files[p.name] = stream.read()
+            abs_out_bytes = None
+            if out_path is not None and out_path.is_file():
+                with open(out_path, "rb") as stream:
+                    abs_out_bytes = stream.read()
+            captured = (
+                completed.returncode,
+                completed.stdout,
+                completed.stderr,
+                cwd_files,
+                abs_out_bytes,
+            )
+            return completed, captured
+
+        key = _java_call_key(exe, jar, rest, cwd_path)
+        entry = _mt_java_cache.get(key)
+        if entry is not None:
+            return _replay(entry)
+
+        if cacheable_tool(str(exe)) and cacheable_tool(str(jar)):
+            digest = _disk_cache_digest(exe, jar, key)
+            entry_dir = _MT_JAVA_CACHE_DIR / digest
+            disk_entry = _read_disk_java_entry(entry_dir)
+            if disk_entry is not None:
+                _mt_java_cache[key] = disk_entry
+                return _replay(disk_entry)
+            _MT_JAVA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(entry_dir) + ".lock"):
+                disk_entry = _read_disk_java_entry(entry_dir)
+                if disk_entry is not None:
+                    _mt_java_cache[key] = disk_entry
+                    return _replay(disk_entry)
+                completed, captured = _execute_and_capture()
+                _write_disk_java_entry(entry_dir, captured)
+                _mt_java_cache[key] = captured
+                return completed
+
+        completed, captured = _execute_and_capture()
+        _mt_java_cache[key] = captured
         return completed
 
     monkeypatch.setattr(lineage_cmd, "run_command", cached_run_command)

@@ -1,7 +1,10 @@
 """Site-restricted ACMG regressions from the review of issue 629."""
 
 import gzip
+import hashlib
 import json
+import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -9,12 +12,14 @@ from pathlib import Path
 import pytest
 
 from tests.acmg_test_helpers import put_fastvep_on_path
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
 from tests.test_ref_acmg_data import (
     FIXTURES,
+    GENE,
     _acmg,
     _acmg_run,
-    _bgzf,
     _build_library_template,
     _input,
     _manifest,
@@ -26,25 +31,142 @@ from tests.test_ref_acmg_data import (
 )
 from tests.test_ref_acmg_data import library as library
 from tests.test_ref_acmg_data import publishers as publishers
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
-from wgsextract_cli.core import acmg_data
+from wgsextract_cli.core import _acmg_data_plan, acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = needs_htslib
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_ACMG_TEMPLATE_TOOLS = ("fastvep", "bcftools", "bgzip", "tabix", "samtools")
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _acmg_template_cache_key(tool_paths: list[str]) -> str:
+    hasher = hashlib.sha256(b"acmg-site-per-run-v1\0")
+    for source in (
+        _REPO_ROOT / "pixi.lock",
+        Path(__file__),
+        _REPO_ROOT / "tests" / "test_ref_acmg_data.py",
+        _REPO_ROOT / "tests" / "acmg_test_helpers.py",
+        Path(acmg_data.__file__),
+        Path(_acmg_data_plan.__file__),
+    ):
+        hasher.update(str(source.relative_to(_REPO_ROOT)).encode())
+        hasher.update(b"\0")
+        hasher.update(source.read_bytes())
+        hasher.update(b"\0")
+    for folder in (FIXTURES, GENE):
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            hasher.update(str(path.relative_to(_REPO_ROOT)).encode())
+            hasher.update(b"\0")
+            hasher.update(path.read_bytes())
+            hasher.update(b"\0")
+    for tool_path in tool_paths:
+        hasher.update(Path(tool_path).read_bytes())
+        hasher.update(b"\0")
+    return hasher.hexdigest()
+
+
+def _replace_prefix(
+    value: object, old_resolved: str, old_raw: str, new_resolved: str, new_raw: str
+) -> object:
+    if isinstance(value, str):
+        return value.replace(old_resolved, new_resolved).replace(old_raw, new_raw)
+    if isinstance(value, list):
+        return [
+            _replace_prefix(item, old_resolved, old_raw, new_resolved, new_raw)
+            for item in value
+        ]
+    if isinstance(value, dict):
+        return {
+            k: _replace_prefix(v, old_resolved, old_raw, new_resolved, new_raw)
+            for k, v in value.items()
+        }
+    return value
 
 
 @pytest.fixture(autouse=True)
 def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
     put_fastvep_on_path(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
 
 
 @pytest.fixture(scope="module")
 def _per_run_template(tmp_path_factory: pytest.TempPathFactory):
-    return _build_library_template(
-        tmp_path_factory.mktemp("acmg-site-per-run"), site_data="per-run"
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        put_fastvep_on_path(mp)
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
+        tool_paths = [get_tool_path(name) for name in _ACMG_TEMPLATE_TOOLS]
+        if not all(path and cacheable_tool(path) for path in tool_paths):
+            return _build_library_template(
+                tmp_path_factory.mktemp("acmg-site-per-run"), site_data="per-run"
+            )
+        resolved_tools = [str(path) for path in tool_paths]
+        digest = _acmg_template_cache_key(resolved_tools)
+        cache_dir = _REPO_ROOT / "out" / "test-fixtures"
+        root = cache_dir / f"acmg-site-per-run-{digest}"
+        sentinel = root / "complete"
+        url_file = root / "template_url.txt"
+        if sentinel.is_file() and url_file.is_file():
+            return (
+                root / "lib",
+                root / "spliceai.vcf.gz",
+                url_file.read_text(encoding="utf-8"),
+            )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"acmg-site-per-run-{digest}.staging.{os.getpid()}"
+        with build_lock(str(root) + ".lock"):
+            if not (sentinel.is_file() and url_file.is_file()):
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    tpl_lib, tpl_spliceai, tpl_url = _build_library_template(
+                        staging, site_data="per-run"
+                    )
+                    assert tpl_spliceai is not None
+                    (staging / "template_url.txt").write_text(tpl_url, encoding="utf-8")
+                    # Rebase staging paths in JSON metadata to the final cache root before rename.
+                    old_resolved, new_resolved = (
+                        str(staging.resolve()),
+                        str(root.resolve()),
+                    )
+                    old_raw, new_raw = str(staging), str(root)
+                    for meta in (
+                        tpl_lib / "downloads" / "acmg" / "sa" / acmg_data.MANIFEST,
+                        *tpl_lib.rglob("*.download.json"),
+                    ):
+                        if meta.is_file():
+                            loaded = json.loads(meta.read_text(encoding="utf-8"))
+                            rewritten = _replace_prefix(
+                                loaded, old_resolved, old_raw, new_resolved, new_raw
+                            )
+                            meta.write_text(
+                                json.dumps(rewritten, indent=1), encoding="utf-8"
+                            )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
+        return (
+            root / "lib",
+            root / "spliceai.vcf.gz",
+            url_file.read_text(encoding="utf-8"),
+        )
 
 
 @pytest.fixture
@@ -116,10 +238,7 @@ def test_629_normalization_skips_contigs_missing_from_reference(
         plain.replace("#CHROM", "##contig=<ID=decoy,length=100>\n#CHROM")
         + "decoy\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
     )
-    extra = tmp_path / "decoy.vcf"
-    extra.write_text(plain, encoding="utf-8", newline="\n")
-    extra = _bgzf(extra)
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(extra)])
+    extra = Path(fast_bgzip_index_text(tmp_path / "decoy.vcf.gz", plain))
     result = _acmg_run(lib, extra, tmp_path / "out", "per-run")
     assert result.exit_code == 0, result.error
     assert "acmg_contigs_not_classified" in {w.code for w in result.warnings}
