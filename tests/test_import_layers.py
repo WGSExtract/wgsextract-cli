@@ -284,24 +284,63 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
 
 
 def test_2606_operation_specs_match_operations_catalog() -> None:
+    import typing
+    from types import ModuleType
+
+    from wgsextract_cli.api import _server_bam
+    from wgsextract_cli.api._params import Params
+    from wgsextract_cli.core.results import CommandResult
     from wgsextract_cli.server.operation_specs import (
         find_spec,
         get_operation_spec,
         spec_operations,
     )
-    from wgsextract_cli.server.operations import operations
+    from wgsextract_cli.server.operations import QUERIES, operations
+
+    public_groups = [
+        value
+        for name in api.__all__
+        if isinstance(value := getattr(api, name), ModuleType)
+    ]
+    expected: dict[str, tuple[type[Params], object, str]] = {}
+    for module in (*public_groups, _server_bam):
+        for fn_name, function in vars(module).items():
+            if (
+                fn_name.startswith("_")
+                or not inspect.isfunction(function)
+                or function.__module__ != module.__name__
+            ):
+                continue
+            hints = typing.get_type_hints(function)
+            cls = hints.get("params")
+            if not (
+                isinstance(cls, type)
+                and issubclass(cls, Params)
+                and hints.get("return") is CommandResult
+                and not cls.LOCAL_ONLY
+            ):
+                continue
+            op_name = cls.COMMAND.replace(" ", "/")
+            kind = "query" if cls.COMMAND in QUERIES else "job"
+            expected[op_name] = (cls, function, kind)
 
     specs = spec_operations()
     ops = operations()
-    assert list(specs.keys()) == list(ops.keys())
-    for name, op in ops.items():
+    assert list(ops.keys()) == list(expected.keys())
+    assert list(specs.keys()) == list(expected.keys())
+    for name, (cls, function, kind) in expected.items():
+        op = ops[name]
+        assert op.name == name
+        assert op.params is cls
+        assert op.run is function
+        assert op.kind == kind
         spec = specs[name]
-        assert spec.name == op.name
-        assert spec.params is op.params
-        assert spec.kind == op.kind
-        assert find_spec(name).params is op.params
+        assert spec.name == name
+        assert spec.params is cls
+        assert spec.kind == kind
+        assert find_spec(name).params is cls
         found = get_operation_spec(name)
-        assert found is not None and found.params is op.params
+        assert found is not None and found.params is cls
 
 
 def test_2606_importing_main_does_not_load_commands_or_registration() -> None:

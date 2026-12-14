@@ -24,6 +24,7 @@ from wgsextract_cli.core.microarray import raw_liftover_chains, targets, templat
 from wgsextract_cli.core.microarray.resource_identity import resource_identity
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_OPEN
+from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.operations import PathGuard
@@ -65,11 +66,12 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
 ) -> None:
     _library(tmp_path)
     source = "https://example.invalid/genome.fa.gz"
-    monkeypatch.setattr(
-        library_commands,
-        "get_available_genomes",
-        lambda: [{"code": "test-ref", "url": source, "final": "genome.fa.gz"}],
-    )
+    for module in (library_commands, ref_catalog):
+        monkeypatch.setattr(
+            module,
+            "get_available_genomes",
+            lambda: [{"code": "test-ref", "url": source, "final": "genome.fa.gz"}],
+        )
     cache = tmp_path / CACHE_FILE
     cache.write_text(
         json.dumps({source: {"bytes": 12345, "fetched_at": 1}}), encoding="utf-8"

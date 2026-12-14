@@ -228,6 +228,8 @@ STRUCTURAL_TEST_INPUTS = {
     "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/server/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/main.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/*.py": (
         "tests/test_text_newlines.py",
         "tests/test_load_schema_guard.py",

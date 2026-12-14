@@ -9,10 +9,9 @@ from typing import IO, Any
 
 from wgsextract_cli.commands._registry_metadata import Deprecation
 
-from .stdio import enable_windows_vt as _enable_windows_vt
+from . import stdio
 
 HELP_SCHEMA = "wgsextract.help/1"
-_WINDOWS = os.name == "nt"
 
 
 def use_color(stream: IO[str] | None = None) -> bool:
@@ -25,7 +24,7 @@ def use_color(stream: IO[str] | None = None) -> bool:
     try:
         if not stream.isatty():
             return False
-        return not _WINDOWS or _enable_windows_vt(stream.fileno())
+        return os.name != "nt" or stdio.enable_windows_vt(stream.fileno())
     except (AttributeError, OSError, ValueError):
         return False
 

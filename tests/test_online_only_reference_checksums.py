@@ -81,6 +81,7 @@ from wgsextract_cli.core.microarray import chm13, coordinates
 from wgsextract_cli.core.microarray.site_map import SiteMap
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -1229,7 +1230,8 @@ def test_ref_library_approves_installation_checksums(
         if state == "fallback":
             mirrors.insert(0, {**catalog, "url": server.url_for("missing")})
             target = live.parent / f".{name}.restart" / url_hash / name
-        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: mirrors)
+        for module in (library_commands, ref_catalog):
+            monkeypatch.setattr(module, "get_available_genomes", lambda: mirrors)
         target.parent.mkdir(parents=True)
         partial = Path(f"{target}.partial")
         clouds = None
