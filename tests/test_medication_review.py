@@ -10,25 +10,98 @@ end-to-end case runs ``health pgx`` with real bcftools on a gVCF."""
 import gzip
 import hashlib
 import json
+import os
+import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.test_personal_report import _cli, _manifest, _touch
 from tests.test_pharmcat import QUALITY_HEADER, _base, _release, _span_definition, _vcf
 from tests.test_pharmcat import pharmcat_env as pharmcat_env
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import cpic_data
+from wgsextract_cli.core import cpic_data, process_registry
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 CPIC_MINI = Path(__file__).parent / "fixtures" / "cpic_mini" / "cpic_mini.sql.gz"
+_CPIC_MINI_BYTES = CPIC_MINI.read_bytes()
+_CPIC_MINI_SHA256 = hashlib.sha256(_CPIC_MINI_BYTES).hexdigest()
 NOT_PRESCRIPTION = "Not a prescription; review with a clinician."
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
+@pytest.fixture(autouse=True)
+def _fast_medication_review_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@cache
+def _report_validator() -> Any:
+    schema = pr.load_schema()
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
+
+
+@pytest.fixture(scope="session")
+def _span_pharmcat_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "med-review-pharmcat")
+    ready = cache_dir / "release"
+    sentinel = ready / ".complete"
+    if sentinel.is_file():
+        return ready
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "release.lock")):
+        if not sentinel.is_file():
+            staging = cache_dir / f"release.{os.getpid()}.staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            _release(staging)
+            _span_definition(staging)
+            (staging / ".complete").write_text("ok", encoding="utf-8")
+            if ready.exists():
+                shutil.rmtree(ready)
+            staging.rename(ready)
+    return ready
 
 
 @dataclass
@@ -44,7 +117,7 @@ def served_cpic(
 ) -> ServedCpic:
     """The pinned CPIC release is CPIC_MINI, served by a counted download into
     a fresh reference library; downloads still need --download."""
-    served = ServedCpic(tmp_path_factory.mktemp("library"), CPIC_MINI.read_bytes())
+    served = ServedCpic(tmp_path_factory.mktemp("library"), _CPIC_MINI_BYTES)
     config = get_config_path()
     config.write_text(
         config.read_text(encoding="utf-8")
@@ -52,9 +125,7 @@ def served_cpic(
         encoding="utf-8",
     )
     reload_settings()
-    monkeypatch.setitem(
-        cpic_data.PIN, "sha256", hashlib.sha256(served.body).hexdigest()
-    )
+    monkeypatch.setitem(cpic_data.PIN, "sha256", _CPIC_MINI_SHA256)
 
     def download(url: str, dest: str, **_kwargs: Any) -> bool:
         served.downloads.append(url)
@@ -180,7 +251,7 @@ def _report(folder: Path, *medications: str | dict[str, str]) -> Any:
     )
     report = result.details
     assert report is not None
-    jsonschema.validate(report, pr.load_schema())
+    _report_validator().validate(report)
     return report
 
 
@@ -212,10 +283,19 @@ def _advisories(section: dict[str, Any]) -> dict[str, dict[str, Any]]:
     ],
 )
 def test_1176_only_confident_reference_evidence_gives_a_cpic_advisory(
-    tmp_path, pharmcat_env, served_cpic, block, status, confidence
+    tmp_path,
+    pharmcat_env,
+    served_cpic,
+    _span_pharmcat_template,
+    block,
+    status,
+    confidence,
 ):
-    release = _release(tmp_path / "pharmcat")
-    _span_definition(release)
+    release = tmp_path / "pharmcat"
+    release.mkdir()
+    for entry in _span_pharmcat_template.iterdir():
+        if entry.name != ".complete" and entry.is_file():
+            shutil.copy2(entry, release / entry.name)
     lines = []
     for part in block.split("|"):
         start, end, value = part.split("\t")

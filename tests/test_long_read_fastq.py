@@ -4,24 +4,114 @@ import gzip
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.alignment.reads import resolve_platform
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment import sequencing as sequencing
 from wgsextract_cli.core.alignment.fastq import validate_fastq
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_GENOME_1070 = "".join(random.Random(1070).choices("ACGT", k=8000))
+
+
+@pytest.fixture(autouse=True)
+def _fast_long_read_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture(scope="session")
+def _alignment_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "long-read-fastq")
+    ready = cache_dir / "assets"
+    sentinel = ready / ".complete"
+    if sentinel.is_file():
+        return ready
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "assets.lock")):
+        if not sentinel.is_file():
+            staging = cache_dir / f"assets.{os.getpid()}.staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            ref = write_fasta(staging / "ref.fa", {"chr1": _GENOME_1070})
+            if get_tool_path("bwa"):
+                run_command(["bwa", "index", str(ref)])
+            if get_tool_path("samtools"):
+                sam_to_bam(
+                    [
+                        "@SQ\tSN:chr1\tLN:8000",
+                        f"short\t4\t*\t0\t0\t*\t*\t0\t0\t{_GENOME_1070[:100]}\t{'I' * 100}",
+                    ],
+                    staging / "original.bam",
+                )
+            (staging / ".complete").write_text("ok", encoding="utf-8")
+            if ready.exists():
+                shutil.rmtree(ready)
+            staging.rename(ready)
+    return ready
+
+
+def _copy_ref(template: Path, dest: Path, *, with_bwa_index: bool = False) -> Path:
+    names = ["ref.fa", "ref.fa.fai"]
+    if with_bwa_index:
+        names.extend(f"ref.fa.{ext}" for ext in ("amb", "ann", "bwt", "pac", "sa"))
+    for name in names:
+        src = template / name
+        if src.is_file():
+            shutil.copy2(src, dest / name)
+    return dest / "ref.fa"
+
+
+def _bam_header_and_primary(
+    bam: Path, *, exclude_flag: int = 0x904
+) -> tuple[str, list[tuple[str, str]]]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam), "rb") as handle:
+            header = str(handle.header)
+            primary = [
+                (aln.reference_name or "*", str(aln.reference_start + 1))
+                for aln in handle.fetch(until_eof=True)
+                if not (aln.flag & exclude_flag)
+            ]
+        return header, primary
+    header = run_command(["samtools", "view", "-H", bam], capture_output=True).stdout
+    records = run_command(["samtools", "view", bam], capture_output=True).stdout
+    primary = [
+        (fields[2], fields[3])
+        for fields in (r.split("\t") for r in records.splitlines())
+        if not int(fields[1]) & exclude_flag
+    ]
+    return header, primary
+
 
 def _fastq(path, names, lengths=(1000, 1500, 2000), quality="I", genome=None):
-    opener = gzip.open if str(path).endswith(".gz") else open
-    with opener(path, "wt", encoding="utf-8") as handle:
+    if str(path).endswith(".gz"):
+        handle = gzip.open(path, "wt", encoding="utf-8", compresslevel=1)
+    else:
+        handle = open(path, "w", encoding="utf-8")
+    with handle:
         for i, length in enumerate(lengths):
             seq = (
                 genome[100 + i * 2000 : 100 + i * 2000 + length]
@@ -172,13 +262,15 @@ def test_1070_platform_probes_leave_both_named_pipe_inputs_untouched(tmp_path):
 def test_1070_sample_prefix_edits_invalidate_workspace_platform_evidence(tmp_path):
     path = tmp_path / "large.fq"
     record = b"@renamed\n" + b"A" * 1000 + b"\n+\n" + b"5" * 1000 + b"\n"
+    # Keep size > 3 MiB so file_fingerprint hashes head/middle/tail 1 MiB blocks
+    # and place the edited tag in the unread gap between head and middle blocks.
     with path.open("wb") as stream:
-        stream.write(record * 900)
+        stream.write(record * 525)
         offset = stream.tell() + len(b"@renamed ")
         stream.write(
             b"@renamed runid=abc\n" + b"A" * 1000 + b"\n+\n" + b"5" * 1000 + b"\n"
         )
-        stream.write(record * 21600)
+        stream.write(record * 1174)
     workspace = sample_workspace.SampleWorkspace(tmp_path)
     workspace.set_overrides({})
     assert resolve_platform(None, str(path)) == "ont"
@@ -269,7 +361,7 @@ def test_1070_realistic_hifi_tail_and_capped_high_quality_ont_stay_distinct(
 ):
     path = tmp_path / "renamed.fq"
     rng = random.Random(1070)
-    lengths = [int(rng.lognormvariate(9.74, 0.55)) for _ in range(400)]
+    lengths = [int(rng.lognormvariate(9.74, 0.55)) for _ in range(100)]
     with path.open("w", encoding="utf-8") as stream:
         for number, length in enumerate(lengths):
             scores = (quality * (length // len(quality) + 1))[:length]
@@ -322,10 +414,13 @@ def test_1070_platform_sample_cache_invalidates_for_replaced_fastq(tmp_path):
 
 def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):
     path = tmp_path / "reads.fq.gz"
-    with gzip.open(path, "wt", encoding="utf-8") as handle:
-        for i in range(4200):
-            tag = "runid=abc" if i < 4096 else "np=12"
-            handle.write(f"@r{i} {tag}\n{'A' * 1000}\n+\n{'5' * 1000}\n")
+    seq = b"A" * 1000
+    qual = b"5" * 1000
+    ont = b"@r runid=abc\n" + seq + b"\n+\n" + qual + b"\n"
+    pb = b"@r np=12\n" + seq + b"\n+\n" + qual + b"\n"
+    with gzip.open(path, "wb", compresslevel=1) as handle:
+        handle.write(ont * 4096)
+        handle.write(pb * 104)
     workspace = sample_workspace.SampleWorkspace(tmp_path)
     workspace.set_overrides({})
     assert resolve_platform(None, str(path)) == "ont"
@@ -334,13 +429,14 @@ def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):
 
 
 @needs_tools("samtools", "bwa", "samblaster")
-def test_1070_renamed_short_paired_gzip_alignment_keeps_bwa(tmp_path):
-    genome = "".join(random.Random(1070).choices("ACGT", k=8000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+def test_1070_renamed_short_paired_gzip_alignment_keeps_bwa(
+    tmp_path, _alignment_template
+):
+    ref = _copy_ref(_alignment_template, tmp_path, with_bwa_index=True)
     first, second = tmp_path / "r1.fq", tmp_path / "r2.fq"
-    write_read_pairs(genome, first, second, [100, 2100, 4100])
+    write_read_pairs(_GENOME_1070, first, second, [100, 2100, 4100])
     for path in (first, second):
-        with gzip.open(str(path) + ".gz", "wb") as handle:
+        with gzip.open(str(path) + ".gz", "wb", compresslevel=1) as handle:
             handle.write(path.read_bytes())
     out = tmp_path / "aligned"
     main(
@@ -362,27 +458,21 @@ def test_1070_renamed_short_paired_gzip_alignment_keeps_bwa(tmp_path):
         ]
     )
     [aligned] = out.glob("*_aligned.bam")
-    header = run_command(
-        ["samtools", "view", "-H", aligned], capture_output=True
-    ).stdout
+    header, primary = _bam_header_and_primary(aligned)
     assert "\tPL:ILLUMINA" in header and "minimap2" not in header
-    assert (
-        run_command(
-            ["samtools", "view", "-c", "-F", "0x904", aligned], capture_output=True
-        ).stdout.strip()
-        == "6"
-    )
+    assert len(primary) == 6
 
 
 @needs_tools("samtools", "bwa")
-def test_1070_renamed_301bp_fastq_aligns_without_platform_override(tmp_path):
-    genome = "".join(random.Random(1070).choices("ACGT", k=8000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+def test_1070_renamed_301bp_fastq_aligns_without_platform_override(
+    tmp_path, _alignment_template
+):
+    ref = _copy_ref(_alignment_template, tmp_path, with_bwa_index=True)
     reads = _fastq(
         tmp_path / "miseq.fq.gz",
         ["SRR123.1", "SRR123.2", "SRR123.3"],
         lengths=(301,) * 3,
-        genome=genome,
+        genome=_GENOME_1070,
     )
     out = tmp_path / "aligned"
     main(
@@ -402,15 +492,8 @@ def test_1070_renamed_301bp_fastq_aligns_without_platform_override(tmp_path):
         ]
     )
     [aligned] = out.glob("*_aligned.bam")
-    assert (
-        run_command(
-            ["samtools", "view", "-c", "-F", "0x904", aligned], capture_output=True
-        ).stdout.strip()
-        == "3"
-    )
-    header = run_command(
-        ["samtools", "view", "-H", aligned], capture_output=True
-    ).stdout
+    header, primary = _bam_header_and_primary(aligned)
+    assert len(primary) == 3
     assert "\tPL:ILLUMINA" in header and "minimap2" not in header
 
 
@@ -425,30 +508,27 @@ def test_1070_renamed_301bp_fastq_aligns_without_platform_override(tmp_path):
     ],
 )
 def test_1070_long_fastq_maps_with_detected_preset_and_manifest(
-    tmp_path, realign, tags, preset, platform
+    tmp_path, _alignment_template, realign, tags, preset, platform
 ):
-    genome = "".join(random.Random(1070).choices("ACGT", k=8000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    ref = _copy_ref(_alignment_template, tmp_path)
     reads = _fastq(
         tmp_path / "renamed.fq.gz",
         [
             f"m84000_230101_120000_s1/{i}/ccs" if tags == "native" else f"r{i} {tags}"
             for i in range(3)
         ],
-        genome=genome,
+        genome=_GENOME_1070,
     )
     workspace = sample_workspace.SampleWorkspace(tmp_path)
     workspace.set_overrides({})
     extra = []
     if realign:
-        bam = sam_to_bam(
-            [
-                "@SQ\tSN:chr1\tLN:8000",
-                f"short\t4\t*\t0\t0\t*\t*\t0\t0\t{genome[:100]}\t{'I' * 100}",
-            ],
-            tmp_path / "original.bam",
-        )
-        extra = ["--input", bam, "--no-preflight"]
+        bam = tmp_path / "original.bam"
+        shutil.copy2(_alignment_template / "original.bam", bam)
+        bai = _alignment_template / "original.bam.bai"
+        if bai.is_file():
+            shutil.copy2(bai, tmp_path / "original.bam.bai")
+        extra = ["--input", str(bam), "--no-preflight"]
     out = tmp_path / "aligned"
     main(
         [
@@ -470,17 +550,11 @@ def test_1070_long_fastq_maps_with_detected_preset_and_manifest(
         ]
     )
     [aligned] = out.glob("*_aligned.bam")
-    header = run_command(
-        ["samtools", "view", "-H", aligned], capture_output=True
-    ).stdout
+    header, primary = _bam_header_and_primary(aligned, exclude_flag=0x900)
     # contract: ONT and HiFi require their matching minimap2 scoring preset.
     assert f"-ax {preset}" in header
     assert f"\tPL:{platform}" in header
-    records = run_command(["samtools", "view", aligned], capture_output=True).stdout
-    primary = [
-        r.split("\t") for r in records.splitlines() if not int(r.split("\t")[1]) & 0x900
-    ]
-    assert sorted((r[2], r[3]) for r in primary) == [
+    assert sorted(primary) == [
         ("chr1", "101"),
         ("chr1", "2101"),
         ("chr1", "4101"),
