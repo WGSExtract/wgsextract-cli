@@ -1,5 +1,6 @@
 """The public record API rejects scientifically mismatched fact values."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -49,7 +50,8 @@ def test_mypy_rejects_mismatched_sample_fact_writes(tmp_path):
             "--config-file",
             str(config),
             "--cache-dir",
-            str(tmp_path / "mypy-cache"),
+            os.devnull,
+            "--no-incremental",
             "--follow-imports=silent",
             "--no-error-summary",
             "--no-pretty",
