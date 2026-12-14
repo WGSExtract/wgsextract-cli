@@ -1612,18 +1612,25 @@ def _exit_process(code: int) -> None:
     stdout open until the Go daemon's preflight timeout. Flush stdio (and save
     active coverage data, if any) before ``os._exit`` when ``pyarrow`` was loaded.
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
     if sys.platform.startswith("linux") and "pyarrow" in sys.modules:
-        cov_mod = sys.modules.get("coverage")
-        if cov_mod is not None:
-            current = getattr(getattr(cov_mod, "Coverage", None), "current", None)
-            if callable(current):
-                active = current()
-                if active is not None:
-                    active.stop()
-                    active.save()
-        os._exit(code)
+        try:
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except Exception:
+                    pass
+            cov_mod = sys.modules.get("coverage")
+            if cov_mod is not None:
+                current = getattr(getattr(cov_mod, "Coverage", None), "current", None)
+                if callable(current):
+                    active = current()
+                    if active is not None:
+                        active.stop()
+                        active.save()
+        except Exception:
+            pass
+        finally:
+            os._exit(code)
     raise SystemExit(code)
 
 
