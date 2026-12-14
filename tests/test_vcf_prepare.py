@@ -3,11 +3,17 @@
 import gzip
 import hashlib
 import os
+import shutil
+import sys
+from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
@@ -15,15 +21,102 @@ from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract,
     read_vcf_rows,
 )
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import file_lock
+from wgsextract_cli.core import file_lock, process_registry
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.temp_directory import run_temporary_directory
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install fast_htslib_queries for read-only bcftools/tabix queries and
+    tabix indexing, filtering pid <= 0 at terminate_trees first."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    allowed_exes: dict[str, Path] = {}
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                allowed_exes[tool_name] = Path(configured).resolve()
+    if not allowed_exes:
+        return
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
+        if not resolved:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            exe_path = Path(resolved).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if exe_path not in allowed_exes.values():
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        # Normalize `bcftools view -h --no-version <path>` to the equivalent
+        # flag order matched by fast_htslib_queries.
+        if (
+            exe_path == allowed_exes.get("bcftools")
+            and len(cmd) == 5
+            and cmd[1] == "view"
+            and cmd[2] == "-h"
+            and cmd[3] == "--no-version"
+        ):
+            cmd = [cmd[0], "view", "--no-version", "-h", cmd[4]]
+        try:
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        except NotImplementedError:
+            # pysam.VariantFile raises NotImplementedError on plain (non-BGZF) gzip files.
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_guarded_fast_htslib(monkeypatch)
+
 
 # chr1 has an A homopolymer at 501-510, so a 1 bp deletion written at its
 # right end (509 AA>A) left-aligns to 500 (CA>C).
@@ -63,8 +156,38 @@ CONSUMER_RECORDS = [
 
 
 @pytest.fixture
-def reference(tmp_path: Path) -> Path:
-    return write_fasta(tmp_path / "ref" / "ref.fa", SEQS)
+def reference(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    template = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "vcf-prepare"),
+        b"main-ref-v1",
+        source_files=(Path(__file__),),
+        tools=("samtools",),
+        names=("ref.fa", "ref.fa.fai"),
+        build=lambda d: write_fasta(d / "ref.fa", SEQS),
+    )
+    ref_dir = tmp_path / "ref"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    dst = ref_dir / "ref.fa"
+    shutil.copy2(template / "ref.fa", dst)
+    shutil.copy2(template / "ref.fa.fai", ref_dir / "ref.fa.fai")
+    return dst
+
+
+def _mito_reference(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    template = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "vcf-prepare"),
+        b"mito-ref-v1",
+        source_files=(Path(__file__),),
+        tools=("samtools",),
+        names=("ref.fa", "ref.fa.fai"),
+        build=lambda d: write_fasta(
+            d / "ref.fa", {"chrMT": "A" * 16569, "chrM": "C" * 16571}
+        ),
+    )
+    dst = tmp_path / "ref.fa"
+    shutil.copy2(template / "ref.fa", dst)
+    shutil.copy2(template / "ref.fa.fai", tmp_path / "ref.fa.fai")
+    return dst
 
 
 def _consumer_vcf(path: Path) -> Path:
@@ -76,17 +199,71 @@ def _consumer_vcf(path: Path) -> Path:
     return path
 
 
-def _valid_vcf(tmp_path: Path) -> Path:
-    contigs = "".join(
-        f"##contig=<ID={name},length={len(seq)}>\n" for name, seq in SEQS.items()
+def _valid_vcf_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def _build(root: Path) -> None:
+        contigs = "".join(
+            f"##contig=<ID={name},length={len(seq)}>\n" for name, seq in SEQS.items()
+        )
+        text = (
+            "##fileformat=VCFv4.2\n" + contigs + FORMAT + INFO + COLUMNS
+            + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100)
+        )  # fmt: skip
+        plain = root / "valid.vcf"
+        plain.write_text(text, encoding="utf-8", newline="\n")
+        bgz = Path(fast_bgzip_index(plain))
+        # Also keep plain text and BCF conversions for input-format tests.
+        plain.write_text(text, encoding="utf-8", newline="\n")
+        run_command(
+            ["bcftools", "view", "-Ob", "-o", str(root / "valid.bcf"), str(bgz)]
+        )
+        run_command(
+            [
+                "bcftools",
+                "view",
+                "-r",
+                "chr2",
+                "-Ob",
+                "-o",
+                str(root / "valid_chr2.bcf"),
+                str(bgz),
+            ]
+        )
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "vcf-prepare"),
+        b"valid-vcf-v1",
+        source_files=(Path(__file__),),
+        tools=("bcftools", "bgzip", "tabix"),
+        names=(
+            "valid.vcf",
+            "valid.vcf.gz",
+            "valid.vcf.gz.tbi",
+            "valid.bcf",
+            "valid_chr2.bcf",
+        ),
+        build=_build,
     )
-    plain = tmp_path / "valid.vcf"
-    plain.write_text(
-        "##fileformat=VCFv4.2\n" + contigs + FORMAT + INFO + COLUMNS
-        + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100),
-        encoding="utf-8", newline="\n",
-    )  # fmt: skip
-    return Path(fast_bgzip_index(plain))
+
+
+def _valid_vcf(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory | None = None
+) -> Path:
+    if tmp_path_factory is None:
+        contigs = "".join(
+            f"##contig=<ID={name},length={len(seq)}>\n" for name, seq in SEQS.items()
+        )
+        plain = tmp_path / "valid.vcf"
+        plain.write_text(
+            "##fileformat=VCFv4.2\n" + contigs + FORMAT + INFO + COLUMNS
+            + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100),
+            encoding="utf-8", newline="\n",
+        )  # fmt: skip
+        return Path(fast_bgzip_index(plain))
+    template = _valid_vcf_template(tmp_path_factory)
+    dst = tmp_path / "valid.vcf.gz"
+    shutil.copy2(template / "valid.vcf.gz", dst)
+    shutil.copy2(template / "valid.vcf.gz.tbi", tmp_path / "valid.vcf.gz.tbi")
+    return dst
 
 
 def _records(vcf: Path) -> list[list[str]]:
@@ -146,9 +323,9 @@ def test_consumer_vcf_is_recompressed_renamed_declared_sorted_and_indexed(
 
 @pytest.mark.parametrize("declare_rcrs", ["##contig=<ID=chrMT>\n", ""])
 def test_1925_rename_does_not_collapse_distinct_mitochondrial_contigs(
-    tmp_path, declare_rcrs
+    tmp_path, tmp_path_factory, declare_rcrs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"chrMT": "A" * 16569, "chrM": "C" * 16571})
+    ref = _mito_reference(tmp_path, tmp_path_factory)
     vcf = tmp_path / "mito.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -169,9 +346,9 @@ def test_1925_rename_does_not_collapse_distinct_mitochondrial_contigs(
 @pytest.mark.parametrize("names", [("M", "MT"), ("MT", "M")])
 @pytest.mark.parametrize("rcrs_name", ["M", "MT"])
 def test_1925_competing_mitochondrial_aliases_use_lengths_not_input_order(
-    tmp_path, names, rcrs_name
+    tmp_path, tmp_path_factory, names, rcrs_name
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"chrMT": "A" * 16569, "chrM": "C" * 16571})
+    ref = _mito_reference(tmp_path, tmp_path_factory)
     sizes = {name: 16569 if name == rcrs_name else 16571 for name in names}
     vcf = tmp_path / "mito.vcf"
     vcf.write_text(
@@ -279,8 +456,8 @@ def test_prepared_output_needs_no_further_repairs(tmp_path, reference):
     )
 
 
-def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path):
-    vcf = _valid_vcf(tmp_path)
+def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path, tmp_path_factory):
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
 
     fast_run_wgsextract(
         "vcf", "repair", "--input", str(vcf), "--outdir", str(tmp_path / "o")
@@ -291,17 +468,19 @@ def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path):
     assert Path(f"{prepared}.tbi").is_file()
 
 
-def test_valid_vcf_records_no_warnings(tmp_path):
+def test_valid_vcf_records_no_warnings(tmp_path, tmp_path_factory):
     result = api.vcf.repair(
-        api.VcfRepairParams(input=_valid_vcf(tmp_path), outdir=tmp_path / "o")
+        api.VcfRepairParams(
+            input=_valid_vcf(tmp_path, tmp_path_factory), outdir=tmp_path / "o"
+        )
     )
 
     assert result.warnings == []
     assert result.metrics["input_index"] == "valid"
 
 
-def test_stale_index_is_rebuilt(tmp_path):
-    vcf = _valid_vcf(tmp_path)
+def test_stale_index_is_rebuilt(tmp_path, tmp_path_factory):
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     index = Path(f"{vcf}.tbi")
     os.utime(index, ns=(1, 1))
 
@@ -321,13 +500,12 @@ def test_stale_index_is_rebuilt(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["plain", "bcf"])
-def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
-    vcf = _valid_vcf(tmp_path)
-    source = tmp_path / f"in.{'vcf' if kind == 'plain' else 'bcf'}"
-    run_command(
-        ["bcftools", "view", "-O", "v" if kind == "plain" else "b", "-o", str(source),
-         str(vcf)]
-    )  # fmt: skip
+def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, tmp_path_factory, kind):
+    template = _valid_vcf_template(tmp_path_factory)
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
+    ext = "vcf" if kind == "plain" else "bcf"
+    source = tmp_path / f"in.{ext}"
+    shutil.copy2(template / f"valid.{ext}", source)
 
     result = api.vcf.repair(api.VcfRepairParams(input=source, outdir=tmp_path / "o"))
 
@@ -339,12 +517,13 @@ def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
 
 @pytest.mark.parametrize("explicit_scratch", [False, True])
 def test_1904_concurrent_bcf_preparation_produces_an_indexed_vcf(
-    tmp_path, explicit_scratch, monkeypatch
+    tmp_path, tmp_path_factory, explicit_scratch, monkeypatch
 ):
     monkeypatch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.02)
-    vcf = _valid_vcf(tmp_path)
+    template = _valid_vcf_template(tmp_path_factory)
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     bcf = tmp_path / "input.BCF"
-    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+    shutil.copy2(template / "valid.bcf", bcf)
     before = _digest(bcf)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
@@ -373,12 +552,14 @@ def test_1904_concurrent_bcf_preparation_produces_an_indexed_vcf(
     assert not Path(f"{bcf}.csi").exists()
 
 
-def test_1904_bcf_replacement_with_old_timestamp_gets_its_own_index(tmp_path):
-    vcf = _valid_vcf(tmp_path)
+def test_1904_bcf_replacement_with_old_timestamp_gets_its_own_index(
+    tmp_path, tmp_path_factory
+):
+    template = _valid_vcf_template(tmp_path_factory)
     bcf = tmp_path / "input.bcf"
     replacement = tmp_path / "replacement.bcf"
-    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
-    run_command(["bcftools", "view", "-r", "chr2", "-Ob", "-o", replacement, vcf])
+    shutil.copy2(template / "valid.bcf", bcf)
+    shutil.copy2(template / "valid_chr2.bcf", replacement)
     os.utime(replacement, ns=(1, 1))
 
     def indexed_positions(path: str) -> str:
@@ -395,10 +576,13 @@ def test_1904_bcf_replacement_with_old_timestamp_gets_its_own_index(tmp_path):
         assert indexed_positions(second) == "100\n"
 
 
-def test_1904_preparation_accepts_a_literal_home_relative_vcf(tmp_path, monkeypatch):
-    vcf = _valid_vcf(tmp_path)
+def test_1904_preparation_accepts_a_literal_home_relative_vcf(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    template = _valid_vcf_template(tmp_path_factory)
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     plain = tmp_path / "input.vcf"
-    run_command(["bcftools", "view", "-Ov", "-o", plain, vcf])
+    shutil.copy2(template / "valid.vcf", plain)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
 
@@ -459,8 +643,8 @@ def test_vcf_for_another_build_is_refused_before_writing(tmp_path, reference):
     assert not list((tmp_path / "o").glob("*.vcf.gz"))
 
 
-def test_output_naming_the_input_is_refused(tmp_path):
-    vcf = _valid_vcf(tmp_path)
+def test_output_naming_the_input_is_refused(tmp_path, tmp_path_factory):
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     before = _digest(vcf)
 
     result = api.vcf.repair(api.VcfRepairParams(input=vcf, output=vcf), check=False)
@@ -492,9 +676,9 @@ def test_vcf_whose_refs_mostly_differ_from_ref_is_refused(tmp_path, reference):
     assert not list((tmp_path / "o").glob("*.vcf.gz"))
 
 
-def test_rerun_retires_an_old_short_name_index(tmp_path):
+def test_rerun_retires_an_old_short_name_index(tmp_path, tmp_path_factory):
     """#1408 review: htslib could pick a stale sample.vcf.csi over the new index."""
-    vcf = _valid_vcf(tmp_path)
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     stale = tmp_path / "o" / "valid_prepared.vcf.csi"
     stale.parent.mkdir()
     stale.write_bytes(b"stale")
@@ -505,9 +689,11 @@ def test_rerun_retires_an_old_short_name_index(tmp_path):
     assert Path(tmp_path / "o" / "valid_prepared.vcf.gz.tbi").is_file()
 
 
-def test_bgz_output_beside_input_keeps_the_inputs_short_name_index(tmp_path):
+def test_bgz_output_beside_input_keeps_the_inputs_short_name_index(
+    tmp_path, tmp_path_factory
+):
     """#1408 review: a .vcf.bgz output must not retire valid.vcf.gz's valid.vcf.tbi."""
-    vcf = _valid_vcf(tmp_path)
+    vcf = _valid_vcf(tmp_path, tmp_path_factory)
     shared = tmp_path / "valid.vcf.tbi"
     Path(f"{vcf}.tbi").replace(shared)
 
