@@ -3,6 +3,7 @@ run at its first unfinished chunk, with the records of a single pass."""
 
 import contextlib
 import gzip
+import hashlib
 import json
 import os
 import platform
@@ -14,8 +15,9 @@ import stat
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -29,9 +31,13 @@ from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment import splice as alignment_splice
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.chunked_alignment import ChunkPlan, chunked_disk
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import GIB
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -58,71 +64,125 @@ def _revcomp(seq: str) -> str:
     return seq.translate(COMP)[::-1]
 
 
+def _session_cache_entry(
+    tmp_path_factory: pytest.TempPathFactory,
+    namespace: str,
+    key: str,
+    names: tuple[str, ...],
+    build: Callable[[Path], None],
+) -> Path:
+    """Build or reuse a session-local fixture directory atomically across workers."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    entry = cache_dir / digest
+
+    def _ready(root: Path) -> bool:
+        return (root / "complete").is_file() and all(
+            (root / name).exists() for name in names
+        )
+
+    if _ready(entry):
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if not _ready(entry):
+            staging = cache_dir / f"{digest}.{os.getpid()}.staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                (staging / "complete").touch()
+                if entry.exists():
+                    shutil.rmtree(entry)
+                staging.rename(entry)
+            except BaseException:
+                if staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+                raise
+    return entry
+
+
 @pytest.fixture(scope="module")
 def ont(tmp_path_factory):
     """A three-contig genome and an old, coordinate-sorted ONT alignment of
     it: reads on both strands with MM/ML tags, a chimeric read, a secondary
     and a supplementary record, unmapped reads, and pairs of identical reads
     stored at different places (their new records tie)."""
-    rng = random.Random(431)
-    root = tmp_path_factory.mktemp("ont")
-    genome = {name: "".join(rng.choices("ACGT", k=n)) for name, n in CONTIGS.items()}
-    ref = write_fasta(root / "ref.fa", genome)
-    names = list(genome)
-    records = []
 
-    def read(contig, pos, seq, flag=0, cigar=None, name=None):
-        name = name or str(uuid.UUID(int=rng.getrandbits(128)))
-        stored = _revcomp(seq) if flag & 16 else seq
-        cigar = cigar or f"{len(seq)}M"
+    def _build(root: Path) -> None:
+        rng = random.Random(431)
+        genome = {
+            name: "".join(rng.choices("ACGT", k=n)) for name, n in CONTIGS.items()
+        }
+        ref = write_fasta(root / "ref.fa", genome)
+        names = list(genome)
+        records = []
+
+        def read(contig, pos, seq, flag=0, cigar=None, name=None):
+            name = name or str(uuid.UUID(int=rng.getrandbits(128)))
+            stored = _revcomp(seq) if flag & 16 else seq
+            cigar = cigar or f"{len(seq)}M"
+            records.append(
+                (contig, pos, f"{name}\t{flag}\t{contig}\t{pos}\t60\t{cigar}\t*\t0\t0"
+                 f"\t{stored}\t{'5' * len(seq)}\tRG:Z:r\t{MODS}\tMN:i:{len(seq)}")
+            )  # fmt: skip
+            return name
+
+        for _ in range(240):
+            contig = rng.choices(names, weights=list(CONTIGS.values()))[0]
+            length = rng.randint(800, 3000)
+            pos = rng.randint(1, CONTIGS[contig] - length)
+            seq = genome[contig][pos - 1 : pos - 1 + length]
+            flag = rng.choice([0, 16])
+            read(contig, pos, _revcomp(seq) if flag else seq, flag)
+        # The same chr2 sequence, also stored (misaligned) early on chr1.
+        for pos in (1_000, 50_000):
+            seq = genome["chr2"][150_000 + pos : 152_000 + pos]
+            read("chr1", 1_200_000 + pos, seq)
+            read("chr2", 150_001 + pos, seq)
+        chimera = genome["chr1"][9_000:11_000] + genome["chr3"][20_000:22_000]
+        name = read("chr1", 9_001, chimera, cigar="2000M2000S")
         records.append(
-            (contig, pos, f"{name}\t{flag}\t{contig}\t{pos}\t60\t{cigar}\t*\t0\t0"
-             f"\t{stored}\t{'5' * len(seq)}\tRG:Z:r\t{MODS}\tMN:i:{len(seq)}")
+            ("chr3", 20_001, f"{name}\t2048\tchr3\t20001\t60\t2000H2000M\t*\t0\t0"
+             f"\t{genome['chr3'][20_000:22_000]}\t{'5' * 2000}\tRG:Z:r")
         )  # fmt: skip
-        return name
+        records.append(
+            ("chr2", 7_001, f"{name}\t256\tchr2\t7001\t0\t4000M\t*\t0\t0\t*\t*\tRG:Z:r")
+        )
+        records.sort(key=lambda r: (names.index(r[0]), r[1]))
+        unmapped = [
+            f"{uuid.UUID(int=rng.getrandbits(128))}\t4\t*\t0\t0\t*\t*\t0\t0\t{s}"
+            f"\t{'5' * len(s)}\tRG:Z:r\t{MODS}\tMN:i:{len(s)}"
+            for s in ("".join(rng.choices("ACGT", k=1500)) for _ in range(6))
+        ]
+        header = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{n}\tLN:{length}" for n, length in CONTIGS.items()),
+            "@RG\tID:r\tPL:ONT\tSM:HG002",
+        ]
+        # sam_to_bam supplies the BAI needed by region reads and _serving().
+        bam = sam_to_bam([*header, *(r[2] for r in records), *unmapped], root / "x.bam")
+        # Small CRAM slices split contigs in the index and can span two contigs.
+        cram = str(root / "x.cram")
+        run_command(["samtools", "view", "-C", "-T", ref,
+                     "--output-fmt-option", "seqs_per_slice=20",
+                     "--output-fmt-option", "multi_seq_per_slice=1",
+                     "-o", cram, bam])  # fmt: skip
+        run_command(["samtools", "index", cram])
 
-    for _ in range(240):
-        contig = rng.choices(names, weights=list(CONTIGS.values()))[0]
-        length = rng.randint(800, 3000)
-        pos = rng.randint(1, CONTIGS[contig] - length)
-        seq = genome[contig][pos - 1 : pos - 1 + length]
-        flag = rng.choice([0, 16])
-        read(contig, pos, _revcomp(seq) if flag else seq, flag)
-    # The same chr2 sequence, also stored (misaligned) early on chr1.
-    for pos in (1_000, 50_000):
-        seq = genome["chr2"][150_000 + pos : 152_000 + pos]
-        read("chr1", 1_200_000 + pos, seq)
-        read("chr2", 150_001 + pos, seq)
-    chimera = genome["chr1"][9_000:11_000] + genome["chr3"][20_000:22_000]
-    name = read("chr1", 9_001, chimera, cigar="2000M2000S")
-    records.append(
-        ("chr3", 20_001, f"{name}\t2048\tchr3\t20001\t60\t2000H2000M\t*\t0\t0"
-         f"\t{genome['chr3'][20_000:22_000]}\t{'5' * 2000}\tRG:Z:r")
-    )  # fmt: skip
-    records.append(
-        ("chr2", 7_001, f"{name}\t256\tchr2\t7001\t0\t4000M\t*\t0\t0\t*\t*\tRG:Z:r")
+    root = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-ont",
+        "ont-v1",
+        ("ref.fa", "ref.fa.fai", "x.bam", "x.bam.bai", "x.cram", "x.cram.crai"),
+        _build,
     )
-    records.sort(key=lambda r: (names.index(r[0]), r[1]))
-    unmapped = [
-        f"{uuid.UUID(int=rng.getrandbits(128))}\t4\t*\t0\t0\t*\t*\t0\t0\t{s}"
-        f"\t{'5' * len(s)}\tRG:Z:r\t{MODS}\tMN:i:{len(s)}"
-        for s in ("".join(rng.choices("ACGT", k=1500)) for _ in range(6))
-    ]
-    header = [
-        "@HD\tVN:1.6\tSO:coordinate",
-        *(f"@SQ\tSN:{n}\tLN:{length}" for n, length in CONTIGS.items()),
-        "@RG\tID:r\tPL:ONT\tSM:HG002",
-    ]
-    # sam_to_bam supplies the BAI needed by region reads and _serving().
-    bam = sam_to_bam([*header, *(r[2] for r in records), *unmapped], root / "x.bam")
-    # Small CRAM slices split contigs in the index and can span two contigs.
-    cram = str(root / "x.cram")
-    run_command(["samtools", "view", "-C", "-T", ref,
-                 "--output-fmt-option", "seqs_per_slice=20",
-                 "--output-fmt-option", "multi_seq_per_slice=1",
-                 "-o", cram, bam])  # fmt: skip
-    run_command(["samtools", "index", cram])
-    return {"ref": str(ref), "bam": bam, "cram": cram}
+    return {
+        "ref": str(root / "ref.fa"),
+        "bam": str(root / "x.bam"),
+        "cram": str(root / "x.cram"),
+    }
 
 
 def _chunk_size(source):
@@ -140,7 +200,7 @@ def _two_chunks(source):
 def _realign(source, ref, out, *extra):
     run_wgsextract(
         "reads", "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
-        "--platform", "ont", "--threads", "2", "--memory", "256M",
+        "--platform", "ont", "--threads", "1", "--memory", "256M",
         "--no-preflight", *extra,
     )  # fmt: skip
 
@@ -159,25 +219,47 @@ def _records(path, ref):
 @pytest.fixture(scope="module")
 def whole_realign(ont, tmp_path_factory):
     """One-pass baselines for BAM (from BAM) and CRAM (from CRAM) outputs."""
-    root = tmp_path_factory.mktemp("whole-realign")
-    baselines = {}
-    with (
-        pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(cache_minimap2_index=True),
-    ):
-        install_tool_version_cache(mp)
-        for source, output in (("bam", "BAM"), ("cram", "CRAM")):
-            ext = output.lower()
-            out = root / ext
-            _realign(
-                ont[source], ont["ref"], out, "--format", output, "--chunk-size", "0"
-            )
-            aligned = str(out / f"x_aligned.{ext}")
-            baselines[output] = (
-                _records(aligned, ont["ref"]),
-                _view("idxstats", aligned),
-            )
-    return baselines
+
+    def _build(root: Path) -> None:
+        baselines = {}
+        with (
+            pytest.MonkeyPatch.context() as mp,
+            spawn_hooks_context(cache_minimap2_index=True),
+        ):
+            install_tool_version_cache(mp)
+            for source, output in (("bam", "BAM"), ("cram", "CRAM")):
+                ext = output.lower()
+                out = root / ext
+                _realign(
+                    ont[source],
+                    ont["ref"],
+                    out,
+                    "--format",
+                    output,
+                    "--chunk-size",
+                    "0",
+                )
+                aligned = str(out / f"x_aligned.{ext}")
+                header, recs = _records(aligned, ont["ref"])
+                baselines[output] = {
+                    "header": header,
+                    "records": recs,
+                    "idxstats": _view("idxstats", aligned),
+                }
+        (root / "baselines.json").write_text(json.dumps(baselines), encoding="utf-8")
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-whole",
+        json.dumps(ont, sort_keys=True),
+        ("baselines.json",),
+        _build,
+    )
+    raw = json.loads((entry / "baselines.json").read_text(encoding="utf-8"))
+    return {
+        output: ((item["header"], item["records"]), item["idxstats"])
+        for output, item in raw.items()
+    }
 
 
 @needs_tools("samtools", "minimap2")
@@ -216,16 +298,34 @@ def _cram_records(path, ref):
 
 @pytest.fixture(scope="module")
 def default_chunked_cram(ont, tmp_path_factory):
-    root, source = tmp_path_factory.mktemp("default-chunked-cram"), ont["bam"]
-    with (
-        pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(cache_minimap2_index=True, in_process_chunk_groups=True),
-    ):
-        install_tool_version_cache(mp)
-        _realign(source, ont["ref"], root, "--format", "CRAM",
-                 "--chunk-size", _two_chunks(source))  # fmt: skip
-    output = root / "x_aligned.cram"
-    return _cram_records(output, ont["ref"]), output.stat().st_size
+    def _build(root: Path) -> None:
+        source = ont["bam"]
+        with (
+            pytest.MonkeyPatch.context() as mp,
+            spawn_hooks_context(
+                cache_minimap2_index=True, in_process_chunk_groups=True
+            ),
+        ):
+            install_tool_version_cache(mp)
+            _realign(source, ont["ref"], root, "--format", "CRAM",
+                     "--chunk-size", _two_chunks(source))  # fmt: skip
+        output = root / "x_aligned.cram"
+        data = {
+            "records": _cram_records(output, ont["ref"]),
+            "size": output.stat().st_size,
+        }
+        (root / "default_cram.json").write_text(json.dumps(data), encoding="utf-8")
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-default-cram",
+        json.dumps([ont["bam"], ont["ref"]]),
+        ("default_cram.json",),
+        _build,
+    )
+    raw = json.loads((entry / "default_cram.json").read_text(encoding="utf-8"))
+    records = [(*row[:11], tuple(row[11])) for row in raw["records"]]
+    return records, raw["size"]
 
 
 @needs_tools("samtools", "minimap2")
@@ -507,19 +607,209 @@ def _realign_in_process(argv, *, cwd=None):
     )
 
 
+class _KilledProcess:
+    """Popen-compatible fake that simulates an immediate SIGKILL (exit 137)."""
+
+    def __init__(
+        self,
+        args: list[str],
+        *,
+        stdout_pipe: bool = False,
+        stderr_pipe: bool = False,
+        text_mode: bool = False,
+    ) -> None:
+        self.args = args
+        self.pid = 0
+        self.returncode: int | None = 137
+        self.stdin: Any = None
+        self._text_mode = text_mode
+        self.stdout = self._closed_pipe(text_mode) if stdout_pipe else None
+        self.stderr = self._closed_pipe(text_mode) if stderr_pipe else None
+
+    @staticmethod
+    def _closed_pipe(text_mode: bool) -> Any:
+        r_fd, w_fd = os.pipe()
+        os.close(w_fd)
+        return os.fdopen(r_fd, "r" if text_mode else "rb")
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: object, **_kwargs: object) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        assert self.returncode is not None
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input, timeout
+        empty: Any = "" if self._text_mode else b""
+        return empty, empty
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+
+def _kill_chunked_in_process(
+    argv: Sequence[str], die: str, after: int, *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run ``reads realign`` in-process and abort on the ``after``-th matching tool call."""
+    # Pre-resolve executable paths before installing spawn hooks.
+    resolved_tools: dict[str, str] = {}
+    for tool_name in _LOGGED_TOOLS:
+        found = shutil.which(tool_name)
+        if found is not None:
+            resolved_tools[os.path.normcase(os.path.abspath(found))] = tool_name
+
+    pattern = re.compile(die)
+    matches = 0
+    cli_argv = ["reads", "realign", *argv]
+
+    with (
+        pytest.MonkeyPatch.context() as mp,
+        spawn_hooks_context(
+            cache_minimap2_index=True,
+            in_process_chunk_groups=True,
+        ),
+    ):
+        install_tool_version_cache(mp)
+        real_spawn = process_registry.ProcessRegistry.spawn
+        real_terminate_trees = process_registry.terminate_trees
+
+        def safe_terminate_trees(processes: Sequence[Any]) -> None:
+            real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+            if not real:
+                return
+            real_terminate_trees(real)
+
+        def killing_spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[object],
+            **kwargs: Any,
+        ) -> Any:
+            nonlocal matches
+            parts = [str(part) for part in command]
+            if not parts:
+                return real_spawn(self, key, command, **kwargs)
+            exe = parts[0]
+            env = kwargs.get("env")
+            if (env is not None and not os.path.isabs(exe)) or "--version" in parts[1:]:
+                return real_spawn(self, key, command, **kwargs)
+            if os.path.isabs(exe) or os.sep in exe or (os.altsep and os.altsep in exe):
+                resolved_exe: str | None = os.path.normcase(os.path.abspath(exe))
+            else:
+                located = shutil.which(exe)
+                resolved_exe = (
+                    os.path.normcase(os.path.abspath(located)) if located else None
+                )
+            tool_name = resolved_tools.get(resolved_exe) if resolved_exe else None
+            if tool_name is None:
+                return real_spawn(self, key, command, **kwargs)
+            call_line = f"{tool_name} {' '.join(parts[1:])}"
+            if pattern.search(call_line):
+                matches += 1
+                if matches >= after:
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("encoding")
+                        or kwargs.get("universal_newlines")
+                    )
+                    return _KilledProcess(
+                        parts,
+                        stdout_pipe=kwargs.get("stdout") == subprocess.PIPE,
+                        stderr_pipe=kwargs.get("stderr") == subprocess.PIPE,
+                        text_mode=text_mode,
+                    )
+            return real_spawn(self, key, command, **kwargs)
+
+        mp.setattr(process_registry, "terminate_trees", safe_terminate_trees)
+        mp.setattr(core_utils, "terminate_trees", safe_terminate_trees)
+        mp.setattr(process_registry.ProcessRegistry, "spawn", killing_spawn)
+        returncode, stdout, stderr = run_cli_in_process(cli_argv, cwd=cwd)
+    return subprocess.CompletedProcess(
+        [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],
+        returncode,
+        stdout,
+        stderr,
+    )
+
+
 def _chunked_argv(ont, out):
     return ["--input", ont["cram"], "--ref", ont["ref"], "--outdir", str(out),
-            "--platform", "ont", "--threads", "2", "--memory", "256M",
+            "--platform", "ont", "--threads", "1", "--memory", "256M",
             "--chunk-size", _chunk_size(ont["cram"])]  # fmt: skip
 
 
 @pytest.fixture(scope="module")
 def clean_chunked_resume(ont, tmp_path_factory):
-    root = tmp_path_factory.mktemp("clean-chunked-resume")
-    clean, calls = _realign_in_process(_chunked_argv(ont, root) + ["--no-preflight"])
-    assert clean.returncode == 0, clean.stderr
-    bam = str(root / "x_aligned.bam")
-    return _records(bam, ont["ref"]), _view("idxstats", bam), calls, root
+    def _build(root: Path) -> None:
+        out = root / "out"
+        clean, calls = _realign_in_process(_chunked_argv(ont, out) + ["--no-preflight"])
+        assert clean.returncode == 0, clean.stderr
+        bam = str(out / "x_aligned.bam")
+        header, recs = _records(bam, ont["ref"])
+        meta = {
+            "header": header,
+            "records": recs,
+            "idxstats": _view("idxstats", bam),
+            "calls": calls,
+        }
+        (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-clean-resume",
+        json.dumps([ont["cram"], ont["ref"]]),
+        ("meta.json", "out"),
+        _build,
+    )
+    meta = json.loads((entry / "meta.json").read_text(encoding="utf-8"))
+    return (
+        (meta["header"], meta["records"]),
+        meta["idxstats"],
+        meta["calls"],
+        entry / "out",
+    )
+
+
+def _kill_chunked_subprocess_fast(
+    tmp_path: Path, argv: Sequence[str], die: str, after: int
+) -> subprocess.CompletedProcess[str]:
+    """Run ``reads realign`` in a real subprocess with bash kill-9 shims,
+    enabling in-process chunk-group splitting and cached tool versions."""
+    shims, _ = _dying_tools(tmp_path, die, after)
+    (tmp_path / "count").unlink(missing_ok=True)
+    (tmp_path / "die").write_text("", encoding="utf-8")
+    cli_argv = ["reads", "realign", *argv]
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
+    bootstrap = (
+        "import runpy, pytest\n"
+        "from tests.fakes.in_process_cli import spawn_hooks_context\n"
+        "from tests.tool_version_cache import install_tool_version_cache\n"
+        "with pytest.MonkeyPatch.context() as mp, "
+        "spawn_hooks_context(in_process_chunk_groups=True):\n"
+        "    install_tool_version_cache(mp)\n"
+        "    runpy.run_module('wgsextract_cli.main', run_name='__main__')\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", bootstrap, *cli_argv],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        start_new_session=True,
+    ) as run:
+        (tmp_path / "run.pid").write_text(str(run.pid), encoding="utf-8")
+        stdout, stderr = run.communicate()
+    return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 
 
 @pytest.fixture(scope="module")
@@ -527,13 +817,57 @@ def killed_chunked_states(ont, tmp_path_factory):
     """Build reusable killed chunked-realign snapshots once per kill point."""
     if platform.system() == "Windows":
         return {}
-    states: dict[tuple[str, int], Path] = {}
-    for die, after in ((MAPPING, 3), (GROUP_SORT, 2)):
-        root = tmp_path_factory.mktemp(f"killed-{after}")
-        out = root / "out"
-        _kill_chunked_run(root, ont, out, die, after)
-        states[(die, after)] = out
-    return states
+
+    def _build(root: Path) -> None:
+        mid_chunk = root / "mid-chunk"
+        killed = _kill_chunked_in_process(
+            [*_chunked_argv(ont, mid_chunk), "--no-preflight"], MAPPING, 3
+        )
+        assert killed.returncode != 0
+
+        mid_assembly = root / "mid-assembly"
+        shutil.copytree(mid_chunk, mid_assembly)
+        work_asm = root / "work-asm"
+        work_asm.mkdir()
+        killed = _kill_chunked_subprocess_fast(
+            work_asm,
+            [*_chunked_argv(ont, mid_assembly), "--no-preflight"],
+            GROUP_SORT,
+            2,
+        )
+        assert killed.returncode != 0
+
+        mid_index = root / "mid-index"
+        shutil.copytree(mid_assembly, mid_index)
+        killed = _kill_chunked_in_process(
+            [*_chunked_argv(ont, mid_index), "--no-preflight"], INDEXING, 1
+        )
+        if killed.returncode == 0:
+            # Fallback when sambamba is absent and samtools index uses restricted_hts_env.
+            shutil.rmtree(mid_index)
+            shutil.copytree(mid_assembly, mid_index)
+            work_idx = root / "work-idx"
+            work_idx.mkdir()
+            killed = _kill_chunked_subprocess_fast(
+                work_idx,
+                [*_chunked_argv(ont, mid_index), "--no-preflight"],
+                INDEXING,
+                1,
+            )
+        assert killed.returncode != 0
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-killed",
+        json.dumps([ont["cram"], ont["ref"]]),
+        ("mid-chunk", "mid-assembly", "mid-index"),
+        _build,
+    )
+    return {
+        (MAPPING, 3): entry / "mid-chunk",
+        (GROUP_SORT, 2): entry / "mid-assembly",
+        (INDEXING, 1): entry / "mid-index",
+    }
 
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
@@ -737,12 +1071,11 @@ def test_a_url_realigns_in_chunks_like_the_local_file(
     and removed after."""
     work = tmp_path / "work"
     work.mkdir()
-    shims, _ = _dying_tools(tmp_path, MAPPING, 3)
     with _serving(ont, source) as (server, local, url):
         size = _chunk_size(str(local))
-        argv = ["--input", url, "--ref", ont["ref"], "--threads", "2",
+        argv = ["--input", url, "--ref", ont["ref"], "--threads", "1",
                 "--memory", "256M", "--chunk-size", size, "--no-preflight"]  # fmt: skip
-        killed = _realign_cli(tmp_path, shims, argv, True, cwd=work)
+        killed = _kill_chunked_in_process(argv, MAPPING, 3, cwd=work)
         resumed, _ = _realign_in_process(argv, cwd=work)
     assert killed.returncode != 0
     assert resumed.returncode == 0, resumed.stderr
@@ -931,24 +1264,30 @@ def test_an_unreachable_url_is_named_as_written(tmp_path, ont, url):
     assert f"Can't reach {url}" in str(error.value)
 
 
-_FAKE_WGSE_MINIMAP2 = """\
-import os, sys
-
-args = sys.argv[1:]
-if args[:1] == ["capabilities"]:
-    sys.stdout.write({capabilities!r})
-    sys.exit(0)
-gpu = args[:2] == ["--backend", "auto"]
-if gpu:
-    args = args[2:]
+_FAKE_WGSE_MINIMAP2_SH = """\
+#!/usr/bin/env bash
+if [ "${{1:-}}" = "capabilities" ]; then
+  printf '%s\\n' {capabilities}
+  exit 0
+fi
+gpu=0
+if [ "${{1:-}}" = "--backend" ] && [ "${{2:-}}" = "auto" ]; then
+  gpu=1
+  shift 2
+fi
 # Logs each chunk's mapping (minimap2 reading the chunk from stdin), and dies
 # on the third while the die file exists.
-if args[-1:] == ["-"]:
-    with open({log!r}, "a") as log:
-        log.write(("gpu" if gpu else "cpu") + "\\n")
-    if os.path.exists({die!r}) and len(open({log!r}).read().split()) == 3:
-        sys.exit(1)
-os.execv({real!r}, ["minimap2", *args])
+if [ "${{@: -1}}" = "-" ]; then
+  if [ "$gpu" = "1" ]; then
+    echo gpu >> {log}
+  else
+    echo cpu >> {log}
+  fi
+  if [ -f {die} ] && [ "$(wc -w < {log})" -eq 3 ]; then
+    exit 1
+  fi
+fi
+exec {real} "$@"
 """
 
 
@@ -960,7 +1299,6 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     """#752 review: wgse-minimap2 --backend auto writes the CPU's records, so
     a GPU that was busy when the run was killed and is free when it resumes
     (or the reverse) must not discard the finished chunks."""
-    from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.commands.alignment import backends
     from wgsextract_cli.core import native_aligners
 
@@ -974,8 +1312,11 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     # test checks chunk reuse, not the runner's load.
     monkeypatch.setattr(backends, "available_memory", lambda: 64 * GIB)
     bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     die, log = tmp_path / "die", tmp_path / "mappings.log"
+    real_minimap2 = shutil.which("minimap2")
+    assert real_minimap2 is not None
 
     def install(cuda: bool) -> None:
         capabilities = {
@@ -985,10 +1326,17 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
             "cuda_available": cuda, "cuda_hardware_supported": cuda,
             "cpu_available": True,
         }  # fmt: skip
-        python_tool(bindir, "wgse-minimap2", _FAKE_WGSE_MINIMAP2.format(
-            capabilities=json.dumps(capabilities) + "\n", die=str(die),
-            log=str(log), real=shutil.which("minimap2"),
-        ))  # fmt: skip
+        script = bindir / "wgse-minimap2"
+        script.write_text(
+            _FAKE_WGSE_MINIMAP2_SH.format(
+                capabilities=shlex.quote(json.dumps(capabilities)),
+                die=shlex.quote(str(die)),
+                log=shlex.quote(str(log)),
+                real=shlex.quote(real_minimap2),
+            ),
+            encoding="utf-8",
+        )
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
 
     def realign_to(out: str) -> list[str]:
         log.unlink(missing_ok=True)
