@@ -8,6 +8,8 @@ import os
 import random
 import shutil
 import subprocess
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -16,6 +18,7 @@ import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
 from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     caller_output_names,
     needs_htslib,
@@ -25,24 +28,32 @@ from tests.htslib_helpers import (
     vcf_body,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     _CompletedProcess,
     _deliver_stream,
-    fast_bgzip_bytes,
     read_vcf_info,
     read_vcf_rows,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import CallAllParams, CallSvParams
 from wgsextract_cli.commands.call import structural
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_delly = needs_tools("delly", "bcftools", "bgzip", "tabix", "samtools")
@@ -55,12 +66,14 @@ _SAMPLE_TEMPLATES: dict[tuple[bool, bool], tuple[Path, Path]] = {}
 _LONG_READ_REF_TEMPLATE: Path | None = None
 _LONG_READ_BAM_TEMPLATES: dict[str, Path] = {}
 _ACTIVE_LONG_READ_LAUNCHERS: dict[Path, tuple[str, Path, Path]] = {}
+_PYSAM_LOCK = threading.Lock()
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _structural_template_dir(tmp_path_factory: pytest.TempPathFactory) -> None:
     global _SAMPLE_TEMPLATE_ROOT, _LONG_READ_REF_TEMPLATE
-    _SAMPLE_TEMPLATE_ROOT = tmp_path_factory.mktemp("structural-templates")
+    _SAMPLE_TEMPLATE_ROOT = shared_basetemp_cache(tmp_path_factory, "structural")
+    _SAMPLE_TEMPLATE_ROOT.mkdir(parents=True, exist_ok=True)
     _SAMPLE_TEMPLATES.clear()
     _LONG_READ_REF_TEMPLATE = None
     _LONG_READ_BAM_TEMPLATES.clear()
@@ -76,6 +89,29 @@ def _copy_sample_files(src_bam: Path, src_ref: Path, dest: Path) -> tuple[str, s
     return str(dst_bam), str(dst_ref)
 
 
+def _atomic_template_dir(name: str, files: tuple[str, ...], build: Any) -> Path | None:
+    if _SAMPLE_TEMPLATE_ROOT is None:
+        return None
+    root = _SAMPLE_TEMPLATE_ROOT / name
+    ready = root / "complete"
+    if ready.is_file() and all((root / f).is_file() for f in files):
+        return root
+    staging = _SAMPLE_TEMPLATE_ROOT / f"{name}.{os.getpid()}.staging"
+    with build_lock(str(root) + ".lock"):
+        if not (ready.is_file() and all((root / f).is_file() for f in files)):
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+    return root
+
+
 def _sample(
     tmp_path: Path, deletion: bool = True, *, reference_only_contig: bool = False
 ) -> tuple[str, str]:
@@ -86,52 +122,56 @@ def _sample(
     cached = _SAMPLE_TEMPLATES.get(key)
     if cached is not None:
         return _copy_sample_files(cached[0], cached[1], tmp_path)
-    build_dir = (
-        _SAMPLE_TEMPLATE_ROOT / f"del{int(deletion)}_ref{int(reference_only_contig)}"
-        if _SAMPLE_TEMPLATE_ROOT is not None
-        else tmp_path
-    )
-    build_dir.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(1)
-    seq = "".join(rng.choice("ACGT") for _ in range(GENOME))
-    contigs = {"chr1": seq}
-    if reference_only_contig:
-        contigs["chr2"] = "ACGT"
-    ref = write_fasta(build_dir / "ref.fa", contigs)
-    start, end = DELETION if deletion else (GENOME, GENOME)
-    sample = seq[:start] + seq[end:]
 
-    def ref_pos(pos: int) -> int:  # 1-based reference position of a sample one
-        return pos + 1 if pos < start else pos + 1 + end - start
+    def _build(build_dir: Path) -> None:
+        rng = random.Random(1)
+        seq = "".join(rng.choice("ACGT") for _ in range(GENOME))
+        contigs = {"chr1": seq}
+        if reference_only_contig:
+            contigs["chr2"] = "ACGT"
+        write_fasta(build_dir / "ref.fa", contigs)
+        start, end = DELETION if deletion else (GENOME, GENOME)
+        sample = seq[:start] + seq[end:]
 
-    lines = [
-        "@HD\tVN:1.6\tSO:coordinate",
-        f"@SQ\tSN:chr1\tLN:{GENOME}",
-        "@SQ\tSN:chrUn_decoy\tLN:1000",
-        "@RG\tID:1\tSM:S\tPL:ILLUMINA",
-    ]
-    qual = "I" * 100
-    for i, a in enumerate(range(0, len(sample) - 500, 6)):
-        b = a + rng.randint(280, 320) - 100
-        if a < start < a + 100 or b < start < b + 100:
-            continue  # no split reads: the pairs' spans show the deletion
-        r1, r2 = ref_pos(a), ref_pos(b)
-        tlen = r2 + 100 - r1
-        lines += [
-            f"p{i}\t99\tchr1\t{r1}\t60\t100M\t=\t{r2}\t{tlen}\t{sample[a : a + 100]}"
-            f"\t{qual}\tRG:Z:1",
-            f"p{i}\t147\tchr1\t{r2}\t60\t100M\t=\t{r1}\t{-tlen}\t"
-            f"{sample[b : b + 100]}\t{qual}\tRG:Z:1",
+        def ref_pos(pos: int) -> int:  # 1-based reference position of a sample one
+            return pos + 1 if pos < start else pos + 1 + end - start
+
+        lines = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            f"@SQ\tSN:chr1\tLN:{GENOME}",
+            "@SQ\tSN:chrUn_decoy\tLN:1000",
+            "@RG\tID:1\tSM:S\tPL:ILLUMINA",
         ]
-    lines.append(
-        f"d0\t65\tchr1\t5001\t60\t100M\tchrUn_decoy\t100\t0\t{seq[5000:5100]}\t{qual}"
-        "\tRG:Z:1"
+        qual = "I" * 100
+        for i, a in enumerate(range(0, len(sample) - 500, 6)):
+            b = a + rng.randint(280, 320) - 100
+            if a < start < a + 100 or b < start < b + 100:
+                continue  # no split reads: the pairs' spans show the deletion
+            r1, r2 = ref_pos(a), ref_pos(b)
+            tlen = r2 + 100 - r1
+            lines += [
+                f"p{i}\t99\tchr1\t{r1}\t60\t100M\t=\t{r2}\t{tlen}\t{sample[a : a + 100]}"
+                f"\t{qual}\tRG:Z:1",
+                f"p{i}\t147\tchr1\t{r2}\t60\t100M\t=\t{r1}\t{-tlen}\t"
+                f"{sample[b : b + 100]}\t{qual}\tRG:Z:1",
+            ]
+        lines.append(
+            f"d0\t65\tchr1\t5001\t60\t100M\tchrUn_decoy\t100\t0\t{seq[5000:5100]}\t{qual}"
+            "\tRG:Z:1"
+        )
+        sam_to_bam(lines, build_dir / "s.bam")
+
+    entry = _atomic_template_dir(
+        f"del{int(deletion)}_ref{int(reference_only_contig)}",
+        ("s.bam", "s.bam.bai", "ref.fa", "ref.fa.fai"),
+        _build,
     )
-    bam = Path(sam_to_bam(lines, build_dir / "s.bam"))
-    if _SAMPLE_TEMPLATE_ROOT is not None:
-        _SAMPLE_TEMPLATES[key] = (bam, ref)
-        return _copy_sample_files(bam, ref, tmp_path)
-    return str(bam), str(ref)
+    if entry is not None:
+        pair = (entry / "s.bam", entry / "ref.fa")
+        _SAMPLE_TEMPLATES[key] = pair
+        return _copy_sample_files(pair[0], pair[1], tmp_path)
+    _build(tmp_path)
+    return str(tmp_path / "s.bam"), str(tmp_path / "ref.fa")
 
 
 def _records(vcf: Path, region: str | None = None) -> list[tuple[str, ...]]:
@@ -357,8 +397,8 @@ def test_region_extraction_and_delly_failures_are_reported(tmp_path):
         assert refused.value.code == "index_missing"
     # A corrupt block past the header fails the region's extraction.
     corrupt = tmp_path / "corrupt.bam"
-    shutil.copy(bam, corrupt)
-    run_command([get_tool_path("samtools"), "index", str(corrupt)])
+    shutil.copyfile(bam, corrupt)
+    shutil.copyfile(f"{bam}.bai", f"{corrupt}.bai")
     data = bytearray(corrupt.read_bytes())
     data[len(data) // 2] ^= 0xFF
     corrupt.write_bytes(bytes(data))
@@ -475,7 +515,11 @@ def _run_fake_caller_in_process(
         return 3, "", ""
     vcf = header_path.read_text(encoding="utf-8") + state["records"]
     if args[:1] == ["discover"]:
-        fast_bgzip_bytes(args[-1], b"# svsig\nX\t0\tchr1\t100\n")
+        assert _pysam is not None
+        target = Path(args[-1])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with _PYSAM_LOCK, _pysam.BGZFile(str(target), "wb") as sink:
+            sink.write(b"# svsig\nX\t0\tchr1\t100\n")
     elif args[:1] == ["call"]:
         with gzip.open(args[-2], "rb") as svsig_stream:
             assert svsig_stream.read().startswith(b"# svsig")
@@ -487,40 +531,183 @@ def _run_fake_caller_in_process(
     return 0, "", ""
 
 
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _run_pysam_structural_query(
+    resolved: Path,
+    args: list[str],
+    *,
+    samtools_exe: Path | None,
+    tabix_exe: Path | None,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or not args or args == ["--version"]:
+        return None
+    if samtools_exe is not None and resolved == samtools_exe:
+        if args[0] == "view" and "-H" in args[1:]:
+            rest = args[1:]
+            ref: str | None = None
+            target: str | None = None
+            idx = 0
+            valid = True
+            while idx < len(rest):
+                tok = rest[idx]
+                if tok in ("-H", "--no-PG"):
+                    idx += 1
+                elif tok == "-T" and idx + 1 < len(rest):
+                    ref = rest[idx + 1]
+                    idx += 2
+                elif (
+                    not tok.startswith("-") and target is None and idx == len(rest) - 1
+                ):
+                    target = tok
+                    idx += 1
+                else:
+                    valid = False
+                    break
+            if valid and target and target != "-" and Path(target).is_file():
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        with _pysam.AlignmentFile(
+                            target, "rb", reference_filename=ref
+                        ) as af:
+                            return (0, str(af.header), "")
+                    except (OSError, ValueError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+        if len(args) == 2 and args[0] == "idxstats":
+            target = args[1]
+            if (
+                target.endswith(".bam")
+                and Path(target).is_file()
+                and (
+                    Path(f"{target}.bai").is_file()
+                    or Path(target).with_suffix(".bai").is_file()
+                )
+            ):
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        with _pysam.AlignmentFile(target, "rb") as af:
+                            rows = [
+                                f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                                for s in af.get_index_statistics()
+                            ]
+                            rows.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                            return (0, "".join(rows), "")
+                    except (OSError, ValueError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+        if len(args) == 2 and args[0] == "index" and args[1].endswith(".bam"):
+            target = args[1]
+            if Path(target).is_file():
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        _pysam.index(target)
+                        return (0, "", "")
+                    except (OSError, ValueError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+        return None
+
+    if tabix_exe is not None and resolved == tabix_exe:
+        force = len(args) == 10 and args[0] == "-f"
+        tabix_args = args[1:] if force else args
+        if len(tabix_args) == 9 and tabix_args[:8] == [
+            "-c",
+            "#",
+            "-s",
+            "3",
+            "-b",
+            "4",
+            "-e",
+            "4",
+        ]:
+            target = tabix_args[8]
+            if not Path(target).is_file() or (
+                not force and Path(f"{target}.tbi").exists()
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam.tabix_index(
+                        target,
+                        seq_col=2,
+                        start_col=3,
+                        end_col=3,
+                        meta_char="#",
+                        force=force,
+                    )
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+    return None
+
+
 @pytest.fixture(autouse=True)
-def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch):
+def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     _ACTIVE_LONG_READ_LAUNCHERS.clear()
-    prev_spawn = process_registry.ProcessRegistry.spawn
+    samtools_exe = _resolve_tool_exe("samtools")
+    bcftools_exe = _resolve_tool_exe("bcftools")
+    tabix_exe = _resolve_tool_exe("tabix")
+    htslib_exes = {exe for exe in (bcftools_exe, tabix_exe) if exe is not None}
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    if htslib_exes:
+        install_fast_htslib_queries(monkeypatch)
+        fast_spawn = process_registry.ProcessRegistry.spawn
+    else:
+        fast_spawn = orig_spawn
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
 
     def _spawn(
         self: process_registry.ProcessRegistry,
         name: str,
-        cmd: list[str] | tuple[str, ...],
+        cmd: Any,
         *,
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        if cmd_list and _ACTIVE_LONG_READ_LAUNCHERS:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and cmd:
+            cmd_list = [str(part) for part in cmd]
             exe = cmd_list[0]
-            env = kwargs.get("env")
-            path_env = env.get("PATH") if isinstance(env, dict) else None
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
             resolved_str = (
                 exe
                 if os.path.sep in exe or (os.path.altsep and os.path.altsep in exe)
-                else shutil.which(exe, path=path_env)
+                else shutil.which(exe)
             )
+            resolved: Path | None = None
             if resolved_str:
                 try:
                     resolved = Path(resolved_str).resolve()
                 except OSError:
                     resolved = None
-                entry = (
-                    _ACTIVE_LONG_READ_LAUNCHERS.get(resolved)
-                    if resolved is not None
-                    else None
-                )
+            if resolved is not None:
+                entry = _ACTIVE_LONG_READ_LAUNCHERS.get(resolved)
                 if entry is not None:
+                    if _pysam is None and cmd_list[1:2] == ["discover"]:
+                        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
                     tool_name, state_path, header_path = entry
                     code, stdout_text, stderr_text = _run_fake_caller_in_process(
                         tool_name, state_path, header_path, cmd_list[1:]
@@ -546,11 +733,56 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch):
                         stdout_data=out_data,
                         stderr_data=err_data,
                     )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+                cwd = kwargs.get("cwd")
+                stdin = kwargs.get("stdin")
+                same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+                compatible_stdin = stdin in (None, subprocess.DEVNULL)
+                if (
+                    same_cwd
+                    and compatible_stdin
+                    and len(cmd_list) >= 2
+                    and cmd_list[1:] != ["--version"]
+                ):
+                    result = _run_pysam_structural_query(
+                        resolved,
+                        cmd_list[1:],
+                        samtools_exe=samtools_exe,
+                        tabix_exe=tabix_exe,
+                    )
+                    if result is not None:
+                        code, stdout_text, stderr_text = result
+                        text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        stdout_target = kwargs.get("stdout")
+                        stderr_target = kwargs.get("stderr")
+                        if stderr_target == subprocess.STDOUT:
+                            stdout_text += stderr_text
+                            stderr_text = ""
+                            stderr_target = None
+                        out_stream, out_data = _deliver_stream(
+                            stdout_target, stdout_text, text=text, fallback_stream=None
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            stderr_target, stderr_text, text=text, fallback_stream=None
+                        )
+                        return _CompletedProcess(
+                            cmd_list,
+                            code,
+                            out_stream,
+                            err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+                    if resolved in htslib_exes:
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
 
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
-    yield
-    _ACTIVE_LONG_READ_LAUNCHERS.clear()
+    try:
+        yield
+    finally:
+        _ACTIVE_LONG_READ_LAUNCHERS.clear()
 
 
 class _LongReadCallers:
@@ -614,11 +846,16 @@ class _LongReadCallers:
 
 def _long_read_ref(tmp_path: Path) -> Path:
     global _LONG_READ_REF_TEMPLATE
-    if _LONG_READ_REF_TEMPLATE is None and _SAMPLE_TEMPLATE_ROOT is not None:
-        _LONG_READ_REF_TEMPLATE = write_fasta(
-            _SAMPLE_TEMPLATE_ROOT / "long_read_ref.fa", {"chr1": "ACGT" * 15_000}
+    if _LONG_READ_REF_TEMPLATE is None:
+        entry = _atomic_template_dir(
+            "long_read_ref",
+            ("long_read_ref.fa", "long_read_ref.fa.fai"),
+            lambda d: write_fasta(d / "long_read_ref.fa", {"chr1": "ACGT" * 15_000}),
         )
+        if entry is not None:
+            _LONG_READ_REF_TEMPLATE = entry / "long_read_ref.fa"
     if _LONG_READ_REF_TEMPLATE is not None:
+        tmp_path.mkdir(parents=True, exist_ok=True)
         dst = tmp_path / "ref.fa"
         shutil.copyfile(_LONG_READ_REF_TEMPLATE, dst)
         shutil.copyfile(Path(f"{_LONG_READ_REF_TEMPLATE}.fai"), Path(f"{dst}.fai"))
@@ -642,10 +879,14 @@ def _long_read_bam(tmp_path: Path, name: str = "hifi", platform: str = "") -> st
         *group,
         f"r1\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII{tag}",
     ]
-    if _SAMPLE_TEMPLATE_ROOT is not None:
-        built = Path(
-            sam_to_bam(lines, _SAMPLE_TEMPLATE_ROOT / f"lr_{platform or 'none'}.bam")
-        )
+    bam_name = f"lr_{platform or 'none'}.bam"
+    entry = _atomic_template_dir(
+        f"lr_{platform or 'none'}",
+        (bam_name, f"{bam_name}.bai"),
+        lambda d: sam_to_bam(lines, d / bam_name),
+    )
+    if entry is not None:
+        built = entry / bam_name
         _LONG_READ_BAM_TEMPLATES[platform] = built
         dst = tmp_path / f"{name}.bam"
         shutil.copyfile(built, dst)
@@ -729,7 +970,7 @@ def test_pbsv_reads_a_cram_decoded_with_the_given_reference(tmp_path, long_read)
     cram = tmp_path / "hifi.cram"
     samtools = get_tool_path("samtools")
     run_command([samtools, "view", "-C", "-T", ref, "-o", str(cram), bam])
-    moved = write_fasta(tmp_path / "moved" / "ref.fa", {"chr1": "ACGT" * 15_000})
+    moved = _long_read_ref(tmp_path / "moved")
     for path in Path(ref).parent.glob("ref.fa*"):
         path.unlink()
     out = tmp_path / "out"
@@ -748,7 +989,7 @@ def test_pacbio_falls_back_to_sniffles_without_pbsv(tmp_path, request, pacbio):
     # #852: detected PacBio reads fall back the same way as --pacbio.
     bindir = only_tools(request, "samtools", "bcftools", "bgzip", "tabix")
     callers = _LongReadCallers(bindir, tools=("sniffles",))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 15_000})
+    ref = _long_read_ref(tmp_path)
     out = tmp_path / "out"
     bam = _platform_bam(tmp_path, "PACBIO")
     result = _sv(bam, str(ref), out, pacbio=pacbio)
@@ -952,7 +1193,7 @@ def test_detected_pacbio_defaults_to_a_long_read_caller(
 def test_pacbio_without_pbsv_or_sniffles_refuses(tmp_path, request, pacbio):
     # #852: the long-read default is checked, never installed.
     only_tools(request, "samtools", "bcftools", "bgzip", "tabix")
-    ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 15_000}))
+    ref = str(_long_read_ref(tmp_path))
     bam = _platform_bam(tmp_path, "PACBIO")
     failed = _sv(bam, ref, tmp_path / "out", check=False, pacbio=pacbio)
     assert failed.exit_code == 3 and failed.error is not None

@@ -3,7 +3,9 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,13 +14,21 @@ from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import sparse_truncate
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import _prepared_short_reads
-from tests.test_staged_alignment import _align, _stage_reads
+from tests.test_staged_alignment import (
+    _REAL_PYTHON,
+    _align,
+    _InProcessWorkerProcess,
+    _stage_reads,
+)
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
-from wgsextract_cli.core import results
+from wgsextract_cli.core import process_registry, results
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.staged_alignment import (
     run_staged_alignment,
@@ -35,14 +45,110 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
 
 
+@pytest.fixture
+def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Opt-in threaded staged worker for tests that don't exercise real worker subprocess lifecycle."""
+    real_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    active_workers: list[_InProcessWorkerProcess] = []
+
+    def safe_terminate_trees(processes: Sequence[Any]) -> None:
+        fakes = [p for p in processes if isinstance(p, _InProcessWorkerProcess)]
+        real = [p for p in processes if not isinstance(p, _InProcessWorkerProcess)]
+        for worker in fakes:
+            worker.terminate()
+        if real:
+            real_terminate_trees(real)
+        for worker in fakes:
+            worker._thread.join(timeout=10)
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[object],
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not kwargs.get("shell")
+            and isinstance(command, (list, tuple))
+            and len(command) >= 4
+        ):
+            parts = [str(part) for part in command]
+            if kwargs.get("env") is not None and not os.path.isabs(parts[0]):
+                return real_spawn(self, key, command, **kwargs)
+            if (
+                parts[1:3] == ["-m", "wgsextract_cli.core.staged_alignment"]
+                and "--worker-ticket" in parts
+            ):
+                try:
+                    is_python = Path(parts[0]).resolve() == _REAL_PYTHON
+                except OSError:
+                    is_python = False
+                if is_python:
+                    stdin_obj: Any = kwargs.get("stdin")
+                    stdin_fd: int | None = None
+                    if stdin_obj is not None and hasattr(stdin_obj, "fileno"):
+                        stdin_fd = os.dup(stdin_obj.fileno())
+                    elif isinstance(stdin_obj, int) and stdin_obj >= 0:
+                        stdin_fd = os.dup(stdin_obj)
+                    worker = _InProcessWorkerProcess(
+                        parts,
+                        parts[3:],
+                        stdin_fd=stdin_fd,
+                        stderr_target=kwargs.get("stderr"),
+                    )
+                    active_workers.append(worker)
+                    return worker
+        return real_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+    try:
+        yield
+    finally:
+        for worker in active_workers:
+            if worker._thread.is_alive():
+                worker.terminate()
+            worker._thread.join(timeout=10)
+            assert not worker._thread.is_alive()
+
+
 @pytest.fixture(scope="module")
 def _staged_bwa_baseline(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    root = tmp_path_factory.mktemp("staged-bwa-baseline")
-    with pytest.MonkeyPatch.context() as mp:
-        install_tool_version_cache(mp)
-        reads = _prepared_short_reads(root, index_bwa=True)
-        baseline, _ = _align(reads, reads.ref, root / "baseline")
-    return _samtools("view", baseline), _samtools("view", "-h", baseline)
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "staged-recovery-baseline")
+    root = cache_dir / "v1"
+    records_file = root / "records.sam"
+    header_file = root / "with_header.sam"
+    ready = root / "complete"
+    if not ready.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"v1.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not ready.is_file():
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    with pytest.MonkeyPatch.context() as mp:
+                        install_tool_version_cache(mp)
+                        reads = _prepared_short_reads(staging, index_bwa=True)
+                        baseline, _ = _align(reads, reads.ref, staging / "baseline")
+                    (staging / "records.sam").write_text(
+                        _samtools("view", baseline), encoding="utf-8"
+                    )
+                    (staging / "with_header.sam").write_text(
+                        _samtools("view", "-h", baseline), encoding="utf-8"
+                    )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    return (
+        records_file.read_text(encoding="utf-8"),
+        header_file.read_text(encoding="utf-8"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -139,6 +245,7 @@ with staged_output_directory(target) as work:
 
 
 @needs_tools("bwa", "samtools", "samblaster")
+@pytest.mark.usefixtures("_in_process_staged_worker")
 def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_disk(
     tmp_path, monkeypatch
 ):
@@ -201,6 +308,7 @@ def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_dis
 
 
 @needs_tools("bwa", "samtools", "samblaster")
+@pytest.mark.usefixtures("_in_process_staged_worker")
 def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(
     tmp_path, _staged_bwa_baseline
 ):
@@ -222,6 +330,7 @@ def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(
 
 @pytest.mark.parametrize("index_suffix", [".0123", ".bwt.2bit.64"])
 @needs_tools("bwa", "bwa-mem2", "samtools", "samblaster")
+@pytest.mark.usefixtures("_in_process_staged_worker")
 def test_issue1206_resume_rejects_same_size_edit_outside_sampled_index_blocks(
     tmp_path, index_suffix
 ):
