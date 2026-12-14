@@ -2,7 +2,12 @@ package jobserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -11,6 +16,64 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
+
+// TestHelperPostReadyErrorServer acts as a fake job server subprocess that emits ready-json,
+// serves /v1 health checks, and prints a JSON {"error": ...} diagnostic line on stdout when
+// requested via /v1/emit-error so tests can deterministically prove post-ready error lines
+// do not corrupt a healthy running server.
+func TestHelperPostReadyErrorServer(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_POST_READY_ERROR") != "1" {
+		return
+	}
+	const token = "post-ready-error-secret-token-123456"
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "listen failed: %v\n", err)
+		os.Exit(1)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/v1/emit-error", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Println(`{"error":{"message":"late diagnostic error after ready"}}`)
+		w.WriteHeader(http.StatusOK)
+	})
+	go func() {
+		_ = (&http.Server{Handler: mux}).Serve(ln)
+	}()
+
+	ready, _ := json.Marshal(map[string]any{
+		"url":   fmt.Sprintf("http://127.0.0.1:%d/v1", port),
+		"token": token,
+		"pid":   os.Getpid(),
+	})
+	fmt.Println(string(ready))
+	select {}
+}
+
+func helperPostReadyErrorCommand(t *testing.T) runner.CommandSpec {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	return runner.CommandSpec{
+		Executable: exe,
+		Arguments:  []string{"-test.run=^TestHelperPostReadyErrorServer$"},
+	}
+}
 
 // TestInterleavingRefusalBeforeFastExit deterministically forces the exact schedule where
 // the child prints a refusal JSON line on stdout and exits so quickly that the supervisor
@@ -59,6 +122,82 @@ func TestInterleavingRefusalBeforeFastExit(t *testing.T) {
 	}
 }
 
+// TestInterleavingErrorLineAfterReadyLeavesHealthyServerRunning proves that once the
+// managed job server has announced readiness, a subsequent {"error": "..."} line emitted
+// on stdout cannot call recordTerminalStartupFailure or corrupt the live server state.
+func TestInterleavingErrorLineAfterReadyLeavesHealthyServerRunning(t *testing.T) {
+	pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
+
+	refusalSeen := make(chan struct{})
+	var seenOnce sync.Once
+
+	mgr := NewManager(Options{
+		Spec:           Spec{Command: helperPostReadyErrorCommand(t), StartupTimeout: 5 * time.Second},
+		BundleRoot:     t.TempDir(),
+		ProcessManager: pm,
+		ProbeReadiness: true,
+		ExtraEnv: map[string]string{
+			"GO_WANT_HELPER_POST_READY_ERROR": "1",
+		},
+	})
+	defer mgr.Close(context.Background())
+
+	mgr.onStdoutRefusalObserved = func(string) {
+		seenOnce.Do(func() { close(refusalSeen) })
+	}
+
+	addr, err := mgr.EnsureStarted(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureStarted: %v", err)
+	}
+
+	// Trigger the healthy running server to emit {"error": ...} on stdout AFTER readiness.
+	req, err := http.NewRequest(http.MethodGet, addr.URL+"/emit-error", nil)
+	if err != nil {
+		t.Fatalf("new emit-error request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+addr.Token)
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/emit-error: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /v1/emit-error, got %d", resp.StatusCode)
+	}
+
+	// Wait deterministically until onStdout has processed the post-ready error line.
+	<-refusalSeen
+
+	// ActiveAddress, StartupLog, LastError, and live HTTP readiness must all remain healthy.
+	active := mgr.ActiveAddress()
+	if active == nil || active.URL != addr.URL {
+		t.Fatalf("post-ready error line corrupted ActiveAddress: got %v, want %v", active, addr)
+	}
+	for _, entry := range mgr.StartupLog() {
+		if entry == "refused" {
+			t.Fatalf("post-ready error line polluted StartupLog: %v", mgr.StartupLog())
+		}
+	}
+	if mgr.LastError() != "" {
+		t.Fatalf("post-ready error line polluted LastError: %q", mgr.LastError())
+	}
+
+	healthReq, err := http.NewRequest(http.MethodGet, addr.URL, nil)
+	if err != nil {
+		t.Fatalf("new health request: %v", err)
+	}
+	healthReq.Header.Set("Authorization", "Bearer "+addr.Token)
+	healthResp, err := (&http.Client{Timeout: 3 * time.Second}).Do(healthReq)
+	if err != nil {
+		t.Fatalf("GET /v1 health check after post-ready error line: %v", err)
+	}
+	healthResp.Body.Close()
+	if healthResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 health check, got %d", healthResp.StatusCode)
+	}
+}
+
 // TestInterleavingEnsureStartedCoalescesWithConcurrentStop verifies that concurrent
 // EnsureStarted callers share a single startup attempt and receive a coherent error when
 // Stop() interleaves while the attempt is in flight, leaving ActiveAddress() nil.
@@ -78,6 +217,10 @@ func TestInterleavingEnsureStartedCoalescesWithConcurrentStop(t *testing.T) {
 
 	readAllowEntered := make(chan struct{})
 	releaseReadAllow := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseReadAllow) }) }
+	t.Cleanup(release)
+
 	mgr.opts.ReadAllowRemovals = func(ctx context.Context) (bool, error) {
 		close(readAllowEntered)
 		select {
@@ -133,7 +276,7 @@ func TestInterleavingEnsureStartedCoalescesWithConcurrentStop(t *testing.T) {
 		runtime.Gosched()
 	}
 
-	close(releaseReadAllow)
+	release()
 	if err := <-stopDone; err != nil {
 		t.Fatalf("Stop returned unexpected error: %v", err)
 	}

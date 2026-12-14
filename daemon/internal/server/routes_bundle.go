@@ -755,20 +755,33 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 		}
 	}
 
-	// Wait for already-admitted state.json writes to finish committing on disk.
-	stateDone := make(chan struct{})
-	go func() {
-		s.admittedStateWritesWg.Wait()
-		close(stateDone)
-	}()
-	select {
-	case <-stateDone:
-		if testHookAfterStateWriteWait != nil {
-			testHookAfterStateWriteWait()
+	// Wait for already-admitted state.json writes to finish committing on disk without
+	// abandoning a WaitGroup goroutine if the request context is cancelled or times out.
+	s.bundleMu.Lock()
+	var stateIdle <-chan struct{}
+	if s.admittedStateWrites > 0 {
+		if s.admittedStateWritesIdle == nil {
+			s.admittedStateWritesIdle = make(chan struct{})
 		}
-	case <-stopCtx.Done():
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
-		return
+		stateIdle = s.admittedStateWritesIdle
+	}
+	beforeWaitHook := s.onBeforeStateWriteWait
+	afterWaitHook := s.onAfterStateWriteWait
+	s.bundleMu.Unlock()
+
+	if beforeWaitHook != nil {
+		beforeWaitHook()
+	}
+	if stateIdle != nil {
+		select {
+		case <-stateIdle:
+		case <-stopCtx.Done():
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
+			return
+		}
+	}
+	if afterWaitHook != nil {
+		afterWaitHook()
 	}
 
 	// Replace the managed job server spec with the new bundle's jobServer spec (if managed).
@@ -1167,12 +1180,6 @@ func applyBundleStatePatch(current, patch map[string]any) {
 	}
 }
 
-// Optional white-box test hooks (nil in production).
-var (
-	testHookBeforeStateWriteAdmit func()
-	testHookAfterStateWriteWait   func()
-)
-
 func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, verify func() error) (map[string]any, error) {
 	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
 	if err != nil {
@@ -1191,17 +1198,28 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 		return nil, mapBundleStateError(serr)
 	}
 
-	if testHookBeforeStateWriteAdmit != nil {
-		testHookBeforeStateWriteAdmit()
-	}
 	s.bundleMu.RLock()
+	admitHook := s.onBeforeStateWriteAdmit
+	s.bundleMu.RUnlock()
+	if admitHook != nil {
+		admitHook()
+	}
+	s.bundleMu.Lock()
 	if s.setupContextChanging {
-		s.bundleMu.RUnlock()
+		s.bundleMu.Unlock()
 		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
 	}
-	s.admittedStateWritesWg.Add(1)
-	s.bundleMu.RUnlock()
-	defer s.admittedStateWritesWg.Done()
+	s.admittedStateWrites++
+	s.bundleMu.Unlock()
+	defer func() {
+		s.bundleMu.Lock()
+		s.admittedStateWrites--
+		if s.admittedStateWrites == 0 && s.admittedStateWritesIdle != nil {
+			close(s.admittedStateWritesIdle)
+			s.admittedStateWritesIdle = nil
+		}
+		s.bundleMu.Unlock()
+	}()
 
 	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
 	var result map[string]any

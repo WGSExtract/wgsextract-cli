@@ -20,7 +20,7 @@ func TestInterleavingConcurrentCatalogRegistryAndWorkspaceSavesRejectStaleStamp(
 	noOnline := func(context.Context, string) (bool, error) { return false, nil }
 
 	t.Run("genome-config.toml", func(t *testing.T) {
-		folder := t.TempDir()
+		folder := realTempDir(t)
 		initial := &MyGenomesEntry{
 			Folder:           folder,
 			Name:             "Initial",
@@ -82,7 +82,7 @@ func TestInterleavingConcurrentCatalogRegistryAndWorkspaceSavesRejectStaleStamp(
 	})
 
 	t.Run("library.json", func(t *testing.T) {
-		regPath := filepath.Join(t.TempDir(), "library.json")
+		regPath := filepath.Join(realTempDir(t), "library.json")
 		initReg := &RegistryFile{
 			Revision:    "rev-0",
 			Assignments: map[string]RegistryAssignment{},
@@ -127,7 +127,7 @@ func TestInterleavingConcurrentCatalogRegistryAndWorkspaceSavesRejectStaleStamp(
 	})
 
 	t.Run("wgsextract.sample.toml", func(t *testing.T) {
-		folder := t.TempDir()
+		folder := realTempDir(t)
 		sampleFile := filepath.Join(folder, "sample.bam")
 		if err := os.WriteFile(sampleFile, []byte("BAM\x01payload"), 0o600); err != nil {
 			t.Fatal(err)
@@ -211,7 +211,7 @@ func assertExactlyOneWonAndOneLibraryChanged(t *testing.T, errs []error) int {
 // lockPersonPhotoFolder serializes all operations cleanly, releases its refcounted entry,
 // and leaves at most one active person_photo.* file with no stale shadowed sibling.
 func TestInterleavingSaveAndDeletePersonPhotoStrictlySerialized(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := realTempDir(t)
 	root := filepath.Join(tmp, "genomes")
 	personDir := filepath.Join(root, "Ada Lovelace")
 	stateDir := filepath.Join(tmp, "state")

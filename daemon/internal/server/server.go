@@ -337,21 +337,27 @@ type Server struct {
 	jobMgr      *jobserver.Manager
 	setupLocker *runner.SetupLocker
 
-	bundleTransitionMu    sync.Mutex
-	bundleMu              sync.RWMutex
-	bundleRoot            string
-	workspaceDir          string
-	configFilePath        string
-	manifest              *runner.BundleManifest
-	bundleGeneration      int64
-	setupRevision         int64
-	setupContextChanging  bool
-	workspaceMoveRevision string
-	dynamicActions        map[string][]runner.ActionSpec
-	nextAdmittedRunID     uint64
-	admittedRuns          map[uint64]*admittedBundleRun
-	bundleStateWarnings   map[string]string
-	admittedStateWritesWg sync.WaitGroup
+	bundleTransitionMu      sync.Mutex
+	bundleMu                sync.RWMutex
+	bundleRoot              string
+	workspaceDir            string
+	configFilePath          string
+	manifest                *runner.BundleManifest
+	bundleGeneration        int64
+	setupRevision           int64
+	setupContextChanging    bool
+	workspaceMoveRevision   string
+	dynamicActions          map[string][]runner.ActionSpec
+	nextAdmittedRunID       uint64
+	admittedRuns            map[uint64]*admittedBundleRun
+	bundleStateWarnings     map[string]string
+	admittedStateWrites     int
+	admittedStateWritesIdle chan struct{}
+
+	// Optional white-box test hooks (nil in production).
+	onBeforeStateWriteAdmit func()
+	onAfterStateWriteWait   func()
+	onBeforeStateWriteWait  func()
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}

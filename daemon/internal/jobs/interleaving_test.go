@@ -43,6 +43,8 @@ func newInterleavingManager(t *testing.T, spawner WorkerSpawner, maxJobs int) *M
 func TestInterleavingCancelDuringSpawnBeforeWorkerPublished(t *testing.T) {
 	spawnEntered := make(chan struct{})
 	releaseSpawn := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseSpawn) }) }
 	var terminated atomic.Bool
 
 	spawner := funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
@@ -56,6 +58,9 @@ func TestInterleavingCancelDuringSpawnBeforeWorkerPublished(t *testing.T) {
 	})
 
 	mgr := newInterleavingManager(t, spawner, 1)
+	// Register barrier release AFTER newInterleavingManager so LIFO t.Cleanup unblocks
+	// Spawn() BEFORE mgr.Close() waits on workers if any assertion fails early.
+	t.Cleanup(release)
 
 	snap, err := mgr.Submit(SubmitRequest{
 		Op:     "bam/stats",
@@ -82,7 +87,7 @@ func TestInterleavingCancelDuringSpawnBeforeWorkerPublished(t *testing.T) {
 	}
 
 	// Release Spawn() and wait for the worker to be aborted and reaped.
-	close(releaseSpawn)
+	release()
 
 	finalSnap, err := mgr.Wait(context.Background(), snap.ID(), 5*time.Second)
 	if err != nil {
@@ -127,6 +132,8 @@ func TestInterleavingCancelDuringSpawnBeforeWorkerPublished(t *testing.T) {
 // BEFORE the worker process exits. completeWorker must preserve StatusSucceeded.
 func TestInterleavingCancelAfterResultEmittedPreservesSucceeded(t *testing.T) {
 	releaseExit := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseExit) }) }
 
 	spawner := funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
 		return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
@@ -140,6 +147,7 @@ func TestInterleavingCancelAfterResultEmittedPreservesSucceeded(t *testing.T) {
 	})
 
 	mgr := newInterleavingManager(t, spawner, 1)
+	t.Cleanup(release)
 
 	snap, err := mgr.Submit(SubmitRequest{
 		Op:     "bam/stats",
@@ -175,7 +183,7 @@ func TestInterleavingCancelAfterResultEmittedPreservesSucceeded(t *testing.T) {
 	if _, err := mgr.Cancel(snap.ID(), true); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
-	close(releaseExit)
+	release()
 
 	finalSnap, err := mgr.Wait(context.Background(), snap.ID(), 5*time.Second)
 	if err != nil {
@@ -263,6 +271,10 @@ func TestInterleavingExclusiveRemovalAdmissionAndRollback(t *testing.T) {
 	// 2. Start bam/remove-source and pause inside CheckRemoveSource while removalJobID is reserved.
 	checkEntered := make(chan struct{})
 	releaseCheck := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseCheck) }) }
+	t.Cleanup(release)
+
 	removeErrCh := make(chan error, 1)
 	go func() {
 		_, err := mgr.Submit(SubmitRequest{
@@ -302,7 +314,7 @@ func TestInterleavingExclusiveRemovalAdmissionAndRollback(t *testing.T) {
 	}
 
 	// 4. Reject remove-source and verify reservation rolls back cleanly.
-	close(releaseCheck)
+	release()
 	if err := <-removeErrCh; err == nil {
 		t.Fatal("expected CheckRemoveSource error")
 	}
@@ -376,7 +388,8 @@ func TestInterleavingDuplicateClientUUIDAdmission(t *testing.T) {
 // TestInterleavingEventHubSubscribePublishOverflowAndClose verifies non-blocking SSE
 // fan-out under concurrent Subscribe/Publish/Unsubscribe/Close: slow subscribers overflow
 // and disconnect cleanly without stalling Publish or fast/global subscribers, and a late
-// subscriber joining mid-stream receives strictly contiguous Seq 1..N across replay -> live.
+// subscriber joining mid-stream receives strictly contiguous, duplicate-free Seq 1..N
+// across the unfiltered replay -> live handoff.
 func TestInterleavingEventHubSubscribePublishOverflowAndClose(t *testing.T) {
 	t.Run("slow-subscriber-overflow", func(t *testing.T) {
 		hub := NewEventHub(EventHubOptions{
@@ -411,10 +424,18 @@ func TestInterleavingEventHubSubscribePublishOverflowAndClose(t *testing.T) {
 		}()
 
 		const totalProgress = 8
+		var wantSeq int64
 		publishAndAck := func(ev JobEvent) {
+			wantSeq++
 			hub.Publish(jobID, "bam/stats", ev, nil)
-			<-fastAck
-			<-globalAck
+			gotFast, ok := <-fastAck
+			if !ok || gotFast != wantSeq {
+				t.Fatalf("fastSub ack mismatch: ok=%v got=%d want=%d", ok, gotFast, wantSeq)
+			}
+			gotGlobal, gok := <-globalAck
+			if !gok || gotGlobal != wantSeq {
+				t.Fatalf("globalSub ack mismatch: ok=%v got=%d want=%d", gok, gotGlobal, wantSeq)
+			}
 		}
 		publishAndAck(JobEvent{Type: "status", Status: StatusRunning})
 		for i := 1; i <= totalProgress; i++ {
@@ -445,9 +466,13 @@ func TestInterleavingEventHubSubscribePublishOverflowAndClose(t *testing.T) {
 
 		const jobID = "20260417-120001-123456"
 		var lateWG sync.WaitGroup
-		var lateSeqs []int64
+		var rawSeqs []int64
 		midBarrier := make(chan struct{})
 		lateSubscribed := make(chan struct{})
+		var midOnce sync.Once
+		releaseMid := func() { midOnce.Do(func() { close(midBarrier) }) }
+		t.Cleanup(releaseMid)
+
 		lateWG.Add(1)
 		go func() {
 			defer lateWG.Done()
@@ -455,23 +480,20 @@ func TestInterleavingEventHubSubscribePublishOverflowAndClose(t *testing.T) {
 			sub := hub.SubscribeJob(jobID, 0, nil)
 			defer sub.Unsubscribe()
 			close(lateSubscribed)
-			var last int64
+			// Capture raw unfiltered replay + live sequences so any duplicate, missing, or
+			// out-of-order delivery is caught immediately.
 			for _, ev := range sub.Replay() {
-				lateSeqs = append(lateSeqs, ev.Seq)
-				last = ev.Seq
+				rawSeqs = append(rawSeqs, ev.Seq)
 			}
 			for ev := range sub.Events() {
-				if ev.Seq > last {
-					lateSeqs = append(lateSeqs, ev.Seq)
-					last = ev.Seq
-				}
+				rawSeqs = append(rawSeqs, ev.Seq)
 			}
 		}()
 
 		hub.Publish(jobID, "bam/stats", JobEvent{Type: "status", Status: StatusRunning}, nil)
 		for i := 1; i <= totalProgress; i++ {
 			if i == 6 {
-				close(midBarrier)
+				releaseMid()
 				<-lateSubscribed
 			}
 			hub.Publish(jobID, "bam/stats", JobEvent{Type: "progress", Stage: fmt.Sprintf("s%d", i)}, nil)
@@ -479,12 +501,12 @@ func TestInterleavingEventHubSubscribePublishOverflowAndClose(t *testing.T) {
 		hub.Publish(jobID, "bam/stats", JobEvent{Type: "status", Status: StatusSucceeded}, nil)
 
 		lateWG.Wait()
-		if len(lateSeqs) != totalProgress+2 {
-			t.Fatalf("expected late subscriber replay+live to cover all %d events without gaps, got %d (%v)", totalProgress+2, len(lateSeqs), lateSeqs)
+		if len(rawSeqs) != totalProgress+2 {
+			t.Fatalf("expected unfiltered replay+live to contain strictly %d events, got %d (%v)", totalProgress+2, len(rawSeqs), rawSeqs)
 		}
-		for i := range lateSeqs {
-			if lateSeqs[i] != int64(i+1) {
-				t.Fatalf("gap or duplicate in late subscriber replay+live at %d: %v", i, lateSeqs)
+		for i := range rawSeqs {
+			if rawSeqs[i] != int64(i+1) {
+				t.Fatalf("gap, duplicate, or reordering in unfiltered replay+live at index %d: %v", i, rawSeqs)
 			}
 		}
 	})

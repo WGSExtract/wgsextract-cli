@@ -937,10 +937,22 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		return
 	}
 
-	// Acquire move lock BEFORE starting stream so stale revision/generation checks are
-	// re-evaluated atomically under the lock and return HTTP 409/412 cleanly.
+	// Serialize workspace relocation with bundle transitions (lock order: bundleTransitionMu ->
+	// workspaceMoveMu -> bundleMu) BEFORE starting the stream so stale revision/generation checks
+	// are evaluated atomically and no bundle load can overlap a workspace move or reject its
+	// post-move state.json rewrite.
+	s.bundleTransitionMu.Lock()
+	defer s.bundleTransitionMu.Unlock()
 	s.workspaceMoveMu.Lock()
 	defer s.workspaceMoveMu.Unlock()
+
+	s.bundleMu.RLock()
+	transitioning := s.setupContextChanging
+	s.bundleMu.RUnlock()
+	if transitioning {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}, false)
+		return
+	}
 
 	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
 		writeHTTPError(w, herr, false)

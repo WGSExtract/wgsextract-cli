@@ -322,10 +322,22 @@ func (s *Server) defaultMoveWorkspace(
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
-		if serr == nil && status == bundleStateOK {
+		if serr != nil {
+			return "", remainingSource, mapBundleStateError(serr)
+		}
+		if status == bundleStateOK {
 			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
 			if relocated != nil {
-				_, _ = s.saveBundleStatePatch(bundleRoot, relocated, nil)
+				if _, perr := s.saveBundleStatePatch(bundleRoot, relocated, func() error {
+					s.bundleMu.RLock()
+					defer s.bundleMu.RUnlock()
+					if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+						return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+					}
+					return nil
+				}); perr != nil {
+					return "", remainingSource, perr
+				}
 			}
 		}
 	}

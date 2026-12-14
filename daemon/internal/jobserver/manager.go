@@ -154,8 +154,9 @@ type Manager struct {
 	onExit         func(addr *Address)
 
 	// Optional white-box test hooks (nil in production).
-	onBeforeHandleReady func(run *serverRun)
-	onJoinInFlightStart func()
+	onBeforeHandleReady     func(run *serverRun)
+	onJoinInFlightStart     func()
+	onStdoutRefusalObserved func(line string)
 }
 
 // NewManager constructs a managed job server Manager.
@@ -521,6 +522,12 @@ func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.
 	var announceOnce sync.Once
 	announce := func(res readyResult) {
 		announceOnce.Do(func() {
+			if res.err != nil || res.addr == nil {
+				// Record terminal startup failure only for the winning startup announcement so
+				// a refusal beats a fast child exit completing handle.Wait(), while an error
+				// emitted on stdout AFTER readiness can never corrupt a healthy running server.
+				m.recordTerminalStartupFailure(run, res.entry, res.err)
+			}
 			readyCh <- res
 		})
 	}
@@ -564,11 +571,13 @@ func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.
 			if refusal := parseStartupError(line); refusal != "" {
 				scrubbed := m.scrubForRun(run, refusal)
 				refusalErr := fmt.Errorf("%w: refused to start: %s", ErrJobServerUnavailable, scrubbed)
-				// Record the refusal and mark the run stopping synchronously before onStdout returns
-				// so a fast child exit completing handle.Wait() cannot overwrite startupLog/lastError
-				// with "exited" before launch() drains readyCh.
-				m.recordTerminalStartupFailure(run, "refused", refusalErr)
 				announce(readyResult{entry: "refused", err: refusalErr})
+				m.mu.Lock()
+				hook := m.onStdoutRefusalObserved
+				m.mu.Unlock()
+				if hook != nil {
+					hook(line)
+				}
 				return
 			}
 			if addr := parseReadyAddress(line, handoffToken); addr != nil {
