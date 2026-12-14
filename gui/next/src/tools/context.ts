@@ -45,7 +45,6 @@ const alignmentInputs = new Set([
   "analyze/comprehensive",
   "lineage/y-str",
   "methylation/pileup",
-  "methylation/regions",
   "qc/contamination",
   "reads/repair",
   "health/cyp2d6",
@@ -124,6 +123,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
+  if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;

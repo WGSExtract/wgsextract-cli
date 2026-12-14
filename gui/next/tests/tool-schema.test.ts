@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, pathPicker, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
+import {
+  compatibleFile,
+  fileInferenceKey,
+  primaryInputs,
+  repairDraft,
+  repairTarget,
+  sourceFormats,
+} from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
 import { toolTaskHref } from "../src/tasks/routes.ts";
@@ -614,16 +621,77 @@ test("#2181: literal_region satisfies custom extraction without sending both reg
 });
 
 test("#2301: newly curated task recipes validate inputs, hide inactive mode fields, and keep Library sources", () => {
-  // vcf/compare mode-dependent fields and validation
-  assert.deepEqual(inactiveFields("vcf/compare", {}).sort(), ["exclude", "include", "reference_evidence"]);
+  // vcf/compare keeps reference_evidence active in concordance mode and validates labels/modes
+  assert.deepEqual(inactiveFields("vcf/compare", {}).sort(), ["exclude", "include"]);
   assert.deepEqual(inactiveFields("vcf/compare", { mode: "shared" }).sort(), ["emit_partition_vcfs", "emit_variants"]);
   assert.ok(recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "/a.vcf.gz" }).callset);
   assert.ok(
-    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\na=/b.vcf.gz" }).callset
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "1bad=/a.vcf.gz\nb=/b.vcf.gz" }).callset
+  );
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\nb=/b.vcf.gz\na=/c.vcf.gz" })
+      .callset
   );
   assert.deepEqual(
     recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\nb=/b.vcf.gz" }),
     {}
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", sample: "c=NA" }
+    ).sample
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", gvcf: "b=/b.g.vcf.gz" }
+    ).gvcf
+  );
+  assert.deepEqual(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", gvcf: "b=/b.g.vcf.gz", reference_evidence: "gvcf" }
+    ),
+    {}
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "shared", include: "a" }
+    ).include
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "shared", include: "a\nc" }
+    ).include
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "unique", include: "a" }
+    ).exclude
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "unique", include: "a", exclude: "a" }
+    ).exclude
   );
   assert.ok(
     recipeErrors(
@@ -642,6 +710,50 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
     ).emit_partition_vcfs
   );
 
+  // vcf/compare concordance payload retains reference_evidence and gvcf
+  const compareCheck = prepareToolCheck({
+    op: "vcf/compare",
+    slug: "vcf-compare",
+    details: {
+      op: "vcf/compare",
+      kind: "job",
+      summary: "Compare VCFs",
+      params: {
+        required: ["callset"],
+        properties: {
+          callset: { type: "array", items: { type: "string" } },
+          mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+          reference_evidence: { type: "string", enum: ["none", "gvcf"], default: "none" },
+          gvcf: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    drafts: {
+      callset: "a=/a.vcf.gz\nb=/b.vcf.gz",
+      mode: "concordance",
+      reference_evidence: "gvcf",
+      gvcf: "b=/b.g.vcf.gz",
+    },
+    inactive: inactiveFields("vcf/compare", { mode: "concordance" }),
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  });
+  assert.deepEqual(compareCheck.problems, {});
+  assert.equal(compareCheck.params.reference_evidence, "gvcf");
+  assert.deepEqual(compareCheck.params.gvcf, ["b=/b.g.vcf.gz"]);
+
   // lookup requires one of rsid/gene/locus and rejects rsid + gene together
   assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
   assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);
@@ -652,7 +764,9 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
   );
   assert.deepEqual(recipeErrors("lookup", "lookup", { properties: {} }, { locus: "GRCh38:chr19:44908684:T>C" }), {});
 
-  // methylation/regions mode-dependent fields and validation
+  // methylation/regions mode-dependent fields, validation, and bedMethyl + alignment browsing formats
+  assert.deepEqual(sourceFormats("methylation/regions", "input"), ["BAM", "CRAM", "BEDMETHYL"]);
+  assert.equal(compatibleFile(exampleFile("sample.bam", "BAM"), "methylation/regions", "input"), true);
   assert.deepEqual(inactiveFields("methylation/regions", { preset: "cpg-islands" }).sort(), [
     "downstream",
     "phase_blocks",

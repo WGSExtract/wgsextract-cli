@@ -1,5 +1,5 @@
 import { message } from "../locale.ts";
-import { ref, region, tableFormat } from "./recipe-shared.ts";
+import { ref, tableFormat } from "./recipe-shared.ts";
 import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts";
 import type { Draft } from "./schema.ts";
 
@@ -20,6 +20,33 @@ export type TaskRecipeOperation =
   | "ancestry/roh";
 
 const filled = (value: Draft | undefined) => typeof value === "string" && Boolean(value.trim());
+const COMPARE_LABEL = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+function draftLines(value: Draft | undefined): string[] {
+  return typeof value === "string"
+    ? value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+}
+
+function parseLabelledLines(lines: readonly string[]): {
+  labels: Set<string>;
+  invalid: boolean;
+  duplicate?: string;
+} {
+  const labels = new Set<string>();
+  for (const line of lines) {
+    const separator = line.indexOf("=");
+    const label = separator > 0 ? line.slice(0, separator) : "";
+    const value = separator > 0 ? line.slice(separator + 1).trim() : "";
+    if (!label || !value || !COMPARE_LABEL.test(label)) return { labels, invalid: true };
+    if (labels.has(label)) return { labels, invalid: false, duplicate: label };
+    labels.add(label);
+  }
+  return { labels, invalid: false };
+}
 
 export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
   "extract/hirisplex-s": {
@@ -58,6 +85,7 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
     output: "next.data.run.vcf-compare.output",
     topic: "variants",
     bedScope: true,
+    singleRegion: true,
     summary: "next.data.run.vcf-compare.summary",
     lesson: "next.data.run.vcf-compare.lesson",
     rows: [
@@ -65,7 +93,7 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
       segments("mode", "next.data.field.comparison-mode"),
       "include",
       "exclude",
-      region,
+      field("region", "next.data.recipe.region", "next.data.field.compare-region-help"),
       field("bed", "next.data.field.bed", "next.data.field.compare-bed-help"),
       tableFormat,
     ],
@@ -179,29 +207,63 @@ export function taskRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
     else if (hasRsid && hasGene) errors.gene = message("next.tools.errors.lookupExclusive");
   }
   if (op === "vcf/compare") {
-    const lines =
-      typeof drafts.callset === "string"
-        ? drafts.callset
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-        : [];
-    const labels = new Set<string>();
-    let invalid = false;
-    for (const line of lines) {
-      const separator = line.indexOf("=");
-      const label = separator > 0 ? line.slice(0, separator).trim() : "";
-      const path = separator > 0 ? line.slice(separator + 1).trim() : "";
-      if (!label || !path) invalid = true;
-      else labels.add(label);
+    const callsetLines = draftLines(drafts.callset);
+    const parsedCallsets = parseLabelledLines(callsetLines);
+    const callsetLabels = parsedCallsets.labels;
+    if (callsetLines.length) {
+      if (parsedCallsets.invalid) errors.callset = message("next.tools.errors.compareCallsetFormat");
+      else if (parsedCallsets.duplicate)
+        errors.callset = message("next.tools.errors.compareDuplicateLabel", { label: parsedCallsets.duplicate });
+      else if (callsetLabels.size < 2) errors.callset = message("next.tools.errors.compareCallsetMin");
     }
-    if (lines.length) {
-      if (invalid) errors.callset = message("next.tools.errors.compareCallsetFormat");
-      else if (labels.size < 2) errors.callset = message("next.tools.errors.compareCallsetMin");
+    const checkUnknown = (names: Iterable<string>) =>
+      [...new Set(names)].filter((label) => !callsetLabels.has(label)).sort();
+
+    for (const fieldName of ["sample", "gvcf"] as const) {
+      const lines = draftLines(drafts[fieldName]);
+      if (!lines.length) continue;
+      const parsed = parseLabelledLines(lines);
+      if (parsed.invalid) errors[fieldName] = message("next.tools.errors.compareEntryFormat");
+      else if (parsed.duplicate)
+        errors[fieldName] = message("next.tools.errors.compareDuplicateLabel", { label: parsed.duplicate });
+      else if (!errors.callset && callsetLabels.size) {
+        const unknown = checkUnknown(parsed.labels);
+        if (unknown.length)
+          errors[fieldName] = message("next.tools.errors.compareUnknownLabels", { labels: unknown.join(", ") });
+      }
+    }
+    if (draftLines(drafts.gvcf).length && drafts.reference_evidence !== "gvcf" && !errors.gvcf) {
+      errors.gvcf = message("next.tools.errors.compareGvcfNeedsEvidence");
+    }
+    const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
+    if (mode === "shared" || mode === "unique") {
+      const includeLines = draftLines(drafts.include);
+      const excludeLines = draftLines(drafts.exclude);
+      const includeSet = new Set(includeLines);
+      const excludeSet = new Set(excludeLines);
+      if (mode === "shared" && includeSet.size < 2) {
+        errors.include = message("next.tools.errors.compareSharedMinInclude");
+      } else if (mode === "unique") {
+        if (!includeSet.size) errors.include = message("next.tools.errors.compareUniqueNeedInclude");
+        if (!excludeSet.size) errors.exclude = message("next.tools.errors.compareUniqueNeedExclude");
+      }
+      if (!errors.callset && callsetLabels.size) {
+        const unknownInclude = checkUnknown(includeSet);
+        if (unknownInclude.length && !errors.include)
+          errors.include = message("next.tools.errors.compareUnknownLabels", { labels: unknownInclude.join(", ") });
+        const unknownExclude = checkUnknown(excludeSet);
+        if (unknownExclude.length && !errors.exclude)
+          errors.exclude = message("next.tools.errors.compareUnknownLabels", { labels: unknownExclude.join(", ") });
+      }
+      if ([...includeSet].some((label) => excludeSet.has(label)) && !errors.exclude) {
+        errors.exclude = message("next.tools.errors.compareLabelOverlap");
+      }
     }
     if (drafts.atomize === true && !filled(drafts.ref)) errors.ref = message("next.tools.errors.compareAtomizeRef");
-    const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
-    if (drafts.emit_partition_vcfs === true && (mode !== "concordance" || (lines.length > 0 && labels.size !== 2))) {
+    if (
+      drafts.emit_partition_vcfs === true &&
+      (mode !== "concordance" || (callsetLines.length > 0 && callsetLabels.size !== 2))
+    ) {
       errors.emit_partition_vcfs = message("next.tools.errors.comparePartitionTwo");
     }
   }

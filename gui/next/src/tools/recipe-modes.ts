@@ -88,9 +88,7 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
   }
   if (op === "vcf/compare") {
     const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
-    return mode === "concordance"
-      ? ["include", "exclude", "reference_evidence"]
-      : ["emit_partition_vcfs", "emit_variants"];
+    return mode === "concordance" ? ["include", "exclude"] : ["emit_partition_vcfs", "emit_variants"];
   }
   if (op === "methylation/regions") {
     return [

@@ -866,6 +866,7 @@
               allowBed={Boolean(panelScope)}
               mode={regionMode}
               {allowWhole}
+              singleRegion={Boolean(recipe?.singleRegion)}
               error={errors[regionMode === "gene" ? "gene" : "region"]}
               choose={chooseRegion}
               disabled={inputsLocked}

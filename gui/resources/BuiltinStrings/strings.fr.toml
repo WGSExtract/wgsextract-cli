@@ -1180,7 +1180,8 @@
 "next.data.field.compare" = "Fichier CSV de comparaison"  # i18n-source-hash:2893d9cf
 "next.data.field.compare-bed-help" = "Limite la comparaison aux intervalles d’un fichier BED local (base 0, semi-ouvert)."  # i18n-source-hash:cda4d43e
 "next.data.field.compare-ref-help" = "Choisissez une FASTA locale indexée pour activer l’alignement à gauche et la décomposition des allèles complexes."  # i18n-source-hash:13141e22
-"next.data.field.compare-reference-evidence-help" = "En mode partagé ou unique, exige des preuves gVCF appelables pour une exclusion stricte."  # i18n-source-hash:31146dbb
+"next.data.field.compare-reference-evidence-help" = "Utilise les blocs de référence gVCF appelables pour compter les allèles unilatéraux appelables en mode concordance et exiger une preuve de référence appelable pour l’exclusion en mode partagé ou unique. Obligatoire avec des fichiers gVCF associés."  # i18n-source-hash:08a0586b
+"next.data.field.compare-region-help" = "Limite la comparaison à un seul chromosome ou intervalle de coordonnées ; laissez vide pour tout le fichier."  # i18n-source-hash:8eb24626
 "next.data.field.comparison-mode" = "Mode de comparaison"  # i18n-source-hash:81adb20e
 "next.data.field.comparison-mode-help" = "Signaler toutes les paires, ou sélectionner les allèles partagés par un groupe d’inclusion."  # i18n-source-hash:0f98d2ca
 "next.data.field.confidence-depth" = "Seuils de profondeur de confiance"  # i18n-source-hash:7902b56c
@@ -1223,7 +1224,7 @@
 "next.data.field.example-ids" = "IDs de génomes d’exemple"  # i18n-source-hash:23c8606b
 "next.data.field.exclude" = "Exclure les porteurs"  # i18n-source-hash:ce7dab82
 "next.data.field.exclude-filtered" = "Exclure les appels filtrés"  # i18n-source-hash:33350998
-"next.data.field.exclude-help" = "Noms qui ne doivent pas porter l’allèle en mode partagé ou unique, un par ligne."  # i18n-source-hash:01b11e30
+"next.data.field.exclude-help" = "Noms chez lesquels l’allèle ne doit pas être observé en mode partagé ou unique (ou doit être une référence appelable lorsque la preuve gVCF est activée), un par ligne."  # i18n-source-hash:3d9e233a
 "next.data.field.expected" = "Jeton de confirmation de suppression"  # i18n-source-hash:16ea5588
 "next.data.field.export-formats" = "Formats d’export"  # i18n-source-hash:e7ad804f
 "next.data.field.export-formats-help" = "Exporter éventuellement des styles de fournisseur ou des modèles de puce précis à partir du fichier de puce ADN fusionné."  # i18n-source-hash:c422a2b2
@@ -1289,7 +1290,7 @@
 "next.data.field.locus-help" = "Saisissez BUILD:CHROM:POS (ou un intervalle ou allèle), par exemple GRCh38:chr19:44908684:T>C. Avec un rsID ou un gène, précise un emplacement."  # i18n-source-hash:2691246f
 "next.data.field.long-read" = "Alignement de lectures longues"  # i18n-source-hash:9b88a1e2
 "next.data.field.long-read-data" = "Données de lectures longues"  # i18n-source-hash:12146f6b
-"next.data.field.lookup-input-help" = "Choisissez un fichier local VCF, BCF ou gVCF pour un échantillon. Ajoutez un gVCF correspondant pour distinguer les sites de référence fiables des sites non évalués."  # i18n-source-hash:c40d1832
+"next.data.field.lookup-input-help" = "Choisissez un fichier local VCF, BCF, gVCF ou FASTA diploïde pour un échantillon. Pour un fichier de variants, ajoutez un gVCF correspondant afin de distinguer les sites de référence fiables des sites non évalués."  # i18n-source-hash:7d2a374f
 "next.data.field.low-coverage-threshold" = "Seuil des cibles peu couvertes"  # i18n-source-hash:df8d605f
 "next.data.field.low-coverage-threshold-help" = "Avec des régions cibles ou l’exome, lister les cibles dont la profondeur moyenne est inférieure à cette valeur. Laisser vide pour 30."  # i18n-source-hash:0a73089c
 "next.data.field.manifests" = "Manifestes de résultats"  # i18n-source-hash:b28047d1
@@ -2222,7 +2223,7 @@
 "next.data.run.lineage-y-str.lesson" = "Le comité détermine quels marqueurs ont été tentés. Ne traitez pas les appels incomplets comme un profil complet."  # i18n-source-hash:d1baf557
 "next.data.run.lineage-y-str.output" = "Résultats du marqueur Y-STR"  # i18n-source-hash:0840c6be
 "next.data.run.lookup.action" = "Rechercher le variant"  # i18n-source-hash:e638ee27
-"next.data.run.lookup.lesson" = "Lit uniquement des fichiers locaux sans rien écrire. Saisissez un rsID ou un symbole de gène (ou un locus avec build tel que GRCh38:chr19:44908684:T>C), et ajoutez un gVCF correspondant pour distinguer les sites de référence fiables des sites non évalués."  # i18n-source-hash:60c71a9d
+"next.data.run.lookup.lesson" = "Lit uniquement des fichiers locaux sans rien écrire. Saisissez un rsID ou un symbole de gène (ou un locus avec build tel que GRCh38:chr19:44908684:T>C). Pour un fichier de variants, ajoutez un gVCF correspondant pour distinguer les sites de référence fiables des sites non évalués."  # i18n-source-hash:b0397901
 "next.data.run.lookup.output" = "Génotype, preuves d’appel et entrée correspondante du rapport"  # i18n-source-hash:4292e990
 "next.data.run.lookup.summary" = "Vérifie le génotype et les preuves d’appel d’un échantillon pour un rsID, un locus génomique ou un gène."  # i18n-source-hash:a2cf87ad
 "next.data.run.methylation-pileup.action" = "Résumer la méthylation"  # i18n-source-hash:74a07cae
@@ -2358,7 +2359,7 @@
 "next.data.run.vcf-cnv.lesson" = "La profondeur de lecture fournit des preuves pour des copies supplémentaires ou manquantes. La base de référence et la référence affectent les appels."  # i18n-source-hash:21d15040
 "next.data.run.vcf-cnv.output" = "Appels par numéro de copie (VCF)"  # i18n-source-hash:e92aae56
 "next.data.run.vcf-compare.action" = "Comparer les fichiers de variants"  # i18n-source-hash:d01e5123
-"next.data.run.vcf-compare.lesson" = "Saisissez au moins deux fichiers étiquetés sous la forme NOM=CHEMIN, un par ligne. Le mode concordance compare chaque paire ; les modes partagé et unique sélectionnent les allèles présents dans les noms inclus et absents des noms exclus."  # i18n-source-hash:43d00800
+"next.data.run.vcf-compare.lesson" = "Saisissez au moins deux fichiers étiquetés sous la forme NOM=CHEMIN, un par ligne. Le mode concordance compare chaque paire ; les modes partagé et unique sélectionnent les allèles présents dans les noms inclus et non observés dans les noms exclus (ou confirmés comme référence appelable avec la preuve gVCF)."  # i18n-source-hash:51641688
 "next.data.run.vcf-compare.output" = "Table de concordance et sous-ensembles de variants facultatifs"  # i18n-source-hash:b15c0c15
 "next.data.run.vcf-compare.summary" = "Compare les appels de petits variants normalisés entre au moins deux fichiers locaux VCF, gVCF ou BCF."  # i18n-source-hash:7b3f2f29
 "next.data.run.vcf-filter.action" = "Filtrer une copie"  # i18n-source-hash:78d1f1b6
@@ -5050,9 +5051,17 @@
 "next.tools.errors.chooseOption" = "Choisissez au moins une option."  # i18n-source-hash:b8fdad2f
 "next.tools.errors.chromosome" = "Entrez au moins un chromosome."  # i18n-source-hash:b6211a99
 "next.tools.errors.compareAtomizeRef" = "Choisissez une référence FASTA locale indexée pour décomposer les allèles complexes."  # i18n-source-hash:f934ae59
-"next.tools.errors.compareCallsetFormat" = "Indiquez chaque ensemble sur sa propre ligne sous la forme NOM=CHEMIN."  # i18n-source-hash:21e837e4
+"next.tools.errors.compareCallsetFormat" = "Indiquez chaque ensemble sur sa propre ligne sous la forme NOM=CHEMIN. Les noms doivent commencer par une lettre et n’utiliser que des lettres, chiffres, _ ou -."  # i18n-source-hash:04cd1549
 "next.tools.errors.compareCallsetMin" = "Saisissez au moins deux ensembles avec des noms distincts."  # i18n-source-hash:25f38c5c
+"next.tools.errors.compareDuplicateLabel" = "Nom en double : %{label}."  # i18n-source-hash:1d2e3cd2
+"next.tools.errors.compareEntryFormat" = "Indiquez chaque entrée sur sa propre ligne sous la forme NOM=VALEUR avec un nom valide."  # i18n-source-hash:934b3f70
+"next.tools.errors.compareGvcfNeedsEvidence" = "Définissez la preuve de référence sur gVCF lorsque vous fournissez des fichiers gVCF associés."  # i18n-source-hash:1374f133
+"next.tools.errors.compareLabelOverlap" = "Un nom ne peut pas être à la fois inclus et exclu."  # i18n-source-hash:32200c64
 "next.tools.errors.comparePartitionTwo" = "Les VCF de partition communs et propres nécessitent exactement deux ensembles en mode concordance."  # i18n-source-hash:33314c08
+"next.tools.errors.compareSharedMinInclude" = "Le mode partagé nécessite au moins deux noms inclus."  # i18n-source-hash:c3272553
+"next.tools.errors.compareUniqueNeedExclude" = "Le mode unique nécessite au moins un nom exclu."  # i18n-source-hash:dedde441
+"next.tools.errors.compareUniqueNeedInclude" = "Le mode unique nécessite au moins un nom inclus."  # i18n-source-hash:2a79c3c4
+"next.tools.errors.compareUnknownLabels" = "Noms inconnus (doivent correspondre à un ensemble) : %{labels}."  # i18n-source-hash:1ecb9366
 "next.tools.errors.coordinates" = "Entrez les coordonnées de la région."  # i18n-source-hash:67a8deea
 "next.tools.errors.gene" = "Entrez un symbole génétique."  # i18n-source-hash:f4b61f6b
 "next.tools.errors.limitFiles" = "Ne choisissez pas plus de dix fichiers."  # i18n-source-hash:55617ed3
@@ -6354,11 +6363,18 @@
 "next.ui.tools.referenceReadiness.local-score-data" = "Données de scores locaux"  # i18n-source-hash:ead43a4d
 "next.ui.tools.referenceReadiness.no-matching-cache-in-the-local" = "Pas de cache correspondant dans l'inventaire local."  # i18n-source-hash:f39d9b36
 "next.ui.tools.referenceReadiness.reference-data" = "Données de référence"  # i18n-source-hash:1891b677
+"next.ui.tools.regionChoice.a-gene" = "Un gène"  # i18n-source-hash:53b66eca
+"next.ui.tools.regionChoice.bed-panel" = "Panel BED"  # i18n-source-hash:cfb74bf8
 "next.ui.tools.regionChoice.brca1" = "BRCA1"  # i18n-ignore
+"next.ui.tools.regionChoice.chromosome" = "Chromosome"  # i18n-ignore
+"next.ui.tools.regionChoice.chromosome-name" = "Nom du chromosome"  # i18n-source-hash:7fae191d
 "next.ui.tools.regionChoice.chromosome-names" = "Noms des chromosomes"  # i18n-source-hash:e726618a
+"next.ui.tools.regionChoice.chromosomes" = "Chromosomes"  # i18n-ignore
 "next.ui.tools.regionChoice.gene-symbol" = "Symbole du gène"  # i18n-source-hash:ca9eb1ce
 "next.ui.tools.regionChoice.region" = "Région"  # i18n-source-hash:0f217179
 "next.ui.tools.regionChoice.region-coordinates" = "Coordonnées régionales"  # i18n-source-hash:95b0af55
+"next.ui.tools.regionChoice.type-it" = "Saisir"  # i18n-source-hash:a0690617
+"next.ui.tools.regionChoice.whole-genome" = "Génome entier"  # i18n-source-hash:aacc35b9
 "next.ui.tools.toolForm.blocked" = "Bloqué"  # i18n-source-hash:99613c74
 "next.ui.tools.toolForm.change" = "Changement"  # i18n-source-hash:64fbd995
 "next.ui.tools.toolForm.check-inputs" = "Vérifier les entrées"  # i18n-source-hash:d24a2e48

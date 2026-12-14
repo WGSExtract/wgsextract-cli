@@ -109,6 +109,8 @@ const ops = [
         bed: path,
         table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
         ref: path,
+        reference_evidence: { type: "string", enum: ["none", "gvcf"], default: "none" },
+        gvcf: { type: "array", items: { type: "string" } },
         atomize: { type: "boolean", default: false },
         emit_partition_vcfs: { type: "boolean", default: false },
         outdir: path,
@@ -128,6 +130,9 @@ const ops = [
         partition_hp: { type: "boolean", default: false },
         hydroxymethyl: { type: "boolean", default: false },
         table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
+        min_cpgs: { type: "integer", default: 3 },
+        min_valid_calls: { type: "integer", default: 5 },
+        outdir: path,
         upstream: { type: "integer", default: 2000 },
         downstream: { type: "integer", default: 500 },
         phase_blocks: path,
@@ -1519,29 +1524,75 @@ test(
     await main.getByRole("button", { name: "Check inputs", exact: true }).click();
     await main.getByText("Enter an rsID, gene symbol or genomic locus.").first().waitFor();
 
-    // 2. VCF compare toggles mode-specific fields and keeps specialist fields in collapsed All options.
+    // 2. VCF compare uses singular Chromosome scope, keeps Reference evidence in Concordance mode,
+    //    toggles mode-specific fields, and keeps specialist fields in collapsed All options.
     await page.goto(`${url}/next/task/check?tool=vcf-compare`);
     await main.getByRole("button", { name: "Compare variant files", exact: true }).waitFor();
+    await main.getByRole("radio", { name: "Chromosome", exact: true }).waitFor();
+    assert.equal(await main.getByRole("radio", { name: "Chromosomes", exact: true }).count(), 0);
     assert.equal(await main.getByRole("textbox", { name: "Required carriers" }).count(), 0);
-    await main.getByRole("radio", { name: "Shared variants", exact: true }).press("Space");
-    await main.getByRole("textbox", { name: "Required carriers" }).waitFor();
     const compareOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
     assert.equal(await compareOptions.getAttribute("open"), null);
     await compareOptions.locator("summary").click();
+    await main.getByRole("combobox", { name: "Reference evidence" }).waitFor();
     await main.getByRole("combobox", { name: "Split complex alleles" }).waitFor();
+    await main.getByRole("radio", { name: "Shared variants", exact: true }).press("Space");
+    await main.getByRole("textbox", { name: "Required carriers" }).waitFor();
 
-    // 3. Methylation by region hides promoter offsets and phase blocks until their mode is enabled.
+    // 3. Methylation by region starts with collapsed All options (always-available fields),
+    //    toggles promoter/haplotype-dependent fields, and lets Browse enter a bedMethyl filename.
+    await page.route("**/v1/browse**", (route) => {
+      const requestUrl = new URL(route.request().url());
+      if (!requestUrl.searchParams.get("root")) {
+        return route.fulfill({
+          json: {
+            entries: [{ root: "fixture", path: "", name: "fixture", kind: "directory", absolute: "/fixture" }],
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          folder: "/fixture",
+          entries: [
+            {
+              root: "fixture",
+              path: "gordon.cram",
+              name: "gordon.cram",
+              kind: "CRAM",
+              absolute: "/fixture/gordon.cram",
+            },
+          ],
+        },
+      });
+    });
     await page.goto(`${url}/next/task/long-reads/${gordonSlug}?tool=methylation-regions`);
     await main.getByRole("button", { name: "Summarise regional methylation", exact: true }).waitFor();
-    assert.equal(await main.locator("details.tool-disclosure", { hasText: "All options" }).count(), 0);
-    await main.getByRole("radio", { name: "Promoters", exact: true }).press("Space");
     const methOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
     await methOptions.waitFor();
+    assert.equal(
+      await methOptions.getAttribute("open"),
+      null,
+      "All options should start collapsed on methylation/regions"
+    );
     await methOptions.locator("summary").click();
-    await main.getByRole("spinbutton", { name: "Promoter upstream length" }).waitFor();
+    await main.getByRole("spinbutton", { name: "Minimum CpGs per region" }).waitFor();
+    assert.equal(await main.getByRole("spinbutton", { name: "Promoter upstream length" }).count(), 0);
+    assert.equal(await main.getByRole("spinbutton", { name: "Promoter downstream length" }).count(), 0);
     assert.equal(await main.getByRole("textbox", { name: "Phase blocks table" }).count(), 0);
+    await main.getByRole("radio", { name: "Promoters", exact: true }).press("Space");
+    await main.getByRole("spinbutton", { name: "Promoter upstream length" }).waitFor();
+    await main.getByRole("spinbutton", { name: "Promoter downstream length" }).waitFor();
     await main.getByRole("checkbox", { name: "Split by haplotype tag" }).check();
     await main.getByRole("textbox", { name: "Phase blocks table" }).waitFor();
+
+    // Browse dialog for methylation/regions still allows entering a pooled bedMethyl filename.
+    await main.getByRole("button", { name: "Change", exact: true }).click();
+    await main.getByRole("button", { name: "Browse for Input file" }).click();
+    const picker = page.getByRole("dialog", { name: "Choose input file" });
+    await picker.getByRole("button", { name: "fixture", exact: true }).click();
+    await picker.getByRole("textbox", { name: "File name" }).fill("pooled.cpg.bedmethyl");
+    await picker.getByRole("button", { name: "Use this file name", exact: true }).click();
+    assert.equal(await main.getByRole("textbox", { name: "Input file" }).inputValue(), "/fixture/pooled.cpg.bedmethyl");
 
     // 4. GTEx expression overlap preselects a person's VCF from the Library and shows curated action copy.
     await page.goto(`${url}/next/task/annotate/${helenSlug}?tool=gtex`);
