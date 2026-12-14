@@ -85,6 +85,7 @@ class _LazyCramSample:
     def __init__(self, work: Path, *args, **kwargs) -> None:
         base = snp_bam_sample(work, *args, **kwargs)
         self._work = work
+        self._initial_ref: str = base.ref
         self.ref: str = base.ref
         self.bam: str = base.bam
         self.calls: list[tuple[str, str, str, str, str]] = base.calls
@@ -94,12 +95,25 @@ class _LazyCramSample:
     def cram(self) -> str:
         if self._cram is None:
             cram = str(self._work / "s.cram")
-            fasta = Path(self.ref)
+            fasta = Path(self._initial_ref)
+            if not fasta.is_file():
+                raise FileNotFoundError(
+                    f"Cannot lazily materialize CRAM after original reference was removed: {fasta}"
+                )
             samtools = CORE_TOOLS["samtools"] or get_tool_path("samtools")
             assert samtools is not None
             if not cacheable_tool(samtools):
                 run_command(
-                    [samtools, "view", "-C", "-T", self.ref, "-o", cram, self.bam]
+                    [
+                        samtools,
+                        "view",
+                        "-C",
+                        "-T",
+                        self._initial_ref,
+                        "-o",
+                        cram,
+                        self.bam,
+                    ]
                 )
                 run_command([samtools, "index", cram])
             else:
@@ -120,7 +134,7 @@ class _LazyCramSample:
                             "view",
                             "-C",
                             "-T",
-                            self.ref,
+                            self._initial_ref,
                             "-o",
                             str(root / "s.cram"),
                             self.bam,

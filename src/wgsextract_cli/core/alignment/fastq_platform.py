@@ -15,6 +15,7 @@ from wgsextract_cli.core.alignment.read_counts import (
 from wgsextract_cli.core.constants import SEQUENCERS
 
 LONG_READ_MIN_MEDIAN = 1000
+_ASCII_SPACE = frozenset(b" \t\n\r\x0b\x0c")
 _TAG_KEY_RE = re.compile(rb"[a-z_]+")
 _ONT_TAGS = frozenset({b"runid", b"ch", b"start_time", b"basecall_model_version_id"})
 _PACBIO_TAGS = frozenset({b"np", b"rq"})
@@ -119,14 +120,21 @@ def fastq_platform(path: str, size: int, mtime: int, ctime: int) -> FastqPlatfor
         if b"=" in name:
             tags: set[bytes] = set()
             values: dict[bytes, bytes] = {}
-            for token in name.split():
-                if b"=" not in token:
-                    continue
-                key, _, value = token.partition(b"=")
-                if _TAG_KEY_RE.fullmatch(key):
+            name_len = len(name)
+            pos = name.find(b"=")
+            while pos != -1:
+                start = pos
+                while start > 0 and name[start - 1] not in _ASCII_SPACE:
+                    start -= 1
+                end = pos + 1
+                while end < name_len and name[end] not in _ASCII_SPACE:
+                    end += 1
+                key = name[start:pos]
+                if key and _TAG_KEY_RE.fullmatch(key):
                     tags.add(key)
-                    if key in _PACBIO_TAGS and value:
-                        values[key] = value
+                    if key in _PACBIO_TAGS and end > pos + 1:
+                        values[key] = name[pos + 1 : end]
+                pos = name.find(b"=", end)
             ont += bool(tags & _ONT_TAGS)
             pacbio += bool(tags & _PACBIO_TAGS)
             try:

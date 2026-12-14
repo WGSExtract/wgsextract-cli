@@ -248,27 +248,20 @@ class _Environment(NamedTuple):
     platform: str | None
 
 
-class _LockedQueryBatch(NamedTuple):
-    lock: threading.Lock
-    packages: dict[tuple[_Workspace, str], frozenset[str] | None]
-    workspaces: dict[tuple[str, Path | None], _Workspace]
-
-
 _metadata_lock = threading.Lock()
-_locked_query_batch: contextvars.ContextVar[_LockedQueryBatch | None] = (
-    contextvars.ContextVar("wgse_locked_query_batch", default=None)
-)
+_locked_query_batch: contextvars.ContextVar[
+    tuple[threading.Lock, dict[tuple[_Workspace, str], frozenset[str] | None]] | None
+] = contextvars.ContextVar("wgse_locked_query_batch", default=None)
 
 
 @contextlib.contextmanager
 def batch_locked_queries() -> Iterator[None]:
-    """Memoize workspace fingerprints and fallback ``pixi list`` queries
-    (including unavailable answers) for the duration of one inventory report,
-    without caching across calls."""
+    """Memoize fallback ``pixi list`` queries (including unavailable answers)
+    for the duration of one inventory report, without caching across calls."""
     if _locked_query_batch.get() is not None:
         yield
         return
-    token = _locked_query_batch.set(_LockedQueryBatch(threading.Lock(), {}, {}))
+    token = _locked_query_batch.set((threading.Lock(), {}))
     try:
         yield
     finally:
@@ -331,18 +324,7 @@ def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 
 def _app_workspace(pixi_cmd: str) -> _Workspace:
     manifest = _pixi_manifest_args()
-    manifest_path = Path(manifest[1]) if manifest else None
-    batch = _locked_query_batch.get()
-    if batch is not None:
-        key = (pixi_cmd, manifest_path)
-        with batch.lock:
-            cached = batch.workspaces.get(key)
-        if cached is not None:
-            return cached
-        built = _workspace(pixi_cmd, manifest_path)
-        with batch.lock:
-            return batch.workspaces.setdefault(key, built)
-    return _workspace(pixi_cmd, manifest_path)
+    return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
 
 
 def _pixi_run_workspace(command: list[str]) -> _Workspace:
@@ -406,21 +388,24 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     return packages
     batch = _locked_query_batch.get()
     if batch is not None:
-        with batch.lock:
-            if (workspace, env) in batch.packages:
-                return batch.packages[(workspace, env)]
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            if (workspace, env) in batch_cache:
+                return batch_cache[(workspace, env)]
     try:
         result = coalesced_package_query(
             (workspace, env), lambda: _pixi_list_packages(workspace, env)
         )
     except _PixiQueryUnavailable:
         if batch is not None:
-            with batch.lock:
-                batch.packages[(workspace, env)] = None
+            batch_lock, batch_cache = batch
+            with batch_lock:
+                batch_cache[(workspace, env)] = None
         return None
     if batch is not None:
-        with batch.lock:
-            batch.packages[(workspace, env)] = result
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            batch_cache[(workspace, env)] = result
     return result
 
 

@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 from argparse import Namespace
+from pathlib import Path
 
 import psutil
 import pytest
@@ -73,21 +74,32 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
 
 
-_GENOME_SIZED_INPUT_BYTES = 28_000_000
+_GENOME_SIZED_MATE_BYTES = 14_000_000
 
 
 def _genome_sized_reads(tmp_path, monkeypatch):
-    """Short reads whose reported input byte size fills 2 threads' 1G sorts
-    without forcing bwa to discard 28 MB of synthetic FASTQ comments per test."""
+    """Short reads whose per-mate reported input byte size fills 2 threads' 1G
+    sorts without forcing bwa to discard 28 MB of synthetic FASTQ comments."""
     reads = _prepared_short_reads(tmp_path, index_bwa=True)
     read_paths = {reads.r1, reads.r2}
     real_size = preparation.regular_files_bytes
 
     def sized(paths):
         items = list(paths)
-        if items and set(map(str, items)) <= read_paths:
-            return _GENOME_SIZED_INPUT_BYTES
-        return real_size(items)
+        if not any(str(path) in read_paths for path in items):
+            return real_size(items)
+        total = 0
+        for path in items:
+            if str(path) in read_paths:
+                if not Path(path).is_file():
+                    return None
+                total += _GENOME_SIZED_MATE_BYTES
+            else:
+                size = real_size([path])
+                if size is None:
+                    return None
+                total += size
+        return total
 
     for mod in (preparation, realignment_mapping, realignment_resources):
         monkeypatch.setattr(mod, "regular_files_bytes", sized)

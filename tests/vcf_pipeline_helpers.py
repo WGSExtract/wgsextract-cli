@@ -52,22 +52,11 @@ from wgsextract_cli.core.utils import run_command
 
 _REAL_BUILD_PARSER = _cli_parser.build_parser
 
-# Every ``settings`` key read by ``build_parser`` and its registrations.
-# Excluding per-test keys like ``state_directory`` lets the cached parser hit
-# across isolated-home tests while invalidating whenever any parser default changes.
-_PARSER_SETTINGS_KEYS = (
-    "atomic_outputs",
-    "debug_mode",
-    "default_input_vcf",
-    "input_path",
-    "keep_awake",
-    "log_dir",
-    "memory_limit",
-    "output_directory",
-    "quiet_mode",
-    "reference_fasta",
-    "temp_directory",
-)
+# Keys verified never read by ``build_parser`` or any command registration.
+# Snapshot every other ``settings`` entry so all root and command-specific
+# parser defaults (including ``cpu_threads`` and ``vep_cache_directory``)
+# invalidate the cache while per-test ``state_directory`` still hits.
+_PARSER_IGNORED_SETTINGS_KEYS = frozenset({"state_directory"})
 
 try:
     import pysam as _pysam
@@ -83,7 +72,13 @@ def _file_digest(path: str) -> bytes:
 
 
 def _settings_snapshot() -> tuple[tuple[str, str], ...]:
-    return tuple((key, repr(settings.get(key))) for key in _PARSER_SETTINGS_KEYS)
+    return tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key not in _PARSER_IGNORED_SETTINGS_KEYS
+        )
+    )
 
 
 def _command_names_snapshot() -> tuple[tuple[str, str], ...]:

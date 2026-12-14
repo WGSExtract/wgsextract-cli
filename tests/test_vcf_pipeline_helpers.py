@@ -497,7 +497,14 @@ def test_cached_build_parser_reuses_across_state_dir_and_tracks_parser_settings(
     second = cli_parser.build_parser(lazy=True)
     assert second is first
 
-    monkeypatch.setitem(settings, "memory_limit", "768M")
+    monkeypatch.setitem(settings, "cpu_threads", 6)
     third = cli_parser.build_parser(lazy=True)
     assert third is not first
-    assert third[0].get_default("memory") == "768M"
+    threads_args, _ = cli_parser.parse_args(*third, ["deps", "list"])
+    assert threads_args.threads == 6
+
+    monkeypatch.setitem(settings, "vep_cache_directory", "/tmp/custom-vep-cache")
+    fourth = cli_parser.build_parser(lazy=True)
+    assert fourth is not third
+    vep_args, _ = cli_parser.parse_args(*fourth, ["vep", "verify"])
+    assert str(vep_args.vep_cache) == "/tmp/custom-vep-cache"
