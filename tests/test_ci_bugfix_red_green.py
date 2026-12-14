@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import ci_bugfix_gui
+from scripts import ci_bugfix_gui, ci_bugfix_red_green
 from scripts.ci_bugfix_red_green import (
     DEFAULT_TIMEOUT_SECONDS,
     plan_changed_tests,
@@ -2531,6 +2531,7 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
             "tests/calc_cases.py": "CASES = [(2, 3, 999)]\n",
         },
     )
+    outer_pycache = outer / "leaked-pycache"
     repo, _ = _make_fixture_repo(outer / "out" / "pytest-tmp" / "popen-gw2")
     _write_files(
         repo,
@@ -2538,6 +2539,7 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
             "tests/calc_cases.py": "CASES = [(5, 0, 5)]\n",
             "tests/test_calc_cases.py": (
                 "import os\n"
+                "from pathlib import Path\n"
                 "from calc_cases import CASES\n"
                 "from demo.calc import add\n"
                 "\n"
@@ -2546,9 +2548,11 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
                 "        'PYTEST_ADDOPTS',\n"
                 "        'PYTEST_XDIST_WORKER',\n"
                 "        'COVERAGE_PROCESS_START',\n"
-                "        'PYTHONPYCACHEPREFIX',\n"
                 "    ):\n"
                 "        assert key not in os.environ, f'leaked {key}'\n"
+                "    pycache = os.environ.get('PYTHONPYCACHEPREFIX', '')\n"
+                "    assert pycache and 'leaked-pycache' not in pycache\n"
+                "    assert Path(pycache).is_dir()\n"
                 "    for a, b, total in CASES:\n"
                 "        assert add(a, b) == total\n"
             ),
@@ -2567,7 +2571,7 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
     monkeypatch.setenv("PYTEST_ADDOPTS", "--nonexistent-env-pytest-flag")
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw2")
     monkeypatch.setenv("COVERAGE_PROCESS_START", str(outer / "missing.ini"))
-    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(outer / "pycache"))
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(outer_pycache))
 
     verdict = verify_red_green(
         repo=repo,
@@ -2582,14 +2586,14 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
     assert not (repo / "tests" / "__pycache__").exists()
 
 
-def test_2709_verify_red_green_ignores_stale_same_size_pyc_on_head(
+def test_2709_verify_red_green_ignores_stale_same_size_pyc_without_mutating_tree(
     tmp_path: Path,
 ) -> None:
     repo, _ = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
         {
-            ".gitignore": "__pycache__/\n*.pyc\n",
+            ".gitignore": "__pycache__\n*.pyc\n",
             "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a - b\n",
             "tests/test_calc.py": (
                 "from demo.calc import add\n"
@@ -2601,10 +2605,15 @@ def test_2709_verify_red_green_ignores_stale_same_size_pyc_on_head(
     )
     base = _commit(repo, "base with bug and pycache gitignore")
     calc = repo / "src/demo/calc.py"
-    py_compile.compile(str(calc), doraise=True)
+    stale_pyc = Path(
+        py_compile.compile(
+            str(calc),
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+        )
+    )
     before_stat = calc.stat()
     fixed_source = "def add(a: int, b: int) -> int:\n    return a + b\n"
-    assert len(fixed_source.encode()) == before_stat.st_size
     _write_files(
         repo,
         {
@@ -2620,8 +2629,27 @@ def test_2709_verify_red_green_ignores_stale_same_size_pyc_on_head(
             ),
         },
     )
+    assert calc.stat().st_size == before_stat.st_size
     os.utime(calc, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
     head = _commit(repo, "same-size same-second fix behind stale pyc")
+
+    # A symlinked __pycache__ pointing outside the replay tree must never be traversed or deleted.
+    sentinel_pyc: Path | None = None
+    if sys.platform != "win32":
+        external_cache = tmp_path / "external-pycache"
+        external_cache.mkdir()
+        sentinel_pyc = external_cache / "test_calc.cpython-313.pyc"
+        sentinel_pyc.write_bytes(b"sentinel")
+        (repo / "tests" / "__pycache__").symlink_to(
+            external_cache, target_is_directory=True
+        )
+    # Keep `repo` clean so verify_red_green runs directly against `repo` (with its stale .pyc).
+    assert (
+        subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=repo, text=True, encoding="utf-8"
+        ).strip()
+        == ""
+    )
 
     verdict = verify_red_green(
         repo=repo,
@@ -2634,9 +2662,12 @@ def test_2709_verify_red_green_ignores_stale_same_size_pyc_on_head(
     assert any("test_positive_sum" in item for item in verdict.red_tests), (
         verdict.summary
     )
+    assert stale_pyc.is_file()
+    if sentinel_pyc is not None:
+        assert sentinel_pyc.read_bytes() == b"sentinel"
 
 
-def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
+def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2649,13 +2680,17 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
 
     monkeypatch.setattr("scripts.ci_bugfix_red_green.sys.platform", "win32")
 
-    calls: list[int] = []
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    transient_timeouts: list[float] = []
 
     def transient_crash(
-        command: list[str], **_kwargs: object
+        command: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
-        calls.append(len(calls) + 1)
-        if len(calls) == 1:
+        transient_timeouts.append(float(kwargs["timeout"]))  # type: ignore[arg-type]
+        if len(transient_timeouts) == 1:
+            clock[0] += 7.0
             return subprocess.CompletedProcess(command, 3221226505, "", "")
         (tmp_path / "transient.xml").write_text(junit_xml, encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, ".", "")
@@ -2666,10 +2701,31 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
         ["tests/test_sample.py"],
         junit_path=tmp_path / "transient.xml",
         basetemp=tmp_path / "bt-transient",
+        timeout=10.0,
     )
-    assert len(calls) == 2
+    assert transient_timeouts == [10.0, 3.0]
     assert recovered.exit_code == 0
     assert recovered.passed == {("tests.test_sample", "test_sample")}
+
+    exhausted_timeouts: list[float] = []
+
+    def exhausted_crash(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        exhausted_timeouts.append(float(kwargs["timeout"]))  # type: ignore[arg-type]
+        clock[0] += 12.0
+        return subprocess.CompletedProcess(command, 3221226505, "", "")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", exhausted_crash)
+    exhausted = run_pytest(
+        tree,
+        ["tests/test_sample.py"],
+        junit_path=tmp_path / "exhausted.xml",
+        basetemp=tmp_path / "bt-exhausted",
+        timeout=10.0,
+    )
+    assert exhausted_timeouts == [10.0]
+    assert exhausted.exit_code == 3221226505
 
     persistent_calls: list[int] = []
 
@@ -2677,6 +2733,7 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
         command: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         persistent_calls.append(len(persistent_calls) + 1)
+        clock[0] += 1.0
         return subprocess.CompletedProcess(command, 3221225794, "", "DLL init failed")
 
     monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", persistent_crash)
@@ -2685,6 +2742,7 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
         ["tests/test_sample.py"],
         junit_path=tmp_path / "persistent.xml",
         basetemp=tmp_path / "bt-persistent",
+        timeout=10.0,
     )
     assert len(persistent_calls) == 2
     assert failed.exit_code == 3221225794
@@ -2704,6 +2762,82 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
         ["tests/test_sample.py"],
         junit_path=tmp_path / "ordinary.xml",
         basetemp=tmp_path / "bt-ordinary",
+        timeout=10.0,
     )
     assert len(normal_calls) == 1
     assert ordinary.exit_code == 1
+
+
+def test_2709_pytest_config_path_matches_pytest_precedence_and_table_checks(
+    tmp_path: Path,
+) -> None:
+    config_path_fn = getattr(ci_bugfix_red_green, "_pytest_config_path", None)
+    assert config_path_fn is not None
+    basetemp = tmp_path / "bt" / "run"
+
+    # Non-table [tool.pytest] or empty [tool.pytest] must not block fallback to tox.ini.
+    non_table = tmp_path / "non-table"
+    _write_files(
+        non_table,
+        {
+            "pyproject.toml": '[tool]\npytest = "not-a-table"\n',
+            "tox.ini": "[pytest]\n",
+        },
+    )
+    assert config_path_fn(non_table, basetemp) == non_table / "tox.ini"
+
+    empty_table = tmp_path / "empty-table"
+    _write_files(
+        empty_table,
+        {
+            "pyproject.toml": '[tool.pytest]\nini_options = "not-a-table"\n',
+            "setup.cfg": "[tool:pytest]\n",
+        },
+    )
+    assert config_path_fn(empty_table, basetemp) == empty_table / "setup.cfg"
+
+    # Valid [tool.pytest.ini_options] and [tool.pytest] tables are recognized.
+    ini_mode = tmp_path / "ini-mode"
+    _write_files(ini_mode, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
+    assert config_path_fn(ini_mode, basetemp) == ini_mode / "pyproject.toml"
+
+    toml_mode = tmp_path / "toml-mode"
+    _write_files(toml_mode, {"pyproject.toml": '[tool.pytest]\naddopts = ["-q"]\n'})
+    assert config_path_fn(toml_mode, basetemp) == toml_mode / "pyproject.toml"
+
+    # Precedence matches pytest 9.2: pytest.toml > .pytest.toml > pytest.ini > .pytest.ini > pyproject.toml.
+    prec = tmp_path / "precedence"
+    ordered = (
+        ("pytest.toml", '[pytest]\naddopts = ["-m", "not skipped_marker"]\n'),
+        (".pytest.toml", "[pytest]\n"),
+        ("pytest.ini", "[pytest]\n"),
+        (".pytest.ini", "[pytest]\n"),
+        (
+            "pyproject.toml",
+            '[tool.pytest.ini_options]\naddopts = "--nonexistent-lower-precedence"\n',
+        ),
+        ("tox.ini", "[pytest]\n"),
+        ("setup.cfg", "[tool:pytest]\n"),
+    )
+    _write_files(
+        prec,
+        {
+            **dict(ordered),
+            "tests/test_local.py": "def test_local():\n    assert True\n",
+        },
+    )
+    result = run_pytest(
+        prec,
+        ["tests/test_local.py"],
+        junit_path=tmp_path / "prec.xml",
+        basetemp=tmp_path / "prec-bt",
+    )
+    assert result.exit_code == 0, result.stderr or result.stdout
+    assert result.passed == {("tests.test_local", "test_local")}
+
+    for filename, _ in ordered:
+        assert config_path_fn(prec, basetemp) == prec / filename
+        (prec / filename).unlink()
+    fallback = config_path_fn(prec, basetemp)
+    assert fallback.parent == basetemp.parent
+    assert fallback.name == f"{basetemp.name}-empty.ini"

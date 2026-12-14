@@ -17,9 +17,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
@@ -312,20 +313,6 @@ def select_changed_test_targets(
     return list(dict.fromkeys(targets))[:MAX_TARGETS]
 
 
-def _invalidate_bytecode(path: Path) -> None:
-    """Remove cached `.pyc` beside `path` so same-second same-size edits recompile."""
-    if path.suffix != ".py":
-        return
-    cache_dir = path.parent / "__pycache__"
-    if not cache_dir.is_dir():
-        return
-    prefix = f"{path.stem}."
-    for entry in cache_dir.iterdir():
-        if entry.suffix == ".pyc" and entry.name.startswith(prefix):
-            with suppress(OSError):
-                entry.unlink(missing_ok=True)
-
-
 def overlay_test_changes(
     repo: Path,
     parent_tree: Path,
@@ -342,7 +329,6 @@ def overlay_test_changes(
         if status == "D":
             if dest.is_symlink() or dest.is_file():
                 dest.unlink()
-            _invalidate_bytecode(dest)
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.is_symlink() or dest.is_file():
@@ -355,7 +341,6 @@ def overlay_test_changes(
             dest.write_bytes(blob)
             if mode == "100755":
                 dest.chmod(0o755)
-        _invalidate_bytecode(dest)
 
 
 @contextmanager
@@ -393,21 +378,33 @@ def detached_worktree(repo: Path, commit: str, directory: Path) -> Iterator[Path
             )
 
 
+def _has_pyproject_pytest_table(pyproject: Path) -> bool:
+    """Return whether `pyproject.toml` defines a pytest config table."""
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return True
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return False
+    tool_pytest = tool.get("pytest")
+    if not isinstance(tool_pytest, dict):
+        return False
+    if any(key != "ini_options" for key in tool_pytest):
+        return True
+    return isinstance(tool_pytest.get("ini_options"), dict)
+
+
 def _pytest_config_path(tree: Path, basetemp: Path) -> Path:
     """Return `tree`'s own pytest config, or an empty ini that blocks ancestor lookup."""
-    for name in ("pytest.ini", ".pytest.toml", "pytest.toml"):
+    # Match pytest 9.2's CONFIG_LOADERS_BY_NAME discovery precedence.
+    for name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"):
         candidate = tree / name
         if candidate.is_file():
             return candidate
     pyproject = tree / "pyproject.toml"
-    if pyproject.is_file():
-        try:
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError):
-            return pyproject
-        tool = data.get("tool")
-        if isinstance(tool, dict) and "pytest" in tool:
-            return pyproject
+    if pyproject.is_file() and _has_pyproject_pytest_table(pyproject):
+        return pyproject
     for filename, section in (("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
         candidate = tree / filename
         if candidate.is_file():
@@ -431,7 +428,7 @@ def _is_windows_ntstatus_crash(exit_code: int) -> bool:
     )
 
 
-def _pytest_env(tree: Path) -> dict[str, str]:
+def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
         if (
@@ -441,6 +438,9 @@ def _pytest_env(tree: Path) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(
         (str(tree / "src"), str(tree), str(tree / "tests"))
     )
+    # A private empty pycache prefix makes Python ignore any pre-existing stale
+    # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
+    env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
@@ -457,8 +457,9 @@ def run_pytest(
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
-    env = _pytest_env(tree)
-    config_path = _pytest_config_path(tree, basetemp)
+    basetemp_resolved = basetemp.resolve()
+    basetemp_resolved.parent.mkdir(parents=True, exist_ok=True)
+    config_path = _pytest_config_path(tree, basetemp_resolved)
     command = [
         python_executable,
         "-m",
@@ -479,45 +480,59 @@ def run_pytest(
     timed_out = False
     stdout = ""
     stderr = ""
-    for attempt in range(2):
-        junit_path.unlink(missing_ok=True)
-        try:
-            completed = subprocess.run(
-                command,
-                cwd=tree,
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                check=False,
-            )
-            exit_code = completed.returncode
-            timed_out = False
-            stdout = completed.stdout
-            stderr = completed.stderr
-        except subprocess.TimeoutExpired as exc:
-            exit_code = -1
-            timed_out = True
-            stdout = (
-                exc.stdout.decode("utf-8", errors="replace")
-                if isinstance(exc.stdout, bytes)
-                else (exc.stdout or "")
-            )
-            stderr = (
-                exc.stderr.decode("utf-8", errors="replace")
-                if isinstance(exc.stderr, bytes)
-                else (exc.stderr or "")
-            )
-        if not (
-            attempt == 0
-            and sys.platform == "win32"
-            and not timed_out
-            and not junit_path.is_file()
-            and _is_windows_ntstatus_crash(exit_code)
-        ):
-            break
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryDirectory(
+        prefix=f"{basetemp_resolved.name}-pycache-",
+        dir=basetemp_resolved.parent,
+        ignore_cleanup_errors=True,
+    ) as pycache_dir:
+        env = _pytest_env(tree, Path(pycache_dir))
+        for attempt in range(2):
+            if attempt == 0:
+                attempt_timeout = timeout
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                attempt_timeout = remaining
+            junit_path.unlink(missing_ok=True)
+            try:
+                completed = subprocess.run(
+                    command,
+                    cwd=tree,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=attempt_timeout,
+                    check=False,
+                )
+                exit_code = completed.returncode
+                timed_out = False
+                stdout = completed.stdout
+                stderr = completed.stderr
+            except subprocess.TimeoutExpired as exc:
+                exit_code = -1
+                timed_out = True
+                stdout = (
+                    exc.stdout.decode("utf-8", errors="replace")
+                    if isinstance(exc.stdout, bytes)
+                    else (exc.stdout or "")
+                )
+                stderr = (
+                    exc.stderr.decode("utf-8", errors="replace")
+                    if isinstance(exc.stderr, bytes)
+                    else (exc.stderr or "")
+                )
+            if not (
+                attempt == 0
+                and sys.platform == "win32"
+                and not timed_out
+                and not junit_path.is_file()
+                and _is_windows_ntstatus_crash(exit_code)
+            ):
+                break
     passed, failed, skipped, collection_errors = parse_junit(junit_path)
     return ReplayRunResult(
         passed=passed,
@@ -725,9 +740,6 @@ def _run_verification_with_head(
     python_head: ReplayRunResult | None = None
     python_parent: ReplayRunResult | None = None
     if python_targets:
-        for rel_path in changed_paths(repo, parent_sha, head_sha):
-            if rel_path.endswith(".py"):
-                _invalidate_bytecode(head_tree / rel_path)
         python_head = run_pytest(
             head_tree,
             python_targets,
