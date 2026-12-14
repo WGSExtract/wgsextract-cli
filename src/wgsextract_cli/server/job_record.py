@@ -29,7 +29,7 @@ from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
 from .job_identity import analysis_key
 from .job_paths import display_inputs
-from .operations import job_deletes_data
+from .operation_specs import job_deletes_data
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -384,7 +384,7 @@ def _missing_directory_target(path: Path) -> Path | None:
 def _reference_download_code(selector: str) -> str | None:
     if not selector.isdigit():
         return selector
-    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
     # Resolve only the display identity; retry must keep the numeric mirror selector.
     try:

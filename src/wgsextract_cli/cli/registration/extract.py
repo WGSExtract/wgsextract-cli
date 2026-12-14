@@ -2,25 +2,13 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.extract import (
     ExtractRegionParams,
     HirisPlexParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _SAM,
-    HOURS,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.core.command_messages.extract import CLI_HELP
-
-NEEDS = {
-    "extract hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),
-    "extract region": _n(HOURS, *_SAM, optional="bcftools bgzip tabix"),
-}
-
 
 cmd_hirisplex = command_handler("wgsextract_cli.commands._extract_hirisplex", "run")
 cmd_region = command_handler("wgsextract_cli.commands.extract", "cmd_region")

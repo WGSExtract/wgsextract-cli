@@ -1170,7 +1170,13 @@ def _find_retired_command_references(root: Path) -> list[str]:
         for pfx, toks in op_groups:
             if pfx in text:
                 sep = pfx.removeprefix("panel")
-                guard = "health" + sep if sep in _OP_SEPARATORS else None
+                if sep in _OP_SEPARATORS:
+                    guard: str | None = "health" + sep
+                elif pfx == "vcf/":
+                    # Real Python source paths live under src/wgsextract_cli/commands/vcf/*.py.
+                    guard = "commands/"
+                else:
+                    guard = None
                 for tok in toks:
                     if tok in text and _find_literal_bounded(
                         text, tok, _LEFT_CMD, _RIGHT_CMD, guard

@@ -8,7 +8,6 @@ export const fileTools = [
       return message("next.data.file-catalog.merge-fastq-files");
     },
     ops: ["fastq/merge"],
-    group: "Files",
   },
   {
     slug: "split-fastq",
@@ -16,7 +15,6 @@ export const fileTools = [
       return message("next.data.file-catalog.split-fastq-file");
     },
     ops: ["reads/split"],
-    group: "Files",
   },
   {
     slug: "compare-raw",
@@ -24,7 +22,6 @@ export const fileTools = [
       return message("next.data.file-catalog.compare-dna-test-files");
     },
     ops: ["microarray/compare"],
-    group: "Quality",
     keywords: "raw genotype microarray differences",
   },
   {
@@ -33,7 +30,6 @@ export const fileTools = [
       return message("next.data.file-catalog.change-dna-test-reference-build");
     },
     ops: ["microarray/liftover"],
-    group: "Files",
     keywords: "raw microarray liftover coordinates",
   },
   {
@@ -42,7 +38,6 @@ export const fileTools = [
       return message("next.data.file-catalog.merge-dna-test-files");
     },
     ops: ["microarray/merge"],
-    group: "Files",
     keywords: "raw genotype microarray superkit",
   },
   {
@@ -51,7 +46,6 @@ export const fileTools = [
       return message("next.data.file-catalog.remove-variant-index");
     },
     ops: ["vcf/unindex"],
-    group: "Files",
     keywords: "vcf bcf unindex delete tbi csi",
   },
   {
@@ -60,7 +54,6 @@ export const fileTools = [
       return message("next.data.file-catalog.convert-gvcf-to-vcf");
     },
     ops: ["vcf/gvcf-to-vcf"],
-    group: "Files",
   },
   {
     slug: "reference-n-counts",
@@ -68,7 +61,6 @@ export const fileTools = [
       return message("next.data.file-catalog.reference-n-counts");
     },
     ops: ["ref/count-ns"],
-    group: "Quality",
     keywords: "fasta unknown bases sequence gaps count",
   },
 ] as const satisfies readonly ToolLink[];

@@ -10,17 +10,16 @@ NO_COLOR is set (https://no-color.org), so piped output stays plain.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 import textwrap
 import typing
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import IO, Any
+from typing import Any
 
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
-from wgsextract_cli.commands.registry import (
+from wgsextract_cli.commands._registry_metadata import (
     ADVANCED,
     ADVANCED_SUBCOMMANDS,
     COMMAND_TIERS,
@@ -35,21 +34,39 @@ from wgsextract_cli.commands.registry import (
 )
 from wgsextract_cli.core.messages import CLI_HELP
 
+from ._style import (
+    HELP_SCHEMA as HELP_SCHEMA,
+)
+from ._style import (
+    _heading as _heading,
+)
+from ._style import (
+    _name as _name,
+)
+from ._style import (
+    _style as _style,
+)
+from ._style import (
+    deprecation_message as deprecation_message,
+)
+from ._style import (
+    dump_json as dump_json,
+)
+from ._style import (
+    use_color as use_color,
+)
 from .input_schemas import input_schema
-from .stdio import enable_windows_vt as _enable_windows_vt
 
 if typing.TYPE_CHECKING:
     from wgsextract_cli.commands._command_needs import CommandNeeds
     from wgsextract_cli.commands._help_catalog import CommandHelp
 
-HELP_SCHEMA = "wgsextract.help/1"
 HELP_INDEX_SCHEMA = "wgsextract.help-index/1"
 TIER_TITLES = {
     CORE: "Start here, in this order",
     SETUP: "Setup",
     ADVANCED: "Advanced",
 }
-_WINDOWS = os.name == "nt"
 _NAME_WIDTH = 16
 INDEX_WIDTH = 100
 _TOP_ORDER = {command.name: index for index, command in enumerate(COMMAND_TIERS)}
@@ -66,33 +83,6 @@ _TERMS = (
     "build = reference genome version (hg19, hg38, T2T); haplogroup = the "
     "branch of the human family tree a paternal or maternal line belongs to."
 )
-
-
-def use_color(stream: IO[str] | None = None) -> bool:
-    """Colour only for a terminal, and never with NO_COLOR or TERM=dumb. On
-    Windows, only if the console accepts ANSI codes (legacy conhost would
-    print them raw)."""
-    stream = sys.stdout if stream is None else stream
-    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
-        return False
-    try:
-        if not stream.isatty():
-            return False
-        return not _WINDOWS or _enable_windows_vt(stream.fileno())
-    except (AttributeError, OSError, ValueError):
-        return False
-
-
-def _style(text: str, code: str, color: bool) -> str:
-    return f"\033[{code}m{text}\033[0m" if color else text
-
-
-def _heading(text: str, color: bool) -> str:
-    return _style(text, "1", color)
-
-
-def _name(text: str, color: bool) -> str:
-    return _style(text, "36", color)
 
 
 def plain_help(text: str | None) -> str:
@@ -270,18 +260,6 @@ def _wrap(text: str, color: bool, label: str) -> list[str]:
 def deprecated_text(deprecation: Deprecation) -> str:
     """ "deprecated: use 'X'", for a deprecated command's help line."""
     return f"deprecated: use '{deprecation.replacement}'"
-
-
-def deprecation_message(deprecation: Deprecation) -> str:
-    """The warning a deprecated command prints when it runs."""
-    subject = f"'wgsextract {deprecation.path}'"
-    if deprecation.bare:
-        subject = f"Running {subject} without a subcommand"
-    text = (
-        f"{subject} is deprecated and will be removed in "
-        f"{deprecation.remove_in}; use 'wgsextract {deprecation.replacement}'."
-    )
-    return text + (" Its subcommands are not affected." if deprecation.bare else "")
 
 
 def contract_text(
@@ -550,24 +528,6 @@ def command_contract(path: str, deprecation: Deprecation | None) -> str:
             entry, use_color(), command_needs(path), deprecation
         )
     return ""
-
-
-def dump_json(document: dict[str, Any]) -> str:
-    """Compact JSON with each item of a top-level list on its own line: few
-    tokens for an agent, and still greppable ('grep "path":"call small"')."""
-    import json
-
-    def compact(value: Any) -> str:
-        return json.dumps(value, separators=(",", ":"))
-
-    fields = []
-    for key, value in document.items():
-        if isinstance(value, list) and value:
-            value_text = "[\n" + ",\n".join(compact(item) for item in value) + "\n]"
-        else:
-            value_text = compact(value)
-        fields.append(f"{compact(key)}:{value_text}")
-    return "{" + ",\n".join(fields) + "}\n"
 
 
 def _command_options(

@@ -66,12 +66,14 @@ const variantInputs = new Set([
   "vcf/filter",
   "annotate/gerp",
   "annotate/gnomad",
+  "annotate/gtex",
   "vcf/index",
   "vcf/info",
   "vcf/merge",
   "health/pgx",
   "annotate/pharmgkb",
   "annotate/phylop",
+  "annotate/regulatory",
   "annotate/revel",
   "vcf/sort",
   "annotate/spliceai",
@@ -121,6 +123,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
+  if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;

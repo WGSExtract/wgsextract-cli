@@ -50,7 +50,7 @@ from .library import (
     file_stamp,
 )
 from .library_browse import _apple_path, canonical_library_scope
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import LibraryFile
 
 if sys.platform == "win32":

@@ -34,7 +34,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.working_copies import WorkingCopyOverrides
-    from wgsextract_cli.server.operations import PathGuard
+    from wgsextract_cli.server.path_guard import PathGuard
 
 
 _GO_STARTUP_TIMEOUT_SECONDS = 15.0
@@ -349,7 +349,7 @@ def run(args: argparse.Namespace) -> None:
 def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.last_run import state_directory
     from wgsextract_cli.core.settings_schema import MAX_JOB_HISTORY_VALUE
-    from wgsextract_cli.server.operations import PathGuard
+    from wgsextract_cli.server.path_guard import PathGuard
 
     if args.openapi:
         from wgsextract_cli.server.openapi import openapi_document

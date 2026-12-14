@@ -28,11 +28,11 @@ from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_paths import online_only_input_entries
 from .job_record import JobSnapshot
 from .online_only_approval import require_online_only_approval
-from .operations import (
+from .operation_specs import find_spec as find
+from .operation_specs import job_deletes_data
+from .path_guard import (
     PathGuard,
     RequestError,
-    find,
-    job_deletes_data,
     params_from_json,
 )
 from .reference_checksum_paths import CHECKSUM_OPERATIONS
@@ -239,7 +239,7 @@ def check_finished(job: JobSnapshot) -> None:
 
 def catalog_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefLibraryParams) and params.install:
-        from wgsextract_cli.commands.ref.library_commands import library_mirrors
+        from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
         destination = Path(reference_genomes_dir(params.library()))
         return [

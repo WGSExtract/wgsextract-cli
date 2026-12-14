@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
@@ -22,40 +22,8 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    INSTANT,
-    MINUTES,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.commands._messages.health import CLI_HELP
 from wgsextract_cli.core.config import settings
-
-NEEDS = {
-    "health acmg": _n(
-        MINUTES, "bcftools", "bgzip", "tabix", "fastvep", optional="samtools"
-    ),
-    "health pgx": _n(
-        MINUTES, "bcftools", "pharmcat", "samtools", "tabix", optional="bgzip"
-    ),
-    "health callability": _n(SECONDS, "bcftools"),
-    "health cyp2d6": _n(MINUTES, "cyrius", "minimap2", "samtools", optional="bcftools"),
-    "health paralogs": _n(MINUTES, "samtools", optional="paraphase minimap2 bcftools"),
-    "health smn": _n(MINUTES, "smn_caller.py", "samtools", optional="bcftools"),
-    "health target-cnv": _n(SECONDS, "samtools", optional="bcftools"),
-    "health hla": _n(
-        MINUTES, "run-t1k", "samtools", "t1k-build.pl", optional="bcftools"
-    ),
-    "health repeats": _n(
-        MINUTES,
-        "samtools",
-        optional="ExpansionHunter LongTR strkit bcftools",
-    ),
-    "health pgs": _n(MINUTES, "bcftools", optional="plink2"),
-    "health panel bed": _n(INSTANT),
-    "health panel check": _n(INSTANT),
-    "health panel audit": _n(SECONDS, "bcftools"),
-}
 
 cmd_acmg = command_handler("wgsextract_cli.commands.health.acmg", "cmd_acmg")
 cmd_pgx = command_handler("wgsextract_cli.commands.health.pharmcat", "cmd_pharmcat")

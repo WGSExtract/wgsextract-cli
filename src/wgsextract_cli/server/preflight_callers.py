@@ -32,7 +32,7 @@ from .reference_probe import local_reference
 from .transport import Diagnostic
 
 if TYPE_CHECKING:
-    from .operations import PathGuard
+    from .path_guard import PathGuard
 
 CALLER_OPERATIONS = frozenset(
     {

@@ -46,12 +46,12 @@ from .online_only_inputs import (
 from .online_only_inputs import (
     skips_reference_input as skips_reference_input,
 )
-from .operations import (
+from .operation_specs import get_operation_spec as get_operation
+from .path_guard import (
     Operation,
     PathGuard,
     RequestError,
     expand_paths,
-    get_operation,
     is_network_path,
     params_from_json,
     resolved_fastq_outputs,

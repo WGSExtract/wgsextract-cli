@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_typed_subcommand
+from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.vep import AnnotateVepParams
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateAlphamissenseParams,
@@ -22,33 +22,8 @@ from wgsextract_cli.api.vcf_specs.annotations import (
 from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._command_needs import (
-    _VCF,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.commands._messages.vep import CLI_HELP as VEP_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-NEEDS = {
-    "annotate chain": _n(MINUTES, *_VCF, optional="bgzip samtools vep vep-rs"),
-    "annotate alphamissense": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate spliceai": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate gerp": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
-    "annotate cadd": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate phylop": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
-    "annotate gtex": _n(MINUTES, "bcftools", optional="samtools"),
-    "annotate regulatory": _n(MINUTES, *_VCF, "bgzip", optional="samtools"),
-    "annotate pharmgkb": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate gnomad-sv": _n(
-        MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"
-    ),
-    "annotate gnomad": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate revel": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate custom": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate vep": _n(MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"),
-}
 
 cmd_annotate = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_annotate")
 cmd_clinvar = command_handler(

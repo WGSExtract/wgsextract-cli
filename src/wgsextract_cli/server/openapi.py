@@ -12,7 +12,7 @@ from wgsextract_cli.core.photo_thumbnails import THUMBNAIL_SIZES
 
 from . import online_only_approval, preflight
 from .job_origin import ORIGIN_HEADER
-from .operations import operations
+from .operation_specs import spec_operations as operations
 from .preflight_callers import CALLER_OPERATIONS
 from .queries import QUERIES
 from .transport import LIBRARY_VERSION_PATTERN

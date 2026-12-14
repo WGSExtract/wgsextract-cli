@@ -160,3 +160,6 @@ from ._acmg_data_tools import (
 from ._acmg_data_tools import (
     stream_reduced as stream_reduced,
 )
+
+# The files fastVEP 0.5 loads from --sa-dir.
+DB_SUFFIXES = (".osa", ".osa2", ".osi", ".oga")

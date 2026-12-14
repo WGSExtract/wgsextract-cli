@@ -2,18 +2,12 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.fastq import (
     FastqInfoParams,
     FastqMergeParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import HOURS, SECONDS, _n
-
-NEEDS = {
-    "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
-    "fastq merge": _n(HOURS, "bgzip"),
-}
 
 
 def register(

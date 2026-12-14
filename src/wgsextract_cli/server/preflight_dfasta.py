@@ -16,7 +16,7 @@ from wgsextract_cli.core.raw.reader import infer_dfasta_build
 from wgsextract_cli.core.ref_library.bounded import read_bounded_fai
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
 from .transport import Diagnostic
 

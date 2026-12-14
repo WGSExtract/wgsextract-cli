@@ -14,6 +14,7 @@ from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
+    arm64_platform_relevant,
     ci_path,
     ci_policy_tests,
     ci_test_targets,
@@ -355,9 +356,11 @@ def test_1778_shared_helper_edits_run_subprocess_test_consumers(
 ) -> None:
     paths = [helper]
     lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
-    assert all(
-        selected != "all" and tests <= set(selected) for selected in lanes.values()
-    )
+    for platform in ("ubuntu", "macos", "windows"):
+        selected = lanes[platform]
+        assert selected != "all" and tests <= set(selected)
+    # Pure-Python maintainer scripts are not Linux ARM64 platform-relevant (#2292).
+    assert lanes["arm64"] == []
 
 
 def test_1339_shadow_regressions_only_run_in_the_ci_policy_lane() -> None:
@@ -803,6 +806,8 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
         (
             "api/_specs/microarray.py",
             "cli/registration/microarray.py",
+            "server/_layer_probe.py",
+            "main.py",
         ),
     )
     for relative_paths in changes:
@@ -1573,3 +1578,115 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
     assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
         "tests/test_runtime_star.py"
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "relevant"),
+    [
+        ("pixi.lock", True),
+        ("pyproject.toml", True),
+        ("tests/conftest.py", True),
+        ("native/bwa/align.c", True),
+        ("daemon/cmd/wgsextractd/main.go", True),
+        ("packaging/wgse-bwa/recipe.yaml", True),
+        ("packaging/windows/pin.py", False),
+        ("packaging/windows-arm64/install_candidate.ps1", False),
+        ("src/wgsextract_cli/core/windows_arm64.py", False),
+        ("src/wgsextract_cli/core/dependencies.py", True),
+        ("src/wgsextract_cli/core/alignment/memory.py", True),
+        ("src/wgsextract_cli/api/_platform_support.py", True),
+        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/alignment/backends.py", True),
+        ("src/wgsextract_cli/commands/call/imputation.py", True),
+        ("src/wgsextract_cli/commands/vcf/callers.py", True),
+        ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
+        ("src/wgsextract_cli/core/imputation_panel.py", True),
+        ("src/wgsextract_cli/core/parabricks.py", True),
+        ("src/wgsextract_cli/server/preflight_callers.py", True),
+        ("tests/test_imputation.py", True),
+        ("tests/fixtures/imputation_hg002/sample.vcf", True),
+        ("tests/test_native_aligners.py", True),
+        (".github/workflows/linux_arm64.yml", True),
+        (".github/workflows/os_tests.yml", True),
+        ("src/wgsextract_cli/core/microarray/formats.py", False),
+        ("src/wgsextract_cli/core/ref_library/catalog.py", False),
+        ("src/wgsextract_cli/assets/reference/seed_genomes.csv", False),
+        ("tests/test_table_writer.py", False),
+        ("native/README.md", False),
+    ],
+)
+def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
+    path: str, relevant: bool
+) -> None:
+    assert arm64_platform_relevant([path]) is relevant
+    lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
+    for platform in ("ubuntu", "macos", "windows"):
+        assert lanes[platform] == ["tests/test_table_writer.py"]
+    assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
+
+
+def test_2292_arm64_retains_broad_fallback_and_imputation_selections() -> None:
+    ordinary = ["src/wgsextract_cli/core/microarray/formats.py"]
+    assert os_selection(ordinary, "all", cli=True)["arm64"] == "all"
+    assert os_selection(
+        ordinary, ["tests/test_table_writer.py"], cli=True, arm64_required=True
+    )["arm64"] == ["tests/test_table_writer.py"]
+    assert os_selection(ordinary, ["tests/test_imputation.py"], cli=True)["arm64"] == [
+        "tests/test_imputation.py"
+    ]
+
+
+def test_2292_arm64_keeps_remote_certification_test_even_when_cli_not_platform_relevant() -> (
+    None
+):
+    paths = ["scripts/ci_certify_ssh.py", "tests/test_table_writer.py"]
+    lanes = os_selection(paths, ["tests/test_table_writer.py"], cli=True)
+    assert lanes["arm64"] == ["tests/test_ci_certify_remote.py"]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_reader"),
+    [
+        ("tests/powershell/qualify_30x.ps1", "tests/test_qualify_30x.py"),
+        ("tests/powershell/qualify_30x_smoke.ps1", "tests/test_qualify_30x.py"),
+        ("tests/mockup_store_checks.cjs", "tests/test_mockup_hosted_storage.py"),
+        ("tests/mockup_xss_fixture.html", "tests/test_mockup_hosted_storage.py"),
+        ("tests/mockup_xss_fixture.js", "tests/test_mockup_hosted_storage.py"),
+    ],
+)
+def test_2292_non_python_test_scripts_with_declared_readers_do_not_select_all(
+    path: str, expected_reader: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert expected_reader in selected
+    assert len(selected) < 20
+
+
+def test_2292_unreferenced_non_python_test_file_still_fails_open_to_all() -> None:
+    assert select_tests(["tests/unknown_unreferenced_script.ps1"]) == "all"
+    assert select_tests(["tests/deleted_test_module.py"]) == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".claude/launch.json",
+        ".coderabbit.yaml",
+        ".devcontainer/devcontainer.json",
+        ".greptile/config.json",
+        ".shellcheckrc",
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
+    ],
+)
+def test_2292_editor_and_review_tool_configs_skip_full_cli_suite(path: str) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert not routes([path])["cli"]
+    assert routes([path])["docs"]
+
+
+def test_2292_gitleaks_config_routes_to_ci_policy_not_cli() -> None:
+    assert ci_path(".gitleaks.toml")
+    assert not routes([".gitleaks.toml"])["cli"]

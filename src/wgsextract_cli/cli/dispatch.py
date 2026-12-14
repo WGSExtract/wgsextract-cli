@@ -36,7 +36,7 @@ from wgsextract_cli.api._runtime import (
 )
 from wgsextract_cli.commands._certification import record_certification
 from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, HOURS, MINUTES
-from wgsextract_cli.commands.registry import DEPRECATED
+from wgsextract_cli.commands._registry_metadata import DEPRECATED
 from wgsextract_cli.core import execution_context, live_status, read_scope, stop
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.keep_awake import keep_awake
@@ -59,8 +59,8 @@ from wgsextract_cli.core.run_log import active_log_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 from . import online_only as cli_online_only
+from ._style import deprecation_message
 from .bootstrap import describe_signal, received_stop_signal
-from .help import deprecation_message
 from .hints import print_next_steps
 from .platform_support import verify_platform_support
 
@@ -243,7 +243,7 @@ def _run(
             apply_genome_selection(args, set(explicit_dests))
         if getattr(args, "_one_vcf_input", False):
             # Of --input and --vcf-input, only the VCF it reads is an input.
-            from wgsextract_cli.commands.vcf.basic import resolve_vcf_input
+            from wgsextract_cli.core.vcf_input import resolve_vcf_input
 
             resolve_vcf_input(args)
         with workspace_scope(args, private=private, command=result.command):

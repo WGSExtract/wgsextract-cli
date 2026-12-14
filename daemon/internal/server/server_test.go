@@ -1281,6 +1281,8 @@ func TestWildcardPrimaryListenerRejectsNonLoopbackDesktopToken(t *testing.T) {
 }
 
 func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
+	tmpDir := t.TempDir()
+
 	upstreamCanceled := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
@@ -1295,10 +1297,9 @@ func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
 		<-r.Context().Done()
 		upstreamCanceled <- struct{}{}
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
 	upURL, _ := url.Parse(upstream.URL)
 
-	tmpDir := t.TempDir()
 	fastCrypto := fastTestPasswordCrypto()
 	srv, err := New(Config{
 		APIToken:         testDesktopToken,
@@ -1315,7 +1316,7 @@ func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 
 	ts, _ := startDesktopTestServer(t, srv)
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}

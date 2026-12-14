@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.api._specs.reads import (
     ReadsAlignParams,
@@ -20,49 +20,12 @@ from wgsextract_cli.api._specs.reads import (
     ReadsUnsortParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _SAM,
-    HOURS,
-    INSTANT,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.commands._messages.bam import CLI_HELP as BAM_HELP
 from wgsextract_cli.commands._messages.reads import CLI_HELP as READS_HELP
 from wgsextract_cli.commands._messages.repair import CLI_HELP as REPAIR_HELP
 from wgsextract_cli.core.command_messages.align import CLI_HELP as ALIGN_HELP
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.realign import CLI_HELP as REALIGN_HELP
-
-NEEDS = {
-    "reads align": _n(
-        HOURS,
-        *_SAM,
-        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 rgatk sambamba samblaster",
-    ),
-    "reads realign": _n(
-        HOURS,
-        *_SAM,
-        optional=(
-            "bcftools bgzip bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 rgatk sambamba samblaster"
-        ),
-    ),
-    "reads basecall": _n(
-        HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
-    ),
-    "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
-    "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
-    "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
-    "reads unindex": _n(INSTANT, *_SAM),
-    "reads merge": _n(HOURS, *_SAM, optional="bcftools"),
-    "reads split": _n(HOURS, "bgzip"),
-    "reads subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
-    "reads extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
-    "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
-    "reads archive": _n(MINUTES),
-    "reads restore": _n(MINUTES),
-}
-
 
 cmd_align = command_handler(
     "wgsextract_cli.commands.align", "run_align", ReadsAlignParams

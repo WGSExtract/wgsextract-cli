@@ -51,7 +51,7 @@ from .lookup_inputs import (
     ReportInputs,
     VariantInputs,
 )
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import VariantPage
 
 if sys.platform == "win32":

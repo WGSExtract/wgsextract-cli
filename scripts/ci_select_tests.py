@@ -95,6 +95,7 @@ def ci_path(
         or path in CI_TEST_HELPERS
         or path
         in {
+            ".gitleaks.toml",
             ".pre-commit-config.yaml",
             "scripts/check_env_settings.py",
             "scripts/check_env_settings_allowlist.json",
@@ -1165,7 +1166,8 @@ def select_tests(
                 and not path.endswith(".py")
                 and not schema
             )
-            # Shared test modules select their importers through the graph.
+            # Shared test modules select their importers through the graph;
+            # non-Python test scripts/fixtures with declared readers narrow below.
             or (
                 path.startswith("tests/")
                 and path not in CI_TEST_HELPERS
@@ -1173,7 +1175,7 @@ def select_tests(
                 and (
                     Path(path).name == "conftest.py"
                     or path.startswith(("tests/fixtures/", "tests/data/"))
-                    or path not in by_path
+                    or (path.endswith(".py") and path not in by_path)
                 )
             )
         ):
@@ -1257,17 +1259,123 @@ def ready_test_selection(
     )
 
 
+ARM64_IMPUTATION_TEST = "tests/test_imputation.py"
+ARM64_PLATFORM_FILES = frozenset(
+    {
+        "conftest.py",
+        "install.sh",
+        "pixi.lock",
+        "pixi.toml",
+        "pyproject.toml",
+        "tests/conftest.py",
+        ARM64_IMPUTATION_TEST,
+        "uninstall.sh",
+        ".github/workflows/linux_arm64.yml",
+        ".github/workflows/os_tests.yml",
+        "scripts/ci_run_tests.py",
+        "scripts/ci_test_tiers.py",
+        "src/wgsextract_cli/api/_platform_support.py",
+        "src/wgsextract_cli/commands/_command_needs.py",
+        "src/wgsextract_cli/commands/_deps_status.py",
+        "src/wgsextract_cli/commands/_readiness.py",
+        "src/wgsextract_cli/commands/align.py",
+        "src/wgsextract_cli/commands/benchmark/machine.py",
+        "src/wgsextract_cli/commands/call/imputation.py",
+        "src/wgsextract_cli/commands/clair3_onnx.py",
+        "src/wgsextract_cli/commands/deps.py",
+        "src/wgsextract_cli/commands/vcf/callers.py",
+        "src/wgsextract_cli/core/_resource_callers.py",
+        "src/wgsextract_cli/core/dependencies.py",
+        "src/wgsextract_cli/core/dependency_checks.py",
+        "src/wgsextract_cli/core/gatk_engines.py",
+        "src/wgsextract_cli/core/imputation_panel.py",
+        "src/wgsextract_cli/core/imputed_vcf.py",
+        "src/wgsextract_cli/core/issue_report/environment.py",
+        "src/wgsextract_cli/core/managed_binaries.py",
+        "src/wgsextract_cli/core/mimalloc.py",
+        "src/wgsextract_cli/core/optional_tools.py",
+        "src/wgsextract_cli/core/parabricks.py",
+        "src/wgsextract_cli/core/pixi_tools.py",
+        "src/wgsextract_cli/core/resources.py",
+        "src/wgsextract_cli/core/runtime.py",
+        "src/wgsextract_cli/core/tool_catalog.py",
+        "src/wgsextract_cli/server/preflight_callers.py",
+        "src/wgsextract_cli/server/preflight_yfull.py",
+    }
+)
+ARM64_PLATFORM_PREFIXES = (
+    "daemon/",
+    "native/",
+    "tests/fixtures/imputation_hg002/",
+    ".github/actions/setup-pixi/",
+    "src/wgsextract_cli/commands/alignment/",
+    "src/wgsextract_cli/commands/vcf/clair3",
+    "src/wgsextract_cli/commands/vcf/deepvariant",
+    "src/wgsextract_cli/core/alignment/",
+    "src/wgsextract_cli/core/native_",
+)
+ARM64_WINDOWS_ONLY_PREFIXES = ("packaging/windows/", "packaging/windows-arm64/")
+ARM64_PLATFORM_TOKENS = (
+    "mimalloc",
+    "native_aligner",
+    "native_deepvariant",
+    "native_pairhmm",
+    "native_support",
+)
+
+
+def arm64_platform_relevant(paths: list[str]) -> bool:
+    """PR Linux ARM64 runs only for platform-relevant edits; full ARM64 stays nightly (#2292)."""
+    for path in paths:
+        if path.endswith(".md"):
+            continue
+        if path in ARM64_PLATFORM_FILES or path.startswith(ARM64_PLATFORM_PREFIXES):
+            return True
+        if path.startswith("packaging/") and not path.startswith(
+            ARM64_WINDOWS_ONLY_PREFIXES
+        ):
+            return True
+        lower = path.lower()
+        if (
+            ("arm64" in lower or "aarch64" in lower)
+            and "windows_arm64" not in lower
+            and "windows-arm64" not in lower
+        ):
+            return True
+        if any(token in lower for token in ARM64_PLATFORM_TOKENS):
+            return True
+    return False
+
+
 def os_selection(
     paths: list[str],
     selection: list[str] | str,
     *,
     cli: bool,
     repository: Path = ROOT,
+    arm64_required: bool = False,
 ) -> dict[str, list[str] | str]:
-    if cli:
-        return dict.fromkeys(OS_WORKFLOWS, selection)
     remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
-    result: dict[str, list[str] | str] = {}
+    if cli:
+        result: dict[str, list[str] | str] = {
+            os: selection for os in OS_WORKFLOWS if os != "arm64"
+        }
+        needs_arm64 = (
+            selection == "all"
+            or arm64_required
+            or arm64_platform_relevant(paths)
+            or (isinstance(selection, list) and ARM64_IMPUTATION_TEST in selection)
+        )
+        if needs_arm64:
+            result["arm64"] = selection
+        else:
+            result["arm64"] = (
+                [REMOTE_CERTIFICATION_TEST]
+                if remote and target_exists(REMOTE_CERTIFICATION_TEST, repository)
+                else []
+            )
+        return result
+    result = {}
     for os, workflow in OS_WORKFLOWS.items():
         smoke = workflow in paths or ".github/workflows/os_tests.yml" in paths
         # The supervisor exercises native Windows jobs and POSIX process groups.
