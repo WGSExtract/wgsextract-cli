@@ -1,12 +1,18 @@
 """VCF input selection and callset kind detection."""
 
+import gzip
 import re
 import subprocess
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
+from .paths import is_cloud_offline_path
+
 _SV_NAME_TOKENS = {"sv", "svs", "pbsv", "sniffles"}
+_FAST_SCAN_MAX_BYTES = 256 * 1024
+_FIXED_VCF_COLUMNS = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
 
 
 def detect_vcf_type(vcf_path: str) -> str:
@@ -74,7 +80,52 @@ def resolve_vcf_input(args: Any) -> None:
         args.input = None
 
 
+def _is_standard_chrom_header(raw_line: bytes) -> bool:
+    cols = raw_line.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
+    if len(cols) < 8 or tuple(cols[:8]) != _FIXED_VCF_COLUMNS:
+        return False
+    return len(cols) == 8 or (len(cols) >= 10 and cols[8] == "FORMAT")
+
+
+def _read_text_vcf_header(path: str) -> str | None:
+    """Read header lines directly from a bounded plain/gzip text VCF (not BCF)."""
+    source = Path(path)
+    if source.suffix.lower() == ".bcf" or is_cloud_offline_path(source):
+        return None
+    try:
+        with source.open("rb") as raw:
+            magic = raw.read(2)
+        opener = gzip.open if magic == b"\x1f\x8b" else open
+        lines: list[str] = []
+        bytes_read = 0
+        with opener(source, "rb") as stream:
+            first = stream.readline(_FAST_SCAN_MAX_BYTES + 1)
+            bytes_read += len(first)
+            if (
+                not first
+                or bytes_read > _FAST_SCAN_MAX_BYTES
+                or first.startswith(b"BCF\x02")
+                or not first.startswith(b"##fileformat=VCF")
+            ):
+                return None
+            lines.append(first.decode("utf-8", errors="replace"))
+            while raw_line := stream.readline(_FAST_SCAN_MAX_BYTES - bytes_read + 1):
+                bytes_read += len(raw_line)
+                if bytes_read > _FAST_SCAN_MAX_BYTES or not raw_line.startswith(b"#"):
+                    return None
+                lines.append(raw_line.decode("utf-8", errors="replace"))
+                if raw_line.startswith(b"#CHROM"):
+                    return (
+                        "".join(lines) if _is_standard_chrom_header(raw_line) else None
+                    )
+        return None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+
+
 def _read_header(path: str) -> str:
+    if (header := _read_text_vcf_header(path)) is not None:
+        return header
     from .utils import run_command
 
     return run_command(
@@ -82,9 +133,86 @@ def _read_header(path: str) -> str:
     ).stdout
 
 
+def _extract_info_end(info: str) -> str | None:
+    """Return INFO/END value, '.' when absent, or None for non-canonical values."""
+    if info == ".":
+        return "."
+    for item in info.split(";"):
+        if item.startswith("END="):
+            value = item[4:]
+            if value == ".":
+                return "."
+            if not (value.isascii() and value.isdigit()):
+                return None
+            return value
+    return "."
+
+
+def _any_text_vcf_record(
+    path: str, matches: Callable[[str, str, str], bool]
+) -> bool | None:
+    """Scan a bounded plain/gzipped text VCF in Python; return None to fall back."""
+    source = Path(path)
+    if source.suffix.lower() == ".bcf" or is_cloud_offline_path(source):
+        return None
+    try:
+        if source.stat().st_size > _FAST_SCAN_MAX_BYTES:
+            return None
+        with source.open("rb") as raw:
+            magic = raw.read(2)
+        opener = gzip.open if magic == b"\x1f\x8b" else open
+        bytes_read = 0
+        with opener(source, "rb") as stream:
+            first = stream.readline(_FAST_SCAN_MAX_BYTES + 1)
+            bytes_read += len(first)
+            if (
+                not first
+                or bytes_read > _FAST_SCAN_MAX_BYTES
+                or first.startswith(b"BCF\x02")
+                or not first.startswith(b"##fileformat=VCF")
+            ):
+                return None
+            saw_chrom = False
+            while raw_line := stream.readline(_FAST_SCAN_MAX_BYTES - bytes_read + 1):
+                bytes_read += len(raw_line)
+                if bytes_read > _FAST_SCAN_MAX_BYTES:
+                    return None
+                if not saw_chrom:
+                    if raw_line.startswith(b"#CHROM"):
+                        if not _is_standard_chrom_header(raw_line):
+                            return None
+                        saw_chrom = True
+                        continue
+                    if raw_line.startswith(b"#"):
+                        continue
+                    return None
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                if not line:
+                    continue
+                fields = line.split("\t", 8)
+                if len(fields) < 8:
+                    return None
+                pos = fields[1]
+                if not (pos.isascii() and pos.isdigit()) or int(pos) < 1:
+                    return None
+                end = _extract_info_end(fields[7])
+                if end is None:
+                    return None
+                try:
+                    if matches(pos, fields[4], end):
+                        return True
+                except ValueError:
+                    return None
+            return False if saw_chrom else None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+
+
 def _any_record(
     path: str, matches: Callable[[str, str, str], bool], *selection: str
 ) -> bool:
+    if not selection and (fast := _any_text_vcf_record(path, matches)) is not None:
+        return fast
     from .utils import ToolExecutionError, popen
 
     command = [

@@ -923,3 +923,53 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
         )
     else:
         assert state(gvcf.path, "chrY", 300) is State.EXCLUDED_BY_POLICY
+
+
+@pytest.mark.parametrize("ref_kind", ["plain", "bgz", "symlink"])
+def test_clip_gvcf_handles_plain_and_compressed_bgzf_references(
+    tmp_path: Path, ref_kind: str
+) -> None:
+    """clip_gvcf fast-seeks plain FASTAs and delegates BGZF references regardless
+    of filename extension (including .fa.bgz and .fa symlinks to BGZF)."""
+    seq = "ACGT" * 25
+    plain = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
+    if ref_kind == "plain":
+        ref = plain
+    else:
+        bgz = tmp_path / "ref.fa.bgz"
+        with bgz.open("wb") as sink:
+            run_command(["bgzip", "-c", str(plain)], stdout=sink)
+        run_command(["samtools", "faidx", str(bgz)])
+        if ref_kind == "bgz":
+            ref = bgz
+        else:
+            ref = tmp_path / "alias.fa"
+            try:
+                ref.symlink_to(bgz.name)
+                Path(f"{ref}.fai").symlink_to(f"{bgz.name}.fai")
+                Path(f"{ref}.gzi").symlink_to(f"{bgz.name}.gzi")
+            except OSError as exc:
+                if sys.platform != "win32":
+                    raise
+                pytest.skip(f"symlink creation unavailable: {exc}")
+    source = tmp_path / "raw.g.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSample\n"
+        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT\t0/0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    output = tmp_path / "cut.g.vcf.gz"
+    clip_gvcf(
+        bgzip_index(source),
+        [PloidyInterval("chr1", 14, 40, 2)],
+        str(ref),
+        str(output),
+    )
+    (row,) = records(output)
+    assert row[:5] == ["chr1", "15", ".", seq[14], "<NON_REF>"]
+    assert row[7] == "END=40"

@@ -38,6 +38,7 @@ from ._analyze_workflows import (
     _vcf_output_tag,
     detect_vcf_type,
     generate_summary_report,
+    resolved_reference_scope,
     run_bam_chain,
     run_step,
     run_vcf_workflow,
@@ -233,6 +234,17 @@ def _plan_vcf_workflows(
 
 
 def _run_comprehensive(
+    job: AnalyzeJob,
+    journal: StepJournal,
+    input_file: str | None,
+    vcf_plan: list[tuple[str, str, str]],
+    outdir: str,
+) -> list[AnalyzeResult]:
+    with resolved_reference_scope():
+        return _run_comprehensive_steps(job, journal, input_file, vcf_plan, outdir)
+
+
+def _run_comprehensive_steps(
     job: AnalyzeJob,
     journal: StepJournal,
     input_file: str | None,

@@ -27,6 +27,7 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_prepared,
 )
+from wgsextract_cli.policy import require_allowed_use
 
 CADD_ANNOTATED = "cadd_annotated.vcf.gz"
 # CADD TSV: #Chrom, Pos, Ref, Alt, RawScore, PHRED (one row per allele)
@@ -40,6 +41,7 @@ GERP_ANNOTATED = "gerp_annotated.vcf.gz"
 
 
 def run_cadd(params: AnnotateCaddParams) -> None:
+    require_allowed_use("cadd", label="CADD")
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, CADD_ANNOTATED)
