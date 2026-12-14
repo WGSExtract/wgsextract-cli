@@ -575,9 +575,6 @@ def test_2292_real_gui_paths_match_static_selector_with_zero_misses(
             "tests/test_server_contracts.py",
             "tests/test_regen.py",
         },
-        "/".join(("gui", "app", "web", "src", "server", "config-toml.ts")): {
-            "tests/test_cli_parser.py",
-        },
         "/".join(("gui", "pyproject.toml")): {"tests/test_version_sync.py"},
         "/".join(("gui", ".python-version")): {"tests/test_version_sync.py"},
         "/".join(("gui", "mockups", "hosting", "install.py")): {

@@ -12,11 +12,11 @@ import tomllib
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
+from wgsextract_cli.cli.registration import serve as serve_registration
 from wgsextract_cli.commands import (
     _deps_status,
     examples,
     methylation,
-    serve,
 )
 from wgsextract_cli.core import (
     config,
@@ -163,7 +163,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
 @pytest.mark.parametrize(
     ("key", "values"),
     [
-        ("server_mcp_transport", serve.MCP_TRANSPORTS),
+        ("server_mcp_transport", serve_registration.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
         ("vep_engine", vep_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
