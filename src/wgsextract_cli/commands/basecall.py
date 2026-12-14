@@ -36,6 +36,7 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import resolve_reference
+from wgsextract_cli.policy import require_allowed_use
 
 DORADO = "dorado"
 # 1.0 dropped FAST5 and settled the model-complex and download options used here.
@@ -236,6 +237,7 @@ def _alignment_reference(params: ReadsBasecallParams, alignment: str) -> str | N
 
 
 def run_basecall(params: ReadsBasecallParams) -> None:
+    require_allowed_use("dorado", label="Dorado")
     source = Path(params.input).expanduser().absolute()
     codes = modification_codes(params.modified_bases)
     model_folder = check_model(params.model)

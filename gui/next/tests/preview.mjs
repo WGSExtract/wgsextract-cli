@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { preparePreviewBundle } from "./preview-bundle.mjs";
 import { preparePreviewCache } from "./vite-cache.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const live = new Set();
 const previewsByOrigin = new Map();
+const pooledPreviews = new Map();
 const DEFAULT_START_RETRIES = 5;
+let resetSeq = 0;
 
 // Stop the preview and everything it started, even if its test hangs or times out (#2011).
 function stop(child, signal = "SIGTERM") {
@@ -35,10 +38,32 @@ function hasCacheDirArg(args) {
   return args.some((arg) => arg === "--cache-dir" || arg.startsWith("--cache-dir="));
 }
 
+function hasBundleDirArg(args) {
+  return args.some((arg) => arg === "--bundle-dir" || arg.startsWith("--bundle-dir="));
+}
+
+function isRealApiArgs(args) {
+  return args.some((arg, index) => (arg === "--api" && args[index + 1] === "real") || arg === "--api=real");
+}
+
 function hasFixedPortArg(args) {
   return args.some(
     (arg, index) => (arg === "--port" && args[index + 1] !== "0") || (arg.startsWith("--port=") && arg !== "--port=0")
   );
+}
+
+async function shutdownPooledPreviews() {
+  const entries = [];
+  for (const list of pooledPreviews.values()) entries.push(...list);
+  pooledPreviews.clear();
+  await Promise.all(entries.map((entry) => entry.shutdown().catch(() => undefined)));
+}
+
+const canPoolInProcess = Boolean(process.env.NODE_TEST_CONTEXT && process.argv[1]);
+
+if (canPoolInProcess) {
+  const { after } = await import("node:test");
+  after(shutdownPooledPreviews);
 }
 
 async function waitForLogsFlush(closed) {
@@ -132,7 +157,9 @@ async function waitForPreviewListening(child, exited, closed, getLogs, signal, t
 }
 
 async function waitForPreviewReady(url, headers, child, closed, getLogs, signal, attempts) {
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  const intervalMs = 25;
+  const maxAttempts = attempts === 100 ? 400 : attempts;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (signal.aborted) break;
     if (child.exitCode !== null || child.signalCode !== null) {
       await waitForLogsFlush(closed);
@@ -147,11 +174,50 @@ async function waitForPreviewReady(url, headers, child, closed, getLogs, signal,
       }
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   throw createStartupError(
     signal.aborted ? `Preview aborted before readiness:\n${getLogs()}` : `Preview did not start:\n${getLogs()}`
   );
+}
+
+async function resetMockPreview(child, signal) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.connected) {
+    throw createStartupError("Preview exited before reset");
+  }
+  const id = ++resetSeq;
+  return await new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onMessage = (message) => {
+      if (message && typeof message === "object" && message.type === "reset-done" && message.id === id) {
+        cleanup();
+        resolve();
+      }
+    };
+    const onExit = () => {
+      cleanup();
+      reject(createStartupError("Preview exited during reset"));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(createStartupError("Preview reset aborted"));
+    };
+    child.on("message", onMessage);
+    child.once("exit", onExit);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      cleanup();
+      reject(createStartupError("Timed out resetting mock preview"));
+    }, 5_000);
+    timer.unref?.();
+    child.send({ type: "reset", id });
+  });
 }
 
 /** Return exit status and captured stderr/stdout for the preview serving targetUrl, if tracked. */
@@ -191,17 +257,22 @@ export async function describePreviewForUrl(targetUrl, { waitMs = 250 } = {}) {
   return lines.join("\n");
 }
 
-/** Start scripts/dev.mjs for test t and return its URL; it stops when t ends, aborts or the runner dies. */
-export async function startPreview(
-  t,
-  args = ["--mock-speed", "10"],
-  headers = {},
-  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort } = {}
+async function spawnPreview(
+  signal,
+  args,
+  headers,
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false } = {}
 ) {
-  if (t.signal.aborted) throw createStartupError("Preview aborted before start");
-  let cache;
+  if (signal.aborted) throw createStartupError("Preview aborted before start");
+  const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
+  let cache = null;
+  let bundleDir = null;
   try {
-    cache = hasCacheDirArg(args) ? null : await preparePreviewCache(root, t.signal);
+    if (useBundle) {
+      bundleDir = await preparePreviewBundle(root, signal);
+    } else if (!hasCacheDirArg(args) && !hasBundleDirArg(args)) {
+      cache = await preparePreviewCache(root, signal);
+    }
   } catch (error) {
     throw error instanceof PreviewSetupError
       ? error
@@ -214,6 +285,7 @@ export async function startPreview(
   let url;
   let record;
   let stopped = false;
+  let shutdownPromise = null;
 
   async function stopCurrentChild() {
     const currentChild = child;
@@ -242,34 +314,40 @@ export async function startPreview(
     }
   }
 
-  const onAbort = () => {
+  function abortChild() {
     if (child) stop(child);
-  };
-
-  async function shutdown() {
-    if (stopped) return;
-    stopped = true;
-    t.signal.removeEventListener("abort", onAbort);
-    try {
-      await stopCurrentChild();
-    } finally {
-      cache?.cleanup();
-    }
   }
 
-  t.signal.addEventListener("abort", onAbort, { once: true });
-  t.after(shutdown);
+  function shutdown() {
+    if (!shutdownPromise) {
+      stopped = true;
+      shutdownPromise = (async () => {
+        try {
+          await stopCurrentChild();
+        } finally {
+          cache?.cleanup();
+        }
+      })();
+    }
+    return shutdownPromise;
+  }
+
+  const onStartupAbort = () => {
+    abortChild();
+  };
+  signal.addEventListener("abort", onStartupAbort, { once: true });
 
   try {
     for (let startAttempt = 0; startAttempt < maxStartAttempts; startAttempt++) {
-      if (t.signal.aborted) throw createStartupError("Preview aborted before start");
+      if (signal.aborted) throw createStartupError("Preview aborted before start");
       const portArgs = pickPort
         ? ["--port", String(await pickPort(startAttempt))]
         : explicitPort
           ? []
           : ["--port", "0"];
-      if (t.signal.aborted) throw createStartupError("Preview aborted before start");
-      const devArgs = ["scripts/dev.mjs", ...(cache ? ["--cache-dir", cache.dir] : []), ...args, ...portArgs];
+      if (signal.aborted) throw createStartupError("Preview aborted before start");
+      const modeArgs = bundleDir ? ["--bundle-dir", bundleDir] : cache ? ["--cache-dir", cache.dir] : [];
+      const devArgs = ["scripts/dev.mjs", ...modeArgs, ...args, ...portArgs];
       // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
       child = spawn(process.execPath, devArgs, {
         cwd: root,
@@ -295,7 +373,7 @@ export async function startPreview(
         stdout += text;
         logs += text;
       });
-      if (t.signal.aborted) stop(child);
+      if (signal.aborted) stop(child);
 
       let boundPort;
       try {
@@ -304,12 +382,12 @@ export async function startPreview(
           exited,
           closed,
           () => logs,
-          t.signal,
+          signal,
           Math.max(attempts * 100, 15_000)
         );
       } catch (error) {
         await stopCurrentChild();
-        if (!t.signal.aborted && error?.portInUse && startAttempt + 1 < maxStartAttempts) {
+        if (!signal.aborted && error?.portInUse && startAttempt + 1 < maxStartAttempts) {
           continue;
         }
         throw error;
@@ -324,13 +402,107 @@ export async function startPreview(
         isStopped: () => stopped,
       };
       previewsByOrigin.set(url, record);
-      await waitForPreviewReady(url, headers, child, closed, () => logs, t.signal, attempts);
-      return url;
+      await waitForPreviewReady(url, headers, child, closed, () => logs, signal, attempts);
+      signal.removeEventListener("abort", onStartupAbort);
+      return { url, child, abort: abortChild, shutdown };
     }
     throw createStartupError("Preview failed to bind a port after retries");
   } catch (error) {
+    signal.removeEventListener("abort", onStartupAbort);
     // Clean up before rejecting so synthetic callers cannot leak a preview or hold the process open (#2133).
     await shutdown();
     throw error;
   }
+}
+
+/** Start scripts/dev.mjs for test t and return its URL; it stops when t ends, aborts or the runner dies. */
+export async function startPreview(
+  t,
+  args = ["--mock-speed", "10"],
+  headers = {},
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, reuse = true } = {}
+) {
+  if (t.signal.aborted) throw createStartupError("Preview aborted before start");
+  const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
+  const canReuse =
+    reuse &&
+    useBundle &&
+    canPoolInProcess &&
+    typeof t?.test === "function" &&
+    !hasFixedPortArg(args) &&
+    !pickPort &&
+    !isRealApiArgs(args) &&
+    Object.keys(headers).length === 0;
+
+  if (canReuse) {
+    const normalizedArgs = args.filter((arg) => arg !== "--warm-app");
+    const key = JSON.stringify(normalizedArgs);
+    const pool = pooledPreviews.get(key) ?? [];
+    if (!pooledPreviews.has(key)) pooledPreviews.set(key, pool);
+
+    const claim = (entry) => {
+      entry.inUse = true;
+      let evicted = false;
+      const evict = () => {
+        if (evicted) return;
+        evicted = true;
+        const index = pool.indexOf(entry);
+        if (index >= 0) pool.splice(index, 1);
+      };
+      const onAbort = () => {
+        evict();
+        entry.abort();
+      };
+      t.signal.addEventListener("abort", onAbort, { once: true });
+      t.after(async () => {
+        t.signal.removeEventListener("abort", onAbort);
+        if (evicted || entry.child.exitCode !== null || entry.child.signalCode !== null || !entry.child.connected) {
+          evict();
+          await entry.shutdown();
+        } else {
+          entry.inUse = false;
+        }
+      });
+      return entry.url;
+    };
+
+    for (let i = pool.length - 1; i >= 0; i--) {
+      const candidate = pool[i];
+      if (candidate.inUse) continue;
+      candidate.inUse = true;
+      try {
+        await resetMockPreview(candidate.child, t.signal);
+        return claim(candidate);
+      } catch {
+        pool.splice(i, 1);
+        await candidate.shutdown().catch(() => undefined);
+      }
+    }
+
+    const instance = await spawnPreview(t.signal, normalizedArgs, headers, {
+      attempts,
+      startRetries,
+      pickPort,
+      dev: false,
+    });
+    const entry = { ...instance, inUse: true };
+    pool.push(entry);
+    return claim(entry);
+  }
+
+  const instance = await spawnPreview(t.signal, args, headers, {
+    attempts,
+    startRetries,
+    pickPort,
+    dev,
+  });
+  const onAbort = () => {
+    instance.abort();
+  };
+  t.signal.addEventListener("abort", onAbort, { once: true });
+  t.after(async () => {
+    t.signal.removeEventListener("abort", onAbort);
+    await instance.shutdown();
+  });
+  return instance.url;
 }

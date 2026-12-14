@@ -25,9 +25,11 @@ from wgsextract_cli.core.thread_count import parse_thread_count
 from wgsextract_cli.policy import SUPPORTED_REGIONS, load_default_policy
 
 _POLICY = load_default_policy()
+_POLICY_LICENSES = _POLICY.licenses
 _POLICY_LIMITS = _POLICY.limits
 _POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
 _POLICY_PROTECTION = _POLICY.protection
+_POLICY_USE_TYPES = _POLICY_LICENSES.use_types
 POLICY_REGION_CHOICES: tuple[str, ...] = tuple(
     code.lower() for code in SUPPORTED_REGIONS
 )
@@ -205,6 +207,14 @@ class Settings:
         "Outbound network mode: full keeps existing opt-ins, low also requires "
         "--allow-large-download for bulk transfers, off refuses network access",
         choices=NETWORK_MODES,
+    )
+    use_type: str = setting(
+        _POLICY_USE_TYPES.default_use_type,
+        "Self-certified use type: personal (individual, non-commercial), "
+        "academic (academic or non-profit research), or commercial; "
+        "resources and features whose licences restrict this use type are refused",
+        choices=_POLICY_USE_TYPES.ordered_use_types,
+        fold_case=True,
     )
     policy_region: str | None = setting(
         None,
@@ -921,6 +931,7 @@ _DEFAULT_CONFIG_SECTIONS: Final[
         "Analysis Settings",
         None,
         (
+            ("use_type", None),
             ("cpu_threads", None),
             ("memory_limit", "2G"),
             ("keep_awake", None),

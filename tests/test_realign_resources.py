@@ -10,13 +10,21 @@ from pathlib import Path
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.htslib_helpers import needs_tools, write_read_pairs
+from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import sparse_truncate
-from tests.realign_fixtures import prepare_padded_alignment, prepare_realign_sample
+from tests.realign_fixtures import (
+    _BWA_INDEX_SUFFIXES,
+    _old_alignment_lines,
+    atomic_prepared_dir,
+    copy_prepared_tree,
+    prepare_realign_sample,
+    realign_genome,
+)
 from tests.realign_fixtures import (
     reuse_realign_tool_versions as reuse_realign_tool_versions,
 )
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_chunked_realign import _chunk_size
 from tests.test_chunked_realign import ont as ont
 from tests.test_realign import (
@@ -50,7 +58,7 @@ from tests.test_realign import (
     source as source,
 )
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.commands import realign
+from wgsextract_cli.commands import _extract_helpers, realign
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
@@ -58,10 +66,20 @@ from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _reuse_session_probes(
+    reuse_realign_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    del reuse_realign_tool_versions
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
 @needs_tools("bwa", "samtools")
@@ -293,10 +311,66 @@ def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
     assert records[0] == records[1]
 
 
+def _prepare_uncompressed_padded_alignment(dest: Path) -> tuple[str, str]:
+    """Build a ~28 MB uncompressed BGZF BAM large enough that 4x2M collation
+    exceeds the 64-bucket floor (while 8x2M would clamp to 64), without paying
+    zlib decompression on incompressible random padding."""
+    genome = realign_genome()
+    names = (
+        "new/ref.fa",
+        "new/ref.fa.fai",
+        *(f"new/ref.fa{suffix}" for suffix in _BWA_INDEX_SUFFIXES),
+        "old/padded.bam",
+        "old/padded.bam.bai",
+    )
+
+    def build(root: Path) -> None:
+        (root / "old").mkdir(parents=True, exist_ok=True)
+        (root / "new").mkdir(parents=True, exist_ok=True)
+        ref = write_fasta(root / "new" / "ref.fa", {"chr1": genome})
+        padding = "A" * 92_000
+        raw_lines = _old_alignment_lines(genome)
+        sam = root / "old" / "padded.sam"
+        with sam.open("w", encoding="utf-8") as handle:
+            for row in raw_lines:
+                if row.startswith("@"):
+                    handle.write(row + "\n")
+                    continue
+                fields = row.split("\t")
+                first = int(fields[1]) & 64
+                fields[3], fields[7], fields[8] = (
+                    ("101", "301", "300") if first else ("301", "101", "-300")
+                )
+                fields[9] = genome[100:200] if first else genome[300:400]
+                handle.write("\t".join([*fields, f"ZZ:Z:{padding}"]) + "\n")
+        bam = root / "old" / "padded.bam"
+        run_command(["samtools", "sort", "-l", "0", "-o", str(bam), str(sam)])
+        sam.unlink()
+        run_command(["samtools", "index", str(bam)])
+        run_command(["bwa", "index", str(ref)])
+
+    cached = atomic_prepared_dir(
+        [b"realign-padded-uncompressed-v1"],
+        ["samtools", "bwa"],
+        names,
+        build,
+    )
+    if cached is not None:
+        copy_prepared_tree(cached, dest)
+    else:
+        build(dest)
+    bam_path = str(dest / "old" / "padded.bam")
+    assert _extract_helpers._collate_buckets(bam_path, "4", "2M") > 64
+    assert _extract_helpers._collate_buckets(
+        bam_path, "8", "2M"
+    ) < _extract_helpers._collate_buckets(bam_path, "4", "2M")
+    return bam_path, str(dest / "new" / "ref.fa")
+
+
 @pytest.fixture(scope="module")
 def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     root = tmp_path_factory.mktemp("padded-realign")
-    return prepare_padded_alignment(root)
+    return _prepare_uncompressed_padded_alignment(root)
 
 
 @needs_tools("bwa", "samtools", "samblaster")

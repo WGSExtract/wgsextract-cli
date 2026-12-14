@@ -45,9 +45,18 @@ from tests.fakes.in_process_cli import (
     run_cli_in_process as run_cli_in_process,
 )
 from tests.prepared_data import cacheable_tool, prepared_files
+from wgsextract_cli.cli import parser as _cli_parser
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
+
+_REAL_BUILD_PARSER = _cli_parser.build_parser
+
+# Keys verified never read by ``build_parser`` or any command registration.
+# Snapshot every other ``settings`` entry so all root and command-specific
+# parser defaults (including ``cpu_threads`` and ``vep_cache_directory``)
+# invalidate the cache while per-test ``state_directory`` still hits.
+_PARSER_IGNORED_SETTINGS_KEYS = frozenset({"state_directory"})
 
 try:
     import pysam as _pysam
@@ -63,7 +72,13 @@ def _file_digest(path: str) -> bytes:
 
 
 def _settings_snapshot() -> tuple[tuple[str, str], ...]:
-    return tuple(sorted((key, repr(value)) for key, value in settings.items()))
+    return tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key not in _PARSER_IGNORED_SETTINGS_KEYS
+        )
+    )
 
 
 def _command_names_snapshot() -> tuple[tuple[str, str], ...]:
@@ -92,9 +107,7 @@ def _cached_parser_for(
     lazy: bool,
 ) -> tuple[Any, Any]:
     del snapshot, command_names
-    from wgsextract_cli.cli import parser as cli_parser
-
-    return cli_parser.build_parser(lazy=lazy)
+    return _REAL_BUILD_PARSER(lazy=lazy)
 
 
 def cached_lazy_parser() -> tuple[Any, Any]:
@@ -105,6 +118,15 @@ def cached_lazy_parser() -> tuple[Any, Any]:
 def cached_eager_parser() -> tuple[Any, Any]:
     """Return a cached full CLI parser matching live ``settings`` and commands."""
     return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), False)
+
+
+def install_cached_build_parser(monkeypatch: Any) -> None:
+    """Route ``cli.parser.build_parser`` through the settings-keyed parser cache."""
+
+    def _cached(*, lazy: bool = False) -> tuple[Any, Any]:
+        return cached_lazy_parser() if lazy else cached_eager_parser()
+
+    monkeypatch.setattr(_cli_parser, "build_parser", _cached)
 
 
 def fast_run_wgsextract(*argv: str) -> None:

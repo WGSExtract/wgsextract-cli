@@ -61,6 +61,7 @@ from wgsextract_cli.core.variant_files import (
     is_vcf_path,
     verify_paths_exist,
 )
+from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 from ._lineage import heteroplasmy
 from ._lineage.chm13 import (
@@ -243,6 +244,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             raise WGSExtractError(
                 f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(TREE_IDS)}."
             )
+        require_allowed_haplogrep_tree(tid)
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -604,13 +606,18 @@ def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
     """Why ``lineage mt`` would refuse this BAM/CRAM's chrM, or None
     (also when that can't be told here: the command reports it then)."""
     try:
+        header = get_bam_header(alignment) or None
         lib = ReferenceLibrary(
-            ref, calculate_bam_md5(alignment, None), input_path=alignment
+            ref,
+            calculate_bam_md5(alignment, None, header=header),
+            input_path=alignment,
         )
         cram = alignment.lower().endswith(".cram")
         cram_opt = ["-T", lib.fasta] if cram and lib.fasta else []
-        chr_m = get_chr_name(alignment, "MT", cram_opt)
-        return _mito_check(alignment, chr_m, cram_opt, lib.fasta)[0]
+        if header is None and cram_opt:
+            header = get_bam_header(alignment, cram_opt) or None
+        chr_m = get_chr_name(alignment, "MT", cram_opt, header=header)
+        return _mito_check(alignment, chr_m, cram_opt, lib.fasta, header=header)[0]
     except (WGSExtractError, OSError, subprocess.SubprocessError):
         return None
 
@@ -620,6 +627,8 @@ def _mito_check(
     chr_m: str,
     cram_opt: list[str] | None = None,
     fasta: str | None = None,
+    *,
+    header: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Why Haplogrep can't use ``path``'s chrM (or None), and its origin:
     "rCRS", CHM13_CHRM (mapped onto the rCRS, #832), or None when nothing
@@ -639,7 +648,8 @@ def _mito_check(
             return f"{path} has mtDNA records on {', '.join(names)}; use one.", None
         # A plain VCF's chromosome name is a guess: its records have the real one.
         chr_m = names[0] if names else chr_m
-    header = get_bam_header(path, cram_opt)
+    if not header:
+        header = get_bam_header(path, cram_opt)
     length = sequence_lengths(header).get(chr_m)
     if length is not None and length != 16569:
         if length == 16571:

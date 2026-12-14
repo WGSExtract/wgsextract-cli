@@ -391,6 +391,9 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 	if err := decodeStrictJSON(fsys, "defaults/licenses.json", "licenses", &licensesDoc, &licensesDoc.documentHeader); err != nil {
 		return nil, err
 	}
+	if err := validateResourceLicenseEntries(licensesDoc.ResourceLicenses); err != nil {
+		return nil, err
+	}
 	var networkDoc networkLinksDocument
 	if err := decodeStrictJSON(fsys, "defaults/network_links.json", "network_links", &networkDoc, &networkDoc.documentHeader); err != nil {
 		return nil, err

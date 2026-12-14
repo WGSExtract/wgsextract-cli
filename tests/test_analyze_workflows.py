@@ -11,6 +11,7 @@ import csv
 import json
 import os
 import re
+import shutil
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -26,16 +27,19 @@ from tests.fakes.analyze_steps import (
     write_vcf,
 )
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
     pinned_sequences,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix", "samtools")
 
 
@@ -55,10 +59,26 @@ def _bam(path: Path, sample: str = "S", *sq: str) -> str:
     )  # fmt: skip
 
 
+def _copy_bam(source: str, target: Path) -> str:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    bai = Path(f"{source}.bai")
+    if bai.is_file():
+        shutil.copy2(bai, Path(f"{target}.bai"))
+    return str(target)
+
+
+_SHARED_BAM_CACHE: list[str] = []
+
+
 @pytest.fixture
-def bam(tmp_path: Path) -> str:
+def bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
     """A header-only BAM; the fake steps never read its reads."""
-    return _bam(tmp_path / "in" / "sample.bam")
+    if not _SHARED_BAM_CACHE or not Path(_SHARED_BAM_CACHE[0]).is_file():
+        _SHARED_BAM_CACHE[:] = [
+            _bam(tmp_path_factory.mktemp("analyze-bam") / "sample.bam")
+        ]
+    return _copy_bam(_SHARED_BAM_CACHE[0], tmp_path / "in" / "sample.bam")
 
 
 _ALL_STEPS = [
@@ -249,8 +269,8 @@ def test_annotation_that_writes_nothing_is_left_out_of_the_report(
 def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
     fake: FakeSteps, tmp_path: Path
 ) -> None:
-    plain = tmp_path / "annotated.vcf"
-    plain.write_text(
+    fake.outputs["annotate chain"] = fast_bgzip_index_text(
+        tmp_path / "ann.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=10000>\n"
         f"{_INFO_HEADERS['CLNSIG']}\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
@@ -259,9 +279,8 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="q">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\tp\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\t"
-        "GT:AD:DP:GQ\t0/1:7,7:14:99\n", encoding="utf-8"
-    )  # fmt: skip
-    fake.outputs["annotate chain"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
+        "GT:AD:DP:GQ\t0/1:7,7:14:99\n",
+    )
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     out = tmp_path / "out"
     # 14 reads: moderate at the default depth thresholds (10, 20).
@@ -811,7 +830,7 @@ def analysed(out: Path) -> set[str]:
 def test_batch_runs_each_sample_in_its_own_directory(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
-    other = _bam(tmp_path / "other.bam")
+    other = _copy_bam(bam, tmp_path / "other.bam")
     batch = write_batch(
         tmp_path / "b.csv",
         [["name", "input", "vcf"], ["A", bam, ""], ["B", other, ""]],
@@ -864,10 +883,11 @@ def test_batch_file_must_exist(fake: FakeSteps, tmp_path: Path) -> None:
 
 
 @needs_bcftools
-def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) -> None:
+def test_batch_gen_output_drives_a_batch_run(
+    fake: FakeSteps, bam: str, tmp_path: Path
+) -> None:
     scan = tmp_path / "scan"
-    alice = _bam(scan / "a" / "alice.bam")
-    run_command([get_tool_path("samtools"), "index", alice])
+    alice = _copy_bam(bam, scan / "a" / "alice.bam")
     write_vcf(scan / "a" / "alice.snp.vcf.gz", [(100, "x", "50", ".")])
     write_vcf(scan / "a" / "alice_SV.vcf.gz", [(100, "x", "50", ".")])
     (scan / "b").mkdir()

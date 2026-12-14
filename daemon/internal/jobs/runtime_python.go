@@ -14,17 +14,17 @@ type pixiActivationDocument struct {
 	Variables map[string]string `json:"variables"`
 }
 
-// ResolveInstalledRuntimePython resolves the desktop app's installed WGS Extract CLI
-// Python interpreter (from WGSEXTRACT_APP_DIR or <appSupportDir>/runtime/wgsextract-cli/app),
-// honoring Pixi's wgsextract-activation.json (including Windows detached environments)
-// when present. Returns empty executable when no installed runtime is found yet.
-func ResolveInstalledRuntimePython(appSupportDir string) (executable string, extraEnv []string) {
-	appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR"))
+// ResolveInstalledRuntimeRoot resolves the desktop app's installed WGS Extract CLI
+// Python interpreter AND its owning app directory (from WGSEXTRACT_APP_DIR or
+// <appSupportDir>/runtime/wgsextract-cli/app), honoring Pixi's wgsextract-activation.json
+// (including detached Pixi environments whose Prefix lives outside appDir).
+func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDir string, extraEnv []string) {
+	appDir = strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR"))
 	if appDir == "" && strings.TrimSpace(appSupportDir) != "" {
 		appDir = filepath.Join(appSupportDir, "runtime", "wgsextract-cli", "app")
 	}
 	if appDir == "" {
-		return "", nil
+		return "", "", nil
 	}
 
 	pythonRel := filepath.Join("bin", "python")
@@ -38,16 +38,25 @@ func ResolveInstalledRuntimePython(appSupportDir string) (executable string, ext
 		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.Prefix) != "" {
 			candidate := filepath.Join(doc.Prefix, pythonRel)
 			if info, serr := os.Stat(candidate); serr == nil && !info.IsDir() {
-				return candidate, buildActivationEnv(doc)
+				return candidate, filepath.Clean(appDir), buildActivationEnv(doc)
 			}
 		}
 	}
 
 	candidate := filepath.Join(appDir, ".pixi", "envs", "default", pythonRel)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate, nil
+		return candidate, filepath.Clean(appDir), nil
 	}
-	return "", nil
+	return "", "", nil
+}
+
+// ResolveInstalledRuntimePython resolves the desktop app's installed WGS Extract CLI
+// Python interpreter (from WGSEXTRACT_APP_DIR or <appSupportDir>/runtime/wgsextract-cli/app),
+// honoring Pixi's wgsextract-activation.json (including Windows detached environments)
+// when present. Returns empty executable when no installed runtime is found yet.
+func ResolveInstalledRuntimePython(appSupportDir string) (executable string, extraEnv []string) {
+	executable, _, extraEnv = ResolveInstalledRuntimeRoot(appSupportDir)
+	return executable, extraEnv
 }
 
 func buildActivationEnv(doc pixiActivationDocument) []string {

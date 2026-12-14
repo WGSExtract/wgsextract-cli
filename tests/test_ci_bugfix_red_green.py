@@ -1046,6 +1046,9 @@ def test_2607_preview_early_exit_with_nonempty_stderr_cannot_supply_red(
     preview_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "preview.mjs").read_text(
         encoding="utf-8"
     )
+    preview_bundle_src = (
+        ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "preview-bundle.mjs"
+    ).read_text(encoding="utf-8")
     vite_cache_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "vite-cache.mjs").read_text(
         encoding="utf-8"
     )
@@ -1080,6 +1083,7 @@ def test_2607_preview_early_exit_with_nonempty_stderr_cannot_supply_red(
         typescript_entry,
         {
             f"{gui}/tests/preview.mjs": preview_src,
+            f"{gui}/tests/preview-bundle.mjs": preview_bundle_src,
             f"{gui}/tests/vite-cache.mjs": vite_cache_src,
             f"{gui}/scripts/dev.mjs": dev_broken,
         },
