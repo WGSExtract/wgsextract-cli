@@ -6,12 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    install_in_process_cli_children,
-    run_cli_in_process,
-)
-from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import sam_to_bam, write_fasta
+from tests.smoke_utils import run_cli
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 
@@ -19,8 +16,6 @@ from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 @pytest.fixture(autouse=True)
 def _fast_batch_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
-    install_in_process_cli_children(monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -167,7 +162,7 @@ class TestAnalyzeBatch(unittest.TestCase):
             "--debug",
         ]
 
-        rc, stdout, stderr = run_cli_in_process(args)
+        rc, stdout, stderr = run_cli(args)
         self.assertEqual(rc, 0, stderr)
 
         # Check logs for batch processing headers

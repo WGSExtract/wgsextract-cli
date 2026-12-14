@@ -1,5 +1,6 @@
 """Focused deepvariant staging regressions."""
 
+import argparse
 import base64
 import gzip
 import os
@@ -273,7 +274,7 @@ def _install_fast_samtools_queries(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(scope="module")
-def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> argparse.Namespace:
     """Module-scoped read-only sample with one stable reference path so CRAM
     @SQ UR headers stay identical across tests and reuse in-process caches."""
     _require_core_tools()
@@ -282,7 +283,7 @@ def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
 
 
 @pytest.fixture(scope="module")
-def _shared_crams(_shared_sample: SimpleNamespace) -> dict[str, str]:
+def _shared_crams(_shared_sample: argparse.Namespace) -> dict[str, str]:
     cram_30 = as_cram(_shared_sample, "3.0")
     cram_31 = as_cram(_shared_sample, "3.1")
     cram_31_named_bam = str(Path(_shared_sample.bam).with_name("reads.bam"))
@@ -312,12 +313,34 @@ def _hla_cram(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     return SimpleNamespace(ref=str(ref), bam=hla.bam, cram=cram)
 
 
+def _install_safe_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable pysam read-only htslib queries without untimed --version probes."""
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is not orig_spawn:
+
+        def _guarded_spawn(self, name, cmd, *args, **kwargs):
+            cmd_list = [str(part) for part in cmd]
+            if len(cmd_list) == 2 and cmd_list[1] == "--version":
+                return orig_spawn(self, name, cmd, *args, **kwargs)
+            return fast_spawn(self, name, cmd, *args, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
 def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never pass in-process _CompletedProcess handles (pid=0) into OS cleanup."""
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
     prev_terminate = process_registry.terminate_trees
 
     def _safe_terminate(processes):
-        real = [p for p in processes if not isinstance(p, _CliCompletedProcess)]
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
         if real:
             prev_terminate(real)
 
@@ -342,7 +365,7 @@ def dv(request, tmp_path, monkeypatch, linux_x86, ram, _shared_sample):
     )
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_fast_htslib_queries(monkeypatch)
     _install_fast_samtools_queries(monkeypatch)
     if uses_in_process_dv(request.node):
         enable_in_process_dv(monkeypatch, docker, fake)

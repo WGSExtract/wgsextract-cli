@@ -1,5 +1,6 @@
 """Focused deepvariant execution regressions."""
 
+import argparse
 import json
 import os
 import re
@@ -14,7 +15,6 @@ from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import snp_sample, vcf_calls
 from tests.test_deepvariant import (
     CORE_TOOLS,
@@ -51,6 +51,7 @@ from tests.test_deepvariant import (
 )
 from tests.test_deepvariant_staging import (
     _install_fast_samtools_queries,
+    _install_safe_fast_htslib_queries,
     _install_safe_terminate,
 )
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
@@ -66,7 +67,7 @@ from wgsextract_cli.core.utils import (
 
 
 @pytest.fixture(scope="module")
-def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> argparse.Namespace:
     _require_core_tools()
     return snp_sample(tmp_path_factory.mktemp("dv-exec-sample"))
 
@@ -74,7 +75,7 @@ def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
 @pytest.fixture(scope="module")
 def _shared_sample_genome_fai(
     tmp_path_factory: pytest.TempPathFactory,
-) -> SimpleNamespace:
+) -> argparse.Namespace:
     _require_core_tools()
     sample = snp_sample(tmp_path_factory.mktemp("dv-exec-genome-fai"))
     fai = Path(f"{sample.ref}.fai")
@@ -101,7 +102,7 @@ def dv(request, tmp_path, monkeypatch, linux_x86, ram, _shared_sample):
     )
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_fast_htslib_queries(monkeypatch)
     _install_fast_samtools_queries(monkeypatch)
     if uses_in_process_dv(request.node):
         enable_in_process_dv(monkeypatch, docker, fake)

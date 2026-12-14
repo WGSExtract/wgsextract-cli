@@ -43,6 +43,7 @@ from wgsextract_cli.commands._vep_rs_cache import (
     _VARIATION_TABLES,
     _expected_sums,
 )
+from wgsextract_cli.core import containers, process_registry, utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -159,13 +160,50 @@ def _build_cache(
     return version_dir
 
 
+def _install_safe_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable pysam read-only htslib queries without untimed --version probes."""
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is not orig_spawn:
+
+        def _guarded_spawn(self, name, cmd, *args, **kwargs):
+            cmd_list = [str(part) for part in cmd]
+            if len(cmd_list) == 2 and cmd_list[1] == "--version":
+                return orig_spawn(self, name, cmd, *args, **kwargs)
+            return fast_spawn(self, name, cmd, *args, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes):
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(containers, "terminate_trees", _safe_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_vep_rs_env(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_tool_version_cache(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_fast_htslib_queries(monkeypatch)
     install_in_process_cli_children(monkeypatch)
+    _install_safe_terminate(monkeypatch)
     # Keep one API test exercising the real `pixi run -e vep-rs` wrapper path.
     if request.node.name != "test_vep_rs_is_the_default_engine":
         put_vep_rs_on_path(monkeypatch)
@@ -177,7 +215,8 @@ def _cached_vep_rs_template(
     variations: bool = False,
     domains: bool = False,
 ) -> Path:
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "vep-rs-cache")
+    variant = f"v{int(variations)}-d{int(domains)}"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vep-rs-cache") / variant
     with pytest.MonkeyPatch.context() as mp:
         put_vep_rs_on_path(mp)
         builder = get_tool_path("vep-cache-builder") or "vep-cache-builder"
@@ -187,7 +226,7 @@ def _cached_vep_rs_template(
             tools.append(get_tool_path("bcftools") or "bcftools")
         return atomic_fixture_cache(
             cache_dir,
-            f"vep-rs-template:v={int(variations)}:d={int(domains)}".encode(),
+            f"vep-rs-template:{variant}".encode(),
             source_files=[
                 Path(__file__),
                 FIXTURES / "genome.fa",
@@ -250,6 +289,8 @@ def vep_server(_shared_vep_server: RangeServer) -> Iterator[RangeServer]:
     srv.get_errors.clear()
     srv.delays.clear()
     srv.body_pauses.clear()
+    srv.body_pause_timeout = 10
+    srv.body_disconnects.clear()
     srv.resume_body_paths.clear()
     srv.headers.clear()
     srv.requests.clear()
@@ -417,6 +458,7 @@ def test_vep_rs_without_its_cache_names_the_download(tmp_path, _shared_input_vcf
     result = api.annotate.vep(
         AnnotateVepParams(
             input=Path(_shared_input_vcf),
+            outdir=tmp_path,
             engine="vep-rs",
             vep_cache=tmp_path / "empty",
             vep_assembly="GRCh38",
@@ -437,7 +479,10 @@ def test_vep_rs_refuses_options_it_would_ignore(tmp_path, _shared_input_vcf, arg
     with pytest.raises(api.CommandFailed, match="--engine ensembl"):
         api.annotate.vep(
             AnnotateVepParams(
-                input=Path(_shared_input_vcf), engine="vep-rs", vep_args=arg
+                input=Path(_shared_input_vcf),
+                outdir=tmp_path,
+                engine="vep-rs",
+                vep_args=arg,
             )
         )
     assert not (tmp_path / "in_vep.vcf.gz").exists()
@@ -758,13 +803,22 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(
     bad = "release-116/mysql/homo_sapiens_variation_116_38/phenotype_feature.txt.gz"
     files[bad] = _gz(b"not what CHECKSUMS lists")
     gff3 = "release-116/gff3/homo_sapiens/Homo_sapiens.GRCh38.116.gff3.gz"
-    started = threading.Event()
-    release = threading.Event()
+    gff3_started = threading.Event()
+    gff3_release = threading.Event()
+    gff3_disconnected = threading.Event()
+    bad_started = threading.Event()
     vep_server.files.update(files)
-    # Still downloading the gene set when the bad file is checked.
-    vep_server.body_pauses[gff3] = (None, started, release)
+    # Pause gff3 before headers, gate the bad file's response on gff3_started
+    # so gff3 is definitely active when checksum verification fails, and observe
+    # cancellation disconnecting the paused gff3 client.
+    vep_server.body_pause_timeout = 10
+    vep_server.body_pauses[gff3] = (None, gff3_started, gff3_release)
+    vep_server.body_disconnects[gff3] = gff3_disconnected
+    vep_server.body_pauses[bad] = (0, bad_started, gff3_started)
+    vep_server.resume_body_paths.add(bad)
     for mirror in vr.VEP_MIRRORS:
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
+    gff3_was_active = False
     try:
         result = api.vep.download(
             VepDownloadParams(
@@ -772,9 +826,13 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(
             ),
             check=False,
         )
+        gff3_was_active = gff3_started.is_set()
     finally:
-        release.set()
+        gff3_started.set()
+        gff3_release.set()
 
+    assert gff3_was_active
+    assert gff3_disconnected.wait(timeout=5)
     assert result.status != "ok"
     assert "phenotype_feature.txt.gz failed its checksum" in str(result.error)
     assert "gff3" not in str(result.error)
@@ -898,7 +956,10 @@ def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(
     if command == "run":
         result = api.annotate.vep(
             AnnotateVepParams(
-                input=Path(_shared_input_vcf), engine="ensembl", vep_assembly=_CHM13
+                input=Path(_shared_input_vcf),
+                outdir=tmp_path,
+                engine="ensembl",
+                vep_assembly=_CHM13,
             ),
             check=False,
         )

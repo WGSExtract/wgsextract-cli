@@ -66,6 +66,8 @@ def server(_shared_cytoband_server: RangeServer) -> Iterator[RangeServer]:
     srv.get_errors.clear()
     srv.delays.clear()
     srv.body_pauses.clear()
+    srv.body_pause_timeout = 10
+    srv.body_disconnects.clear()
     srv.resume_body_paths.clear()
     srv.headers.clear()
     srv.requests.clear()
@@ -252,15 +254,30 @@ def test_1153_independent_installers_publish_once(
     started = threading.Event()
     release = threading.Event()
     server.files["bands.gz"] = compressed
+    server.body_pause_timeout = None
     server.body_pauses["bands.gz"] = (1, started, release)
     server.resume_body_paths.add("bands.gz")
     script = (
-        "import pathlib, sys; from wgsextract_cli.core import cytobands as c; "
-        "c.CYTOBAND_SOURCES['hg38']=(sys.argv[2],sys.argv[3]); "
-        "pathlib.Path(sys.argv[4]).touch(); "
-        "print(c.install_cytobands(sys.argv[1],'hg38',download=True)[1])"
+        "import logging, pathlib, sys; "
+        "from wgsextract_cli.core import cytobands as c; "
+        "enter, contended = pathlib.Path(sys.argv[4]), pathlib.Path(sys.argv[5]); "
+        "orig_lock = c.build_lock\n"
+        "def wrapped_lock(*a, **kw):\n"
+        "    enter.touch()\n"
+        "    return orig_lock(*a, **kw)\n"
+        "c.build_lock = wrapped_lock\n"
+        "class H(logging.Handler):\n"
+        "    def emit(self, record):\n"
+        "        if 'Waiting for another run to finish building' in record.getMessage():\n"
+        "            contended.touch()\n"
+        "root = logging.getLogger()\n"
+        "root.setLevel(logging.INFO)\n"
+        "root.addHandler(H())\n"
+        "c.CYTOBAND_SOURCES['hg38'] = (sys.argv[2], sys.argv[3])\n"
+        "print(c.install_cytobands(sys.argv[1], 'hg38', download=True)[1])\n"
     )
-    ready_files = [tmp_path / f"ready_{i}" for i in range(2)]
+    enter_files = [tmp_path / f"enter_{i}" for i in range(2)]
+    contended = tmp_path / "contended"
     base_args = [
         sys.executable,
         "-c",
@@ -271,22 +288,22 @@ def test_1153_independent_installers_publish_once(
     ]
     processes = [
         subprocess.Popen(
-            [*base_args, str(ready)],
+            [*base_args, str(enter), str(contended)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        for ready in ready_files
+        for enter in enter_files
     ]
     try:
         assert started.wait(timeout=15)
         deadline = time.monotonic() + 15
-        while not all(path.exists() for path in ready_files):
+        while not (all(path.exists() for path in enter_files) and contended.exists()):
             if time.monotonic() >= deadline or any(
                 proc.poll() is not None for proc in processes
             ):
                 break
             time.sleep(0.01)
-        time.sleep(0.03)
+        assert all(path.exists() for path in enter_files) and contended.exists()
         release.set()
         results = [process.communicate(timeout=30) for process in processes]
     finally:
