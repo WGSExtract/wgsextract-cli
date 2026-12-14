@@ -24,7 +24,6 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
     run_command,
-    run_pipeline,
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
@@ -37,7 +36,6 @@ from wgsextract_cli.core.vcf_input import (
     has_spanning_symbolic_variant,
     is_gvcf,
 )
-from wgsextract_cli.core.vcf_output import bcftools_write_index_tbi_args, uppercase_vcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -350,7 +348,7 @@ def run_trio(params: VcfTrioParams) -> None:
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_trio_"
     ) as work:
-        merged_vcf = str(Path(work, "merged_split.vcf.gz"))
+        merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
         try:
             normalized = [
                 inputs[role].select(work, role, region, mappings[role])
@@ -364,29 +362,24 @@ def run_trio(params: VcfTrioParams) -> None:
                     "variants: bcftools would discard their INFO/END. Remove those "
                     "variants for the gVCF trio and analyze them separately."
                 )
+            run_command(
+                ["bcftools", "merge", "--force-samples", *gvcf_args, "-Oz", "-o"]
+                + [merged_vcf]
+                + region_args
+                + normalized,
+                capture_output=True,
+            )
+            ensure_vcf_indexed(merged_vcf)
             # One record per ALT: merging a child's A>T with a mother's A>G
             # makes ALT T,G, where "het" can't tell the mother's G from the T.
-            run_pipeline(
-                [
-                    [
-                        "bcftools",
-                        "merge",
-                        "--force-samples",
-                        *gvcf_args,
-                        "-Ou",
-                        *region_args,
-                        *normalized,
-                    ],
-                    *uppercase_vcf(["bcftools", "norm", "-m", "-any"], merged_vcf),
-                ],
-                description="Merging and normalizing trio VCFs",
+            merged_vcf = split_multiallelic(
+                merged_vcf, str(Path(work, "merged_split.vcf.gz"))
             )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"VCF trio merge failed: {e}") from e
 
         merged_header = _read_header(merged_vcf)
         has_csq = "ID=CSQ," in merged_header
-        index_args = bcftools_write_index_tbi_args()
         for mode in modes:
             out_vcf = str(Path(outdir, f"trio_{mode}.vcf.gz"))
             logging.info(
@@ -398,8 +391,8 @@ def run_trio(params: VcfTrioParams) -> None:
             try:
                 remove_index(out_vcf)
                 run_command(
-                    ["bcftools", "view", "-i", filter_expr, *index_args, "-Oz", "-o"]
-                    + [out_vcf, merged_vcf],
+                    ["bcftools", "view", "-i", filter_expr, "-Oz", "-o", out_vcf]
+                    + [merged_vcf],
                     capture_output=True,
                 )
                 ensure_vcf_indexed(out_vcf)
@@ -413,7 +406,7 @@ def run_trio(params: VcfTrioParams) -> None:
                 inconclusive = str(Path(outdir, f"trio_{mode}_inconclusive.vcf.gz"))
                 remove_index(inconclusive)
                 run_command(
-                    ["bcftools", "view", "-i", inconclusive_expr, *index_args, "-Oz", "-o",
+                    ["bcftools", "view", "-i", inconclusive_expr, "-Oz", "-o",
                      inconclusive, merged_vcf],
                     capture_output=True,
                 )  # fmt: skip

@@ -4,16 +4,25 @@ import gzip
 import os
 import platform
 import random
+import shutil
+import subprocess
 import sys
+import tempfile
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.in_process_callers import (
+    _build_process,
+    install_in_process_caller_fakes,
+)
 from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.htslib_helpers import (
     needs_htslib,
@@ -39,15 +48,81 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import containers
+from wgsextract_cli.core import containers, process_registry
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 pytestmark = needs_htslib
+
+_REAL_SUBPROCESS_RUN = subprocess.run
+_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = {}
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _install_ploidy_query_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cache read-only ``bcftools call --ploidy <alias>?`` probes at spawn."""
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if (
+            len(cmd) == 4
+            and Path(cmd[0]).name == "bcftools"
+            and cmd[1:3] == ["call", "--ploidy"]
+            and cmd[3].endswith("?")
+            and kwargs.get("stdout") == subprocess.PIPE
+        ):
+            env = cast(Mapping[str, str] | None, kwargs.get("env"))
+            path_env = env.get("PATH") if env is not None else None
+            found = (
+                shutil.which(cmd[0], path=path_env)
+                if Path(cmd[0]).name == cmd[0]
+                else cmd[0]
+            )
+            if found and (exe := Path(found)).is_file():
+                stamp = file_stamp(exe)
+                if stamp is not None:
+                    cache_key = (str(exe.resolve()), stamp, cmd[3])
+                    cached = _PLOIDY_QUERY_CACHE.get(cache_key)
+                    if cached is None:
+                        res = _REAL_SUBPROCESS_RUN(
+                            [str(exe), *cmd[1:]],
+                            capture_output=True,
+                            text=True,
+                            stdin=subprocess.DEVNULL,
+                            check=False,
+                        )
+                        cached = (res.returncode, res.stdout or "", res.stderr or "")
+                        _PLOIDY_QUERY_CACHE[cache_key] = cached
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, cached[0], cached[1], cached[2], kwargs),
+                    )
+        return current_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
 
 def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...]]:
@@ -88,6 +163,7 @@ def dv(request, tmp_path, monkeypatch, linux_x86, ram):
 def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
+    _install_ploidy_query_cache(monkeypatch)
 
 
 _SEX_PAR_TEMPLATE_CACHE: dict[
@@ -299,7 +375,7 @@ def _unknown_sex_sample(
                             f"\t{mutated[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
                         )
                 sam_to_bam(rows, root / "sample.bam")
-                ready.write_text("ok\n", encoding="utf-8")
+                _atomic_write_text(ready, "ok\n")
     return root / "sample.bam", root / "hg38.fa"
 
 
@@ -589,7 +665,7 @@ def _t2t_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
             if not ready.is_file():
                 root.mkdir(parents=True, exist_ok=True)
                 ref, [bam] = t2t_stand_in(root, "sample")
-                ready.write_text(f"{ref}\n{bam}\n", encoding="utf-8")
+                _atomic_write_text(ready, f"{ref}\n{bam}\n")
     ref_s, bam_s = ready.read_text(encoding="utf-8").splitlines()[:2]
     return Path(ref_s), Path(bam_s)
 

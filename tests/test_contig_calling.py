@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -33,6 +34,19 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
 def _session_slot(
     tmp_path_factory: pytest.TempPathFactory,
     name: str,
@@ -50,7 +64,7 @@ def _session_slot(
         if not ready.is_file():
             slot.mkdir(parents=True, exist_ok=True)
             build(slot)
-            ready.write_text("ok\n", encoding="utf-8")
+            _atomic_write_text(ready, "ok\n")
     return slot
 
 
@@ -378,8 +392,9 @@ def _serial_match_baselines(
                 )
                 headers, body = _read_vcf_parts(serial)
                 filtered = [line for line in headers if line.startswith(relevant)]
-                (slot / "baseline.json").write_text(
-                    json.dumps({"body": body, "headers": filtered}), encoding="utf-8"
+                _atomic_write_text(
+                    slot / "baseline.json",
+                    json.dumps({"body": body, "headers": filtered}),
                 )
 
             slot = _session_slot(tmp_path_factory, slug, _build)
@@ -1030,5 +1045,12 @@ def test_2639_split_batches_streams_compressed_parts_without_buffering(
     assert all(p.endswith(".vcf.gz") for p in parts)
     # Streaming peak must stay far below the ~5 MiB decompressed batch payload.
     assert peak_bytes < 1_000_000
-    counts = [len(_read_vcf_body(part).splitlines()) for part in parts]
+    counts = [
+        len(
+            run_command(
+                ["bcftools", "view", "-H", part], capture_output=True
+            ).stdout.splitlines()
+        )
+        for part in parts
+    ]
     assert counts == [per_contig, 0, per_contig]

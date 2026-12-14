@@ -30,7 +30,6 @@ from wgsextract_cli.core.utils import (
     run_command,
     run_pipeline,
 )
-from wgsextract_cli.core.vcf_output import bcftools_write_index_tbi_args
 
 
 @dataclass(frozen=True)
@@ -439,7 +438,6 @@ def call_partitioned(
                     bed,
                     "--regions-overlap",
                     "0",
-                    *bcftools_write_index_tbi_args(),
                     "-Oz",
                     "-o",
                     bounded,

@@ -24,12 +24,13 @@ from contextlib import ExitStack, suppress
 from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import selected_intervals
@@ -305,16 +306,22 @@ def clip_gvcf(
     ):
         fasta: list[str] = []
         fai_entries: dict[str, tuple[int, int, int, int]] | None = None
-        plain_fh: list[object] = []
+        plain_fh: BinaryIO | None = None
 
-        def _load_plain_fai(fasta_path: str) -> dict[str, tuple[int, int, int, int]]:
-            if fasta_path.lower().endswith(".gz"):
-                return {}
+        def _open_plain_fasta(
+            fasta_path: str,
+        ) -> tuple[dict[str, tuple[int, int, int, int]], BinaryIO | None]:
             fai_path = Path(f"{fasta_path}.fai")
             if not fai_path.is_file():
-                return {}
-            entries: dict[str, tuple[int, int, int, int]] = {}
+                return {}, None
+            stack.enter_context(indexed_fasta_read(fasta_path))
+            handle: BinaryIO | None = None
             try:
+                handle = open(fasta_path, "rb")
+                if handle.read(2) == b"\x1f\x8b":
+                    handle.close()
+                    return {}, None
+                entries: dict[str, tuple[int, int, int, int]] = {}
                 for row in fai_path.read_text(encoding="utf-8").splitlines():
                     parts = row.split("\t")
                     if len(parts) >= 5:
@@ -324,12 +331,18 @@ def clip_gvcf(
                             int(parts[3]),
                             int(parts[4]),
                         )
+                if not entries:
+                    handle.close()
+                    return {}, None
+                stack.enter_context(handle)
+                return entries, handle
             except (OSError, ValueError):
-                return {}
-            return entries
+                if handle is not None:
+                    handle.close()
+                return {}, None
 
         def base(contig: str, position: int) -> str:
-            nonlocal fai_entries
+            nonlocal fai_entries, plain_fh
             if not fasta:
                 # samtools faidx reads plain or bgzipped FASTA, not gzip.
                 gzip_only = ref.lower().endswith(".gz") and not is_bgzf(ref)
@@ -339,19 +352,20 @@ def clip_gvcf(
                     else ref
                 )
             if fai_entries is None:
-                fai_entries = _load_plain_fai(fasta[0])
-                if fai_entries:
-                    plain_fh.append(stack.enter_context(open(fasta[0], "rb")))
-            if fai_entries and (entry := fai_entries.get(contig)) is not None:
+                fai_entries, plain_fh = _open_plain_fasta(fasta[0])
+            if (
+                fai_entries
+                and plain_fh is not None
+                and (entry := fai_entries.get(contig)) is not None
+            ):
                 length, offset, line_bases, line_bytes = entry
                 if 1 <= position <= length and line_bases > 0 and line_bytes > 0:
                     idx = position - 1
                     byte_pos = (
                         offset + (idx // line_bases) * line_bytes + (idx % line_bases)
                     )
-                    handle = plain_fh[0]
-                    handle.seek(byte_pos)  # type: ignore[attr-defined]
-                    raw_base = handle.read(1)  # type: ignore[attr-defined]
+                    plain_fh.seek(byte_pos)
+                    raw_base = plain_fh.read(1)
                     if raw_base and raw_base not in (b"\n", b"\r"):
                         return raw_base.decode("ascii", errors="replace").upper() or "N"
             fetched = run_command(

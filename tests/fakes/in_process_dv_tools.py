@@ -16,11 +16,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from tests.fakes.deepvariant import FakeDeepVariant
-from tests.fakes.in_process_callers import (
-    _bgzf_bytes,
-    _parse_region_intervals,
-    _parse_whole_bam_vcf,
-)
 
 _pysam: Any
 try:
@@ -180,11 +175,6 @@ def _run_child(
     return result.stdout or ""
 
 
-_DV_WHOLE_BAM_PARSED_CACHE: dict[
-    tuple[bytes, bytes, bytes, bool], tuple[str, list[tuple[str, int, str]], bool]
-] = {}
-
-
 def _run_mpileup_call(
     dv: FakeDeepVariant,
     *,
@@ -199,8 +189,6 @@ def _run_mpileup_call(
 ) -> None:
     resolved_output = _resolve(output, cwd)
     cache_key: tuple[bytes, bytes, bytes, bytes, bool] | None = None
-    resolved_ref = ""
-    resolved_reads = ""
     if _is_real_bcftools(dv):
         try:
             resolved_ref = _resolve(ref, cwd)
@@ -227,61 +215,6 @@ def _run_mpileup_call(
     ):
         Path(resolved_output).write_bytes(cached)
         return
-
-    if (
-        cache_key is not None
-        and regions
-        and resolved_reads.lower().endswith(".bam")
-        and os.path.getsize(resolved_reads) <= 512 * 1024
-    ):
-        resolved_regions = (
-            [regions[0], _resolve(regions[1], cwd)]
-            if len(regions) == 2 and regions[0] == "-R"
-            else regions
-        )
-        spans = _parse_region_intervals(resolved_regions, resolved_ref)
-        if spans is not None:
-            whole_key = (cache_key[0], cache_key[1], cache_key[3], fixploidy)
-            parsed = _DV_WHOLE_BAM_PARSED_CACHE.get(whole_key)
-            if parsed is None:
-                whole_cache_key = (
-                    cache_key[0],
-                    cache_key[1],
-                    b"",
-                    cache_key[3],
-                    fixploidy,
-                )
-                whole_bytes = _MPILEUP_CALL_CACHE.get(whole_cache_key)
-                if whole_bytes is None:
-                    whole_out = resolved_output + ".whole.vcf.gz"
-                    try:
-                        _run_mpileup_call(
-                            dv,
-                            ref=ref,
-                            regions=[],
-                            reads=reads,
-                            ploidy=ploidy,
-                            output=whole_out,
-                            env=env,
-                            cwd=cwd,
-                            fixploidy=fixploidy,
-                        )
-                        whole_bytes = Path(whole_out).read_bytes()
-                    finally:
-                        Path(whole_out).unlink(missing_ok=True)
-                parsed = _parse_whole_bam_vcf(whole_bytes)
-                _DV_WHOLE_BAM_PARSED_CACHE[whole_key] = parsed
-            header, records, slice_safe = parsed
-            if slice_safe:
-                kept = [
-                    line
-                    for chrom, pos, line in records
-                    if any(start <= pos <= end for start, end in spans.get(chrom, ()))
-                ]
-                sliced = _bgzf_bytes(header + "".join(kept))
-                _MPILEUP_CALL_CACHE[cache_key] = sliced
-                Path(resolved_output).write_bytes(sliced)
-                return
 
     raw_output = output + ".haploid.vcf.gz" if fixploidy else output
     call_cmd = [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", raw_output]

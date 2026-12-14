@@ -7,17 +7,24 @@ import random
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
+import tempfile
 from collections import Counter
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.in_process_callers import (
+    _build_process,
+    install_in_process_caller_fakes,
+)
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -39,8 +46,10 @@ from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.reference_evidence import (
     INDEX_ROLE,
     ROLE,
@@ -63,9 +72,76 @@ def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...
     ]
 
 
+_REAL_SUBPROCESS_RUN = subprocess.run
+_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = {}
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _install_ploidy_query_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cache read-only ``bcftools call --ploidy <alias>?`` probes at spawn."""
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if (
+            len(cmd) == 4
+            and Path(cmd[0]).name == "bcftools"
+            and cmd[1:3] == ["call", "--ploidy"]
+            and cmd[3].endswith("?")
+            and kwargs.get("stdout") == subprocess.PIPE
+        ):
+            env = cast(Mapping[str, str] | None, kwargs.get("env"))
+            path_env = env.get("PATH") if env is not None else None
+            found = (
+                shutil.which(cmd[0], path=path_env)
+                if Path(cmd[0]).name == cmd[0]
+                else cmd[0]
+            )
+            if found and (exe := Path(found)).is_file():
+                stamp = file_stamp(exe)
+                if stamp is not None:
+                    cache_key = (str(exe.resolve()), stamp, cmd[3])
+                    cached = _PLOIDY_QUERY_CACHE.get(cache_key)
+                    if cached is None:
+                        res = _REAL_SUBPROCESS_RUN(
+                            [str(exe), *cmd[1:]],
+                            capture_output=True,
+                            text=True,
+                            stdin=subprocess.DEVNULL,
+                            check=False,
+                        )
+                        cached = (res.returncode, res.stdout or "", res.stderr or "")
+                        _PLOIDY_QUERY_CACHE[cache_key] = cached
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, cached[0], cached[1], cached[2], kwargs),
+                    )
+        return current_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+
+
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_caller_fakes(monkeypatch)
+    _install_ploidy_query_cache(monkeypatch)
 
 
 @cache
@@ -133,7 +209,7 @@ def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespac
                             f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
                         )
                 sam_to_bam(rows, root / "sample.bam")
-                ready.write_text("ok\n", encoding="utf-8")
+                _atomic_write_text(ready, "ok\n")
     return SimpleNamespace(
         ref=root / "hg38.fa", bam=root / "sample.bam", sequences=sequences
     )
@@ -819,3 +895,53 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
         )
     else:
         assert state(gvcf.path, "chrY", 300) is State.EXCLUDED_BY_POLICY
+
+
+@pytest.mark.parametrize("ref_kind", ["plain", "bgz", "symlink"])
+def test_clip_gvcf_handles_plain_and_compressed_bgzf_references(
+    tmp_path: Path, ref_kind: str
+) -> None:
+    """clip_gvcf fast-seeks plain FASTAs and delegates BGZF references regardless
+    of filename extension (including .fa.bgz and .fa symlinks to BGZF)."""
+    seq = "ACGT" * 25
+    plain = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
+    if ref_kind == "plain":
+        ref = plain
+    else:
+        bgz = tmp_path / "ref.fa.bgz"
+        with bgz.open("wb") as sink:
+            run_command(["bgzip", "-c", str(plain)], stdout=sink)
+        run_command(["samtools", "faidx", str(bgz)])
+        if ref_kind == "bgz":
+            ref = bgz
+        else:
+            ref = tmp_path / "alias.fa"
+            try:
+                ref.symlink_to(bgz.name)
+                Path(f"{ref}.fai").symlink_to(f"{bgz.name}.fai")
+                Path(f"{ref}.gzi").symlink_to(f"{bgz.name}.gzi")
+            except OSError as exc:
+                if sys.platform != "win32":
+                    raise
+                pytest.skip(f"symlink creation unavailable: {exc}")
+    source = tmp_path / "raw.g.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSample\n"
+        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT\t0/0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    output = tmp_path / "cut.g.vcf.gz"
+    clip_gvcf(
+        bgzip_index(source),
+        [PloidyInterval("chr1", 14, 40, 2)],
+        str(ref),
+        str(output),
+    )
+    (row,) = records(output)
+    assert row[:5] == ["chr1", "15", ".", seq[14], "<NON_REF>"]
+    assert row[7] == "END=40"

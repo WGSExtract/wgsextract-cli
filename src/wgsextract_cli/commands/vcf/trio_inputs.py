@@ -1,8 +1,5 @@
 """Verify and select the three input VCF samples before joining coordinates."""
 
-import gzip
-import struct
-import zlib
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
@@ -15,10 +12,11 @@ from wgsextract_cli.core.region_selection import (
     region_coordinates,
 )
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.utils import UsageError, run_command, run_pipeline
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     ensure_vcf_prepared,
+    rename_vcf_chromosomes,
 )
 from wgsextract_cli.core.vcf_headers import (
     AssemblyEvidence,
@@ -26,8 +24,6 @@ from wgsextract_cli.core.vcf_headers import (
     match_contig_names,
     verify_common_assembly,
 )
-from wgsextract_cli.core.vcf_input import _read_text_vcf_header
-from wgsextract_cli.core.vcf_output import bcftools_write_index_tbi_args
 from wgsextract_cli.core.vcf_samples import (
     header_samples,
     sample_file_args,
@@ -63,84 +59,26 @@ class TrioInput:
         self, work: str, role: str, region: str | None, mapping: dict[str, str]
     ) -> str:
         out = str(Path(work, f"{role}.vcf.gz"))
-        renames = [(a, b) for a, b in mapping.items() if a != b]
-        index_args = bcftools_write_index_tbi_args()
         # Site FILTER belongs to the source, not a particular sample after merge.
-        view_cmd = [
-            "bcftools",
-            "view",
-            *self._index_regions(region, mapping),
-            *sample_file_args(work, self.sample),
-            "-f",
-            "PASS,.",
-        ]
-        if renames:
-            map_file = Path(work, f"{role}.rename_chrs.txt")
-            map_file.write_text(
-                "\n".join(f"{old} {new}" for old, new in renames),
-                encoding="utf-8",
-                newline="\n",
-            )
-            run_pipeline(
-                [
-                    [*view_cmd, "-Ou", self.prepared],
-                    [
-                        "bcftools",
-                        "annotate",
-                        "--no-version",
-                        "--rename-chrs",
-                        str(map_file),
-                        *index_args,
-                        "-Oz",
-                        "-o",
-                        out,
-                    ],
-                ],
-                description=f"Normalizing chromosomes in {role} trio VCF",
-            )
-        else:
-            run_command(
-                [*view_cmd, *index_args, "-Oz", "-o", out, self.prepared],
-                capture_output=True,
-            )
+        run_command(
+            [
+                "bcftools",
+                "view",
+                *self._index_regions(region, mapping),
+                *sample_file_args(work, self.sample),
+                "-f",
+                "PASS,.",
+                "-Oz",
+                "-o",
+                out,
+                self.prepared,
+            ],
+            capture_output=True,
+        )
         ensure_vcf_indexed(out)
-        return out
-
-
-def _tbi_contig_names(prepared: str) -> list[str] | None:
-    """Return contig names recorded in ``<prepared>.tbi``, or None if unavailable."""
-    tbi = Path(f"{prepared}.tbi")
-    if not tbi.is_file() or Path(f"{prepared}.csi").is_file():
-        return None
-    try:
-        with gzip.open(tbi, "rb") as stream:
-            head = stream.read(36)
-            if len(head) < 36 or head[:4] != b"TBI\x01":
-                return None
-            (l_nm,) = struct.unpack_from("<i", head, 32)
-            if l_nm < 0:
-                return None
-            raw = stream.read(l_nm)
-        if len(raw) < l_nm:
-            return None
-        return [
-            name.decode("utf-8", errors="replace")
-            for name in raw.split(b"\x00")
-            if name
-        ]
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error, struct.error):
-        return None
-
-
-def _header_covers_index(header: str, prepared: str) -> bool:
-    """True when ``header`` already declares every contig present in ``.tbi``."""
-    indexed = _tbi_contig_names(prepared)
-    if indexed is None:
-        return False
-    if not indexed:
-        return True
-    declared = {c.name for c in AssemblyEvidence.from_vcf(header, prepared).contigs}
-    return all(name in declared for name in indexed)
+        return rename_vcf_chromosomes(
+            out, [(a, b) for a, b in mapping.items() if a != b], work
+        )
 
 
 def read_trio_input(path: str, selected: str | None, role: str) -> TrioInput:
@@ -148,11 +86,9 @@ def read_trio_input(path: str, selected: str | None, role: str) -> TrioInput:
     prepared = (
         path if Path(path).suffix.lower() == ".bcf" else ensure_vcf_prepared(path)
     )
-    header = _read_text_vcf_header(prepared)
-    if header is None or not _header_covers_index(header, prepared):
-        header = run_command(
-            ["bcftools", "view", "--no-version", "-h", prepared], capture_output=True
-        ).stdout
+    header = run_command(
+        ["bcftools", "view", "--no-version", "-h", prepared], capture_output=True
+    ).stdout
     samples = header_samples(header)
     index = vcf_sample_index(
         samples,

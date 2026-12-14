@@ -1,16 +1,16 @@
 """Focused native aligners linux regressions."""
 
 import ast
-import hashlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 from argparse import Namespace
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
@@ -22,7 +22,6 @@ from tests import test_native_aligners as _native_aligners_mod
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.in_process_callers import (
     _build_process,
-    _file_sha256,
     _try_cached_samtools_header,
 )
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
@@ -68,20 +67,13 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from wgsextract_cli.core import bwa_mem2, native_aligners, process_registry
+from wgsextract_cli.core import native_aligners, process_registry
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_REAL_BWA_MEM2 = (
-    Path(p).resolve() if (p := shutil.which("bwa-mem2")) is not None else None
-)
-_REAL_SUBPROCESS_RUN = subprocess.run
 _REAL_SUBPROCESS_POPEN = subprocess.Popen
-_BWA_MEM2_MAX_INDEX_BYTES = 10 * 1024 * 1024
-_BWA_MEM2_MEM_CACHE: dict[tuple[Any, ...], tuple[bytes, bytes]] = {}
-_BWA_MEM2_SHARED_DIR: Path | None = None
 _PIXI_STATE_RE = re.compile(r"^sys\.argv\.insert\(1,\s*(.+)\)$", re.MULTILINE)
 _CAPS_RE = re.compile(r"sys\.stdout\.write\((.+)\)")
 _STATUS_RE = re.compile(r"sys\.exit\((\d+)\)")
@@ -92,77 +84,22 @@ _MEM3_NAME_RE = re.compile(
 )
 
 
-class _BytesStreamProcess:
-    """Popen-compatible process that streams raw SAM bytes to a pipe/fd."""
-
-    def __init__(self, args: list[str], payload: bytes, stdout_target: Any) -> None:
-        self.args = args
-        self.pid = 0
-        self.returncode: int | None = None
-        self.stdin: Any = None
-        self.stdout: Any = None
-        self.stderr: Any = None
-        self._thread: threading.Thread | None = None
-        write_fd: int | None = None
-        if stdout_target == subprocess.PIPE:
-            read_fd, write_fd = os.pipe()
-            self.stdout = os.fdopen(read_fd, "rb")
-        elif isinstance(stdout_target, int) and stdout_target >= 0:
-            write_fd = os.dup(stdout_target)
-        if write_fd is not None:
-            fd = write_fd
-
-            def _pump() -> None:
-                try:
-                    view = memoryview(payload)
-                    offset = 0
-                    while offset < len(view):
-                        offset += os.write(fd, view[offset:])
-                except OSError:
-                    pass
-                finally:
-                    with suppress(OSError):
-                        os.close(fd)
-                    self.returncode = 0
-
-            self._thread = threading.Thread(target=_pump, daemon=True)
-            self._thread.start()
-        else:
-            if hasattr(stdout_target, "write"):
-                with suppress(OSError):
-                    stdout_target.write(payload)
-                    if hasattr(stdout_target, "flush"):
-                        stdout_target.flush()
-            self.returncode = 0
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
-        self.returncode = 0
-        return 0
-
-    def communicate(
-        self, input: Any = None, timeout: float | None = None
-    ) -> tuple[Any, Any]:
-        del input
-        self.wait(timeout=timeout)
-        return None, None
-
-    def terminate(self) -> None:
-        pass
-
-    def kill(self) -> None:
-        pass
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Atomically publish a metadata file via same-directory temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 class _RewritePgProcess:
-    """Run real ``bwa`` and rewrite its ``@PG CL:`` line in a thread."""
+    """Run real aligner child process and rewrite its ``@PG CL:`` line in a thread."""
 
     def __init__(
         self,
@@ -223,6 +160,9 @@ class _RewritePgProcess:
 
     def wait(self, timeout: float | None = None) -> int:
         self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            assert timeout is not None
+            raise subprocess.TimeoutExpired(self.args, timeout)
         if self.returncode is None:
             self.returncode = self._proc.wait(timeout=timeout)
         return self.returncode
@@ -239,6 +179,12 @@ class _RewritePgProcess:
 
     def kill(self) -> None:
         self._proc.kill()
+
+    def join_cleanup(self) -> None:
+        if self._proc.poll() is None:
+            with suppress(OSError):
+                self._proc.kill()
+        self._thread.join(timeout=5)
 
 
 def _resolve_cmd_path(exe: str, env: Mapping[str, str] | None) -> Path | None:
@@ -319,105 +265,9 @@ def _unwrap_fake_pixi_run(script: str, args: list[str], cwd: Path) -> list[str] 
     return [str(tool), *argv[1:]]
 
 
-def _bwa_mem2_cache_key(exe: str, args: list[str]) -> tuple[Any, ...] | None:
-    if len(args) < 4 or args[0] != "mem":
-        return None
-    ref, r1, r2 = Path(args[-3]), Path(args[-2]), Path(args[-1])
-    if not (ref.is_file() and r1.is_file() and r2.is_file()):
-        return None
-    index_sizes: list[int] = []
-    for suffix in bwa_mem2.INDEX_SUFFIXES:
-        idx = Path(f"{ref}{suffix}")
-        try:
-            size = idx.stat().st_size
-        except OSError:
-            return None
-        if size > _BWA_MEM2_MAX_INDEX_BYTES:
-            return None
-        index_sizes.append(size)
-    return (
-        str(Path(exe).resolve()),
-        tuple(args[:-3]),
-        _file_sha256(ref),
-        tuple(index_sizes),
-        _file_sha256(r1),
-        _file_sha256(r2),
-    )
-
-
-def _cached_bwa_mem2_mem(exe: str, args: list[str]) -> tuple[bytes, bytes] | None:
-    """Run real ``bwa-mem2 mem`` once per exact input/index/args and cache its SAM."""
-    key = _bwa_mem2_cache_key(exe, args)
-    if key is None:
-        return None
-    cached = _BWA_MEM2_MEM_CACHE.get(key)
-    if cached is not None:
-        return cached
-    shared_dir = _BWA_MEM2_SHARED_DIR
-    if shared_dir is not None:
-        digest = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()
-        slot = shared_dir / digest
-        meta_path = slot / "meta.json"
-        sam_path = slot / "out.sam"
-        if meta_path.is_file() and sam_path.is_file():
-            exe_b = json.loads(meta_path.read_text(encoding="utf-8"))["exe"].encode()
-            value = (exe_b, sam_path.read_bytes())
-            _BWA_MEM2_MEM_CACHE[key] = value
-            return value
-        shared_dir.mkdir(parents=True, exist_ok=True)
-        with exclusive_lock(shared_dir / f".{digest}.lock", timeout=180):
-            if meta_path.is_file() and sam_path.is_file():
-                exe_b = json.loads(meta_path.read_text(encoding="utf-8"))[
-                    "exe"
-                ].encode()
-                value = (exe_b, sam_path.read_bytes())
-                _BWA_MEM2_MEM_CACHE[key] = value
-                return value
-            completed = _REAL_SUBPROCESS_RUN(
-                [exe, *args],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            if completed.returncode != 0:
-                return None
-            slot.mkdir(parents=True, exist_ok=True)
-            sam_path.write_bytes(completed.stdout)
-            meta_path.write_text(json.dumps({"exe": exe}), encoding="utf-8")
-            value = (exe.encode(), completed.stdout)
-            _BWA_MEM2_MEM_CACHE[key] = value
-            return value
-    completed = _REAL_SUBPROCESS_RUN(
-        [exe, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
-    )
-    if completed.returncode != 0:
-        return None
-    value = (exe.encode(), completed.stdout)
-    _BWA_MEM2_MEM_CACHE[key] = value
-    return value
-
-
-def _rewrite_sam_pg_cl(sam: bytes, old_exe: bytes, new_cl: bytes) -> bytes:
-    if old_exe == new_cl:
-        return sam
-    old_token = b"CL:" + old_exe
-    new_token = b"CL:" + new_cl
-    out: list[bytes] = []
-    consumed = 0
-    for line in sam.splitlines(keepends=True):
-        consumed += len(line)
-        if line.startswith(b"@PG"):
-            out.append(line.replace(old_token, new_token, 1))
-        elif line.startswith(b"@"):
-            out.append(line)
-        else:
-            out.append(line)
-            out.append(sam[consumed:])
-            break
-    return b"".join(out)
-
-
-def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_fast_native_aligner_fakes(
+    monkeypatch: pytest.MonkeyPatch, active_rewrites: list[_RewritePgProcess]
+) -> None:
     monkeypatch.setattr(_native_aligners_mod, "run_wgsextract", fast_run_wgsextract)
     current_spawn = process_registry.ProcessRegistry.spawn
 
@@ -445,12 +295,17 @@ def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                     resolved = Path(cmd[0])
                     script = _read_small_python_script(resolved)
             if script is not None:
-                if "signal.SIGSEGV" in script and "os.kill(os.getpid()" in script:
+                is_probe = kwargs.get("stdout") == subprocess.PIPE
+                if (
+                    is_probe
+                    and "signal.SIGSEGV" in script
+                    and "os.kill(os.getpid()" in script
+                ):
                     return cast(
                         subprocess.Popen[Any],
                         _build_process(cmd, -signal.SIGSEGV, "", "", kwargs),
                     )
-                if script.strip().endswith("print('0.15.0')"):
+                if is_probe and script.strip().endswith("print('0.15.0')"):
                     return cast(
                         subprocess.Popen[Any],
                         _build_process(cmd, 0, "0.15.0\n", "", kwargs),
@@ -464,7 +319,7 @@ def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                     execv_m = _EXECV_RE.search(script)
                     if caps_m and status_m and execv_m:
                         args = cmd[1:]
-                        if args[:1] == ["capabilities"]:
+                        if args[:1] == ["capabilities"] and is_probe:
                             return cast(
                                 subprocess.Popen[Any],
                                 _build_process(
@@ -475,17 +330,18 @@ def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                                     kwargs,
                                 ),
                             )
-                        real_exe = ast.literal_eval(execv_m.group(1))
-                        name = ast.literal_eval(execv_m.group(2))
-                        backend = args[:2] if args[:1] == ["--backend"] else []
-                        rest = args[len(backend) :]
-                        argv0 = " ".join([name, *backend])
-                        return current_spawn(
-                            self,
-                            key,
-                            [argv0, *rest],
-                            **{**kwargs, "executable": real_exe},
-                        )
+                        if args[:1] != ["capabilities"]:
+                            real_exe = ast.literal_eval(execv_m.group(1))
+                            name = ast.literal_eval(execv_m.group(2))
+                            backend = args[:2] if args[:1] == ["--backend"] else []
+                            rest = args[len(backend) :]
+                            argv0 = " ".join([name, *backend])
+                            return current_spawn(
+                                self,
+                                key,
+                                [argv0, *rest],
+                                **{**kwargs, "executable": real_exe},
+                            )
                 if (
                     'if args[:1] == ["version"]:' in script
                     and "--compat=bwa-mem2" in script
@@ -495,7 +351,7 @@ def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                     name_m = _MEM3_NAME_RE.search(script)
                     if caps_m and real_m and name_m:
                         args = cmd[1:]
-                        if args[:1] == ["capabilities"]:
+                        if args[:1] == ["capabilities"] and is_probe:
                             return cast(
                                 subprocess.Popen[Any],
                                 _build_process(
@@ -506,77 +362,48 @@ def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                                     kwargs,
                                 ),
                             )
-                        if args[:1] == ["version"]:
+                        if args[:1] == ["version"] and is_probe:
                             return cast(
                                 subprocess.Popen[Any],
                                 _build_process(cmd, 0, "0.16.0\n", "", kwargs),
                             )
-                        real_map = ast.literal_eval(real_m.group(1))
-                        name = ast.literal_eval(name_m.group(1))
-                        backend = args[:2] if args[:1] == ["--backend"] else []
-                        mem, mode, *rest = args[len(backend) :]
-                        real_exe = real_map[
-                            "bwa-mem2" if mode == "--compat=bwa-mem2" else "bwa"
-                        ]
-                        command_line = " ".join([name, *backend, mem, mode])
-                        if (
-                            _REAL_BWA_MEM2 is not None
-                            and Path(real_exe).resolve() == _REAL_BWA_MEM2
-                            and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
-                        ):
-                            cached = _cached_bwa_mem2_mem(real_exe, [mem, *rest])
-                            if cached is not None:
-                                cached_exe, sam = cached
-                                payload = _rewrite_sam_pg_cl(
-                                    sam,
-                                    cached_exe,
-                                    command_line.encode(),
-                                )
-                                return cast(
-                                    subprocess.Popen[Any],
-                                    _BytesStreamProcess(cmd, payload, kwargs["stdout"]),
-                                )
-                        if kwargs.get("stdout") not in (None, subprocess.DEVNULL):
-                            return cast(
-                                subprocess.Popen[Any],
-                                _RewritePgProcess(
-                                    cmd,
-                                    [real_exe, mem, *rest],
-                                    b"CL:" + real_exe.encode(),
-                                    b"CL:" + command_line.encode(),
-                                    kwargs["stdout"],
-                                    kwargs.get("stderr"),
-                                ),
+                        if args[:1] not in (
+                            ["capabilities"],
+                            ["version"],
+                        ) and kwargs.get("stdout") not in (None, subprocess.DEVNULL):
+                            real_map = ast.literal_eval(real_m.group(1))
+                            name = ast.literal_eval(name_m.group(1))
+                            backend = args[:2] if args[:1] == ["--backend"] else []
+                            mem, mode, *rest = args[len(backend) :]
+                            real_exe = real_map[
+                                "bwa-mem2" if mode == "--compat=bwa-mem2" else "bwa"
+                            ]
+                            command_line = " ".join([name, *backend, mem, mode])
+                            proc = _RewritePgProcess(
+                                cmd,
+                                [real_exe, mem, *rest],
+                                b"CL:" + real_exe.encode(),
+                                b"CL:" + command_line.encode(),
+                                kwargs["stdout"],
+                                kwargs.get("stderr"),
                             )
-            elif (
-                _REAL_BWA_MEM2 is not None
-                and resolved.resolve() == _REAL_BWA_MEM2
-                and cmd[1:2] == ["mem"]
-                and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
-            ):
-                cached = _cached_bwa_mem2_mem(str(resolved.resolve()), cmd[1:])
-                if cached is not None:
-                    cached_exe, sam = cached
-                    payload = _rewrite_sam_pg_cl(sam, cached_exe, cmd[0].encode())
-                    return cast(
-                        subprocess.Popen[Any],
-                        _BytesStreamProcess(cmd, payload, kwargs["stdout"]),
-                    )
+                            active_rewrites.append(proc)
+                            return cast(subprocess.Popen[Any], proc)
         return current_spawn(self, key, cmd, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
 
 @pytest.fixture(autouse=True)
-def _fast_collate(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    global _BWA_MEM2_SHARED_DIR
-    base = tmp_path_factory.getbasetemp()
-    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    _BWA_MEM2_SHARED_DIR = shared / "_native_aligners_linux_shared" / "bwa-mem2-mem"
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    active_rewrites: list[_RewritePgProcess] = []
     install_fast_samtools_collate(monkeypatch)
-    _install_fast_native_aligner_fakes(monkeypatch)
+    _install_fast_native_aligner_fakes(monkeypatch, active_rewrites)
+    try:
+        yield
+    finally:
+        for proc in active_rewrites:
+            proc.join_cleanup()
 
 
 @pytest.fixture(scope="module")
@@ -593,9 +420,7 @@ def _realign_source_template(
             if not meta.is_file():
                 root.mkdir(parents=True, exist_ok=True)
                 source, ref = _mem3_realign_source(root)
-                meta.write_text(
-                    json.dumps({"source": source, "ref": ref}), encoding="utf-8"
-                )
+                _atomic_write_text(meta, json.dumps({"source": source, "ref": ref}))
     data = json.loads(meta.read_text(encoding="utf-8"))
     return Path(data["source"]), Path(data["ref"])
 
@@ -649,7 +474,8 @@ def _upstream_baselines(tmp_path_factory):
                             "--native-aligners",
                             "off",
                         )
-                    meta.write_text(
+                    _atomic_write_text(
+                        meta,
                         json.dumps(
                             {
                                 "bam": bam,
@@ -658,7 +484,6 @@ def _upstream_baselines(tmp_path_factory):
                                 "mapper": _mapper(bam, aligner),
                             }
                         ),
-                        encoding="utf-8",
                     )
         data = json.loads(meta.read_text(encoding="utf-8"))
         entry = Namespace(
