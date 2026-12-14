@@ -1,6 +1,8 @@
 """core.job_pool: chunks of work side by side within a CPU and memory
 budget, as `call impute` runs GLIMPSE2's chunks (#1118)."""
 
+import concurrent.futures
+import os
 import queue
 import subprocess
 import sys
@@ -10,7 +12,7 @@ import time
 import pytest
 
 from wgsextract_cli import api
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, job_pool
 from wgsextract_cli.core.job_pool import Job, run_jobs
 from wgsextract_cli.core.utils import popen, run_command
 
@@ -32,7 +34,7 @@ class _Tracker:
                 self.peak_jobs = max(self.peak_jobs, len(self.running))
                 self.peak_memory = max(self.peak_memory, self.memory)
                 self.events.append(f"start {name}")
-            time.sleep(0.05)
+            time.sleep(0.005)
             with self.lock:
                 self.running.remove(name)
                 self.memory -= memory
@@ -89,15 +91,27 @@ def test_1118_a_group_follow_up_runs_once_its_jobs_have_finished():
 
 def test_1118_a_failed_job_stops_the_running_tools_and_queued_jobs():
     ran: list[str] = []
+    r_fd, w_fd = os.pipe()
+    ready_read = os.fdopen(r_fd, "rb")
+    ready_write = os.fdopen(w_fd, "wb")
 
     def long_tool() -> None:
         try:
-            run_command([sys.executable, "-c", "import time; time.sleep(60)"])
+            with ready_write:
+                run_command(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import sys, time; sys.stdout.write('r'); sys.stdout.flush(); time.sleep(60)",
+                    ],
+                    stdout=ready_write,
+                )
         finally:
             ran.append("tool ended")
 
     def fail() -> None:
-        time.sleep(1)
+        with ready_read:
+            assert ready_read.read(1) == b"r"
         raise ValueError("chunk failed")
 
     jobs = [
@@ -106,8 +120,12 @@ def test_1118_a_failed_job_stops_the_running_tools_and_queued_jobs():
         Job("queued", lambda: ran.append("queued")),
     ]
     start = time.monotonic()
-    with pytest.raises(ValueError, match="chunk failed"):
-        run_jobs(jobs, workers=2)
+    try:
+        with pytest.raises(ValueError, match="chunk failed"):
+            run_jobs(jobs, workers=2)
+    finally:
+        ready_read.close()
+        ready_write.close()
 
     # The sibling's tool was stopped, not left running; the queued job never ran.
     assert ran == ["tool ended"]
@@ -165,9 +183,18 @@ def test_1415_cancelling_during_submission_leaves_the_next_worker_idle():
     assert not second_started.is_set()
 
 
-def test_1415_cancelling_while_waiting_stops_only_its_running_tool():
+def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
     token = api.CancelToken()
     started: queue.Queue[subprocess.Popen[bytes]] = queue.Queue()
+    waiting = threading.Event()
+    real_wait = concurrent.futures.wait
+
+    def _short_wait(fs, timeout=None, return_when=concurrent.futures.FIRST_COMPLETED):
+        waiting.set()
+        capped = min(timeout, 0.02) if timeout is not None else None
+        return real_wait(fs, timeout=capped, return_when=return_when)
+
+    monkeypatch.setattr(job_pool, "wait", _short_wait)
     command = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
 
     def run_tool() -> None:
@@ -187,6 +214,7 @@ def test_1415_cancelling_while_waiting_stops_only_its_running_tool():
         result = caller.submit(run_jobs, [Job("tool", run_tool)], workers=2)
         process = started.get(timeout=5)
         try:
+            assert waiting.wait(timeout=5)
             assert process.poll() is None
             token.cancel()
             with pytest.raises(api.Cancelled):
