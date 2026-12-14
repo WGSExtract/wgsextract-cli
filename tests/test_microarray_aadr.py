@@ -4,7 +4,7 @@ import hashlib
 import shutil
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +14,11 @@ from pyliftover import LiftOver
 
 from scripts.microarray_aadr_markers import build_markers
 from tests.fakes.in_process_cli import _CompletedProcess
-from tests.fast_htslib_queries import _resolved_tool, install_fast_htslib_queries
+from tests.fast_htslib_queries import (
+    _configured_cacheable_path,
+    _matches_resolved_tool,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import needs_tools
 from tests.microarray_helpers import install_all_sites, microarray_params
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -33,13 +37,22 @@ except ImportError:  # pragma: no cover
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
-def _try_in_process_bgzip_file(cmd: list[str], stdout: Any) -> bool:
+def _try_in_process_bgzip_file(
+    cmd: list[str],
+    stdout: Any,
+    *,
+    bgzip_expected: Path | None,
+    path_env: str | None = None,
+) -> bool:
     """Handle exact ``bgzip [-@ N] -c <file>`` to a binary writable stream via libhts."""
     if _pysam is None or stdout is None or not hasattr(stdout, "write"):
         return False
     if "b" not in getattr(stdout, "mode", ""):
         return False
-    if _resolved_tool(cmd[0], "bgzip") is None:
+    if (
+        not cmd
+        or _matches_resolved_tool(cmd[0], bgzip_expected, path_env=path_env) is None
+    ):
         return False
     args = cmd[1:]
     if len(args) == 4 and args[0] == "-@" and args[2] == "-c":
@@ -61,7 +74,11 @@ def _try_in_process_bgzip_file(cmd: list[str], stdout: Any) -> bool:
 
 @pytest.fixture(autouse=True)
 def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    bcftools_expected = _configured_cacheable_path("bcftools")
+    bgzip_expected = _configured_cacheable_path("bgzip")
     install_fast_htslib_queries(monkeypatch)
+    if bcftools_expected is None and bgzip_expected is None:
+        return
     prev_spawn = process_registry.ProcessRegistry.spawn
 
     def _spawn(
@@ -73,11 +90,16 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         cmd_list = [str(part) for part in cmd]
         cwd = kwargs.get("cwd")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        env = kwargs.get("env")
+        path_env = env.get("PATH") if isinstance(env, Mapping) else None
         if (
             same_cwd
             and len(cmd_list) == 5
             and cmd_list[1:4] == ["view", "-h", "--no-version"]
-            and _resolved_tool(cmd_list[0], "bcftools") is not None
+            and _matches_resolved_tool(
+                cmd_list[0], bcftools_expected, path_env=path_env
+            )
+            is not None
         ):
             cmd_list = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
             return prev_spawn(self, name, cmd_list, **kwargs)
@@ -85,7 +107,12 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             same_cwd
             and kwargs.get("factory") is None
             and kwargs.get("stdin") is None
-            and _try_in_process_bgzip_file(cmd_list, kwargs.get("stdout"))
+            and _try_in_process_bgzip_file(
+                cmd_list,
+                kwargs.get("stdout"),
+                bgzip_expected=bgzip_expected,
+                path_env=path_env,
+            )
         ):
             return _CompletedProcess(cmd_list, 0)
         return prev_spawn(self, name, cmd, **kwargs)

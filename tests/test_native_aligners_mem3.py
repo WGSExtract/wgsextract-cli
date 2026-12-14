@@ -75,6 +75,12 @@ def _wrap_fast_probes(
     """
     if os.name == "nt":
         return path
+    first_line = path.read_bytes().splitlines()[:1]
+    if not first_line or not (
+        first_line[0] == f"#!{sys.executable}".encode()
+        or (first_line[0].startswith(b"#!") and b"python" in first_line[0].lower())
+    ):
+        return path
     impl = path.with_name(f".{path.name}.impl.py")
     path.rename(impl)
     version_case = (

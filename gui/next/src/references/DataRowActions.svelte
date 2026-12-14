@@ -301,7 +301,7 @@
           class="inline-select"
           aria-label={r.releaseFor(row.name)}
           value={selectedRelease}
-          onchange={(event) => chooseRelease((event.currentTarget as HTMLSelectElement).value as GnomadRelease)}
+          onchange={(event) => chooseRelease(event.currentTarget.value === "4.1" ? "4.1" : "2.1.1")}
         >
           <option value="2.1.1">{r.gnomad211}</option>
           <option value="4.1">{r.gnomad41}</option>

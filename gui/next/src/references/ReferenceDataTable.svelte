@@ -254,7 +254,7 @@
                   {store}
                   copy={r}
                   selectedRelease={activeRelease}
-                  onSelectRelease={(next) => {
+                  onSelectRelease={(next: GnomadRelease) => {
                     selectedReleases[row.id] = next;
                   }}
                   {review}

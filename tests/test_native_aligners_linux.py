@@ -18,7 +18,6 @@ from typing import Any, cast
 import psutil
 import pytest
 
-from tests import test_native_aligners as _native_aligners_mod
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.in_process_callers import (
     _build_process,
@@ -66,7 +65,6 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli.core import native_aligners, process_registry
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
@@ -268,7 +266,6 @@ def _unwrap_fake_pixi_run(script: str, args: list[str], cwd: Path) -> list[str] 
 def _install_fast_native_aligner_fakes(
     monkeypatch: pytest.MonkeyPatch, active_rewrites: list[_RewritePgProcess]
 ) -> None:
-    monkeypatch.setattr(_native_aligners_mod, "run_wgsextract", fast_run_wgsextract)
     current_spawn = process_registry.ProcessRegistry.spawn
 
     def spawn(
