@@ -45,6 +45,8 @@ _REAL_RUN_COMMAND = utils.run_command
 _REAL_RUN_CAPTURED = process_registry.run_captured
 _REAL_RUN_CAPTURED_PIPES = process_registry.run_captured_pipes
 _REAL_SUBPROCESS_RUN = subprocess.run
+_REAL_SUBPROCESS_POPEN = subprocess.Popen
+_REAL_WHICH = shutil.which
 _INITIAL_PATH = os.environ.get("PATH")
 
 _TRUSTED_SPAWN_MODULES = frozenset(
@@ -67,7 +69,7 @@ def _resolve_initial_tool(name: str) -> Path | None:
     with _MEM_LOCK:
         if name in _INITIAL_TOOL_PATHS:
             return _INITIAL_TOOL_PATHS[name]
-    found = shutil.which(name, path=_INITIAL_PATH)
+    found = _REAL_WHICH(name, path=_INITIAL_PATH)
     resolved: Path | None = None
     if found and cacheable_tool(found):
         try:
@@ -139,8 +141,18 @@ def _runtime_unmodified(trusted_spawns: Collection[Any]) -> bool:
         or process_registry.run_captured is not _REAL_RUN_CAPTURED
         or process_registry.run_captured_pipes is not _REAL_RUN_CAPTURED_PIPES
         or subprocess.run is not _REAL_SUBPROCESS_RUN
+        or subprocess.Popen is not _REAL_SUBPROCESS_POPEN
+        or shutil.which is not _REAL_WHICH
     ):
         return False
+    if "spawn" in process_registry.proc_registry.__dict__:
+        instance_spawn = process_registry.proc_registry.__dict__["spawn"]
+        if (
+            instance_spawn not in trusted_spawns
+            and getattr(instance_spawn, "__module__", None)
+            not in _TRUSTED_SPAWN_MODULES
+        ):
+            return False
     current_spawn = process_registry.ProcessRegistry.spawn
     if current_spawn is _REAL_SPAWN or current_spawn in trusted_spawns:
         return True
