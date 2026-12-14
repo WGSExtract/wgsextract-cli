@@ -920,10 +920,16 @@ func TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit(t *testi
 		newDup := filepath.Join(newWS, "dup")
 		oldDup := filepath.Join(oldWS, "dup")
 
+		// Case 4: same-length swap [old/a, old/b] -> [new/a, new/b] -> concurrent swap [new/b, new/a].
+		// Must revert to [old/b, old/a], preserving the user's swapped order.
+		oldA := filepath.Join(oldWS, "swap-a")
+		oldB := filepath.Join(oldWS, "swap-b")
+
 		cfgPath := filepath.Join(oldWS, "config.toml")
 		if err := writeConfigTOMLDocAtomically(cfgPath, map[string]any{
 			"ordered_paths":   []any{newX, oldX},
 			"ambiguous_paths": []any{newDup, oldDup},
+			"swapped_paths":   []any{oldA, oldB},
 			"entries": []any{
 				map[string]any{"name": "moved", "dir": oldT1},
 				map[string]any{"name": "preexisting", "dir": newT2},
@@ -972,6 +978,9 @@ func TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit(t *testi
 						})
 					}
 					doc["ambiguous_paths"] = []any{newDup}
+					if swapped, ok := doc["swapped_paths"].([]any); ok && len(swapped) == 2 {
+						doc["swapped_paths"] = []any{swapped[1], swapped[0]}
+					}
 					return writeConfigTOMLDocAtomically(lockedTarget, doc)
 				})
 				_ = os.Remove(statePath)
@@ -1036,6 +1045,18 @@ func TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit(t *testi
 		gotAmbig, _ := gotDoc["ambiguous_paths"].([]any)
 		if len(gotAmbig) != 1 || gotAmbig[0] != newDup {
 			t.Fatalf("ambiguous_paths = %#v, want conservative [%q]", gotAmbig, newDup)
+		}
+
+		// Verify Case 4: same-length swap [old/a, old/b] -> [new/b, new/a] reverted to [old/b, old/a].
+		gotSwapped, _ := gotDoc["swapped_paths"].([]any)
+		wantSwapped := []string{oldB, oldA}
+		if len(gotSwapped) != len(wantSwapped) {
+			t.Fatalf("swapped_paths len = %d (%#v), want %#v", len(gotSwapped), gotSwapped, wantSwapped)
+		}
+		for i, want := range wantSwapped {
+			if got, _ := gotSwapped[i].(string); got != want {
+				t.Fatalf("swapped_paths[%d] = %q, want %q (all=%#v)", i, got, want, gotSwapped)
+			}
 		}
 	})
 }

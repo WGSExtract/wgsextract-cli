@@ -144,13 +144,13 @@ func revertRelocatedValue(orig, written, cur any) (any, bool) {
 		if !oOK || !wOK || len(oSlice) != len(wSlice) {
 			return cur, false
 		}
-		// Match by position when the slice kept the same length or appended onto an
-		// unchanged prefix, recursing into nested maps/tables and slices while leaving
-		// any appended suffix untouched.
-		if len(c) == len(wSlice) || (len(c) > len(wSlice) && slicePrefixEqual(wSlice, c)) {
-			out := make([]any, len(c))
-			copy(out, c)
-			changed := false
+		out := make([]any, len(c))
+		copy(out, c)
+		changed := false
+
+		// Match by position when the slice has an unchanged prefix (including pure appends),
+		// recursing into nested maps/tables and slices while leaving any appended suffix untouched.
+		if len(c) >= len(wSlice) && slicePrefixEqual(wSlice, c) {
 			for i := range wSlice {
 				rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
 				out[i] = rv
@@ -164,10 +164,32 @@ func revertRelocatedValue(orig, written, cur any) (any, bool) {
 			return out, true
 		}
 
-		// Non-prefix length change (e.g. removal or prepend): revert only unambiguous
-		// string rewrites where every occurrence of the written string came from the
-		// same orig != written rewrite and cur has no more copies than were rewritten.
-		// Ambiguous or reordered elements are preserved conservatively.
+		// For modified same-length slices, apply positional matching to exact matches and
+		// non-string elements (such as nested tables/slices), leaving unmatched string slots
+		// (e.g. swapped/reordered paths) for the unambiguous string-value fallback below.
+		matchedIdx := make([]bool, len(c))
+		consumedWritten := make(map[string]int)
+		if len(c) == len(wSlice) {
+			for i := range wSlice {
+				_, isStr := c[i].(string)
+				if !isStr || reflect.DeepEqual(c[i], wSlice[i]) {
+					rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
+					out[i] = rv
+					if ch {
+						changed = true
+						if ws, ok := wSlice[i].(string); ok {
+							consumedWritten[ws]++
+						}
+					}
+					matchedIdx[i] = true
+				}
+			}
+		}
+
+		// Unambiguous string-value fallback for unmatched slots (swapped same-length slices,
+		// removals, or prepends): revert only where every occurrence of the written string
+		// came from the same orig != written rewrite and unmatched cur copies do not exceed
+		// remaining unconsumed rewrites. Ambiguous cases are preserved conservatively.
 		type rewriteMapping struct {
 			orig      string
 			count     int
@@ -198,22 +220,27 @@ func revertRelocatedValue(orig, written, cur any) (any, bool) {
 			}
 		}
 		curCounts := make(map[string]int)
-		for _, item := range c {
+		for i, item := range out {
+			if matchedIdx[i] {
+				continue
+			}
 			if cs, ok := item.(string); ok {
 				curCounts[cs]++
 			}
 		}
-		out := make([]any, len(c))
-		changed := false
-		for i, item := range c {
+		for i, item := range out {
+			if matchedIdx[i] {
+				continue
+			}
 			if cs, ok := item.(string); ok {
-				if m := mappings[cs]; m != nil && !m.ambiguous && curCounts[cs] <= m.count {
-					out[i] = m.orig
-					changed = true
-					continue
+				if m := mappings[cs]; m != nil && !m.ambiguous {
+					remaining := m.count - consumedWritten[cs]
+					if remaining > 0 && curCounts[cs] <= remaining {
+						out[i] = m.orig
+						changed = true
+					}
 				}
 			}
-			out[i] = item
 		}
 		if !changed {
 			return cur, false
