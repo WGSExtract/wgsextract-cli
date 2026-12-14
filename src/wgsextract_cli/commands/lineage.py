@@ -141,14 +141,37 @@ _BANNER_VERSION_CACHE: dict[tuple[tuple[str, ...], str, tuple[object, ...]], str
 
 def _banner_cache_key(
     cmd: list[str], pattern: re.Pattern[str]
-) -> tuple[tuple[str, ...], str, tuple[object, ...]]:
+) -> tuple[tuple[str, ...], str, tuple[object, ...]] | None:
+    """Return a cache key only for directly fingerprintable ``java -jar`` calls.
+
+    Opaque wrapper scripts or launchers can delegate to a target JAR whose
+    contents change without modifying the wrapper's own stamp, so they must
+    always be probed freshly.
+    """
+    if len(cmd) < 3 or "-jar" not in cmd:
+        return None
+    jar_index = cmd.index("-jar") + 1
+    if jar_index >= len(cmd):
+        return None
+    jar_path = Path(cmd[jar_index])
+    if jar_path.suffix.lower() != ".jar" or not jar_path.is_file():
+        return None
     executable = Path(shutil.which(cmd[0]) or cmd[0])
-    stamps: list[object] = [executable, file_stamp(executable)]
-    for arg in cmd[1:]:
-        candidate = Path(arg)
-        if candidate.is_file():
-            stamps.append((arg, file_stamp(candidate)))
-    return (tuple(cmd), pattern.pattern, tuple(stamps))
+    if executable.name.lower() not in {"java", "java.exe"} or not executable.is_file():
+        return None
+    resolved_exe = executable.resolve()
+    resolved_jar = jar_path.resolve()
+    stamps: tuple[object, ...] = (
+        executable,
+        file_stamp(executable),
+        resolved_exe,
+        file_stamp(resolved_exe),
+        jar_path,
+        file_stamp(jar_path),
+        resolved_jar,
+        file_stamp(resolved_jar),
+    )
+    return (tuple(cmd), pattern.pattern, stamps)
 
 
 def _banner_version(cmd: list[str], pattern: re.Pattern[str], home: str) -> str | None:
@@ -157,9 +180,10 @@ def _banner_version(cmd: list[str], pattern: re.Pattern[str], home: str) -> str 
     cache_key: tuple[tuple[str, ...], str, tuple[object, ...]] | None = None
     if run_command is _REAL_RUN_COMMAND and cmd:
         cache_key = _banner_cache_key(cmd, pattern)
-        cached = _BANNER_VERSION_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
+        if cache_key is not None:
+            cached = _BANNER_VERSION_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
     probe = run_command(cmd, capture_output=True, check=False, cwd=home)
     match = pattern.search(f"{probe.stdout}\n{probe.stderr}")
     version = match.group(1) if match else None

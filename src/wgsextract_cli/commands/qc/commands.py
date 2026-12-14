@@ -1,10 +1,9 @@
 import json
 import logging
 import os
-import re
+import shutil
 import subprocess
 import tempfile
-from functools import lru_cache
 from os import fspath
 from pathlib import Path
 
@@ -18,14 +17,17 @@ from wgsextract_cli.api._specs.qc import (
 )
 from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
 from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc, run_variantqc
-from wgsextract_cli.core.dependencies import get_tool_path, tool_versions
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
+    _optional_pixi_env,
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.genome_library import pair_stem
 from wgsextract_cli.core.imputed_vcf import describe, imputation_info
 from wgsextract_cli.core.paths import absolute_path, java_local_path
+from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core.pixi_tools import pixi_run_install_stamp
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import (
     link_new_file,
@@ -47,10 +49,25 @@ from ..vcf.basic import vcf_input_handler
 # `qc vcf`, and custom content (the WGS Extract metrics).
 MULTIQC_MODULES = ("fastqc", "bcftools", "custom_content")
 _OPTIONAL_MULTIQC_FLAGS = ("--no-version-check", "--no-ai")
-_MULTIQC_VERSION_RE = re.compile(r"multiqc,?\s+version\s+(\d+)\.(\d+)", re.IGNORECASE)
+_MULTIQC_FLAGS_CACHE: dict[
+    tuple[str, ...], tuple[tuple[object, ...], tuple[str, ...]]
+] = {}
 
 
-@lru_cache(maxsize=8)
+def _multiqc_fingerprint(parts: list[str]) -> tuple[object, ...]:
+    executable = Path(shutil.which(parts[0]) or parts[0])
+    optional_env = _optional_pixi_env(parts)
+    install_stamp = (
+        pixi_run_install_stamp(parts, optional_env) if optional_env else None
+    )
+    return (
+        executable,
+        file_stamp(executable),
+        install_stamp,
+        *((arg, file_stamp(Path(arg))) for arg in parts[1:] if Path(arg).is_absolute()),
+    )
+
+
 def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     """Return optional offline flags accepted by the resolved MultiQC binary.
 
@@ -62,11 +79,11 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     if not tool_cmd:
         return _OPTIONAL_MULTIQC_FLAGS
     parts = _tool_command_parts(tool_cmd)
-    cached = tool_versions.get(("multiqc", *parts))
-    if cached is not None:
-        match = _MULTIQC_VERSION_RE.search(cached[1])
-        if match and (int(match.group(1)), int(match.group(2))) >= (1, 25):
-            return _OPTIONAL_MULTIQC_FLAGS
+    key = tuple(parts)
+    fingerprint = _multiqc_fingerprint(parts)
+    cached = _MULTIQC_FLAGS_CACHE.get(key)
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
     try:
         res = subprocess.run(
             [*parts, "--help"],
@@ -83,7 +100,9 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     combined = f"{res.stdout}\n{res.stderr}"
     if res.returncode != 0 or "--no-megaqc-upload" not in combined:
         return _OPTIONAL_MULTIQC_FLAGS
-    return tuple(flag for flag in _OPTIONAL_MULTIQC_FLAGS if flag in combined)
+    supported = tuple(flag for flag in _OPTIONAL_MULTIQC_FLAGS if flag in combined)
+    _MULTIQC_FLAGS_CACHE[key] = (fingerprint, supported)
+    return supported
 
 
 def run_fastp(params: FastpParams) -> None:
@@ -229,6 +248,16 @@ def _fastqc_reports(
         (path, (fastqc_stem(path) + ".html", fastqc_stem(path) + ".zip"))
         for path in input_paths
     ]
+    seen_reports: dict[str, str] = {}
+    for path, names in expected:
+        for name in names:
+            key = name.casefold()
+            if key in seen_reports:
+                raise WGSExtractError(
+                    f"FastQC inputs {seen_reports[key]} and {path} would both write "
+                    f"{name} in {outdir}; rename one input or run FastQC separately."
+                )
+            seen_reports[key] = path
     # Staged so a run that writes nothing can't pass with a previous run's reports.
     with tempfile.TemporaryDirectory(
         prefix=".fastqc_", dir=scratch_parent(outdir)

@@ -1318,6 +1318,35 @@ def test_mt_haplogroup_refuses_haplogrep_2(tmp_path):
         )  # fmt: skip
 
 
+def test_banner_version_reprobes_opaque_wrapper_when_target_changes(tmp_path):
+    """An unchanged wrapper launcher whose delegated target changes must be
+    probed freshly on every run rather than reusing a cached banner."""
+    target = tmp_path / "target_version.txt"
+    target.write_text("Haplogrep 3 3.2.2\n", encoding="utf-8")
+    expected_tsv = _HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n'
+    wrapper = _fake_tool(
+        tmp_path / "wrapper_haplogrep.py",
+        f"""\
+        if not argv:
+            sys.exit(print(Path({str(target)!r}).read_text(encoding="utf-8").strip()))
+        Path(argv[argv.index("--out") + 1]).write_text(
+            {expected_tsv!r},
+            encoding="utf-8",
+        )
+        """,
+    )
+    wrapper_stat = Path(wrapper).stat()
+    vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
+    first = _classify(vcf, tmp_path / "out1", haplogrep_path=wrapper)
+    assert first.details["haplogrep_version"] == "3.2.2"
+
+    # Mutate only the delegated target; the wrapper file itself is untouched.
+    target.write_text("Haplogrep 3 3.2.9\n", encoding="utf-8")
+    assert Path(wrapper).stat().st_mtime_ns == wrapper_stat.st_mtime_ns
+    second = _classify(vcf, tmp_path / "out2", haplogrep_path=wrapper)
+    assert second.details["haplogrep_version"] == "3.2.9"
+
+
 def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     library = tmp_path / "library"

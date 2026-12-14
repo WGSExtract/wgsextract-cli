@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
 from wgsextract_cli.core import native_aligners, process_registry, results
 from wgsextract_cli.core import staged_alignment as staged_alignment_mod
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment.memory import bwa_gpu_memory, estimate_mapping_memory
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
@@ -44,7 +45,11 @@ _REAL_PYTHON = Path(sys.executable).resolve()
 
 
 class _InProcessWorkerProcess:
-    """Popen-compatible handle running staged_alignment mark/merge in a thread."""
+    """Popen-compatible handle running staged_alignment mark/merge in a thread.
+
+    Never registered with OS process-group cleanup; cancellation is cooperative
+    via ``_cancel_event`` and every thread is joined before fixture teardown.
+    """
 
     def __init__(
         self,
@@ -55,24 +60,28 @@ class _InProcessWorkerProcess:
         stderr_target: object,
     ) -> None:
         self.args = args
-        self.pid = 0
+        # Positive PID so progress.process_cpu_seconds() works without
+        # ValueError; safe_terminate_trees intercepts _InProcessWorkerProcess
+        # before any OS process-group cleanup can inspect self.pid.
+        self.pid = os.getpid()
         self.returncode: int | None = None
         self.stdin = None
         self.stdout = None
         self.stderr = None
         self._stderr_target = stderr_target
+        self._cancel_event = threading.Event()
         self._thread = threading.Thread(
             target=self._run, args=(argv, stdin_fd), daemon=True
         )
         self._thread.start()
 
     def _run(self, argv: list[str], stdin_fd: int | None) -> None:
-        consumed = False
+        handed_off = False
         try:
             options = staged_alignment_mod._parse_worker_args(argv)
-            consumed = options.action == "mark" and stdin_fd is not None
+            handed_off = True
             staged_alignment_mod._run_worker_action(
-                options, input_fd=stdin_fd if consumed else None
+                options, input_fd=stdin_fd, cancel_event=self._cancel_event
             )
             self.returncode = 0
         except BaseException as exc:
@@ -87,7 +96,7 @@ class _InProcessWorkerProcess:
                 except OSError:
                     pass
         finally:
-            if stdin_fd is not None and not consumed:
+            if stdin_fd is not None and not handed_off:
                 try:
                     os.close(stdin_fd)
                 except OSError:
@@ -107,10 +116,10 @@ class _InProcessWorkerProcess:
         return self.returncode
 
     def terminate(self) -> None:
-        pass
+        self._cancel_event.set()
 
     def kill(self) -> None:
-        pass
+        self._cancel_event.set()
 
 
 @pytest.fixture(autouse=True)
@@ -119,8 +128,20 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     real_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    active_workers: list[_InProcessWorkerProcess] = []
+
+    def safe_terminate_trees(processes: Sequence[Any]) -> None:
+        fakes = [p for p in processes if isinstance(p, _InProcessWorkerProcess)]
+        real = [p for p in processes if not isinstance(p, _InProcessWorkerProcess)]
+        for worker in fakes:
+            worker.terminate()
+        if real:
+            real_terminate_trees(real)
+        for worker in fakes:
+            worker._thread.join(timeout=10)
 
     def spawn(
         self: process_registry.ProcessRegistry,
@@ -145,15 +166,27 @@ def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> None:
                     stdin_fd = os.dup(stdin_obj.fileno())
                 elif isinstance(stdin_obj, int) and stdin_obj >= 0:
                     stdin_fd = os.dup(stdin_obj)
-                return _InProcessWorkerProcess(
+                worker = _InProcessWorkerProcess(
                     parts,
                     parts[3:],
                     stdin_fd=stdin_fd,
                     stderr_target=kwargs.get("stderr"),
                 )
+                active_workers.append(worker)
+                return worker
         return real_spawn(self, key, command, **kwargs)
 
+    monkeypatch.setattr(process_registry, "terminate_trees", safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", safe_terminate_trees)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+    try:
+        yield
+    finally:
+        for worker in active_workers:
+            if worker._thread.is_alive():
+                worker.terminate()
+            worker._thread.join(timeout=10)
+            assert not worker._thread.is_alive()
 
 
 @pytest.fixture(scope="module")
@@ -462,6 +495,91 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
     assert len(checkpoint["parts"]) >= 4
     assert checkpoint["records"] == len(expected.splitlines())
     assert result.metrics["alignment_mode"] == "staged_metal"
+
+
+@needs_tools("bwa", "samtools", "samblaster")
+def test_issue872_intermediate_merge_consolidates_parts_above_fan_in(
+    tmp_path, _duplicated_reads_baseline, monkeypatch
+):
+    reads, ref, expected, marked_workspace = _duplicated_reads_baseline
+    output = str(tmp_path / "parts.bam")
+    workspace = workspace_path(output)
+    shutil.copytree(marked_workspace("1", "1"), workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
+    original_parts = [
+        p["name"]
+        for p in json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
+            "parts"
+        ]
+    ]
+    assert len(original_parts) >= 4
+    monkeypatch.setattr(staged_alignment_mod, "samtools_merge_budget", lambda: 3)
+
+    workspace = run_staged_alignment(
+        [
+            [
+                "bwa",
+                "mem",
+                "-K",
+                "100000000",
+                "-t",
+                "2",
+                "-R",
+                read_group("reads"),
+                ref,
+                reads.r1,
+                reads.r2,
+            ]
+        ],
+        output,
+        output,
+        memory="16M",
+        fmt="BAM",
+        ref=ref,
+        index_suffixes=bwa_index_suffixes("bwa"),
+        threads="1",
+        compression_threads="1",
+        chunk_records=40,
+        expected_reads=280,
+    )
+
+    checkpoint = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
+    consolidated = [p["name"] for p in checkpoint["parts"]]
+    assert consolidated and all(name.startswith("merge-") for name in consolidated)
+    assert all(not (workspace / old).exists() for old in original_parts)
+    actual = _samtools("view", output)
+    assert actual == expected
+    assert "\tzI:" not in actual
+
+
+def test_mark_worker_closes_input_fd_on_stale_ticket(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    staged_alignment_mod._worker_ticket_path(workspace).write_text(
+        "current-ticket", encoding="ascii", newline="\n"
+    )
+    options = staged_alignment_mod._parse_worker_args(
+        [
+            "mark",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            "samtools",
+            "--worker-ticket",
+            "stale-ticket",
+        ]
+    )
+    read_fd, write_fd = os.pipe()
+    try:
+        with pytest.raises(WGSExtractError, match="ownership changed"):
+            staged_alignment_mod._run_worker_action(options, input_fd=read_fd)
+        with pytest.raises(OSError):
+            os.fstat(read_fd)
+        with pytest.raises(BrokenPipeError):
+            os.write(write_fd, b"x")
+    finally:
+        os.close(write_fd)
 
 
 @pytest.mark.parametrize(

@@ -378,6 +378,63 @@ def test_multiqc_legacy_v1_15_omits_unsupported_flags_and_disables_version_check
     assert cfg["ai_summary"] is False
 
 
+def test_multiqc_flags_reprobe_when_binary_at_same_path_changes(tmp_path, monkeypatch):
+    """Replacing a MultiQC launcher at the same path must invalidate the cached
+    ``--help`` capability probe instead of reusing stale flags."""
+    import sys
+
+    from wgsextract_cli.commands.qc import commands
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    script = tmp_path / "fake_multiqc.py"
+    modern_body = (
+        "import pathlib, sys\n"
+        "if '--help' in sys.argv:\n"
+        "    print('Usage: multiqc\\n--no-megaqc-upload\\n--no-version-check\\n--no-ai\\n--cl-config')\n"
+        "    raise SystemExit(0)\n"
+        "outdir = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+        "name = sys.argv[sys.argv.index('--filename') + 1]\n"
+        "(outdir / name).write_text('modern-report', encoding='utf-8')\n"
+    )
+    legacy_body = (
+        "import pathlib, sys\n"
+        "if '--help' in sys.argv:\n"
+        "    print('Usage: multiqc\\n--no-megaqc-upload\\n--cl-config')\n"
+        "    raise SystemExit(0)\n"
+        "for bad in ('--no-version-check', '--no-ai'):\n"
+        "    if bad in sys.argv:\n"
+        "        raise SystemExit(2)\n"
+        "outdir = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+        "name = sys.argv[sys.argv.index('--filename') + 1]\n"
+        "(outdir / name).write_text('legacy-report', encoding='utf-8')\n"
+    )
+    script.write_text(modern_body, encoding="utf-8")
+    launcher = _join_command([sys.executable, str(script)])
+    monkeypatch.setattr(commands, "verify_dependencies", lambda _tools: None)
+    monkeypatch.setattr(commands, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(commands, "get_tool_path", lambda _tool: launcher)
+    seen: list[list[str]] = []
+    real_run = commands.run_command
+
+    def intercept(cmd, **kwargs):
+        seen.append(list(cmd))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(commands, "run_command", intercept)
+    out1 = tmp_path / "out1"
+    run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out1))
+    assert (out1 / "multiqc_report.html").read_text(encoding="utf-8") == "modern-report"
+    assert {"--no-version-check", "--no-ai"} <= set(seen[0])
+
+    # Replace the binary at the exact same path with a legacy v1.15-like script.
+    script.write_text(legacy_body, encoding="utf-8")
+    out2 = tmp_path / "out2"
+    run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out2))
+    assert (out2 / "multiqc_report.html").read_text(encoding="utf-8") == "legacy-report"
+    assert "--no-version-check" not in seen[1]
+    assert "--no-ai" not in seen[1]
+
+
 def test_multiqc_failed_force_preserves_previous_report(tmp_path, multiqc_stub):
     report = tmp_path / "multiqc_report.html"
     report.write_text("previous", encoding="utf-8")
@@ -438,6 +495,47 @@ def test_fastqc_zero_exit_without_report_does_not_reuse_old_reports(
         "sample.fastq",
         *(p.name for p in old),
     ]
+
+
+@pytest.mark.parametrize(
+    ("first_rel", "second_rel"),
+    [
+        ("lane1/sample.fastq", "lane2/sample.fastq"),
+        ("lane1/Sample.fastq", "lane2/sample.fastq"),
+    ],
+)
+def test_fastqc_rejects_colliding_paired_report_names_without_touching_existing_report(
+    tmp_path, multiqc_stub, first_rel, second_rel
+):
+    first = tmp_path / first_rel
+    second = tmp_path / second_rel
+    first.parent.mkdir(parents=True, exist_ok=True)
+    second.parent.mkdir(parents=True, exist_ok=True)
+    r1 = _fastq(first, NAMES, 1)
+    r2 = _fastq(second, NAMES, 2)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    existing = outdir / "sample_fastqc.html"
+    existing.write_text("existing-report", encoding="utf-8")
+    invoked: list[list[str]] = []
+    multiqc_stub(lambda cmd, **_kwargs: invoked.append(list(cmd)))
+
+    with pytest.raises(WGSExtractError, match="would both write"):
+        run_wgsextract(
+            "qc",
+            "fastqc",
+            "--input",
+            r1,
+            "--r2",
+            r2,
+            "--threads",
+            "1",
+            "--outdir",
+            str(outdir),
+        )
+
+    assert invoked == []
+    assert existing.read_text(encoding="utf-8") == "existing-report"
 
 
 def _vcf(path: Path) -> str:

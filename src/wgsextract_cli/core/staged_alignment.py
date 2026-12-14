@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.fastq import (
@@ -514,7 +514,24 @@ def run_staged_alignment(
         raise
 
 
-def _mark(options: argparse.Namespace, *, input_fd: int | None = None) -> None:
+def _checkpoint(cancel_event: threading.Event | None) -> Callable[[], None]:
+    if cancel_event is None:
+        return stop.checkpoint
+
+    def check() -> None:
+        stop.checkpoint()
+        if cancel_event.is_set():
+            raise KeyboardInterrupt
+
+    return check
+
+
+def _mark(
+    options: argparse.Namespace,
+    *,
+    input_stream: BinaryIO | None = None,
+    cancel_event: threading.Event | None = None,
+) -> None:
     samtools = _tool_command_parts(options.samtools)
     threads, memory = samtools_sort_resources(
         options.threads, options.memory, input_bytes=None
@@ -541,9 +558,9 @@ def _mark(options: argparse.Namespace, *, input_fd: int | None = None) -> None:
     def seal() -> None:
         assert writer is not None and writer.stdin is not None
         writer.stdin.close()
-        if wait_for_process(writer):
+        if wait_for_process(writer, checkpoint=_checkpoint(cancel_event)):
             raise WGSExtractError("Staged chunk sorter failed")
-        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)])
+        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)], cancel_event)
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -562,13 +579,14 @@ def _mark(options: argparse.Namespace, *, input_fd: int | None = None) -> None:
             flush=True,
         )
 
-    source_fd = os.dup(sys.stdin.fileno()) if input_fd is None else input_fd
-    with (
-        os.fdopen(source_fd, "rb") as input_stream,
-        ExitStack() as chunk,
-    ):
-        for line in input_stream:
-            if stop.requested():
+    with ExitStack() as chunk:
+        stream = (
+            input_stream
+            if input_stream is not None
+            else chunk.enter_context(os.fdopen(os.dup(sys.stdin.fileno()), "rb"))
+        )
+        for line in stream:
+            if stop.requested() or (cancel_event is not None and cancel_event.is_set()):
                 raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 header.append(line)
@@ -614,14 +632,18 @@ def _mark(options: argparse.Namespace, *, input_fd: int | None = None) -> None:
             raise WGSExtractError("No records reached staged postprocessing")
 
 
-def _run_staged_tool(command: list[str]) -> None:
+def _run_staged_tool(
+    command: list[str], cancel_event: threading.Event | None = None
+) -> None:
     with managed_process(command, new_group=False, stdin=subprocess.DEVNULL) as proc:
-        code = wait_for_process(proc)
+        code = wait_for_process(proc, checkpoint=_checkpoint(cancel_event))
         if code:
             raise subprocess.CalledProcessError(code, command)
 
 
-def _merge(options: argparse.Namespace) -> None:
+def _merge(
+    options: argparse.Namespace, *, cancel_event: threading.Event | None = None
+) -> None:
     samtools = _tool_command_parts(options.samtools)
     workspace: Path = options.workspace
     manifest_path = workspace / "parts.json"
@@ -664,6 +686,7 @@ def _merge(options: argparse.Namespace) -> None:
                     "-b",
                     str(listing),
                 ],
+                cancel_event,
             )
             _sync_file(target)
             part = {
@@ -738,6 +761,8 @@ def _merge(options: argparse.Namespace) -> None:
         assert merger.stdout is not None and encoder.stdin is not None
         in_header = True
         for line in merger.stdout:
+            if stop.requested() or (cancel_event is not None and cancel_event.is_set()):
+                raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 encoder.stdin.write(line)
                 continue
@@ -746,7 +771,7 @@ def _merge(options: argparse.Namespace) -> None:
         encoder.stdin.close()
         merger.stdout.close()
         statuses = wait_for_pipeline(
-            [merger, encoder], None, "Staged merge/encoding", fail_fast=True
+            [merger, encoder], cancel_event, "Staged merge/encoding", fail_fast=True
         )
         if any(code != 0 for code in statuses.codes):
             raise WGSExtractError("Staged merge/encoding failed")
@@ -772,22 +797,33 @@ def _parse_worker_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _run_worker_action(
-    options: argparse.Namespace, *, input_fd: int | None = None
+    options: argparse.Namespace,
+    *,
+    input_fd: int | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> None:
-    # A stopped worker may still be unwinding I/O after the main
-    # thread's bounded join. Keep ownership with the writer.
-    with exclusive_lock(_worker_lock(options.workspace), timeout=0):
-        if options.worker_ticket and (
-            not (ticket := _worker_ticket_path(options.workspace)).is_file()
-            or ticket.read_text(encoding="ascii") != options.worker_ticket
-        ):
-            raise WGSExtractError(
-                "Staged checkpoint ownership changed; the worker cannot resume."
-            )
-        if options.action == "mark":
-            _mark(options, input_fd=input_fd)
-        else:
-            _merge(options)
+    # Take deterministic ownership of any caller-supplied input FD before lock,
+    # ticket, or symlink checks so early rejection never leaks an open pipe.
+    with ExitStack() as resources:
+        input_stream = (
+            resources.enter_context(os.fdopen(input_fd, "rb"))
+            if input_fd is not None
+            else None
+        )
+        # A stopped worker may still be unwinding I/O after the main
+        # thread's bounded join. Keep ownership with the writer.
+        with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+            if options.worker_ticket and (
+                not (ticket := _worker_ticket_path(options.workspace)).is_file()
+                or ticket.read_text(encoding="ascii") != options.worker_ticket
+            ):
+                raise WGSExtractError(
+                    "Staged checkpoint ownership changed; the worker cannot resume."
+                )
+            if options.action == "mark":
+                _mark(options, input_stream=input_stream, cancel_event=cancel_event)
+            else:
+                _merge(options, cancel_event=cancel_event)
 
 
 def main() -> None:
