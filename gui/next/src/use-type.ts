@@ -95,7 +95,7 @@ export function resolveUseTypeState({
   if (settingsStatus === "loading" || !settings) {
     return { status: "loading" };
   }
-  const parsed = parseSettingsUseType(settings.values.use_type);
+  const parsed = parseSettingsUseType(settings.values?.use_type);
   if (!parsed) {
     return { status: "error" };
   }

@@ -20,8 +20,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scripts import safe_kill as script_safe_kill
-
 REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -544,6 +542,8 @@ def test_2711_script_safe_kill_rejects_invalid_and_forwards_valid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Standalone scripts.safe_kill must raise ValueError for invalid PIDs/PGIDs."""
+    from scripts import safe_kill as script_safe_kill
+
     killpg_calls: list[tuple[int, int]] = []
     kill_calls: list[tuple[int, int]] = []
     monkeypatch.setattr(
