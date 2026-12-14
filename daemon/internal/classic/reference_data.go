@@ -56,8 +56,8 @@ var refDataProvenance = map[string]Provenance{
 		License:      "Built locally from the Library Bootstrap chip templates; subject to the underlying template terms.",
 	},
 	"aadr-2m": {
-		Summary:      "Allen Ancient DNA Resource (AADR) v66.p1 2M SNP marker metadata panel for ancient DNA export.",
-		Source:       "https://dataverse.harvard.edu/dataverse/reich_lab",
+		Summary:      "Allen Ancient DNA Resource (AADR) v66.p1 SNP marker metadata package (HO, 1240K, and 2M panels) for ancient DNA export.",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/aadr-v66.p1-1",
 		Organization: "David Reich Lab, Harvard Medical School",
 		License:      "CC0 1.0 (Public Domain Dedication); free for any use, citation of AADR recommended.",
 	},
@@ -368,14 +368,14 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		}),
 		buildRefDataRow(refDataRowSpec{
 			id:             "aadr-2m",
-			name:           "AADR 2M SNP Panel",
+			name:           "AADR SNP Panels (HO, 1240K, 2M)",
 			installed:      isTruthy(asMap(details["aadr"])["installed"]),
-			version:        "v66.p1 (2M SNPs)",
-			build:          "37 / 38",
+			version:        "v66.p1 (HO, 1240K, 2M)",
+			build:          "37 / 38 / T2T",
 			usedFor:        "Ancient DNA / AADR microarray export",
-			downloadSize:   "~105 MB",
-			installedBytes: sumFilePaths([]string{asString(asMap(details["aadr"])["file"])}),
-			tooltip:        "Hash-pinned CC0 AADR v66.p1 2M SNP metadata panel from Harvard Dataverse.",
+			downloadSize:   "~38 MB",
+			installedBytes: sumAadrBytes(asMap(details["aadr"])),
+			tooltip:        "Hash-pinned CC0 AADR v66.p1 SNP marker panels (HO, 1240K, and 2M).",
 		}),
 		buildRefDataRow(refDataRowSpec{
 			id:             "ancestry-reference",
@@ -580,6 +580,29 @@ func sumFilePaths(paths []string) int64 {
 		total += regularFileBytes(p)
 	}
 	return total
+}
+
+func sumAadrBytes(entry map[string]any) int64 {
+	if entry == nil {
+		return 0
+	}
+	switch rawFiles := entry["files"].(type) {
+	case []string:
+		if len(rawFiles) > 0 {
+			return sumFilePaths(rawFiles)
+		}
+	case []any:
+		paths := make([]string, 0, len(rawFiles))
+		for _, item := range rawFiles {
+			if p := asString(item); p != "" {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) > 0 {
+			return sumFilePaths(paths)
+		}
+	}
+	return shallowDirectoryBytes(asString(entry["file"]))
 }
 
 func sumWithIndex(filePath string) int64 {
