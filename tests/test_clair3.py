@@ -30,7 +30,6 @@ from tests.htslib_helpers import (
     snp_sample,
     vcf_calls,
 )
-from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
@@ -54,12 +53,29 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_AS_CRAM_CACHE: dict[tuple[bytes, bytes, str], tuple[bytes, bytes]] = {}
-
 
 def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
     --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
     allowed_exes: set[Path] = set()
     for tool_name in ("bcftools", "tabix"):
         configured = get_tool_path(tool_name)
@@ -69,21 +85,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     if not allowed_exes:
         return
 
-    from wgsextract_cli.core import utils as core_utils
-
     real_spawn = process_registry.ProcessRegistry.spawn
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
-    for mod in list(sys.modules.values()):
-        if getattr(mod, "terminate_trees", None) is real_terminate:
-            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
 
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
@@ -139,7 +141,7 @@ def _vcf_calls_fast(
     prev = _pysam.set_verbosity(0)
     try:
         with _pysam.VariantFile(str(vcf)) as vf:
-            if not vf.header.samples:
+            if len(vf.header.samples) != 1:
                 return vcf_calls(vcf, region)
             records = vf.fetch(region=region) if region else vf
             out: list[tuple[str, ...]] = []
@@ -170,13 +172,42 @@ def _clear_path(path: Path) -> None:
         shutil.rmtree(path)
 
 
+class _CachedSnpSample:
+    """Private copy of cached BAM/FASTA inputs with an on-demand private-ref CRAM."""
+
+    def __init__(self, work: Path, calls: list[tuple[str, ...]]) -> None:
+        self._work = work
+        self.ref = str(work / "ref.fa")
+        self.bam = str(work / "s.bam")
+        self.calls = calls
+
+    @property
+    def cram(self) -> str:
+        cram_path = self._work / "s.cram"
+        if not cram_path.is_file():
+            run_command(
+                [
+                    "samtools",
+                    "view",
+                    "-C",
+                    "-T",
+                    self.ref,
+                    "-o",
+                    str(cram_path),
+                    self.bam,
+                ]
+            )
+            run_command(["samtools", "index", str(cram_path)])
+        return str(cram_path)
+
+
 def _cached_snp_sample(
     cache_dir: Path, work: Path, read_group: str = "@RG\tID:rg\tSM:S"
-) -> SimpleNamespace:
-    """Copy a session-local atomic snp_sample into ``work``."""
+) -> _CachedSnpSample:
+    """Copy a session-local atomic snp_sample BAM/FASTA into ``work``."""
     digest = hashlib.sha256(read_group.encode("utf-8")).hexdigest()[:16]
     root = cache_dir / f"sample-{digest}"
-    names = ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai", "s.cram", "s.cram.crai")
+    names = ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai")
     complete = root / "complete"
     if not complete.is_file():
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -188,6 +219,8 @@ def _cached_snp_sample(
                 staging.mkdir(parents=True)
                 try:
                     built = snp_sample(staging, read_group)
+                    _clear_path(staging / "s.cram")
+                    _clear_path(staging / "s.cram.crai")
                     (staging / "calls.txt").write_text(
                         "\n".join("\t".join(row) for row in built.calls) + "\n",
                         encoding="utf-8",
@@ -205,12 +238,7 @@ def _cached_snp_sample(
         for line in (root / "calls.txt").read_text(encoding="utf-8").splitlines()
         if line
     ]
-    return SimpleNamespace(
-        ref=str(work / "ref.fa"),
-        bam=str(work / "s.bam"),
-        cram=str(work / "s.cram"),
-        calls=calls,
-    )
+    return _CachedSnpSample(work, calls)
 
 
 @pytest.fixture(scope="module")
@@ -449,26 +477,6 @@ def test_clair3_calls_the_region_for_the_reads_sample(
 
 
 def as_cram(reads, version: str, path: Path) -> str:
-    samtools = get_tool_path("samtools")
-    if samtools and cacheable_tool(samtools):
-        key = (
-            hashlib.sha256(Path(reads.bam).read_bytes()).digest(),
-            hashlib.sha256(Path(reads.ref).read_bytes()).digest(),
-            version,
-        )
-        cached = _AS_CRAM_CACHE.get(key)
-        if cached is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(cached[0])
-            Path(f"{path}.crai").write_bytes(cached[1])
-            return str(path)
-        run_command(
-            ["samtools", "view", "-C", "--output-fmt-option", f"version={version}",
-             "-T", reads.ref, "-o", str(path), reads.bam]
-        )  # fmt: skip
-        run_command(["samtools", "index", str(path)])
-        _AS_CRAM_CACHE[key] = (path.read_bytes(), Path(f"{path}.crai").read_bytes())
-        return str(path)
     run_command(
         ["samtools", "view", "-C", "--output-fmt-option", f"version={version}",
          "-T", reads.ref, "-o", str(path), reads.bam]

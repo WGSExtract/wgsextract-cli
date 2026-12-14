@@ -16,10 +16,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    install_in_process_cli_children,
-    run_cli_in_process,
-)
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.smoke_utils import state_directory_setting
@@ -54,6 +51,25 @@ SEQ = "ACAAAAAAGTCCGTACGTACGTACGTACGTACGT"
 def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
     --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
     allowed_exes: set[Path] = set()
     for tool_name in ("bcftools", "tabix"):
         configured = get_tool_path(tool_name)
@@ -63,21 +79,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     if not allowed_exes:
         return
 
-    from wgsextract_cli.core import utils as core_utils
-
     real_spawn = process_registry.ProcessRegistry.spawn
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
-    for mod in list(sys.modules.values()):
-        if getattr(mod, "terminate_trees", None) is real_terminate:
-            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
 
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
@@ -120,7 +122,6 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _fast_htslib_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_in_process_cli_children(monkeypatch)
     _install_guarded_fast_htslib(monkeypatch)
 
 

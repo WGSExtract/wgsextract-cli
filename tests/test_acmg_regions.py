@@ -44,6 +44,25 @@ pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
     --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
     allowed_exes: set[Path] = set()
     for tool_name in ("bcftools", "tabix"):
         configured = get_tool_path(tool_name)
@@ -53,21 +72,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     if not allowed_exes:
         return
 
-    from wgsextract_cli.core import utils as core_utils
-
     real_spawn = process_registry.ProcessRegistry.spawn
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
-    for mod in list(sys.modules.values()):
-        if getattr(mod, "terminate_trees", None) is real_terminate:
-            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
 
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
