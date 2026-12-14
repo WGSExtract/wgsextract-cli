@@ -5,10 +5,13 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from scripts import regen
 from tests.home_isolation import isolated_home_env
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,11 +51,14 @@ def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         text=True,
         encoding="utf-8",
         check=check,
+        timeout=60,
     )
 
 
-@pytest.fixture
-def regen_repo(tmp_path: Path) -> Path:
+@pytest.fixture(scope="module")
+def _regen_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    repo = tmp_path_factory.mktemp("regen-repo") / "template"
+    repo.mkdir()
     for relative in (
         "scripts/regen.py",
         "scripts/gen_output_schemas.py",
@@ -63,17 +69,24 @@ def regen_repo(tmp_path: Path) -> Path:
         "scripts/server_transport_typescript.py",
         "site_src/cli.md",
     ):
-        target = tmp_path / relative
+        target = repo / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
     for relative in GENERATED:
-        target = tmp_path / relative
+        target = repo / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("base\n", encoding="utf-8")
-    git(tmp_path, "init", "--initial-branch=base")
-    git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-m", "base")
-    return tmp_path
+    git(repo, "init", "--initial-branch=base")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
+    return repo
+
+
+@pytest.fixture
+def regen_repo(_regen_repo_template: Path, tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    shutil.copytree(_regen_repo_template, repo)
+    return repo
 
 
 def conflict(repo: Path, paths: tuple[str, ...]) -> None:
@@ -96,6 +109,7 @@ def resolve(repo: Path) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=60,
     )
 
 
@@ -154,19 +168,32 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
     assert "export interface Job {" in (
         regen_repo / "gui/app/shared/generated/server-transport.ts"
     ).read_text(encoding="utf-8")
-    for generator in (
-        "gen_output_schemas.py",
-        "gen_report_schema.py",
-        "gen_server_contracts.py",
-    ):
-        checked = subprocess.run(
-            [sys.executable, f"scripts/{generator}", "--check"],
-            cwd=regen_repo,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        assert checked.returncode == 0, checked.stderr
+    checkers: list[subprocess.Popen[str]] = []
+    try:
+        for generator in (
+            "gen_output_schemas.py",
+            "gen_report_schema.py",
+            "gen_server_contracts.py",
+        ):
+            checkers.append(
+                subprocess.Popen(
+                    [sys.executable, f"scripts/{generator}", "--check"],
+                    cwd=regen_repo,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                )
+            )
+        for proc in checkers:
+            _stdout, stderr = proc.communicate(timeout=60)
+            assert proc.returncode == 0, stderr
+    finally:
+        for proc in checkers:
+            if proc.poll() is None:
+                proc.kill()
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
 
 
 @pytest.mark.parametrize(
@@ -174,6 +201,7 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
 )
 def test_1531_regen_resolve_deletes_retired_reference_from_older_branch(
     regen_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
     retired: str,
 ) -> None:
     old_reference = regen_repo / retired
@@ -189,9 +217,27 @@ def test_1531_regen_resolve_deletes_retired_reference_from_older_branch(
     git(regen_repo, "commit", "-m", "Retire original reference")
     assert git(regen_repo, "merge", "--no-commit", "prior", check=False).returncode == 1
 
-    result = resolve(regen_repo)
+    # Real generators are already exercised end-to-end above; here keep real
+    # git conflict resolution and staging while recording the generator calls.
+    real_run = subprocess.run
+    invoked: list[tuple[str, ...]] = []
 
-    assert result.returncode == 0, result.stderr
+    def run_or_record(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
+        if cmd and cmd[0] == sys.executable:
+            invoked.append(tuple(cmd[1:]))
+            return subprocess.CompletedProcess(cmd, 0)
+        kwargs.setdefault("timeout", 60)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(regen, "ROOT", regen_repo)
+    monkeypatch.setattr("scripts.regen.subprocess.run", run_or_record)
+    monkeypatch.setattr(sys, "argv", ["scripts/regen.py", "--resolve"])
+    regen.main()
+
+    assert invoked == [
+        *regen.GENERATOR_COMMANDS,
+        ("-m", "wgsextract_cli.cli.help_index"),
+    ]
     assert not old_reference.exists()
     assert not git(regen_repo, "diff", "--name-only", "--diff-filter=U").stdout
 
@@ -199,8 +245,15 @@ def test_1531_regen_resolve_deletes_retired_reference_from_older_branch(
 def test_989_stale_server_response_schema_reports_readable_field_diff(
     regen_repo: Path,
 ) -> None:
-    regenerated = resolve(regen_repo)
-    assert regenerated.returncode == 0, regenerated.stderr
+    generated = subprocess.run(
+        [sys.executable, "scripts/gen_server_contracts.py"],
+        cwd=regen_repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert generated.returncode == 0, generated.stderr
     path = (
         regen_repo
         / "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json"
@@ -217,6 +270,7 @@ def test_989_stale_server_response_schema_reports_readable_field_diff(
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=60,
     )
 
     assert checked.returncode == 1

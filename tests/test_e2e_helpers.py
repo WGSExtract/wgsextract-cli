@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -6,13 +7,24 @@ import pytest
 
 from tests import e2e_base
 from tests.fake_tool_launchers import python_tool
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.pixi_tools import PIXI_TOOL_ENVS
 from wgsextract_cli.core.runtime import repo_root
 from wgsextract_cli.core.utils import run_command
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+_THIS_FILE = Path(__file__).resolve()
 
 
 # Finding a tool in another environment sends pixi a multi-line `python -c`,
@@ -64,30 +76,83 @@ def test_fake_data_generation_keeps_its_run_record_out_of_the_checkout(
         )
 
 
+def _seeded_fake_data(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    names = (
+        "fake.bam",
+        "fake.bam.bai",
+        "fake.cram",
+        "fake.cram.crai",
+        "fake.vcf.gz",
+        "fake.vcf.gz.tbi",
+        "fake_ref_hg38_scaled.fa",
+        "fake_ref_hg38_scaled.fa.fai",
+    )
+
+    def build(root: Path) -> None:
+        rc, _, stderr = run_cli_in_process(
+            [
+                "qc",
+                "fake-data",
+                "--outdir",
+                str(root),
+                "--coverage",
+                "0.02",
+                "--type",
+                "bam,cram,vcf",
+            ]
+        )
+        assert rc == 0, stderr
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "e2e-helpers"),
+        b"seeded-fake-data-0.02-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bcftools", "bgzip", "tabix"),
+        names=names,
+        build=build,
+    )
+
+
+def _chr1_read_count(path: Path, ref: Path | None = None) -> int:
+    if _pysam is not None:
+        mode = "rc" if ref is not None else "rb"
+        kwargs = {"reference_filename": str(ref)} if ref is not None else {}
+        with _pysam.AlignmentFile(str(path), mode, **kwargs) as af:
+            return af.count("chr1")
+    cmd = ["samtools", "view", "-c"]
+    if ref is not None:
+        cmd.extend(["-T", str(ref)])
+    cmd.extend([str(path), "chr1"])
+    return int(run_command(cmd, capture_output=True).stdout)
+
+
+def _has_chr1_variants(vcf: Path) -> bool:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            return sum(1 for _ in vf.fetch("chr1")) > 0
+    return bool(
+        run_command(
+            ["bcftools", "view", "-H", "-r", "chr1", vcf],
+            capture_output=True,
+        ).stdout
+    )
+
+
 @needs_htslib
 @pytest.mark.parametrize("missing", ["cram", "crai", "indexes"])
 def test_1512_completes_seeded_fake_data_without_rewriting_inputs(
-    tmp_path: Path, missing: str
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, missing: str
 ) -> None:
     # This fixture is private to the test, not in the shared-smoke group.
-    from tests.cli_helpers import run_cli
     from tests.smoke_utils import ensure_fake_data
 
+    seeded = _seeded_fake_data(tmp_path_factory)
     fake = tmp_path / "fake"
-    types = "bam,vcf" if missing == "cram" else "bam,cram,vcf"
-    rc, _, stderr = run_cli(
-        [
-            "qc",
-            "fake-data",
-            "--outdir",
-            str(fake),
-            "--coverage",
-            "0.02",
-            "--type",
-            types,
-        ]
-    )
-    assert rc == 0, stderr
+    fake.mkdir()
+    skip = {"fake.cram", "fake.cram.crai"} if missing == "cram" else set()
+    for item in seeded.iterdir():
+        if item.is_file() and item.name != "complete" and item.name not in skip:
+            shutil.copyfile(item, fake / item.name)
     cram = fake / "fake.cram"
     crai = fake / "fake.cram.crai"
     if missing == "cram":
@@ -105,15 +170,7 @@ def test_1512_completes_seeded_fake_data_without_rewriting_inputs(
 
     assert all(path.stat().st_mtime_ns == mtime for path, mtime in original.items())
     assert crai.is_file()
-    reads = run_command(
-        ["samtools", "view", "-c", "-T", fake / "fake_ref.fa", cram, "chr1"],
-        capture_output=True,
-    )
-    bam_reads = run_command(
-        ["samtools", "view", "-c", fake / "fake.bam", "chr1"], capture_output=True
-    )
-    assert int(reads.stdout) == int(bam_reads.stdout) > 0
-    assert run_command(
-        ["bcftools", "view", "-H", "-r", "chr1", fake / "fake.vcf.gz"],
-        capture_output=True,
-    ).stdout
+    cram_reads = _chr1_read_count(cram, ref=fake / "fake_ref.fa")
+    bam_reads = _chr1_read_count(fake / "fake.bam")
+    assert cram_reads == bam_reads > 0
+    assert _has_chr1_variants(fake / "fake.vcf.gz")

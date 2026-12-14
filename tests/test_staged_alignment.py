@@ -1,3 +1,4 @@
+import argparse
 import errno
 import json
 import os
@@ -17,11 +18,15 @@ import pytest
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.prepared_data import sparse_truncate
-from tests.realign_fixtures import prepare_short_reads
+from tests.realign_fixtures import (
+    prepare_short_reads,
+    realign_session_cache_root,
+)
 from tests.realign_fixtures import (
     reuse_realign_tool_versions as reuse_realign_tool_versions,
 )
 from tests.test_alignment_commands import _samtools, _short_reads
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.align import read_group, run_streamed_alignment
@@ -32,6 +37,7 @@ from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment.memory import bwa_gpu_memory, estimate_mapping_memory
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import is_pixi_tool_command
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.staged_alignment import run_staged_alignment, workspace_path
@@ -196,11 +202,53 @@ def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
             assert not worker._thread.is_alive()
 
 
+def _copy_and_rebase_workspace(
+    source: Path, dest: Path, old_ref: str, new_ref: str
+) -> None:
+    shutil.copytree(source, dest)
+    if os.name == "posix":
+        dest.chmod(0o700)
+    state_path = dest / "alignment.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["contract"]["indexes"] = {
+        (new_ref + key[len(old_ref) :] if key.startswith(old_ref) else key): value
+        for key, value in state["contract"]["indexes"].items()
+    }
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+
 @pytest.fixture(scope="module")
 def _short_reads_baseline(tmp_path_factory: pytest.TempPathFactory):
-    root = tmp_path_factory.mktemp("staged-short-reads-baseline")
-    reads = prepare_short_reads(root, baseline=True)
-    expected = _samtools("view", reads.baseline)
+    root = realign_session_cache_root(tmp_path_factory) / "staged-short-reads-baseline"
+    marker = root / ".complete"
+    if not marker.is_file():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(root) + ".lock"):
+            if not marker.is_file():
+                staging = root.with_name(".staged-short-reads-baseline.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(root, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    with pytest.MonkeyPatch.context() as mp:
+                        install_tool_version_cache(mp)
+                        reads = prepare_short_reads(staging, baseline=True)
+                    expected = _samtools("view", reads.baseline)
+                    (staging / ".expected.sam").write_text(expected, encoding="utf-8")
+                    (staging / ".genome.txt").write_text(reads.genome, encoding="utf-8")
+                    (staging / ".complete").write_text("ok\n", encoding="utf-8")
+                    os.replace(staging, root)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    reads = argparse.Namespace(
+        genome=(root / ".genome.txt").read_text(encoding="utf-8"),
+        ref=str(root / "ref" / "ref.fa"),
+        r1=str(root / "reads_R1.fq"),
+        r2=str(root / "reads_R2.fq"),
+        baseline=root / "baseline" / "reads_aligned.bam",
+    )
+    expected = (root / ".expected.sam").read_text(encoding="utf-8")
     return reads, expected
 
 
@@ -227,20 +275,65 @@ def _copy_short_reads(base_reads, dest: Path):
 
 @pytest.fixture(scope="module")
 def _staged_index_checkpoints(tmp_path_factory: pytest.TempPathFactory):
-    root = tmp_path_factory.mktemp("staged-index-checkpoints")
-    cache: dict[str, tuple[Path, object, Path]] = {}
+    root = realign_session_cache_root(tmp_path_factory) / "staged-index-checkpoints"
+    cache: dict[str, tuple[Path, Any, Path]] = {}
 
     def get(aligner: str):
         if aligner not in cache:
             base = root / aligner
-            reads = prepare_short_reads(
-                base,
-                bwa_index=(aligner == "bwa"),
-                mem2_index=(aligner == "bwa-mem2"),
+            marker = base / ".complete"
+            if not marker.is_file():
+                root.mkdir(parents=True, exist_ok=True)
+                with build_lock(str(base) + ".lock"):
+                    if not marker.is_file():
+                        staging = root / f".{aligner}.staging"
+                        shutil.rmtree(staging, ignore_errors=True)
+                        shutil.rmtree(base, ignore_errors=True)
+                        staging.mkdir(parents=True)
+                        try:
+                            reads = prepare_short_reads(
+                                staging,
+                                bwa_index=(aligner == "bwa"),
+                                mem2_index=(aligner == "bwa-mem2"),
+                            )
+                            with pytest.raises(WGSExtractError):
+                                _stage_reads(
+                                    staging,
+                                    reads,
+                                    aligner=aligner,
+                                    staged_output=str(staging),
+                                    chunks=100,
+                                )
+                            ws = workspace_path(str(staging / "staged.bam"))
+                            shutil.move(str(ws), str(staging / "workspace"))
+                            old_ref = reads.ref
+                            new_ref = str(base / "ref" / "ref.fa")
+                            state_path = staging / "workspace" / "alignment.json"
+                            state = json.loads(state_path.read_text(encoding="utf-8"))
+                            state["contract"]["indexes"] = {
+                                (
+                                    new_ref + key[len(old_ref) :]
+                                    if key.startswith(old_ref)
+                                    else key
+                                ): value
+                                for key, value in state["contract"]["indexes"].items()
+                            }
+                            state_path.write_text(json.dumps(state), encoding="utf-8")
+                            (staging / ".genome.txt").write_text(
+                                reads.genome, encoding="utf-8"
+                            )
+                            (staging / ".complete").write_text("ok\n", encoding="utf-8")
+                            os.replace(staging, base)
+                        except BaseException:
+                            shutil.rmtree(staging, ignore_errors=True)
+                            raise
+            reads = argparse.Namespace(
+                genome=(base / ".genome.txt").read_text(encoding="utf-8"),
+                ref=str(base / "ref" / "ref.fa"),
+                r1=str(base / "reads_R1.fq"),
+                r2=str(base / "reads_R2.fq"),
             )
-            with pytest.raises(WGSExtractError):
-                _stage_reads(base, reads, aligner=aligner, staged_output=str(base))
-            cache[aligner] = (base, reads, workspace_path(str(base / "staged.bam")))
+            cache[aligner] = (base, reads, base / "workspace")
         return cache[aligner]
 
     return get
@@ -248,55 +341,157 @@ def _staged_index_checkpoints(tmp_path_factory: pytest.TempPathFactory):
 
 @pytest.fixture(scope="module")
 def _duplicated_reads_baseline(tmp_path_factory: pytest.TempPathFactory):
-    root = tmp_path_factory.mktemp("staged-duplicated-reads")
-    reads = prepare_short_reads(root, bwa_index=False)
-    ref = str(
-        write_fasta(
-            root / "ref/duplicated.fa", {"chr1": reads.genome, "chr2": reads.genome}
-        )
+    root = realign_session_cache_root(tmp_path_factory) / "staged-duplicated-reads"
+    base = root / "base"
+    base_marker = base / ".complete"
+    if not base_marker.is_file():
+        root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(base) + ".lock"):
+            if not base_marker.is_file():
+                staging = root / ".base.staging"
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(base, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    with pytest.MonkeyPatch.context() as mp:
+                        install_tool_version_cache(mp)
+                        reads = prepare_short_reads(staging, bwa_index=False)
+                        ref = str(
+                            write_fasta(
+                                staging / "ref/duplicated.fa",
+                                {"chr1": reads.genome, "chr2": reads.genome},
+                            )
+                        )
+                        ordinary, _ = _align(reads, ref, staging / "ordinary")
+                    expected = _samtools("view", ordinary)
+                    (staging / ".expected.sam").write_text(expected, encoding="utf-8")
+                    (staging / ".genome.txt").write_text(reads.genome, encoding="utf-8")
+                    (staging / ".complete").write_text("ok\n", encoding="utf-8")
+                    os.replace(staging, base)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    reads = argparse.Namespace(
+        genome=(base / ".genome.txt").read_text(encoding="utf-8"),
+        ref=str(base / "ref" / "ref.fa"),
+        r1=str(base / "reads_R1.fq"),
+        r2=str(base / "reads_R2.fq"),
     )
-    ordinary, _ = _align(reads, ref, root / "ordinary")
-    expected = _samtools("view", ordinary)
+    ref = str(base / "ref" / "duplicated.fa")
+    expected = (base / ".expected.sam").read_text(encoding="utf-8")
     workspaces: dict[tuple[str, str], Path] = {}
 
     def marked_workspace(threads: str, compression_threads: str) -> Path:
         key = (threads, compression_threads)
         if key not in workspaces:
-            stage = root / f"stage-{threads}-{compression_threads}"
-            stage.mkdir()
-            staged = str(stage / "parts.bam")
-            with pytest.raises(WGSExtractError):
-                run_staged_alignment(
-                    [
-                        [
-                            "bwa",
-                            "mem",
-                            "-K",
-                            "100000000",
-                            "-t",
-                            "2",
-                            "-R",
-                            read_group("reads"),
-                            ref,
-                            reads.r1,
-                            reads.r2,
-                        ]
-                    ],
-                    staged,
-                    str(stage),
-                    memory="16M",
-                    fmt="BAM",
-                    ref=ref,
-                    index_suffixes=bwa_index_suffixes("bwa"),
-                    threads=threads,
-                    compression_threads=compression_threads,
-                    chunk_records=40,
-                    expected_reads=280,
-                )
-            workspaces[key] = workspace_path(staged)
+            ws_dir = root / f"stage-{threads}-{compression_threads}"
+            marker = ws_dir / ".complete"
+            if not marker.is_file():
+                with build_lock(str(ws_dir) + ".lock"):
+                    if not marker.is_file():
+                        staging = (
+                            root / f".stage-{threads}-{compression_threads}.staging"
+                        )
+                        shutil.rmtree(staging, ignore_errors=True)
+                        shutil.rmtree(ws_dir, ignore_errors=True)
+                        staging.mkdir(parents=True)
+                        try:
+                            staged = str(staging / "parts.bam")
+                            with pytest.raises(WGSExtractError):
+                                run_staged_alignment(
+                                    [
+                                        [
+                                            "bwa",
+                                            "mem",
+                                            "-K",
+                                            "100000000",
+                                            "-t",
+                                            "2",
+                                            "-R",
+                                            read_group("reads"),
+                                            ref,
+                                            reads.r1,
+                                            reads.r2,
+                                        ]
+                                    ],
+                                    staged,
+                                    str(staging),
+                                    memory="16M",
+                                    fmt="BAM",
+                                    ref=ref,
+                                    index_suffixes=bwa_index_suffixes("bwa"),
+                                    threads=threads,
+                                    compression_threads=compression_threads,
+                                    chunk_records=40,
+                                    expected_reads=280,
+                                )
+                            ws = workspace_path(staged)
+                            shutil.move(str(ws), str(staging / "workspace"))
+                            (staging / ".complete").write_text("ok\n", encoding="utf-8")
+                            os.replace(staging, ws_dir)
+                        except BaseException:
+                            shutil.rmtree(staging, ignore_errors=True)
+                            raise
+            workspaces[key] = ws_dir / "workspace"
         return workspaces[key]
 
     return reads, ref, expected, marked_workspace
+
+
+@pytest.fixture(scope="module")
+def _streamed_staged_checkpoint(
+    tmp_path_factory: pytest.TempPathFactory, _short_reads_baseline
+):
+    """Session-shared marked workspace for staged CRAM profile & post-merge checks."""
+    reads, expected = _short_reads_baseline
+    root = realign_session_cache_root(tmp_path_factory) / "staged-streamed-checkpoint"
+
+    def get() -> tuple[Any, str, Path]:
+        marker = root / ".complete"
+        if not marker.is_file():
+            root.parent.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(root) + ".lock"):
+                if not marker.is_file():
+                    staging = root.with_name(".staged-streamed-checkpoint.staging")
+                    shutil.rmtree(staging, ignore_errors=True)
+                    shutil.rmtree(root, ignore_errors=True)
+                    staging.mkdir(parents=True)
+                    try:
+                        staged = str(staging / "staged.cram")
+                        with pytest.raises(WGSExtractError):
+                            run_staged_alignment(
+                                [
+                                    [
+                                        "bwa",
+                                        "mem",
+                                        "-K",
+                                        "100000000",
+                                        "-R",
+                                        read_group("reads"),
+                                        reads.ref,
+                                        reads.r1,
+                                        reads.r2,
+                                    ]
+                                ],
+                                staged,
+                                str(staging),
+                                memory="16M",
+                                fmt="CRAM",
+                                ref=reads.ref,
+                                index_suffixes=bwa_index_suffixes("bwa"),
+                                threads="2",
+                                expected_reads=280,
+                            )
+                        ws = workspace_path(staged)
+                        shutil.move(str(ws), str(staging / "workspace"))
+                        (staging / ".complete").write_text("ok\n", encoding="utf-8")
+                        os.replace(staging, root)
+                    except BaseException:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        raise
+        return reads, expected, root / "workspace"
+
+    return get
 
 
 def _align(reads, ref, out, *, native="off", prefer=None):
@@ -366,18 +561,26 @@ def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue1206_resume_ignores_file_named_like_thread_count(
-    tmp_path, _short_reads_baseline, monkeypatch
+    tmp_path, _short_reads_baseline, _staged_index_checkpoints, monkeypatch
 ):
-    base_reads, expected = _short_reads_baseline
-    reads = _copy_short_reads(base_reads, tmp_path)
-    with pytest.raises(WGSExtractError):
-        _stage_reads(tmp_path, reads, staged_output=str(tmp_path))
+    _, expected = _short_reads_baseline
+    base_dir, base_reads, base_workspace = _staged_index_checkpoints("bwa")
+    shutil.copytree(base_dir / "ref", tmp_path / "ref")
+    shutil.copy2(base_dir / "reads_R1.fq", tmp_path / "reads_R1.fq")
+    shutil.copy2(base_dir / "reads_R2.fq", tmp_path / "reads_R2.fq")
+    reads = argparse.Namespace(
+        genome=base_reads.genome,
+        ref=str(tmp_path / "ref" / "ref.fa"),
+        r1=str(tmp_path / "reads_R1.fq"),
+        r2=str(tmp_path / "reads_R2.fq"),
+    )
     workspace = workspace_path(str(tmp_path / "staged.bam"))
+    _copy_and_rebase_workspace(base_workspace, workspace, base_reads.ref, reads.ref)
     checkpoint = (workspace / "parts.json").read_bytes()
 
     monkeypatch.chdir(tmp_path)
     Path("1").write_text("not a pipeline input", encoding="utf-8")
-    _stage_reads(tmp_path, reads)
+    _stage_reads(tmp_path, reads, chunks=100)
 
     assert (workspace / "parts.json").read_bytes() == checkpoint
     assert _samtools("view", tmp_path / "staged.bam") == expected
@@ -386,7 +589,7 @@ def test_issue1206_resume_ignores_file_named_like_thread_count(
     with Path(reads.r1).open("a", encoding="utf-8") as fastq:
         fastq.write("\n")
     with pytest.raises(WGSExtractError, match="checkpoint inputs/settings changed"):
-        _stage_reads(tmp_path, reads)
+        _stage_reads(tmp_path, reads, chunks=100)
 
 
 @pytest.mark.parametrize(
@@ -415,17 +618,7 @@ def test_issue1206_resume_rejects_changed_bwa_index(
         r2=str(tmp_path / "reads_R2.fq"),
     )
     workspace = workspace_path(str(tmp_path / "staged.bam"))
-    shutil.copytree(base_workspace, workspace)
-    if os.name == "posix":
-        workspace.chmod(0o700)
-    state_path = workspace / "alignment.json"
-    state = json.loads(state_path.read_text(encoding="utf-8"))
-    old_ref = base_reads.ref
-    state["contract"]["indexes"] = {
-        (reads.ref + key[len(old_ref) :] if key.startswith(old_ref) else key): value
-        for key, value in state["contract"]["indexes"].items()
-    }
-    state_path.write_text(json.dumps(state), encoding="utf-8")
+    _copy_and_rebase_workspace(base_workspace, workspace, base_reads.ref, reads.ref)
     assert json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
         "complete"
     ]
@@ -437,7 +630,7 @@ def test_issue1206_resume_rejects_changed_bwa_index(
         results.collecting(result),
         pytest.raises(WGSExtractError, match="checkpoint inputs/settings changed"),
     ):
-        _stage_reads(tmp_path, reads, aligner=aligner)
+        _stage_reads(tmp_path, reads, aligner=aligner, chunks=100)
     assert not (tmp_path / "staged.bam").exists()
     assert any(w.code == "staged_alignment_retained" for w in result.warnings)
 
@@ -735,10 +928,14 @@ def test_in_process_merge_worker_cancellation_kills_blocked_child(
 )
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_staged_merge_honours_lossless_output_profile(
-    tmp_path, _short_reads_baseline, profile, version
+    tmp_path, _streamed_staged_checkpoint, profile, version
 ):
-    reads, expected = _short_reads_baseline
+    reads, expected, base_workspace = _streamed_staged_checkpoint()
     output = str(tmp_path / "staged.cram")
+    workspace = workspace_path(output)
+    shutil.copytree(base_workspace, workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
     sibling = tmp_path / "staged.bam"
     sibling_index = sibling.with_suffix(".bai")
     sibling.write_bytes(b"other alignment")
@@ -1052,12 +1249,22 @@ def test_issue872_rejects_shared_checkpoint_permissions(tmp_path):
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_post_merge_validation_reports_retained_workspace(
-    tmp_path, _short_reads_baseline
+    tmp_path, _streamed_staged_checkpoint
 ):
-    reads, _ = _short_reads_baseline
+    reads, _, base_workspace = _streamed_staged_checkpoint()
     output = str(tmp_path / "invalid-count.bam")
+    workspace = workspace_path(output)
+    shutil.copytree(base_workspace, workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
     result = results.CommandResult(command="align")
-    with results.collecting(result), pytest.raises(WGSExtractError):
+    with (
+        results.collecting(result),
+        pytest.raises(
+            WGSExtractError,
+            match=r"Alignment read count mismatch: 999 input reads, 280 primary output records",
+        ),
+    ):
         run_streamed_alignment(
             [
                 "bwa",

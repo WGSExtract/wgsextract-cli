@@ -2,31 +2,38 @@
 pharmgkb/gerp/chain-annotate) on tiny VCFs and annotation sources, and the
 downloads that install those sources."""
 
-import functools
 import gzip
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import zipfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    _command_names_snapshot,
     fast_bgzip,
+    fast_bgzip_bytes,
     fast_bgzip_index_text,
     fast_tabix_tsv,
+    install_cached_build_parser,
     query_vcf_colon_format,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
 )
 from tests.vcf_pipeline_helpers import (
     in_process_cli_children as in_process_cli_children,
@@ -34,57 +41,143 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
 
-_REAL_BUILD_PARSER = cli_parser.build_parser
+
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
 
 
-@functools.lru_cache(maxsize=32)
-def _cached_lazy_parser(
-    settings_key: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
-) -> tuple[Any, Any]:
-    del settings_key, command_names
-    return _REAL_BUILD_PARSER(lazy=True)
-
-
-def _parser_settings_key() -> tuple[tuple[str, str], ...]:
-    return tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
     )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
 
 
-def run_wgsextract(*argv: str) -> None:
-    """Parse and run a CLI command using the module-cached lazy parser."""
-    args, _ = cli_parser.parse_args(
-        *_cached_lazy_parser(_parser_settings_key(), _command_names_snapshot()),
-        list(argv),
-    )
-    args.func(args)
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    if bcftools_path is None and tabix_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is real_spawn:
+        return
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        env = kwargs.get("env")
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and (
+                kwargs.get("cwd") is None
+                or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
+            )
+            and (
+                _matches_resolved_tool(cmd_list[0], bcftools_path, env)
+                or _matches_resolved_tool(cmd_list[0], tabix_path, env)
+            )
+        ):
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(scope="module")
 def _ann_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("vcf-annotations-xdg-cache")
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    cache = base / "vcf-annotations-xdg-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
 
 
 @pytest.fixture(autouse=True)
 def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
-    install_fast_htslib_queries(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        return _cached_lazy_parser(_parser_settings_key(), _command_names_snapshot())
 
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+def _copy_reference(source: Path, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".fai", ".gzi"):
+        src = Path(f"{source}{suffix}")
+        if src.is_file():
+            shutil.copyfile(src, Path(f"{dest}{suffix}"))
+    return dest
+
+
+@pytest.fixture(scope="module")
+def _sample_hg38_ref(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("sample-hg38-ref")
+    sample = _sample(root, SAMPLE_ROWS)
+    return reference_for_vcf(root / "hg38.fa.gz", sample)
+
+
+@pytest.fixture(scope="module")
+def _multi_hg38_ref(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("multi-hg38-ref")
+    sample = _sample(root, ["200 multi A G,T . PASS . GT 1/2"])
+    return reference_for_vcf(root / "hg38.fa.gz", sample)
 
 
 # chr1's length identifies the build of a VCF to the reference library.
@@ -521,7 +614,7 @@ def test_gerp_scores_gvcf_and_multiallelic_variant_records(tmp_path):
 @needs_bcftools
 @pytest.mark.parametrize("reference_location", ["library", "adjacent", "manifest"])
 def test_chain_annotate_runs_each_installed_step_on_the_last_output(
-    tmp_path, reference_location
+    tmp_path, reference_location, _sample_hg38_ref
 ):
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
@@ -540,7 +633,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
         "adjacent": Path(sample).parent / "hg38.fa.gz",
         "manifest": tmp_path / "reference" / "hg38.fa.gz",
     }[reference_location]
-    reference_for_vcf(reference, sample)
+    _copy_reference(_sample_hg38_ref, reference)
     if reference_location != "library":
         plain = Path(sample).with_suffix("")
         with gzip.open(sample, "rb") as stream:
@@ -566,7 +659,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
 
 @needs_bcftools
 def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, _sample_hg38_ref
 ):
     from wgsextract_cli.api import AnnotateChainParams
     from wgsextract_cli.commands.annotate import chain
@@ -583,7 +676,7 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
         "\n".join([REVEL_HEADER, "\t".join("1 100 100 C T 0.9".split())]) + "\n",
     )
     sample = _sample(tmp_path, SAMPLE_ROWS)
-    reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
+    _copy_reference(_sample_hg38_ref, tmp_path / "lib" / "genomes" / "hg38.fa.gz")
     outdir = tmp_path / "external-output"
     journal_path = outdir / "chain_annotate.steps.json"
     args = (
@@ -898,7 +991,9 @@ def test_pharmgkb_download_fails_without_placeable_annotations(
 
 @needs_bcftools
 @pytest.mark.parametrize("command", ["clinvar", "spliceai", "gnomad"])
-def test_multiallelic_site_gets_each_alleles_vcf_annotation(tmp_path, command):
+def test_multiallelic_site_gets_each_alleles_vcf_annotation(
+    tmp_path, command, _multi_hg38_ref
+):
     # A 1/2 genotype at a site ClinVar (gnomAD, SpliceAI) lists as two records.
     sample = _sample(tmp_path, ["200 multi A G,T . PASS . GT 1/2"])
     values = {
@@ -913,7 +1008,7 @@ def test_multiallelic_site_gets_each_alleles_vcf_annotation(tmp_path, command):
                   [f"200 . A G . . {g_value} GT 0/1", f"200 . A T . . {t_value} GT 0/1"],
                   contig="1", info=info)  # fmt: skip
     outdir = tmp_path / "out"
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
+    reference = _copy_reference(_multi_hg38_ref, tmp_path / "ref.fa.gz")
     run_wgsextract("annotate", command, "--input", sample, f"--{command}-file", source,
                    "--outdir", str(outdir), "--ref", str(reference))  # fmt: skip
     # Split into one record per ALT, each with its own allele's value.
@@ -974,13 +1069,13 @@ def test_failed_annotation_leaves_no_partial_output(tmp_path):
 
 
 @needs_bcftools
-def test_annotating_an_output_onto_itself_is_refused(tmp_path):
+def test_annotating_an_output_onto_itself_is_refused(tmp_path, _sample_hg38_ref):
     previous = _vcf(tmp_path / "clinvar_annotated.vcf.gz", SAMPLE_ROWS)
     before = Path(previous).read_bytes()
     clinvar = _vcf(tmp_path / "clinvar_new.vcf.gz",
                    ["100 c1 C T . . CLNSIG=Benign;CLNDN=x GT 0/1"],
                    info=("CLNSIG", "CLNDN"))  # fmt: skip
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", previous)
+    reference = _copy_reference(_sample_hg38_ref, tmp_path / "ref.fa.gz")
     with pytest.raises(WGSExtractError, match="would overwrite its input.*--outdir"):
         run_wgsextract(
             "annotate",
@@ -1009,9 +1104,11 @@ def test_interrupted_table_compression_is_redone(tmp_path):
     def killed_bgzip(cmd, stdout=None, **_kwargs):
         # bgzip had written the first rows when it was killed.
         head = "\n".join([REVEL_HEADER, *rows[:10]]) + "\n"
-        done = subprocess.run([get_tool_path("bgzip"), "-c"], input=head.encode(),
-                              capture_output=True, check=True)  # fmt: skip
-        stdout.write(done.stdout)
+        partial = Path(fast_bgzip_bytes(tmp_path / ".killed.bgz", head.encode()))
+        try:
+            stdout.write(partial.read_bytes())
+        finally:
+            partial.unlink(missing_ok=True)
         raise subprocess.CalledProcessError(-9, cmd)
 
     with (
@@ -1064,7 +1161,9 @@ def test_issue_894_missing_resource_is_a_usage_error_with_a_failed_manifest(
 
 
 @needs_bcftools
-def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_path):
+def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(
+    tmp_path, _sample_hg38_ref
+):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     clinvar = _vcf(tmp_path / "clinvar.vcf.gz",
                    ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=x GT 0/1"],
@@ -1072,7 +1171,7 @@ def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_pat
     outdir = tmp_path / "out"
     ok = outdir / "manifests" / "clinvar_pathogenic.vcf.manifest.json"
     failed = outdir / "manifests" / "clinvar_pathogenic.vcf.failed.manifest.json"
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
+    reference = _copy_reference(_sample_hg38_ref, tmp_path / "ref.fa.gz")
 
     def run(resource: Path | str) -> int:
         argv = ["annotate", "clinvar", "--clinvar-file", str(resource),

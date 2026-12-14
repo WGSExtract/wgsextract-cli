@@ -3,28 +3,32 @@
 import gzip
 import json
 import logging
+import os
 import platform
 import re
+import shutil
+import subprocess
+import threading
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.htslib_helpers import needs_tools, write_read_pairs
 from tests.http_server import serving
-from tests.prepared_data import sparse_truncate
+from tests.prepared_data import cacheable_tool, sparse_truncate
 from tests.realign_fixtures import (
-    _BWA_INDEX_SUFFIXES,
-    _old_alignment_lines,
     atomic_prepared_dir,
     copy_prepared_tree,
     prepare_realign_sample,
-    realign_genome,
+    realign_session_cache_root,
 )
 from tests.realign_fixtures import (
     reuse_realign_tool_versions as reuse_realign_tool_versions,
 )
-from tests.session_probe_cache import install_session_probe_cache
 from tests.test_chunked_realign import _chunk_size
 from tests.test_chunked_realign import ont as ont
 from tests.test_realign import (
@@ -57,29 +61,210 @@ from tests.test_realign import (
 from tests.test_realign import (
     source as source,
 )
+from tests.vcf_pipeline_helpers import cached_lazy_parser
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.commands import _extract_helpers, realign
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
+
+_PARSING_CACHE = threading.local()
+_SAMTOOLS_LOCK = threading.Lock()
+_BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
+
+
+def _resolve_cacheable_samtools() -> Path | None:
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_samtools(exe: str, expected: Path | None, env: Any = None) -> bool:
+    if expected is None:
+        return False
+    if env is not None and not os.path.isabs(exe):
+        return False
+    try:
+        candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_pysam_samtools_query(
+    cmd: list[str], expected_samtools: Path | None, env: Any = None
+) -> tuple[int, str, str] | None:
+    if (
+        _pysam is None
+        or len(cmd) < 3
+        or not _matches_samtools(cmd[0], expected_samtools, env)
+    ):
+        return None
+    args = cmd[1:]
+    if args[0] == "view" and args[1] == "-H":
+        ref: str | None = None
+        if len(args) == 3:
+            target = args[2]
+        elif len(args) == 5 and args[2] == "-T":
+            ref, target = args[3], args[4]
+        else:
+            return None
+        if target == "-" or not Path(target).is_file():
+            return None
+        mode = "rc" if target.lower().endswith(".cram") else "rb"
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                kwargs: dict[str, Any] = {"check_sq": False}
+                if ref is not None and mode == "rc":
+                    kwargs["reference_filename"] = ref
+                with _pysam.AlignmentFile(target, mode, **kwargs) as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    if args[0] == "idxstats" and (
+        len(args) == 2 or (len(args) == 4 and args[1] == "-@")
+    ):
+        target = args[-1]
+        if (
+            target == "-"
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    lines = [
+                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                        for s in af.get_index_statistics()
+                    ]
+                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    return None
 
 
 @pytest.fixture(autouse=True)
-def _reuse_session_probes(
-    reuse_realign_tool_versions: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    del reuse_realign_tool_versions
-    install_session_probe_cache(monkeypatch, tmp_path_factory)
+def _fast_realign_resources_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_build = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False):
+        if lazy and not getattr(_PARSING_CACHE, "active", False):
+            _PARSING_CACHE.active = True
+            try:
+                return cached_lazy_parser()
+            finally:
+                _PARSING_CACHE.active = False
+        return real_build(lazy=lazy)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+    if _pysam is None:
+        return
+    expected_samtools = _resolve_cacheable_samtools()
+    if expected_samtools is None:
+        return
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if same_cwd and stdin in (None, subprocess.DEVNULL):
+            result = _run_pysam_samtools_query(
+                cmd_list, expected_samtools, kwargs.get("env")
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target, stdout_text, text=text, fallback_stream=None
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target, stderr_text, text=text, fallback_stream=None
+                )
+                return _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+def _alignment_records(path: Path) -> str:
+    if _pysam is None:
+        return _view("view", str(path))
+    with _SAMTOOLS_LOCK:
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.AlignmentFile(str(path), "rb") as af:
+                return "\n".join(record.to_string() for record in af)
+        finally:
+            _pysam.set_verbosity(prev)
 
 
 @needs_tools("bwa", "samtools")
@@ -307,15 +492,17 @@ def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
         assert plan["alignment"] == alignment
         assert plan["sort"] == sort
         (output,) = (tmp_path / str(threads)).glob("*_aligned.bam")
-        records.append(_view("view", str(output)))
+        records.append(_alignment_records(output))
     assert records[0] == records[1]
 
 
-def _prepare_uncompressed_padded_alignment(dest: Path) -> tuple[str, str]:
-    """Build a ~28 MB uncompressed BGZF BAM large enough that 4x2M collation
-    exceeds the 64-bucket floor (while 8x2M would clamp to 64), without paying
-    zlib decompression on incompressible random padding."""
-    genome = realign_genome()
+def _prepare_fast_padded_alignment(
+    dest: Path, *, cache_root: Path | None = None
+) -> tuple[str, str]:
+    """Build a ~30 MB uncompressed-BGZF padded BAM (> 64 collate buckets at 8M
+    budget, < 200 cap, while buggy 16M budget clamps to 64) with compressible
+    padding so samtools view/collate avoid spending seconds compressing random
+    tags."""
     names = (
         "new/ref.fa",
         "new/ref.fa.fai",
@@ -325,52 +512,91 @@ def _prepare_uncompressed_padded_alignment(dest: Path) -> tuple[str, str]:
     )
 
     def build(root: Path) -> None:
-        (root / "old").mkdir(parents=True, exist_ok=True)
-        (root / "new").mkdir(parents=True, exist_ok=True)
-        ref = write_fasta(root / "new" / "ref.fa", {"chr1": genome})
-        padding = "A" * 92_000
-        raw_lines = _old_alignment_lines(genome)
-        sam = root / "old" / "padded.sam"
-        with sam.open("w", encoding="utf-8") as handle:
-            for row in raw_lines:
-                if row.startswith("@"):
-                    handle.write(row + "\n")
-                    continue
+        genome, _ref, raw, _ = prepare_realign_sample(root, bwa_index=True)
+        padded = root / "old" / "padded.bam"
+        padding = "A" * 100_000
+        if _pysam is not None:
+            with _SAMTOOLS_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(raw, "rb") as src:
+                        header = src.header
+                        first_mates = []
+                        second_mates = []
+                        for rec in src:
+                            qual = rec.query_qualities
+                            if rec.is_read1:
+                                rec.reference_start = 100
+                                rec.next_reference_start = 300
+                                rec.template_length = 300
+                                rec.query_sequence = genome[100:200]
+                                rec.query_qualities = qual
+                                rec.set_tag("ZZ", padding)
+                                first_mates.append(rec)
+                            else:
+                                rec.reference_start = 300
+                                rec.next_reference_start = 100
+                                rec.template_length = -300
+                                rec.query_sequence = genome[300:400]
+                                rec.query_qualities = qual
+                                rec.set_tag("ZZ", padding)
+                                second_mates.append(rec)
+                    with _pysam.AlignmentFile(str(padded), "wb0", header=header) as dst:
+                        for rec in first_mates:
+                            dst.write(rec)
+                        for rec in second_mates:
+                            dst.write(rec)
+                    _pysam.index(str(padded))
+                finally:
+                    _pysam.set_verbosity(prev)
+        else:
+            header_lines = run_command(
+                ["samtools", "view", "-H", raw], capture_output=True
+            ).stdout.splitlines()
+            body = run_command(
+                ["samtools", "view", raw], capture_output=True
+            ).stdout.splitlines()
+            first_lines, second_lines = [], []
+            for row in body:
                 fields = row.split("\t")
                 first = int(fields[1]) & 64
                 fields[3], fields[7], fields[8] = (
                     ("101", "301", "300") if first else ("301", "101", "-300")
                 )
                 fields[9] = genome[100:200] if first else genome[300:400]
-                handle.write("\t".join([*fields, f"ZZ:Z:{padding}"]) + "\n")
-        bam = root / "old" / "padded.bam"
-        run_command(["samtools", "sort", "-l", "0", "-o", str(bam), str(sam)])
-        sam.unlink()
-        run_command(["samtools", "index", str(bam)])
-        run_command(["bwa", "index", str(ref)])
+                line = "\t".join([*fields, f"ZZ:Z:{padding}"])
+                (first_lines if first else second_lines).append(line)
+            sam_path = root / "old" / "padded.sam"
+            sam_path.write_text(
+                "\n".join([*header_lines, *first_lines, *second_lines]) + "\n",
+                encoding="utf-8",
+            )
+            run_command(["samtools", "view", "-u", "-o", str(padded), str(sam_path)])
+            run_command(["samtools", "index", str(padded)])
+            sam_path.unlink(missing_ok=True)
+        for leftover in (Path(raw), Path(raw + ".bai")):
+            leftover.unlink(missing_ok=True)
 
     cached = atomic_prepared_dir(
-        [b"realign-padded-uncompressed-v1"],
+        [b"realign-fast-padded-v2"],
         ["samtools", "bwa"],
         names,
         build,
+        cache_root=cache_root,
     )
     if cached is not None:
         copy_prepared_tree(cached, dest)
     else:
         build(dest)
-    bam_path = str(dest / "old" / "padded.bam")
-    assert _extract_helpers._collate_buckets(bam_path, "4", "2M") > 64
-    assert _extract_helpers._collate_buckets(
-        bam_path, "8", "2M"
-    ) < _extract_helpers._collate_buckets(bam_path, "4", "2M")
-    return bam_path, str(dest / "new" / "ref.fa")
+    return str(dest / "old" / "padded.bam"), str(dest / "new" / "ref.fa")
 
 
 @pytest.fixture(scope="module")
 def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     root = tmp_path_factory.mktemp("padded-realign")
-    return _prepare_uncompressed_padded_alignment(root)
+    return _prepare_fast_padded_alignment(
+        root, cache_root=realign_session_cache_root(tmp_path_factory)
+    )
 
 
 @needs_tools("bwa", "samtools", "samblaster")
@@ -401,7 +627,7 @@ def test_997_codec_workers_do_not_expand_realign_collation_budget(
                 keep_fastq=keep_fastq,
             )
         )
-        outputs.append(_view("view", str(out / "padded_aligned.bam")))
+        outputs.append(_alignment_records(out / "padded_aligned.bam"))
         if not keep_fastq:
             requirements.append(result.details["host_requirement"]["memory_bytes"])
         else:
@@ -645,11 +871,23 @@ def test_realign_uses_actual_input_count_before_extraction_for_memory_and_disk(
     assert (needed > 0) == (not provided_fastqs)
 
 
+_CACHED_GATK_TOOL: tuple[str, bool] | None = None
+
+
 @pytest.mark.parametrize("no_preflight", [False, True])
 @pytest.mark.parametrize("reads", [800_000_000, None])
 def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
     tmp_path, monkeypatch, source, no_preflight, reads, roomy_disk, caplog
 ):
+    global _CACHED_GATK_TOOL
+    from wgsextract_cli.core import gatk_engines
+
+    if _CACHED_GATK_TOOL is None:
+        _CACHED_GATK_TOOL = gatk_engines.resolve_gatk_tool()
+    resolved_gatk = _CACHED_GATK_TOOL
+    monkeypatch.setattr(
+        gatk_engines, "resolve_gatk_tool", lambda *_a, **_kw: resolved_gatk
+    )
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     calls = []

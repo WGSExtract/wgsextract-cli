@@ -8,11 +8,15 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -20,16 +24,138 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import (
     FakeVepTarget,
     InProcessVepDispatcher,
     bgzip_index_fast,
+    shared_basetemp_cache,
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
+    --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    allowed_exes: set[Path] = set()
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                allowed_exes.add(Path(configured).resolve())
+    if not allowed_exes:
+        return
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        if kwargs.get("env") is not None and not Path(exe).is_absolute():
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        candidate = (
+            exe
+            if Path(exe).is_absolute() and Path(exe).is_file()
+            else shutil.which(exe)
+        )
+        if not candidate:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            resolved = Path(candidate).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if resolved not in allowed_exes:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _vcf_calls_fast(
+    vcf: str | Path, region: str | None = None
+) -> list[tuple[str, ...]]:
+    """Read (CHROM, POS, REF, ALT, GT) in-process via pysam, with bcftools fallback."""
+    if _pysam is None:
+        return vcf_calls(vcf, region)
+    prev = _pysam.set_verbosity(0)
+    try:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            if len(vf.header.samples) != 1:
+                return vcf_calls(vcf, region)
+            records = vf.fetch(region=region) if region else vf
+            out: list[tuple[str, ...]] = []
+            for rec in records:
+                alts = ",".join(rec.alts) if rec.alts else "."
+                gts: list[str] = []
+                for sample in rec.samples.values():
+                    alleles = sample.get("GT")
+                    if not alleles:
+                        gts.append(".")
+                    else:
+                        sep = "|" if sample.phased else "/"
+                        gts.append(
+                            sep.join("." if a is None else str(a) for a in alleles)
+                        )
+                out.append((rec.chrom, str(rec.pos), rec.ref, alts, *gts))
+            return out
+    except (OSError, ValueError):
+        return vcf_calls(vcf, region)
+    finally:
+        _pysam.set_verbosity(prev)
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
 
 
 _HEADER = (
@@ -96,6 +222,7 @@ def fake_vep(tmp_path, monkeypatch):
     ensembl_test_cache(tmp_path, "GRCh37")
     log = tmp_path / "vep_calls.jsonl"
     dispatcher = InProcessVepDispatcher(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
 
     def install(
         exit_code: int = 0, dirname: str = "fakebin", sleep: int = 0, tool: str = "vep"
@@ -137,9 +264,10 @@ def _vcf(path: Path, records: str = "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n") ->
 
 
 def _vep(*argv: str) -> None:
-    from tests.vcf_pipeline_helpers import fast_run_wgsextract
+    from wgsextract_cli.cli.parser import parse_args
 
-    fast_run_wgsextract("annotate", "vep", *argv)
+    args, _ = parse_args(*cached_lazy_parser(), ["annotate", "vep", *argv])
+    args.func(args)
 
 
 def _value(cmd: list[str], flag: str) -> str:
@@ -153,7 +281,7 @@ def test_vcf_run_writes_indexed_output_and_moves_report(tmp_path, fake_vep):
     _vep("-i", vcf, "--vep-cache", str(cache), "--vep-assembly", "GRCh38", "-t", "3")
 
     out = tmp_path / "WGSEv6" / "s_vep.vcf.gz"
-    assert vcf_calls(out) == [("1", "10", "A", "G", "0/1")]
+    assert _vcf_calls_fast(out) == [("1", "10", "A", "G", "0/1")]
     assert Path(f"{out}.tbi").exists()
     assert (tmp_path / "WGSEv6" / "s_vep.vcf_summary.html").exists()
     assert not list((tmp_path / "WGSEv6").glob(".wgse_vep_*"))
@@ -207,7 +335,7 @@ def test_existing_output_is_skipped_unless_forced(tmp_path, fake_vep):
 
     _vep("-i", vcf, "--vep-cache", str(tmp_path), "--force")
     assert len(fake_vep()) == 1
-    assert vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
+    assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
         ("1", "10", "A", "G", "0/1")
     ]
 
@@ -338,11 +466,11 @@ def test_add_chr_feeds_vep_a_prefixed_copy(tmp_path, fake_vep):
 
     [cmd] = fake_vep()
     assert Path(_value(cmd, "-i")).name == "with_chr.vcf"
-    assert vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
+    assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
         ("chr1", "10", "A", "G", "0/1"),
         ("chr2", "20", "C", "T", "1/1"),
     ]
-    assert vcf_calls(vcf)[0][0] == "1"  # the input is left alone
+    assert _vcf_calls_fast(vcf)[0][0] == "1"  # the input is left alone
 
 
 def test_vep_failure_fails_the_run_and_leaves_no_output(tmp_path, fake_vep):
@@ -381,7 +509,7 @@ def test_directory_batch_annotates_each_file_and_summarises(tmp_path, fake_vep, 
     _vep("-i", str(batch), "-o", str(out), "--vep-cache", str(tmp_path))
 
     assert [Path(_value(c, "-i")).name for c in fake_vep()] == ["a.vcf.gz"]
-    assert vcf_calls(out / "a_vep.vcf.gz")
+    assert _vcf_calls_fast(out / "a_vep.vcf.gz")
     summary = capsys.readouterr().out
     assert "VEP Batch Summary" in summary
     assert "a.vcf.gz" in summary and "SUCCESS" in summary
@@ -454,7 +582,9 @@ def test_region_limits_a_vcf_input(tmp_path, fake_vep):
 
     _vep("-i", vcf, "--vep-cache", str(tmp_path), "-r", "2")
 
-    assert [c[0] for c in vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == ["2"]
+    assert [c[0] for c in _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
+        "2"
+    ]
 
 
 def test_cache_downloaded_into_reference_library_is_used(tmp_path, fake_vep):
@@ -516,35 +646,75 @@ def _bam_with_snps(tmp_path: Path) -> tuple[str, str]:
 
 @pytest.fixture(scope="module")
 def _shared_bam_with_snps(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    return _bam_with_snps(tmp_path_factory.mktemp("vep-snps-bam"))
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vep-run")
+    root = cache_dir / "snps-bam"
+    complete = root / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"snps-bam.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not complete.is_file():
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _bam_with_snps(staging)
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
+    return str(root / "ref.fa"), str(root / "s.bam")
 
 
 @pytest.fixture(scope="module")
 def _shared_deletion_bams(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[bool, tuple[Path, str]]:
-    out: dict[bool, tuple[Path, str]] = {}
-    rng = random.Random(839)
-    genome = "".join(rng.choice("ACGT") for _ in range(150))
-    seq = genome[:50] + genome[51:]
-    for iupac in (False, True):
-        folder = tmp_path_factory.mktemp(f"vep-del-{int(iupac)}")
-        reference = genome[:50] + "R" + genome[51:] if iupac else genome
-        fasta = write_fasta(folder / "ref.fa", {"chr1": reference})
-        bam = sam_to_bam(
-            [
-                "@HD\tVN:1.6\tSO:coordinate",
-                "@SQ\tSN:chr1\tLN:150",
-                "@RG\tID:rg\tSM:child",
-                *[
-                    f"r{i}\t0\tchr1\t1\t60\t50M1D99M\t*\t0\t0\t{seq}\t{'I' * 149}\tRG:Z:rg"
-                    for i in range(30)
-                ],
-            ],
-            folder / "deletion.bam",
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vep-run")
+    root = cache_dir / "deletion-bams"
+    complete = root / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"deletion-bams.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not complete.is_file():
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    rng = random.Random(839)
+                    genome = "".join(rng.choice("ACGT") for _ in range(150))
+                    seq = genome[:50] + genome[51:]
+                    for iupac in (False, True):
+                        folder = staging / f"del-{int(iupac)}"
+                        folder.mkdir(parents=True)
+                        reference = genome[:50] + "R" + genome[51:] if iupac else genome
+                        write_fasta(folder / "ref.fa", {"chr1": reference})
+                        sam_to_bam(
+                            [
+                                "@HD\tVN:1.6\tSO:coordinate",
+                                "@SQ\tSN:chr1\tLN:150",
+                                "@RG\tID:rg\tSM:child",
+                                *[
+                                    f"r{i}\t0\tchr1\t1\t60\t50M1D99M\t*\t0\t0\t{seq}\t{'I' * 149}\tRG:Z:rg"
+                                    for i in range(30)
+                                ],
+                            ],
+                            folder / "deletion.bam",
+                        )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
+    return {
+        iupac: (
+            root / f"del-{int(iupac)}" / "ref.fa",
+            str(root / f"del-{int(iupac)}" / "deletion.bam"),
         )
-        out[iupac] = (fasta, bam)
-    return out
+        for iupac in (False, True)
+    }
 
 
 def test_bam_input_calls_variants_in_region_then_annotates(
@@ -560,7 +730,7 @@ def test_bam_input_calls_variants_in_region_then_annotates(
     [cmd] = fake_vep()
     assert Path(_value(cmd, "-i")).name == "variants.vcf.gz"
     assert _value(cmd, "--fasta") == fasta
-    calls = vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
+    calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1], c[4]) for c in calls] == [("chr1", "301", "1")]
 
 
@@ -584,7 +754,7 @@ def test_839_bam_to_vep_keeps_supported_deletion(
 
     assert result.status == "ok"
     output = tmp_path / "WGSEv6" / "deletion_vep.vcf.gz"
-    calls = vcf_calls(output, "chr1:1-150")
+    calls = _vcf_calls_fast(output, "chr1:1-150")
     assert any(len(ref) == len(alt) + 1 and gt == "1/1" for _, _, ref, alt, gt in calls)
     assert any(
         o.role == "vep_annotated" and Path(o.path) == output for o in result.outputs
@@ -629,19 +799,35 @@ def test_839_indel_after_snp_drops_stale_bias_but_snp_keeps_values(
     )
     assert result.status == "ok"
     output = tmp_path / "WGSEv6" / "mixed_vep.vcf.gz"
-    rows = [
-        line.split("\t")
-        for line in run_command(
-            [
-                "bcftools",
-                "query",
-                "-f",
-                "%CHROM\t%POS\t%REF\t%ALT\t%INFO/BQBZ\t%INFO/MQSBZ\n",
-                str(output),
-            ],
-            capture_output=True,
-        ).stdout.splitlines()
-    ]
+    if _pysam is not None:
+        with _pysam.VariantFile(str(output)) as vf:
+            rows = [
+                [
+                    rec.chrom,
+                    str(rec.pos),
+                    rec.ref,
+                    ",".join(rec.alts) if rec.alts else ".",
+                    "." if rec.info.get("BQBZ") is None else str(rec.info.get("BQBZ")),
+                    "."
+                    if rec.info.get("MQSBZ") is None
+                    else str(rec.info.get("MQSBZ")),
+                ]
+                for rec in vf
+            ]
+    else:
+        rows = [
+            line.split("\t")
+            for line in run_command(
+                [
+                    "bcftools",
+                    "query",
+                    "-f",
+                    "%CHROM\t%POS\t%REF\t%ALT\t%INFO/BQBZ\t%INFO/MQSBZ\n",
+                    str(output),
+                ],
+                capture_output=True,
+            ).stdout.splitlines()
+        ]
     [snp] = [row for row in rows if len(row[2]) == len(row[3]) == 1]
     [deletion] = [row for row in rows if len(row[2]) > len(row[3])]
     assert snp[:2] == ["chr1", "51"]
@@ -667,7 +853,7 @@ def test_bam_input_is_called_with_the_ploidy_file(
         )
     )
 
-    calls = vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
+    calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[1], c[4]) for c in calls] == [("101", "1"), ("301", "1")]
 
 
@@ -695,7 +881,7 @@ def test_api_run_reports_outputs_and_batch_metrics(tmp_path, fake_vep):
     )
 
     out = tmp_path / "WGSEv6" / "s_vep.vcf.gz"
-    assert vcf_calls(out) == [("1", "10", "A", "G", "0/1")]
+    assert _vcf_calls_fast(out) == [("1", "10", "A", "G", "0/1")]
     assert {(Path(o.path).name, o.role) for o in result.outputs} >= {
         ("s_vep.vcf.gz", "vep_annotated"),
         ("s_vep.vcf_summary.html", "vep_summary"),
@@ -723,7 +909,7 @@ def test_cancelled_batch_stops_and_leaves_no_partial_output(tmp_path, fake_vep):
         while not list(batch.glob(".wgse_vep_*/vep.gz_summary.html")):
             if time.monotonic() > deadline:
                 return
-            time.sleep(0.05)
+            time.sleep(0.01)
         token.cancel()
 
     watcher = threading.Thread(target=cancel_once_vep_writes)
@@ -760,7 +946,7 @@ def test_api_expands_home_in_every_path(tmp_path, fake_vep, monkeypatch):
         )
     )
 
-    assert vcf_calls(tmp_path / "annotated" / "s_vep.vcf.gz")
+    assert _vcf_calls_fast(tmp_path / "annotated" / "s_vep.vcf.gz")
     [cmd] = fake_vep()
     assert _value(cmd, "--dir_cache") == str(tmp_path / "cache")
     assert "--offline" in cmd
@@ -790,5 +976,5 @@ def test_api_reads_a_home_relative_bam(
         )
     )
 
-    calls = vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
+    calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1]) for c in calls] == [("chr1", "301")]

@@ -12,7 +12,9 @@ import json as json
 import os as os
 import shutil as shutil
 import socket as socket
+import subprocess as subprocess
 import sys as sys
+from collections.abc import Mapping, Sequence
 from contextlib import redirect_stdout as redirect_stdout
 from dataclasses import dataclass as dataclass
 from dataclasses import field as field
@@ -26,24 +28,126 @@ import jsonschema as jsonschema
 import pytest as pytest
 from markdown_it import MarkdownIt as MarkdownIt
 
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import bgzip_index as bgzip_index
 from tests.htslib_helpers import needs_htslib as needs_htslib
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import write_fasta as write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import (
+    cached_eager_parser,
+    cached_lazy_parser,
+    fast_bgzip_index_text,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
 from wgsextract_cli import api as api
 from wgsextract_cli.core import gene_lists as gene_lists
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core import process_registry as process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import get_config_path as get_config_path
 from wgsextract_cli.core.config import reload_settings as reload_settings
 from wgsextract_cli.core.config import settings as settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.results import manifest_path_for
 from wgsextract_cli.core.sample_workspace import SampleWorkspace as SampleWorkspace
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import run_command as run_command
 from wgsextract_cli.main import main as main
+
+
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    if bcftools_path is None and tabix_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is real_spawn:
+        return
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        env = kwargs.get("env")
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and (
+                kwargs.get("cwd") is None
+                or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
+            )
+            and (
+                _matches_resolved_tool(cmd_list[0], bcftools_path, env)
+                or _matches_resolved_tool(cmd_list[0], tabix_path, env)
+            )
+        ):
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
 
 TSV_HEADER = (
     "# ClinVar pathogenic/likely pathogenic calls: wgsextract confidence labels\n"
@@ -114,7 +218,7 @@ def served_lists(
     # The network is the boundary: serve the list locally.
     monkeypatch.setattr(gene_lists, "download_file", download)
     install_tool_version_cache(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
     return served
 
 
@@ -268,9 +372,21 @@ def sample(tmp_path: Path) -> Path:
 
 
 def _cli(*argv: str) -> tuple[int, str]:
+    from wgsextract_cli.cli import parser as cli_parser
+
+    real_build_parser = cli_parser.build_parser
+
+    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        with patch.object(cli_parser, "build_parser", real_build_parser):
+            return cached_lazy_parser() if lazy else cached_eager_parser()
+
     out = io.StringIO()
     code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
+    with (
+        redirect_stdout(out),
+        patch.object(sys, "argv", ["wgsextract", *argv]),
+        patch.object(cli_parser, "build_parser", _cached_build_parser),
+    ):
         try:
             main()
         except SystemExit as e:
@@ -666,9 +782,9 @@ def _acmg_run(
                 for name in samples
             )
         )
-    vcf = Path(
-        fast_bgzip_index_text(folder / "acmg_annotated.vcf.gz", "\n".join(lines) + "\n")
-    )
+    plain = folder / "acmg_annotated.vcf"
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    vcf = Path(bgzip_index(plain))
     summary = folder / "acmg_summary.json"
     summary.write_text(
         json.dumps(
