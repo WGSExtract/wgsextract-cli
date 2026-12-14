@@ -4,40 +4,309 @@ the evidence (versions, digests, image identity, terms) and the explicit
 step that provides anything missing. It must never install, pull or
 download, nor make any network request."""
 
+import copy
+import hashlib
 import json
 import os
+import platform as _platform
+import shlex
 import shutil
 import socket
 import sys
+import tempfile
 import time
 from argparse import Namespace
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.fakes.pixi import _read_checkout_sizes
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import needs_tools, snp_sample, write_fasta
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import deps
-from wgsextract_cli.core import pixi_lock
+from wgsextract_cli.commands.vcf import deepvariant_readiness
+from wgsextract_cli.core import dependency_checks, pixi_lock
+from wgsextract_cli.core.dependencies import tool_versions
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.readiness import components as readiness_components
 from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
+_HOST_PLATFORM = (sys.platform, _platform.machine())
+_REAL_READ_LOCKED_PACKAGES = pixi_lock.read_locked_packages
+_REAL_READ_LOCKED_SIZES = pixi_lock.read_locked_environment_sizes
+_LOCK_SUMMARY_MEM: dict[
+    tuple[Path, pixi_lock.FileStamp],
+    tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]],
+] = {}
+_TOOL_VERSIONS_MEM: dict[tuple[str, ...], tuple[tuple[object, ...], str]] = {}
+_PKG_EVIDENCE_MEM: dict[
+    tuple[str, str, pixi_lock.FileStamp | None], dict[str, Any]
+] = {}
 
-@pytest.fixture(autouse=True)
-def _cache_checkout_pixi_lock(monkeypatch: pytest.MonkeyPatch) -> None:
-    checkout = source_checkout_root()
-    read_sizes = pixi_lock.read_locked_environment_sizes
+
+def _atomic_write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _load_checkout_lock_summary(
+    lock_path: Path,
+    cache_dir: Path,
+    read_packages,
+    read_sizes,
+) -> tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]]:
+    stamp = pixi_lock.file_stamp(lock_path)
+    if stamp is None:
+        return read_packages(lock_path), read_sizes(lock_path)
+    key = (lock_path, stamp)
+    cached = _LOCK_SUMMARY_MEM.get(key)
+    if cached is not None:
+        return cached
+    cache_file = cache_dir / "pixi-lock-summary.json"
+    stamp_list = list(stamp)
+
+    def _from_disk() -> (
+        tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]] | None
+    ):
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("stamp") != stamp_list:
+            return None
+        packages = {
+            (env, plat): frozenset(pkgs) for env, plat, pkgs in data["packages"]
+        }
+        sizes = {(env, plat): size for env, plat, size in data["sizes"]}
+        return packages, sizes
+
+    loaded = _from_disk()
+    if loaded is None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(cache_file) + ".lock"):
+            loaded = _from_disk()
+            if loaded is None:
+                # Populate both tables in one YAML parse via the production summary cache.
+                prev_packages = pixi_lock.read_locked_packages
+                prev_sizes = pixi_lock.read_locked_environment_sizes
+                pixi_lock.read_locked_packages = read_packages
+                pixi_lock.read_locked_environment_sizes = read_sizes
+                try:
+                    packages = pixi_lock.cached_locked_packages(lock_path, stamp)
+                    sizes = pixi_lock.cached_locked_environment_sizes(lock_path, stamp)
+                finally:
+                    pixi_lock.read_locked_packages = prev_packages
+                    pixi_lock.read_locked_environment_sizes = prev_sizes
+                loaded = (packages, sizes)
+                _atomic_write_json(
+                    cache_file,
+                    {
+                        "stamp": stamp_list,
+                        "packages": [
+                            [env, plat, sorted(pkgs)]
+                            for (env, plat), pkgs in packages.items()
+                        ],
+                        "sizes": [
+                            [env, plat, size] for (env, plat), size in sizes.items()
+                        ],
+                    },
+                )
+    _LOCK_SUMMARY_MEM[key] = loaded
+    return loaded
+
+
+def _encode_tool_entry(
+    cmd_key: tuple[str, ...], fingerprint: tuple[object, ...], version: str
+) -> dict[str, Any] | None:
+    if len(fingerprint) < 3 or not isinstance(fingerprint[0], Path):
+        return None
+    exe_stamp = fingerprint[1]
+    install_stamp = fingerprint[2]
+    extras = []
+    for extra in fingerprint[3:]:
+        if (
+            not isinstance(extra, tuple)
+            or len(extra) != 2
+            or not isinstance(extra[0], str)
+        ):
+            return None
+        extras.append([extra[0], list(extra[1]) if extra[1] is not None else None])
+    return {
+        "key": list(cmd_key),
+        "exe": str(fingerprint[0]),
+        "exe_stamp": list(exe_stamp) if isinstance(exe_stamp, tuple) else None,
+        "install_stamp": list(install_stamp)
+        if isinstance(install_stamp, tuple)
+        else None,
+        "extras": extras,
+        "version": version,
+    }
+
+
+def _decode_tool_entry(
+    data: dict[str, Any],
+) -> tuple[tuple[str, ...], tuple[object, ...], str] | None:
+    try:
+        cmd_key = tuple(str(part) for part in data["key"])
+        exe = Path(data["exe"])
+        exe_stamp = (
+            tuple(int(x) for x in data["exe_stamp"])
+            if data["exe_stamp"] is not None
+            else None
+        )
+        install_stamp = (
+            tuple(int(x) for x in data["install_stamp"])
+            if data["install_stamp"] is not None
+            else None
+        )
+        extras = tuple(
+            (str(arg), tuple(int(x) for x in st) if st is not None else None)
+            for arg, st in data["extras"]
+        )
+        version = str(data["version"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return cmd_key, (exe, exe_stamp, install_stamp, *extras), version
+
+
+def _make_checkout_lock_loaders(
+    cache_dir: Path,
+    lock_path: Path | None,
+    read_packages,
+    read_sizes,
+):
+    def load_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
+        if lock_path is not None and path == lock_path:
+            return _load_checkout_lock_summary(
+                path, cache_dir, read_packages, read_sizes
+            )[0]
+        return read_packages(path)
 
     def load_sizes(path: Path) -> dict[tuple[str, str], int]:
-        if checkout is not None and path == checkout / "pixi.lock":
-            return _read_checkout_sizes(path)
+        if lock_path is not None and path == lock_path:
+            return _load_checkout_lock_summary(
+                path, cache_dir, read_packages, read_sizes
+            )[1]
         return read_sizes(path)
 
+    return load_packages, load_sizes
+
+
+def _install_checkout_lock_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    checkout = source_checkout_root()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "deps-ready-pixi-lock")
+    lock_path = checkout / "pixi.lock" if checkout is not None else None
+    load_packages, load_sizes = _make_checkout_lock_loaders(
+        cache_dir, lock_path, _REAL_READ_LOCKED_PACKAGES, _REAL_READ_LOCKED_SIZES
+    )
+    monkeypatch.setattr(pixi_lock, "read_locked_packages", load_packages)
     monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
+
+
+@pytest.fixture(autouse=True)
+def _cache_checkout_pixi_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    _install_checkout_lock_cache(monkeypatch, tmp_path_factory)
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+    # Re-seed production's fingerprint-verified tool_versions cache before
+    # check_all_dependencies (command_config clears tool caches on every ready()).
+    versions_dir = shared_basetemp_cache(tmp_path_factory, "deps-ready-tool-versions")
+    real_check_all = dependency_checks.check_all_dependencies
+
+    def cached_check_all(*args, **kwargs):
+        on_host = (sys.platform, _platform.machine()) == _HOST_PLATFORM
+        if on_host:
+            if not _TOOL_VERSIONS_MEM and versions_dir.is_dir():
+                for entry_path in versions_dir.glob("*.json"):
+                    try:
+                        decoded = _decode_tool_entry(
+                            json.loads(entry_path.read_text(encoding="utf-8"))
+                        )
+                    except (OSError, ValueError):
+                        decoded = None
+                    if decoded is not None:
+                        _TOOL_VERSIONS_MEM[decoded[0]] = (decoded[1], decoded[2])
+            for cmd_key, cached in _TOOL_VERSIONS_MEM.items():
+                tool_versions.setdefault(cmd_key, cached)
+        result = real_check_all(*args, **kwargs)
+        if on_host and (sys.platform, _platform.machine()) == _HOST_PLATFORM:
+            for cmd_key, (fingerprint, version) in list(tool_versions.items()):
+                if version.startswith("Error:") or cmd_key in _TOOL_VERSIONS_MEM:
+                    continue
+                _TOOL_VERSIONS_MEM[cmd_key] = (fingerprint, version)
+                encoded = _encode_tool_entry(cmd_key, fingerprint, version)
+                if encoded is not None:
+                    digest = hashlib.sha256(
+                        json.dumps(encoded["key"]).encode("utf-8")
+                    ).hexdigest()[:16]
+                    target = versions_dir / f"{digest}.json"
+                    if not target.is_file():
+                        versions_dir.mkdir(parents=True, exist_ok=True)
+                        with build_lock(str(target) + ".lock"):
+                            if not target.is_file():
+                                _atomic_write_json(target, encoded)
+        return result
+
+    monkeypatch.setattr(dependency_checks, "check_all_dependencies", cached_check_all)
+    monkeypatch.setattr(
+        readiness_components, "check_all_dependencies", cached_check_all
+    )
+
+    # Share read-only conda-meta package ownership lookups across xdist workers.
+    pkg_dir = shared_basetemp_cache(tmp_path_factory, "deps-ready-pkg-evidence")
+    real_pkg_evidence = readiness_components.package_evidence
+
+    def cached_package_evidence(path: str, tool: str) -> dict[str, Any]:
+        stamp = pixi_lock.file_stamp(Path(path))
+        key = (path, tool, stamp)
+        hit = _PKG_EVIDENCE_MEM.get(key)
+        if hit is not None:
+            return copy.deepcopy(hit)
+        digest = hashlib.sha256(
+            json.dumps([path, tool, list(stamp) if stamp else None]).encode("utf-8")
+        ).hexdigest()[:20]
+        entry = pkg_dir / f"{digest}.json"
+        if entry.is_file():
+            try:
+                loaded = json.loads(entry.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    _PKG_EVIDENCE_MEM[key] = loaded
+                    return copy.deepcopy(loaded)
+            except (OSError, ValueError):
+                pass
+        evidence = real_pkg_evidence(path, tool)
+        _PKG_EVIDENCE_MEM[key] = copy.deepcopy(evidence)
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not entry.is_file():
+                _atomic_write_json(entry, evidence)
+        return evidence
+
+    monkeypatch.setattr(
+        readiness_components, "package_evidence", cached_package_evidence
+    )
 
 
 @pytest.fixture
@@ -79,7 +348,37 @@ def item(details: dict, kind: str, name: str | None = None) -> dict:
 
 @pytest.fixture(scope="module")
 def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
-    return snp_sample(tmp_path_factory.mktemp("deps-ready-sample"))
+    cache_root = shared_basetemp_cache(tmp_path_factory, "deps-ready-sample")
+    sample_dir = cache_root / "sample"
+    meta_file = cache_root / "sample.meta.json"
+    if not meta_file.is_file():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(meta_file) + ".lock"):
+            if not meta_file.is_file():
+                staging = cache_root / f"staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                built = snp_sample(staging)
+                if sample_dir.exists():
+                    shutil.rmtree(sample_dir)
+                staging.replace(sample_dir)
+                _atomic_write_json(
+                    meta_file,
+                    {
+                        "ref": Path(built.ref).name,
+                        "bam": Path(built.bam).name,
+                        "cram": Path(built.cram).name,
+                        "calls": [list(call) for call in built.calls],
+                    },
+                )
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    return Namespace(
+        ref=str(sample_dir / meta["ref"]),
+        bam=str(sample_dir / meta["bam"]),
+        cram=str(sample_dir / meta["cram"]),
+        calls=[tuple(call) for call in meta["calls"]],
+    )
 
 
 @pytest.fixture
@@ -278,8 +577,12 @@ def test_1183_remote_inputs_and_credentials_are_redacted(offline, capsys):
     assert (code, remote["status"]) == (3, "unsupported")
 
 
-def test_1183_absent_java_blocks_mt_haplogroups(sample, offline, fake_pixi, capsys):
+def test_1183_absent_java_blocks_mt_haplogroups(
+    sample, offline, fake_pixi, monkeypatch, tmp_path_factory, capsys
+):
     """Only the host's own programs, none of them Java."""
+    # fast_fake_pixi overwrites read_locked_environment_sizes; restore the shared cache.
+    _install_checkout_lock_cache(monkeypatch, tmp_path_factory)
     code, details = ready(capsys, "lineage", "mt", "--input", sample.bam)
 
     java = item(details, "tool", "java")
@@ -338,11 +641,19 @@ def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
     offline, sample, tmp_path, monkeypatch, capsys
 ):
     """samtools 1.9 runs, but `call small` refuses anything before 1.10."""
-    from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.core.dependencies import clear_tool_caches
 
     bindir = tmp_path / "old"
-    python_tool(bindir, "samtools", "print('samtools 1.9\\nUsing htslib 1.9')")
+    output = "samtools 1.9\nUsing htslib 1.9"
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        tool = bindir / "samtools"
+        tool.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(output)}\n", encoding="utf-8"
+        )
+        tool.chmod(0o755)
+    else:
+        python_tool(bindir, "samtools", f"print({output!r})")
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
 
@@ -354,7 +665,19 @@ def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
 
 
 @needs_tools("samtools", "bcftools", "tabix")
-def test_1183_deepvariant_gvcf_evidence_needs_bcftools(offline, sample, capsys):
+def test_1183_deepvariant_gvcf_evidence_needs_bcftools(
+    offline, sample, monkeypatch, capsys
+):
+    real_dv_items = deepvariant_readiness.deepvariant_items
+    seen: dict[tuple[object, ...], list] = {}
+
+    def reuse_dv_items(params, reference):
+        key = (params.model_type, params.gpu, params.checkpoint, reference)
+        if key not in seen:
+            seen[key] = real_dv_items(params, reference)
+        return copy.deepcopy(seen[key])
+
+    monkeypatch.setattr(deepvariant_readiness, "deepvariant_items", reuse_dv_items)
     command = (
         "call",
         "small",
