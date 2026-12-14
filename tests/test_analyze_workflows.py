@@ -11,6 +11,7 @@ import csv
 import json
 import os
 import re
+import shutil
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -25,17 +26,21 @@ from tests.fakes.analyze_steps import (
     ids,
     write_vcf,
 )
+from tests.fakes.in_process_cli import install_in_process_cli_children
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
     pinned_sequences,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix", "samtools")
 
 
@@ -55,10 +60,25 @@ def _bam(path: Path, sample: str = "S", *sq: str) -> str:
     )  # fmt: skip
 
 
+def _copy_bam(source: str, target: Path) -> str:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    bai = Path(f"{source}.bai")
+    if bai.is_file():
+        shutil.copy2(bai, Path(f"{target}.bai"))
+    return str(target)
+
+
+@pytest.fixture(scope="module")
+def _shared_bam(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A read-only header-only BAM shared across tests in this worker."""
+    return _bam(tmp_path_factory.mktemp("analyze-bam") / "sample.bam")
+
+
 @pytest.fixture
-def bam(tmp_path: Path) -> str:
+def bam(_shared_bam: str) -> str:
     """A header-only BAM; the fake steps never read its reads."""
-    return _bam(tmp_path / "in" / "sample.bam")
+    return _shared_bam
 
 
 _ALL_STEPS = [
@@ -249,8 +269,8 @@ def test_annotation_that_writes_nothing_is_left_out_of_the_report(
 def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
     fake: FakeSteps, tmp_path: Path
 ) -> None:
-    plain = tmp_path / "annotated.vcf"
-    plain.write_text(
+    fake.outputs["annotate chain"] = fast_bgzip_index_text(
+        tmp_path / "ann.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=10000>\n"
         f"{_INFO_HEADERS['CLNSIG']}\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
@@ -259,9 +279,8 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="q">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\tp\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\t"
-        "GT:AD:DP:GQ\t0/1:7,7:14:99\n", encoding="utf-8"
-    )  # fmt: skip
-    fake.outputs["annotate chain"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
+        "GT:AD:DP:GQ\t0/1:7,7:14:99\n",
+    )
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     out = tmp_path / "out"
     # 14 reads: moderate at the default depth thresholds (10, 20).
@@ -407,13 +426,14 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
 def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
+    sample_bam = _copy_bam(bam, tmp_path / "in" / "sample.bam")
     out = tmp_path / "out"
-    fake.run("--input", bam, "--outdir", str(out))
+    fake.run("--input", sample_bam, "--outdir", str(out))
 
     # A truncated call set is redone, with what was made from it.
     snps = out / "sample_snp.vcf.gz"
     snps.write_bytes(snps.read_bytes()[:20])
-    run = fake.run("--input", bam, "--outdir", str(out))
+    run = fake.run("--input", sample_bam, "--outdir", str(out))
     assert run.ran == [
         "snp",
         "annotate:snp-indel_sample_snp",
@@ -422,7 +442,7 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     assert list(fake.annotated()) == [str(snps)]
 
     # New thresholds only refilter.
-    run = fake.run("--input", bam, "--outdir", str(out),
+    run = fake.run("--input", sample_bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
     assert run.ran == [
         "discovery:snp-indel_sample_snp",
@@ -430,8 +450,8 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     ]
     assert fake.calls == []
 
-    _bam(Path(bam), sample="another sample")
-    run = fake.run("--input", bam, "--outdir", str(out),
+    _bam(Path(sample_bam), sample="another sample")
+    run = fake.run("--input", sample_bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
     assert run.ran == _ALL_STEPS
 
@@ -760,9 +780,12 @@ def test_console_text_survives_a_narrow_stdout_encoding(
 
 @needs_bcftools
 def test_vcf_input_end_to_end_with_clinvar(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Annotate with a tiny ClinVar through the real `annotate chain`."""
+    install_in_process_cli_children(monkeypatch)
     clinvar = write_vcf(
         tmp_path / "clinvar.vcf.gz",
         [(100, "cv1", ".", "CLNSIG=Pathogenic"), (200, "cv2", ".", "CLNSIG=Benign")],
@@ -811,7 +834,7 @@ def analysed(out: Path) -> set[str]:
 def test_batch_runs_each_sample_in_its_own_directory(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
-    other = _bam(tmp_path / "other.bam")
+    other = _copy_bam(bam, tmp_path / "other.bam")
     batch = write_batch(
         tmp_path / "b.csv",
         [["name", "input", "vcf"], ["A", bam, ""], ["B", other, ""]],
@@ -864,10 +887,11 @@ def test_batch_file_must_exist(fake: FakeSteps, tmp_path: Path) -> None:
 
 
 @needs_bcftools
-def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) -> None:
+def test_batch_gen_output_drives_a_batch_run(
+    fake: FakeSteps, bam: str, tmp_path: Path
+) -> None:
     scan = tmp_path / "scan"
-    alice = _bam(scan / "a" / "alice.bam")
-    run_command([get_tool_path("samtools"), "index", alice])
+    alice = _copy_bam(bam, scan / "a" / "alice.bam")
     write_vcf(scan / "a" / "alice.snp.vcf.gz", [(100, "x", "50", ".")])
     write_vcf(scan / "a" / "alice_SV.vcf.gz", [(100, "x", "50", ".")])
     (scan / "b").mkdir()

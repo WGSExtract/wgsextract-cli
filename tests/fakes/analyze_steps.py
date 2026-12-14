@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -20,8 +21,8 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import bgzip_index
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.config import get_config_path
@@ -51,17 +52,16 @@ def write_vcf(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
         *(f"chr1\t{p}\t{i}\tA\tG\t{q}\tPASS\t{inf}" for p, i, q, inf in records),
     ]
-    plain = Path(str(path).removesuffix(".gz"))
-    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, "\n".join(lines) + "\n")
 
 
 def ids(vcf: str | Path) -> list[str]:
-    out: str = run_command(
-        [get_tool_path("bcftools"), "query", "-f", "%ID\n", str(vcf)],
-        capture_output=True,
-    ).stdout
-    return out.split()
+    with gzip.open(vcf, "rt", encoding="utf-8") as handle:
+        return [
+            line.split("\t", 3)[2]
+            for line in handle
+            if line and not line.startswith("#")
+        ]
 
 
 # Annotated output the fake chain-annotate writes: id1 rare, id2 common and
@@ -187,7 +187,13 @@ def _shared_fake_assets() -> _FakeStepAssets:
             ),
         }
     tools_dir = root / "tools"
-    python_tool(tools_dir, "vep", 'print("vep 112.0")')
+    if sys.platform != "win32":
+        tools_dir.mkdir(parents=True, exist_ok=True)
+        vep = tools_dir / "vep"
+        vep.write_text("#!/bin/sh\nprintf 'vep 112.0\\n'\n", encoding="utf-8")
+        vep.chmod(0o755)
+    else:
+        python_tool(tools_dir, "vep", 'print("vep 112.0")')
     return _FakeStepAssets(outputs=outputs, tools_dir=tools_dir)
 
 
@@ -253,6 +259,9 @@ class FakeSteps:
         genomes = home / "library" / "genomes"
         genomes.mkdir()
         (genomes / "hg38.fa").write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")  # fmt: skip
+        (genomes / "hg38.fa.fai").write_text(
+            "chr1\t1000\t6\t1000\t1001\n", encoding="utf-8"
+        )
         self.settings: dict[str, object] = {"reference_library": str(home / "library")}
         for ann, key in _ANNOTATION_DATA.items():
             (data / ann).write_text(f"{ann} release 1", encoding="utf-8")
