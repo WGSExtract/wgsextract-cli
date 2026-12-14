@@ -745,9 +745,12 @@ def test_914_conftest_source_dependency_selects_fixture_users(tmp_path: Path) ->
 
 
 def test_914_assets_do_not_hide_indirect_runtime_consumers() -> None:
-    assert (
-        select_tests(["src/wgsextract_cli/assets/reference/seed_genomes.csv"]) == "all"
-    )
+    assert select_tests(["src/wgsextract_cli/assets/reference/poz/t2t.bed"]) == "all"
+    # Mapped assets narrow from 'all' while keeping indirect runtime consumers (#2292).
+    selected = select_tests(["src/wgsextract_cli/assets/reference/seed_genomes.csv"])
+    assert isinstance(selected, list)
+    assert "tests/test_ref_commands.py" in selected
+    assert "tests/test_report_issue.py" in selected
 
 
 def test_914_sibling_helper_file_inputs_propagate_to_importers(tmp_path: Path) -> None:
@@ -944,7 +947,7 @@ def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "src/wgsextract_cli/core/haplogrep_trees.json",
+        "src/wgsextract_cli/assets/reference/poz/t2t.bed",
         "src/wgsextract_cli/ydna/y_str/data.tsv",
     ],
 )
@@ -2706,3 +2709,153 @@ def test_2606_pattern_and_except_rebind_of_argv_fails_closed(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         f"tests/test_{case_name}.py"
     ]
+
+
+def test_2292_real_checkout_lazy_cli_verified() -> None:
+    """Guard against silent regression of lazy CLI verification on the real checkout."""
+    assert import_graph(ROOT).lazy_cli_verified
+
+
+_VALID_REAL_BUILD_PARSER_VCF_HELPERS = (
+    "import functools\n"
+    "@functools.lru_cache(maxsize=32)\n"
+    "def _cached_parser_for(snapshot, command_names, lazy):\n"
+    "    del snapshot, command_names\n"
+    "    return _real_build_parser()(lazy=lazy)\n"
+    "@functools.cache\n"
+    "def _real_build_parser():\n"
+    "    from wgsextract_cli.cli import parser as cli_parser\n"
+    "    return cli_parser.build_parser\n"
+    "def cached_lazy_parser():\n"
+    "    return _cached_parser_for((), (), True)\n"
+    "def fast_run_wgsextract(*argv):\n"
+    "    from wgsextract_cli.cli.parser import parse_args\n"
+    "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+    "    args.func(args)\n"
+    "def fast_parse_and_dispatch(argv):\n"
+    "    from wgsextract_cli.cli.parser import parse_args\n"
+    "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+    "    args.func(args)\n"
+)
+
+
+def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None:
+    """Verified _real_build_parser()(lazy=lazy) keeps lazy CLI selection active."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/_vcf_cli_helpers.py": _VALID_REAL_BUILD_PARSER_VCF_HELPERS,
+            "tests/test_only_ancestry.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_a(): fast_run_wgsextract("ancestry")\n'
+            ),
+            "tests/test_only_vcf.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_v(): fast_run_wgsextract("vcf")\n'
+            ),
+        },
+    )
+    assert import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_vcf.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "wrong_return_attr",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return cli_parser.build_parser", "return cli_parser.parse_args"
+            ),
+        ),
+        (
+            "wrong_import_module",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "from wgsextract_cli.cli import parser as cli_parser",
+                "from wgsextract_cli.commands import registry as cli_parser",
+            ),
+        ),
+        (
+            "rebound_getter",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "_real_build_parser = lambda: None\n",
+        ),
+        (
+            "hardcoded_lazy_false",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return _real_build_parser()(lazy=False)",
+            ),
+        ),
+        (
+            "rebound_lazy_param",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "del snapshot, command_names\n",
+                "del snapshot, command_names\n    lazy = False\n",
+            ),
+        ),
+    ],
+)
+def test_2292_vcf_cli_helpers_real_build_parser_fails_closed(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """Any unverified mutation of _real_build_parser or lazy must fail closed."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/_vcf_cli_helpers.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_a(): fast_run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert not import_graph(root).lazy_cli_verified, case_name
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_ancestry.py"
+    ]
+
+
+def test_2292_packaged_data_assets_narrow_selection_and_unknown_fails_open() -> None:
+    """Mapped packaged data assets select their readers instead of 'all'."""
+    expected_consumers = {
+        "src/wgsextract_cli/assets/reference/seed_genomes.csv": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/reference/reference_ncounts.tsv": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/resource_terms/rights.json": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/resource_mirrors.json": "tests/test_resource_mirrors.py",
+        "src/wgsextract_cli/ydna/yleaf_native/trees.json": "tests/test_yleaf_native.py",
+        "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json": "tests/test_yleaf_native.py",
+        "src/wgsextract_cli/core/haplogrep_trees.json": "tests/test_lineage_haplogroups.py",
+    }
+    for asset, consumer in expected_consumers.items():
+        selected = select_tests([asset], repository=ROOT)
+        assert isinstance(selected, list), asset
+        assert consumer in selected, (asset, consumer)
+    assert (
+        select_tests(
+            ["src/wgsextract_cli/assets/unknown_runtime_table.tsv"], repository=ROOT
+        )
+        == "all"
+    )
+
+
+def test_2292_packaged_asset_missing_declared_reader_fails_open(
+    tmp_path: Path,
+) -> None:
+    """If a declared packaged-asset reader is missing, selection fails open to 'all'."""
+    root = tmp_path / "repo"
+    for rel, content in {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/haplogrep_trees.json": "{}",
+        "tests/test_smoke.py": "def test_ok(): pass\n",
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    assert (
+        select_tests(["src/wgsextract_cli/core/haplogrep_trees.json"], repository=root)
+        == "all"
+    )

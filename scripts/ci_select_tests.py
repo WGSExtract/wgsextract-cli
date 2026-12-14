@@ -16,6 +16,7 @@ from scripts.ci_scan_cache import digest, shared_entries
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
+    PACKAGED_ASSET_READERS,
     ROOT,
     SCHEMA_SCRIPT_READERS,
     SITE_SOURCE_VALIDATORS,
@@ -1496,6 +1497,73 @@ def _is_verified_in_process_cli(tree: ast.Module) -> bool:
     )
 
 
+def _is_verified_real_build_parser_getter(
+    tree: ast.Module, funcs: dict[str, ast.FunctionDef]
+) -> bool:
+    """Verify ``_real_build_parser()`` is an unshadowed 0-arg getter for ``cli.parser.build_parser``."""
+    rbp = funcs.get("_real_build_parser")
+    if rbp is None:
+        return False
+    if (
+        rbp.args.posonlyargs
+        or rbp.args.args
+        or rbp.args.kwonlyargs
+        or rbp.args.vararg is not None
+        or rbp.args.kwarg is not None
+    ):
+        return False
+    # Reject any duplicate definition, rebinding, or deletion of _real_build_parser.
+    defs = 0
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == "_real_build_parser"
+        ):
+            defs += 1
+        elif (
+            isinstance(node, ast.Name)
+            and node.id == "_real_build_parser"
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ) or _is_non_name_rebind(node, "_real_build_parser"):
+            return False
+    if defs != 1:
+        return False
+    imports, body = _strip_docstring_and_imports(rbp.body)
+    if (
+        len(imports) != 1
+        or imports[0].level != 0
+        or len(imports[0].names) != 1
+        or len(body) != 1
+        or not isinstance(body[0], ast.Return)
+    ):
+        return False
+    imp = imports[0]
+    alias = imp.names[0]
+    local = alias.asname or alias.name
+    ret = body[0].value
+    if imp.module == f"{APP_PREFIX}cli" and alias.name == "parser":
+        return (
+            isinstance(ret, ast.Attribute)
+            and ret.attr == "build_parser"
+            and isinstance(ret.value, ast.Name)
+            and ret.value.id == local
+        )
+    if imp.module == CLI_PARSER and alias.name == "build_parser":
+        return isinstance(ret, ast.Name) and ret.id == local
+    return False
+
+
+def _is_real_build_parser_invocation(node: ast.Call) -> bool:
+    """True for ``_real_build_parser()(...)``."""
+    return (
+        isinstance(node.func, ast.Call)
+        and isinstance(node.func.func, ast.Name)
+        and node.func.func.id == "_real_build_parser"
+        and not node.func.args
+        and not node.func.keywords
+    )
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1507,10 +1575,27 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         if required not in funcs:
             return False
-    # _cached_parser_for(..., lazy) must call build_parser(lazy=lazy).
+    # _cached_parser_for(..., lazy) must call build_parser(lazy=lazy) or
+    # _real_build_parser()(lazy=lazy) without rebinding `lazy`.
     cpf = funcs["_cached_parser_for"]
+    cpf_params = {
+        arg.arg for arg in (*cpf.args.posonlyargs, *cpf.args.args, *cpf.args.kwonlyargs)
+    }
+    if "lazy" not in cpf_params or any(
+        (
+            isinstance(sub, ast.Name)
+            and sub.id == "lazy"
+            and isinstance(sub.ctx, (ast.Store, ast.Del))
+        )
+        or _is_non_name_rebind(sub, "lazy")
+        for sub in ast.walk(cpf)
+    ):
+        return False
     bp_calls = [
-        n for n in ast.walk(cpf) if isinstance(n, ast.Call) and _is_build_parser_call(n)
+        n
+        for n in ast.walk(cpf)
+        if isinstance(n, ast.Call)
+        and (_is_build_parser_call(n) or _is_real_build_parser_invocation(n))
     ]
     if (
         len(bp_calls) != 1
@@ -1523,6 +1608,17 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         )
     ):
         return False
+    if _is_real_build_parser_invocation(bp_calls[0]):
+        if not _is_verified_real_build_parser_getter(tree, funcs):
+            return False
+        # No other references to _real_build_parser inside _cached_parser_for.
+        rbp_names = [
+            sub
+            for sub in ast.walk(cpf)
+            if isinstance(sub, ast.Name) and sub.id == "_real_build_parser"
+        ]
+        if len(rbp_names) != 1:
+            return False
     # cached_lazy_parser() must return _cached_parser_for(..., True).
     clp_imports, clp_body = _strip_docstring_and_imports(
         funcs["cached_lazy_parser"].body
@@ -3984,12 +4080,17 @@ def select_tests(
         if is_ci:
             selected.update(policy_tests & tests.keys())
         schema = schema_path(path)
+        packaged_readers = PACKAGED_ASSET_READERS.get(path)
+        known_packaged_asset = bool(
+            packaged_readers and all(reader in by_path for reader in packaged_readers)
+        )
         if not known_only and (
             path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
             or (
                 path.startswith("src/wgsextract_cli/")
                 and not path.endswith(".py")
                 and not schema
+                and not known_packaged_asset
             )
             # Shared test modules select their importers through the graph;
             # non-Python test scripts/fixtures with declared readers narrow below.
@@ -4026,6 +4127,8 @@ def select_tests(
             )
         if schema:
             readers.update(SCHEMA_SCRIPT_READERS)
+        if packaged_readers:
+            readers.update(packaged_readers)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
         reader_closures = direct_closures if is_ci else closures
@@ -4038,6 +4141,8 @@ def select_tests(
             selected.add(path)
         if path in by_path:
             (ci_modules if is_ci else changed_modules).add(by_path[path])
+        elif known_packaged_asset and packaged_readers:
+            changed_modules.update(by_path[reader] for reader in packaged_readers)
         elif not known_only and not schema and path not in TOOL_CONFIG_READERS:
             if path.startswith("src/wgsextract_cli/") or (
                 not readers

@@ -16,7 +16,7 @@ import pytest as pytest
 
 from scripts import pr_checks_ready as pr_checks_ready
 from scripts.ci_certifications import required_layers
-from scripts.ci_changes import gui_ci_routes
+from scripts.ci_changes import gui_ci_routes, windows_arm64_routes
 from scripts.ci_changes import queue_test_targets as queue_test_targets
 from scripts.ci_changes import queue_windows_required as queue_windows_required
 from scripts.ci_changes import routes as routes
@@ -920,7 +920,7 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
 
 
 @pytest.mark.parametrize(
-    ("paths", "expected_workflows", "expected_next_browser"),
+    ("paths", "expected_workflows", "expected_next_browser", "expected_daemon_only"),
     [
         (
             [
@@ -929,30 +929,142 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
             ],
             False,
             False,
+            False,
         ),
-        (["gui/app/web/packagers/tauri/src/main.rs"], False, False),
-        (["gui/tools/tasks.py", "gui/scripts/dev_setup.sh"], False, False),
-        ([".github/workflows/gui-dev-setup.yml"], True, False),
-        ([".github/workflows/gui-ci.yml"], True, True),
-        ([".github/actions/setup-gui/action.yml"], True, True),
-        (["gui/next/src/routes/library/model.ts"], False, True),
-        (["gui/app/shared/localization.ts"], False, True),
-        (["gui/app/web/src/server/action-runner.ts"], False, True),
-        (["gui/resources/BuiltinStrings/strings.en.toml"], False, True),
-        (["daemon/cmd/wgsextractd/main.go"], False, True),
-        (["policy/defaults/clinical.json"], False, True),
-        (["scripts/ancestry_reference/regions.py"], False, True),
-        (["src/wgsextract_cli/server/openapi.py"], False, True),
-        (["unknown/gui-input.txt"], False, True),
+        (["gui/app/web/packagers/tauri/src/main.rs"], False, False, False),
+        (["gui/tools/tasks.py", "gui/scripts/dev_setup.sh"], False, False, False),
+        (["gui/app/web/src/server/action-runner.ts"], False, False, False),
+        (["gui/app/scripts/verify-viewer-offline.mjs"], False, False, False),
+        (["gui/app/scripts/run-node-tests.mjs"], False, False, False),
+        ([".github/workflows/gui-dev-setup.yml"], True, False, False),
+        ([".github/workflows/gui-ci.yml"], True, True, False),
+        ([".github/actions/setup-gui/action.yml"], True, True, False),
+        (["gui/next/src/routes/library/model.ts"], False, True, False),
+        (["gui/app/shared/localization.ts"], False, True, False),
+        (["gui/app/scripts/build-web-assets.mjs"], False, True, False),
+        (["gui/resources/BuiltinStrings/strings.en.toml"], False, True, False),
+        (["daemon/cmd/wgsextractd/main.go"], False, False, True),
+        (["gui/app/scripts/wgsextractd-bin.mjs"], False, False, True),
+        (
+            [
+                "daemon/cmd/wgsextractd/main.go",
+                "gui/next/src/routes/library/model.ts",
+            ],
+            False,
+            True,
+            False,
+        ),
+        (["policy/defaults/clinical.json"], False, True, False),
+        (["scripts/ancestry_reference/regions.py"], False, True, False),
+        (["src/wgsextract_cli/server/openapi.py"], False, True, False),
+        (["unknown/gui-input.txt"], False, True, False),
     ],
 )
 def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
-    paths: list[str], expected_workflows: bool, expected_next_browser: bool
+    paths: list[str],
+    expected_workflows: bool,
+    expected_next_browser: bool,
+    expected_daemon_only: bool,
 ) -> None:
     assert gui_ci_routes(paths) == {
         "workflows": expected_workflows,
         "next_browser": expected_next_browser,
+        "next_browser_daemon_only": expected_daemon_only,
     }
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected_build_packages"),
+    [
+        (
+            [
+                "src/wgsextract_cli/core/windows_arm64.py",
+                "tests/test_windows_arm64.py",
+            ],
+            False,
+        ),
+        (
+            [
+                "scripts/restore_pixi_hashes.py",
+                "tests/test_pixi_hash_restore.py",
+                "pixi.lock",
+                "pyproject.toml",
+            ],
+            False,
+        ),
+        (
+            [
+                "src/wgsextract_cli/core/windows_arm64.py",
+                "packaging/windows-arm64/README.md",
+                "packaging/mimalloc/recipe.yaml",
+            ],
+            False,
+        ),
+        (["packaging/windows-arm64/install_candidate.ps1"], True),
+        (["packaging/windows-arm64/recipes/samtools/recipe.yaml"], True),
+        (["packaging/windows/compat/getopt.h"], True),
+        (["packaging/windows/upstream.yaml"], True),
+        (["scripts/audit_windows_arm64.ps1"], True),
+        (["scripts/qualify_windows_arm64_process.ps1"], True),
+        ([".github/workflows/windows_arm64.yml"], True),
+        ([".github/actions/setup-pixi/action.yml"], True),
+        ([".github/actions/setup-vcpkg-arm64/action.yml"], True),
+        (["unknown/new-arm64-input.bin"], True),
+    ],
+)
+def test_2292_windows_arm64_routes_splits_python_tests_from_package_rebuilds(
+    paths: list[str], expected_build_packages: bool
+) -> None:
+    assert windows_arm64_routes(paths) == {"build_packages": expected_build_packages}
+
+
+def test_2292_windows_arm64_cli_mode_writes_outputs_on_two_dot_diff(
+    empty_routing_checkout: Path, tmp_path: Path
+) -> None:
+    source = empty_routing_checkout / "src/wgsextract_cli/core/windows_arm64.py"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("VALUE = 1\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", source.relative_to(empty_routing_checkout).as_posix()],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Edit Windows ARM64 Python module",
+        ],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    output = tmp_path / "windows-arm64-output.txt"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_changes.py"),
+            "--windows-arm64",
+            "--base",
+            "HEAD^1",
+            "--head",
+            "HEAD",
+            "--output",
+            str(output),
+        ],
+        cwd=empty_routing_checkout,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    expected = "build_packages=false\n"
+    assert result.stdout == expected
+    assert output.read_text(encoding="utf-8") == expected
 
 
 def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
@@ -999,7 +1111,7 @@ def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
         encoding="utf-8",
         check=True,
     )
-    expected = "workflows=false\nnext_browser=false\n"
+    expected = "workflows=false\nnext_browser=false\nnext_browser_daemon_only=false\n"
     assert result.stdout == expected
     assert output.read_text(encoding="utf-8") == expected
 

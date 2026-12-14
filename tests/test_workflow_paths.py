@@ -1,10 +1,12 @@
 """Focused workflow paths regressions."""
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import gui_ci_routes, routes
+from scripts.ci_changes import gui_ci_routes, routes, windows_arm64_routes
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
@@ -328,14 +330,22 @@ def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:
     paths = ["policy/defaults/clinical.json"]
     selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
     assert "gui-ci.yml" in selected
-    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
+    assert gui_ci_routes(paths) == {
+        "workflows": False,
+        "next_browser": True,
+        "next_browser_daemon_only": False,
+    }
 
 
 def test_2292_ancestry_regions_change_triggers_gui_ci_and_next_browser() -> None:
     paths = ["scripts/ancestry_reference/regions.py"]
     selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
     assert "gui-ci.yml" in selected
-    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
+    assert gui_ci_routes(paths) == {
+        "workflows": False,
+        "next_browser": True,
+        "next_browser_daemon_only": False,
+    }
 
 
 def test_2292_gui_ci_gates_workflows_and_next_browser_via_changes_job() -> None:
@@ -345,3 +355,83 @@ def test_2292_gui_ci_gates_workflows_and_next_browser_via_changes_job() -> None:
     assert "scripts/ci_changes.py --gui --base HEAD^1 --head HEAD" in workflow
     assert "needs.changes.outputs.workflows == 'true'" in workflow
     assert "needs.changes.outputs.next_browser == 'true'" in workflow
+    assert "needs.changes.outputs.next_browser_daemon_only == 'true'" in workflow
+
+
+def test_2292_only_web_path_picker_browser_test_uses_wgsextractd() -> None:
+    """Guard gui-ci.yml's daemon-only fast path against new live-daemon browser tests."""
+    next_tests = Path(__file__).resolve().parents[1] / "gui/next/tests"
+    daemon_browser_tests = sorted(
+        path.name
+        for path in next_tests.glob("*.browser.mjs")
+        if any(
+            token in path.read_text(encoding="utf-8")
+            for token in (
+                "wgsextractd",
+                "startWgsextractd",
+                "production-picker-build",
+            )
+        )
+    )
+    assert daemon_browser_tests == ["web-path-picker.browser.mjs"]
+
+
+def test_2292_windows_arm64_gates_package_builds_via_changes_job() -> None:
+    root = Path(__file__).resolve().parents[1]
+    workflow_path = root / ".github/workflows/windows_arm64.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
+    assert "scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD" in workflow
+    assert "needs.changes.outputs.build_packages == 'true'" in workflow
+    assert "needs.changes.outputs.build_packages != 'true'" in workflow
+    # Every PR path pattern in windows_arm64.yml other than the four Python
+    # source/test files must route to full package rebuilds.
+    python_only = {
+        "src/wgsextract_cli/core/windows_arm64.py",
+        "tests/test_windows_arm64.py",
+        "scripts/restore_pixi_hashes.py",
+        "tests/test_pixi_hash_restore.py",
+    }
+    pr_filters = event_path_filters(workflow_path, "pull_request")
+    assert pr_filters is not None
+    for pattern in pr_filters["paths"]:
+        if pattern.startswith("!"):
+            continue
+        sample = pattern.replace("/**", "/sample.txt")
+        expected = sample not in python_only
+        assert windows_arm64_routes([sample])["build_packages"] is expected, pattern
+
+
+def test_2292_glimpse2_skips_test_imputation_pr_rebuilds_and_keeps_k_selectors_valid() -> (
+    None
+):
+    root = Path(__file__).resolve().parents[1]
+    assert "glimpse2.yml" not in triggered_workflows(
+        ["tests/test_imputation.py"], "pull_request", action="ready_for_review"
+    )
+    assert "glimpse2.yml" in triggered_workflows(
+        ["tests/fixtures/imputation_hg002/ref.fa"],
+        "pull_request",
+        action="ready_for_review",
+    )
+    assert "glimpse2.yml" in triggered_workflows(
+        ["packaging/glimpse2/recipe.yaml"], "pull_request", action="ready_for_review"
+    )
+    glimpse_yml = (root / ".github/workflows/glimpse2.yml").read_text(encoding="utf-8")
+    imputation_tree = ast.parse(
+        (root / "tests/test_imputation.py").read_text(encoding="utf-8")
+    )
+    defined_tests = {
+        node.name
+        for node in ast.walk(imputation_tree)
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+    }
+    selectors = re.findall(r'-k\s+"?([^"\n]+)"?', glimpse_yml)
+    assert selectors
+    for expr in selectors:
+        tokens = [
+            tok.strip() for tok in re.split(r"\s+(?:or|and)\s+", expr) if tok.strip()
+        ]
+        for token in tokens:
+            assert any(token in name for name in defined_tests), (
+                f"glimpse2.yml -k token {token!r} matches no test in tests/test_imputation.py"
+            )
