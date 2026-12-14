@@ -362,6 +362,8 @@ def _scan_python_ast(
 
 
 def _scan_text(rel_path: str, text: str, ext: str) -> list[str]:
+    if text.isascii() and "kill" not in text.lower():
+        return []
     if ext in PYTHON_EXTS:
         allowed = _ALLOWED_PY_FUNCTIONS.get(rel_path, frozenset())
         return _scan_python_ast(
