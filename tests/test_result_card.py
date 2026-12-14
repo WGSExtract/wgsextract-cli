@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests import smoke_utils
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.server_helpers import Mcp, _serve, ensure_wgsextractd_binary
@@ -103,6 +104,8 @@ def _build_tiny_bam_fixture(root: Path) -> None:
 @pytest.fixture(scope="session")
 def sample_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Session-local xdist-shared read-only indexed BAM+FASTA for card tests."""
+    if not shutil.which("samtools"):
+        pytest.skip("samtools not found in PATH")
     cache_root = shared_basetemp_cache(tmp_path_factory, "result-card-bam")
     slot = cache_root / "v1"
     required = ("fake.bam", "fake.bam.bai", "fake_ref.fa", "fake_ref.fa.fai")
@@ -358,8 +361,6 @@ def test_settings_commands_write_no_card_even_when_asked(tmp_path):
 def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir):
     """`info` writes no manifest of its own; with --card it gets both, named
     after the input, so the card's full-path record sits beside it."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     rc, stdout, stderr = run_cli(
         [
             "info",
@@ -388,8 +389,6 @@ def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir)
 
 
 def test_cli_result_card_setting_and_no_card_override(tmp_path, sample_bam_dir):
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path) + "result_card = true\n",
@@ -402,11 +401,15 @@ def test_cli_result_card_setting_and_no_card_override(tmp_path, sample_bam_dir):
         str(sample_bam_dir / "fake_ref.fa"),
     ]
 
-    rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "on")])
+    rc, _, stderr = smoke_utils.run_cli(
+        [*base, "--outdir", str(tmp_path / "on")], timeout=120
+    )
     assert rc == 0, stderr
     assert (tmp_path / "on" / "fake_mtDNA.bam.card.html").is_file()
 
-    rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "off"), "--no-card"])
+    rc, _, stderr = smoke_utils.run_cli(
+        [*base, "--outdir", str(tmp_path / "off"), "--no-card"], timeout=120
+    )
     assert rc == 0, stderr
     assert not list((tmp_path / "off").glob("*.card.html"))
 
@@ -418,8 +421,6 @@ def test_serve_jobs_write_a_card_when_the_request_asks(
     which skips CLI dispatch, and asks for a card per job (`?card=1`): only
     that job gets one, and a rerun asks again; `?card=0` overrides
     `serve --card`."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     if _shared_daemon_bin is not None:
         monkeypatch.setenv("WGSE_DAEMON_BIN", str(_shared_daemon_bin))
     ensure_wgsextractd_binary()
@@ -486,8 +487,6 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
     """The desktop app runs `info --card` without --outdir; the card was
     skipped ("this run has no output folder") instead of going where outputs
     go by default, wgse/ beside the input."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     lab = tmp_path / "lab"
     lab.mkdir()
     for name in ("fake.bam", "fake.bam.bai"):
@@ -590,8 +589,6 @@ def test_read_only_mcp_with_card_still_saves_nothing(
 ):
     """PR #1143 review: `serve --mcp --card` without --allow-jobs promised to
     save nothing but wrote an `info` card and manifest."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     if _shared_daemon_bin is not None:
         monkeypatch.setenv("WGSE_DAEMON_BIN", str(_shared_daemon_bin))
     data = tmp_path / "data"
@@ -607,8 +604,6 @@ def test_read_only_mcp_with_card_still_saves_nothing(
 def test_cli_card_never_replaces_the_run_log(tmp_path, sample_bam_dir):
     """PR #1143 review: a --log-file named like the card was replaced by the
     card while the run still wrote to it."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     log = tmp_path / "fake.bam_info.card.html"
     rc, _, stderr = run_cli(
         [
@@ -671,8 +666,6 @@ def test_bam_and_cram_of_one_sample_get_cards_of_their_own(tmp_path):
 def test_cli_status_runs_write_no_card(tmp_path, sample_bam_dir):
     """PR #1143 review: `info calculate-coverage --status` promises to write
     nothing, but --card wrote a card and manifest."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
     outdir = tmp_path / "out"
     run_cli(
         [
