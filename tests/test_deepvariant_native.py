@@ -119,6 +119,7 @@ def test_1061_native_cram_missing_ur_still_calls_variants(
     linux_native, monkeypatch, gpu
 ):
     sample = linux_native.sample
+    cram = sample.cram
     reference = Path(sample.ref).with_name("supplied.fa")
     shutil.copyfile(sample.ref, reference)
     shutil.copyfile(sample.ref + ".fai", str(reference) + ".fai")
@@ -127,7 +128,7 @@ def test_1061_native_cram_missing_ur_still_calls_variants(
     sample.ref = str(reference)
     monkeypatch.setenv("REF_PATH", str(linux_native.tmp / "missing"))
     monkeypatch.setenv("REF_CACHE", str(linux_native.tmp / "missing-cache"))
-    call(linux_native, *(["--gpu"] if gpu else []), reads=sample.cram, threads="2")
+    call(linux_native, *(["--gpu"] if gpu else []), reads=cram, threads="2")
     assert (
         vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
     )
