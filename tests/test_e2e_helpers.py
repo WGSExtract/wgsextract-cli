@@ -8,7 +8,7 @@ import pytest
 from tests import e2e_base
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
-from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -129,7 +129,7 @@ def _chr1_read_count(path: Path, ref: Path | None = None) -> int:
 def _has_chr1_variants(vcf: Path) -> bool:
     if _pysam is not None:
         with _pysam.VariantFile(str(vcf)) as vf:
-            return any(True for _ in vf.fetch("chr1"))
+            return sum(1 for _ in vf.fetch("chr1")) > 0
     return bool(
         run_command(
             ["bcftools", "view", "-H", "-r", "chr1", vcf],

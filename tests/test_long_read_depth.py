@@ -19,11 +19,11 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.genotype_qc import AUTOSOMES, CHR_Y, warn_low_depth
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
 
 try:
     import pysam as _pysam
@@ -193,16 +193,18 @@ def long_reads(tmp_path_factory):
 def _info_table(alignment: str, ref: str, outdir) -> dict[str, dict[str, str]]:
     out = io.StringIO()
     with redirect_stdout(out):
-        fast_run_wgsextract(
-            "info",
-            "--detailed",
-            "--csv",
-            "--input",
-            alignment,
-            "--ref",
-            ref,
-            "--outdir",
-            str(outdir),
+        main(
+            [
+                "info",
+                "--detailed",
+                "--csv",
+                "--input",
+                alignment,
+                "--ref",
+                ref,
+                "--outdir",
+                str(outdir),
+            ]
         )
     rows = csv.DictReader(io.StringIO(out.getvalue()))
     return {row["Seq Name"]: row for row in rows}

@@ -17,6 +17,7 @@ from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import bwa_mem2, process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -34,6 +35,22 @@ _THIS_FILE = Path(__file__).resolve()
 
 @pytest.fixture(autouse=True)
 def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
     resolved_tools: dict[str, Path] = {}
     for tool_name in ("bcftools", "tabix"):
         configured = get_tool_path(tool_name)
@@ -44,10 +61,10 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
                 pass
     if not resolved_tools:
         return
-    real_spawn = process_registry.ProcessRegistry.spawn
+    prev_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
-    if fast_spawn is real_spawn:
+    if fast_spawn is prev_spawn:
         return
 
     def _matches_preresolved(exe: str) -> bool:
@@ -75,38 +92,14 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> Any:
         cmd_list = [str(part) for part in cmd]
         if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
-            return real_spawn(self, name, cmd, factory=factory, **kwargs)
-        exe = cmd_list[0]
-        env = kwargs.get("env")
-        if env is not None and not Path(exe).is_absolute():
-            env_path = env.get("PATH")
-            if env_path is None and os.name == "nt":
-                env_path = next(
-                    (v for k, v in env.items() if k.upper() == "PATH"), None
-                )
-            if env_path != os.environ.get("PATH"):
-                return real_spawn(self, name, cmd, factory=factory, **kwargs)
-        if not _matches_preresolved(exe):
-            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if kwargs.get("env") is not None and not os.path.isabs(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if not _matches_preresolved(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if getattr(p, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
-
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-
-
-def _link_or_copy(source: Path, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(source, dest)
-    except OSError:
-        shutil.copyfile(source, dest)
 
 
 def _align(r1, ref, **overrides):
@@ -174,9 +167,10 @@ def _vcf_query_lines(vcf: Path) -> str:
     if _pysam is not None:
         lines: list[str] = []
         with _pysam.VariantFile(str(vcf)) as vf:
+            assert len(vf.header.samples) == 1
             for rec in vf:
                 alt_str = ",".join(rec.alts) if rec.alts else "."
-                sample = next(iter(rec.samples.values()))
+                sample = rec.samples[0]
                 alleles = sample.get("GT")
                 sep = "|" if sample.phased else "/"
                 gt = (
@@ -200,10 +194,12 @@ def test_pet_align_calls_a_planted_snp(tmp_path, tmp_path_factory, paired, fmt):
         "ref.fa",
         "ref.fa.fai",
         *(f"ref.fa{s}" for s in bwa_index.INDEX_SUFFIXES),
+        "reads_R1.fq",
+        "reads_R2.fq",
     ):
-        shutil.copyfile(cached / name, tmp_path / name)
+        shutil.copy2(cached / name, tmp_path / name)
     ref = tmp_path / "ref.fa"
-    r1, r2 = cached / "reads_R1.fq", cached / "reads_R2.fq"
+    r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
     outdir = tmp_path / "out"
 
     result = _align(r1, ref, r2=r2 if paired else None, format=fmt, outdir=outdir)
@@ -284,11 +280,9 @@ def _dog_cached(
         names=names,
         build=build,
     )
-    for name in ("dog.fa", "dog.fa.fai", *(f"dog.fa{s}" for s in suffixes)):
-        shutil.copyfile(cached / name, tmp_path / name)
-    r1 = tmp_path / "rex_R1.fq"
-    _link_or_copy(cached / "rex_R1.fq", r1)
-    return tmp_path / "dog.fa", r1
+    for name in names:
+        shutil.copy2(cached / name, tmp_path / name)
+    return tmp_path / "dog.fa", tmp_path / "rex_R1.fq"
 
 
 def _programs(bam: Path) -> list[str]:

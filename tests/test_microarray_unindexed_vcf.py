@@ -28,6 +28,7 @@ from tests.vcf_pipeline_helpers import (
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
@@ -42,6 +43,22 @@ _THIS_FILE = Path(__file__).resolve()
 
 
 def _install_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
     resolved_tools: dict[str, Path] = {}
     for tool_name in ("bcftools", "tabix", "bgzip"):
         configured = get_tool_path(tool_name)
@@ -52,10 +69,10 @@ def _install_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
                 pass
     if not resolved_tools:
         return
-    real_spawn = process_registry.ProcessRegistry.spawn
+    prev_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
-    if fast_spawn is real_spawn:
+    if fast_spawn is prev_spawn:
         return
     bcftools_exe = resolved_tools.get("bcftools")
     tabix_exe = resolved_tools.get("tabix")
@@ -85,20 +102,12 @@ def _install_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> Any:
         cmd_list = [str(part) for part in cmd]
         if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
-            return real_spawn(self, name, cmd, factory=factory, **kwargs)
-        exe = cmd_list[0]
-        env = kwargs.get("env")
-        if env is not None and not Path(exe).is_absolute():
-            env_path = env.get("PATH")
-            if env_path is None and os.name == "nt":
-                env_path = next(
-                    (v for k, v in env.items() if k.upper() == "PATH"), None
-                )
-            if env_path != os.environ.get("PATH"):
-                return real_spawn(self, name, cmd, factory=factory, **kwargs)
-        resolved = _resolve_exe(exe)
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        if kwargs.get("env") is not None and not os.path.isabs(cmd_list[0]):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        resolved = _resolve_exe(cmd_list[0])
         if resolved is None:
-            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
         if resolved == bcftools_exe:
             if len(cmd_list) == 5 and cmd_list[1:4] == ["view", "-h", "--no-version"]:
                 cmd = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
@@ -142,17 +151,9 @@ def _install_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
                     stdout_data=out_data,
                     stderr_data=err_data,
                 )
-        return real_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if getattr(p, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
 
 
 @pytest.fixture(autouse=True)

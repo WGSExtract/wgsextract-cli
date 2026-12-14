@@ -27,6 +27,7 @@ from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -41,6 +42,22 @@ _THIS_FILE = Path(__file__).resolve()
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
     resolved_tools: dict[str, Path] = {}
     for tool_name in ("bcftools", "tabix"):
         configured = get_tool_path(tool_name)
@@ -50,12 +67,12 @@ def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
             except OSError:
                 pass
     install_in_process_caller_fakes(monkeypatch)
-    caller_spawn = process_registry.ProcessRegistry.spawn
+    prev_spawn = process_registry.ProcessRegistry.spawn
     if resolved_tools:
         install_fast_htslib_queries(monkeypatch)
         htslib_spawn = process_registry.ProcessRegistry.spawn
     else:
-        htslib_spawn = caller_spawn
+        htslib_spawn = prev_spawn
 
     def _matches_preresolved(exe: str) -> bool:
         try:
@@ -72,7 +89,7 @@ def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
             return False
         return resolved in resolved_tools.values()
 
-    if htslib_spawn is not caller_spawn:
+    if htslib_spawn is not prev_spawn:
 
         def _safe_spawn(
             self: process_registry.ProcessRegistry,
@@ -84,33 +101,16 @@ def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
         ) -> Any:
             cmd_list = [str(part) for part in cmd]
             if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
-                return caller_spawn(self, name, cmd, factory=factory, **kwargs)
-            exe = cmd_list[0]
-            env = kwargs.get("env")
-            if env is not None and not Path(exe).is_absolute():
-                env_path = env.get("PATH")
-                if env_path is None and os.name == "nt":
-                    env_path = next(
-                        (v for k, v in env.items() if k.upper() == "PATH"), None
-                    )
-                if env_path != os.environ.get("PATH"):
-                    return caller_spawn(self, name, cmd, factory=factory, **kwargs)
-            if not _matches_preresolved(exe):
-                return caller_spawn(self, name, cmd, factory=factory, **kwargs)
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if kwargs.get("env") is not None and not os.path.isabs(cmd_list[0]):
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if not _matches_preresolved(cmd_list[0]):
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
             if len(cmd_list) == 5 and cmd_list[1:4] == ["view", "-h", "--no-version"]:
                 cmd = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
             return htslib_spawn(self, name, cmd, factory=factory, **kwargs)
 
         monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
-
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if getattr(p, "pid", 0) > 0]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
 
 
 def run_wgsextract(*argv: str) -> None:
@@ -122,9 +122,10 @@ def _fast_vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
         return vcf_calls(vcf)
     rows: list[tuple[str, ...]] = []
     with _pysam.VariantFile(str(vcf)) as vf:
+        assert len(vf.header.samples) == 1
         for rec in vf:
             alt_str = ",".join(rec.alts) if rec.alts else "."
-            sample = next(iter(rec.samples.values()))
+            sample = rec.samples[0]
             alleles = sample.get("GT")
             sep = "|" if sample.phased else "/"
             gt = (
@@ -348,50 +349,9 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
     pixi = request.getfixturevalue("fake_pixi")
     monkeypatch.setenv("PATH", path)
     prefix = pixi.env("clair3-mps", locked=("clair3", "wgse-clair3"))
-    moved_tool = prefix / "bin" / mps_clair3.tool.name
-    shutil.move(mps_clair3.tool, moved_tool)
+    shutil.move(mps_clair3.tool, prefix / "bin" / mps_clair3.tool.name)
     model = make_model(prefix / "bin" / "models", "my_r1041_model")
     clear_tool_caches()
-
-    # Forward fake_pixi's `pixi run ... -e clair3-mps wgse-clair3 ...` directly
-    # to the moved fake script so install_in_process_caller_fakes runs it
-    # in-process instead of spawning Python -> pixi -> wgse-clair3 -> clair3.
-    pixi_exe = pixi.exe.resolve()
-    prev_spawn = process_registry.ProcessRegistry.spawn
-
-    def _fast_pixi_mps_spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        if len(cmd_list) >= 4 and cmd_list[1] == "run":
-            try:
-                is_fake_pixi = Path(cmd_list[0]).resolve() == pixi_exe
-            except OSError:
-                is_fake_pixi = False
-            if is_fake_pixi and "wgse-clair3" in cmd_list[2:]:
-                idx = cmd_list.index("wgse-clair3", 2)
-                if (
-                    "--no-install" in cmd_list[2:idx]
-                    and "clair3-mps" in cmd_list[2:idx]
-                    and (prefix / "conda-meta" / "pixi").is_file()
-                    and moved_tool.is_file()
-                ):
-                    return prev_spawn(
-                        self,
-                        name,
-                        [str(moved_tool), *cmd_list[idx + 1 :]],
-                        factory=factory,
-                        **kwargs,
-                    )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _fast_pixi_mps_spawn)
-
     reads = _cached_dorado_sample(tmp_path, tmp_path_factory)
     out = tmp_path / "mps-calls"
     result = api.call.small(
