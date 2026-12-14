@@ -1,8 +1,8 @@
 import argparse
 import gzip
 import hashlib
-import os
 import shutil
+import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -50,14 +50,12 @@ def _try_in_process_bgzip_file(cmd: list[str], stdout: Any) -> bool:
         return False
     if not source.is_file():
         return False
-    tmp_bgz = source.with_name(f".{source.name}.{os.getpid()}.bgz")
-    try:
+    with tempfile.TemporaryDirectory(prefix="wgse_test_bgzip_") as tmpdir:
+        tmp_bgz = Path(tmpdir) / "out.bgz"
         with _pysam.BGZFile(str(tmp_bgz), "wb") as sink:
             sink.write(source.read_bytes())
         stdout.write(tmp_bgz.read_bytes())
         stdout.flush()
-    finally:
-        tmp_bgz.unlink(missing_ok=True)
     return True
 
 

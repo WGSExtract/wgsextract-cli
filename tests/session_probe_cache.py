@@ -1,80 +1,174 @@
 """Per-session cross-worker probe cache for tool versions and ``pixi info --json``.
 
 Shares read-only, binary- and manifest-fingerprinted probe results across tests
-and xdist workers within a single pytest session using atomic JSON publication
-under ``build_lock``. Only public seams (``dependency_checks.get_tool_version``
-and ``ProcessRegistry.spawn``) are hooked, and every platform, missing-tool,
-and error path falls through to production unchanged.
+and xdist workers within a single pytest session using immutable per-key JSON
+files under ``build_lock`` (Windows-safe: an existing published file is never
+overwritten). Only public seams (``dependency_checks.get_tool_version`` and
+``pixi_tools.run_captured``) are hooked — never ``ProcessRegistry.spawn`` — so
+every cache miss runs production's own bounded, cancellable execution path.
+Caching is bypassed whenever runtime boundaries are monkeypatched,
+``sys.platform`` is mocked, a custom child ``env`` is passed, or an executable
+does not match the pinned real binary from the initial host ``PATH``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.prepared_data import cacheable_tool
 from wgsextract_cli.core import (
     dependency_checks,
     operation_signals,
     pixi_tools,
     process_registry,
+    utils,
 )
 from wgsextract_cli.core.dependencies import tool_versions
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 
+_REAL_PLATFORM = sys.platform
+_REAL_SPAWN = process_registry.ProcessRegistry.spawn
+_REAL_RUN_COMMAND = utils.run_command
+_REAL_RUN_CAPTURED = process_registry.run_captured
+_REAL_RUN_CAPTURED_PIPES = process_registry.run_captured_pipes
+_REAL_SUBPROCESS_RUN = subprocess.run
+_INITIAL_PATH = os.environ.get("PATH")
+
+_TRUSTED_SPAWN_MODULES = frozenset(
+    {
+        "wgsextract_cli.core.process_registry",
+        "tests.fakes.fast_collate",
+        "tests.fakes.in_process_cli",
+        "tests.fast_htslib_queries",
+    }
+)
+
 _MEM_LOCK = threading.Lock()
+_INITIAL_TOOL_PATHS: dict[str, Path | None] = {}
 _VERSION_MEM: dict[str, str] = {}
 _PIXI_INFO_MEM: dict[str, tuple[str, str]] = {}
 
 
-def _session_store(tmp_path_factory: pytest.TempPathFactory, filename: str) -> Path:
+def _resolve_initial_tool(name: str) -> Path | None:
+    """Resolve ``name`` once against the initial host PATH before test overrides."""
+    with _MEM_LOCK:
+        if name in _INITIAL_TOOL_PATHS:
+            return _INITIAL_TOOL_PATHS[name]
+    found = shutil.which(name, path=_INITIAL_PATH)
+    resolved: Path | None = None
+    if found and cacheable_tool(found):
+        try:
+            resolved = Path(found).resolve()
+        except OSError:
+            resolved = None
+    with _MEM_LOCK:
+        _INITIAL_TOOL_PATHS[name] = resolved
+    return resolved
+
+
+_REAL_PIXI = _resolve_initial_tool("pixi")
+
+
+def _session_cache_dir(tmp_path_factory: pytest.TempPathFactory, subdir: str) -> Path:
     base = tmp_path_factory.getbasetemp()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         base = base.parent
-    return base / "wgse-session-probes" / filename
+    return base / "wgse-session-probes" / subdir
 
 
-def _load_json(store: Path) -> dict[str, Any]:
+def _entry_path(cache_dir: Path, key: str) -> Path:
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return cache_dir / f"{digest}.json"
+
+
+def _read_immutable_entry(cache_dir: Path, key: str) -> Any | None:
+    path = _entry_path(cache_dir, key)
     try:
-        data = json.loads(store.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return None
+    if isinstance(payload, dict) and payload.get("key") == key:
+        return payload.get("value")
+    return None
 
 
-def _save_json_entry(store: Path, key: str, value: Any) -> None:
-    store.parent.mkdir(parents=True, exist_ok=True)
-    with build_lock(str(store) + ".lock"):
-        data = _load_json(store)
-        if data.get(key) == value:
+def _write_immutable_entry(cache_dir: Path, key: str, value: Any) -> None:
+    """Publish an immutable per-key JSON entry once; never overwrite an existing file."""
+    target = _entry_path(cache_dir, key)
+    if target.is_file():
+        return
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(target) + ".lock"):
+        if target.is_file():
             return
-        data[key] = value
-        tmp = store.with_name(f".{store.name}.{os.getpid()}.tmp")
+        tmp = target.with_name(
+            f".{target.stem}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
         try:
-            tmp.write_text(json.dumps(data), encoding="utf-8")
-            os.replace(tmp, store)
+            tmp.write_text(
+                json.dumps({"key": key, "value": value}),
+                encoding="utf-8",
+            )
+            os.replace(tmp, target)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def _runtime_unmodified(trusted_spawns: Collection[Any]) -> bool:
+    """Return True only when probe execution seams and platform are unmocked."""
+    if (
+        sys.platform != _REAL_PLATFORM
+        or dependency_checks.sys.platform != _REAL_PLATFORM
+    ):
+        return False
+    if (
+        utils.run_command is not _REAL_RUN_COMMAND
+        or process_registry.run_captured is not _REAL_RUN_CAPTURED
+        or process_registry.run_captured_pipes is not _REAL_RUN_CAPTURED_PIPES
+        or subprocess.run is not _REAL_SUBPROCESS_RUN
+    ):
+        return False
+    current_spawn = process_registry.ProcessRegistry.spawn
+    if current_spawn is _REAL_SPAWN or current_spawn in trusted_spawns:
+        return True
+    return getattr(current_spawn, "__module__", None) in _TRUSTED_SPAWN_MODULES
+
+
+def _match_pinned_binary(tool: str, exe: str) -> Path | None:
+    """Return resolved Path only if ``exe`` is the real pinned host binary for ``tool``."""
+    pinned = _resolve_initial_tool(tool)
+    if pinned is None:
+        return None
+    candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
+    if not candidate or not cacheable_tool(candidate):
+        return None
+    try:
+        resolved = Path(candidate).resolve()
+    except OSError:
+        return None
+    return resolved if resolved == pinned else None
 
 
 def _pixi_info_cache_key(
     cmd: list[str],
     *,
     cwd: str | os.PathLike[str] | None,
-    env: Mapping[str, str] | None,
 ) -> str | None:
-    """Return a fingerprint key for exact ``pixi info --json`` queries, or None."""
-    if len(cmd) not in (3, 5) or cmd[1:3] != ["info", "--json"]:
+    """Return a fingerprint key for exact real-Pixi ``pixi info --json`` queries."""
+    if _REAL_PIXI is None or len(cmd) not in (3, 5) or cmd[1:3] != ["info", "--json"]:
         return None
     manifest: Path | None = None
     if len(cmd) == 5:
@@ -86,26 +180,19 @@ def _pixi_info_cache_key(
             if cwd is not None and not raw_manifest.is_absolute()
             else raw_manifest.absolute()
         )
-    path_env = env.get("PATH") if env is not None else None
-    real_pixi = shutil.which("pixi", path=path_env)
-    if not real_pixi:
-        return None
     exe = cmd[0]
     resolved_exe_str = (
-        shutil.which(exe, path=path_env)
-        if os.sep not in exe and "/" not in exe
-        else exe
+        shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
     )
     if not resolved_exe_str:
         return None
     try:
         resolved_exe = Path(resolved_exe_str).resolve()
-        if resolved_exe != Path(real_pixi).resolve():
-            return None
     except OSError:
         return None
+    if resolved_exe != _REAL_PIXI:
+        return None
 
-    active_env = env if env is not None else os.environ
     roots: list[Path] = []
     files: list[Path] = [resolved_exe]
     cwd_key: str | None = None
@@ -116,7 +203,7 @@ def _pixi_info_cache_key(
         cwd_path = Path(cwd).resolve() if cwd is not None else Path.cwd().resolve()
         cwd_key = str(cwd_path)
         roots.extend([cwd_path, *cwd_path.parents])
-        if inherited := active_env.get("PIXI_PROJECT_MANIFEST"):
+        if inherited := os.environ.get("PIXI_PROJECT_MANIFEST"):
             inherited_manifest = Path(inherited).absolute()
             files.append(inherited_manifest)
             roots.append(inherited_manifest.parent)
@@ -138,7 +225,7 @@ def _pixi_info_cache_key(
     ]
     overrides = sorted(
         [key, value]
-        for key, value in active_env.items()
+        for key, value in os.environ.items()
         if key == "PIXI_NO_CONFIG" or key.startswith("CONDA_OVERRIDE_")
     )
     return json.dumps(
@@ -157,13 +244,16 @@ def install_session_probe_cache(
     tmp_path_factory: pytest.TempPathFactory,
     *,
     extra_version_modules: Sequence[Any] = (),
+    trusted_spawns: Collection[Any] = (),
 ) -> None:
     """Install per-session cross-worker caches for tool versions and ``pixi info``."""
-    version_store = _session_store(tmp_path_factory, "tool-versions.json")
-    pixi_store = _session_store(tmp_path_factory, "pixi-info.json")
+    version_dir = _session_cache_dir(tmp_path_factory, "tool-versions")
+    pixi_dir = _session_cache_dir(tmp_path_factory, "pixi-info")
     prev_get_version = dependency_checks.get_tool_version
 
     def fast_get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
+        if not _runtime_unmodified(trusted_spawns):
+            return prev_get_version(tool, full_banner=full_banner)
         if reason := (
             dependency_checks.unsupported_windows_arm64_tool(tool)
             or dependency_checks.tool_unsupported_reason(tool)
@@ -177,144 +267,101 @@ def install_session_probe_cache(
             dependency_checks.assert_native_windows_command(full_cmd)
         except (OSError, ValueError) as error:
             return f"Error: {error}"
-        optional_env = dependency_checks._optional_pixi_env(full_cmd)
-        install_stamp = None
-        if optional_env:
-            install_stamp = dependency_checks.pixi_run_install_stamp(
-                full_cmd, optional_env
-            )
-            if install_stamp is None:
-                return prev_get_version(tool, full_banner=full_banner)
-        resolved = Path(shutil.which(full_cmd[0]) or full_cmd[0])
-        try:
-            resolved = resolved.resolve()
-        except OSError:
-            pass
-        arg_stamps = [
-            [arg, list(file_stamp(Path(arg)) or ())]
-            for arg in full_cmd[1:]
-            if Path(arg).is_absolute()
-        ]
-        key = json.dumps(
-            [
-                tool,
-                str(resolved),
-                list(file_stamp(resolved) or ()),
-                full_cmd[1:],
-                arg_stamps,
-                repr(install_stamp),
-            ]
-        )
+        # Only cache direct single-binary invocations of the real pinned host tool.
+        if len(full_cmd) != 1 or dependency_checks._optional_pixi_env(full_cmd):
+            return prev_get_version(tool, full_banner=full_banner)
+        resolved = _match_pinned_binary(tool, full_cmd[0])
+        if resolved is None:
+            return prev_get_version(tool, full_banner=full_banner)
+        stamp = file_stamp(resolved)
+        if stamp is None:
+            return prev_get_version(tool, full_banner=full_banner)
+        key = json.dumps([tool, str(resolved), list(stamp)])
         with _MEM_LOCK:
             version = _VERSION_MEM.get(key)
         if version is None:
-            disk = _load_json(version_store)
-            with _MEM_LOCK:
-                for k, v in disk.items():
-                    if isinstance(v, str):
-                        _VERSION_MEM[k] = v
-                version = _VERSION_MEM.get(key)
+            disk_val = _read_immutable_entry(version_dir, key)
+            if isinstance(disk_val, str):
+                with _MEM_LOCK:
+                    _VERSION_MEM[key] = disk_val
+                version = disk_val
         if version is not None:
             operation_signals.checkpoint()
             cmd_key = (tool, *full_cmd)
-            fingerprint: tuple[object, ...] = (
-                resolved,
-                file_stamp(resolved),
-                install_stamp,
-                *(
-                    (arg, file_stamp(Path(arg)))
-                    for arg in full_cmd[1:]
-                    if Path(arg).is_absolute()
-                ),
-            )
+            fingerprint: tuple[object, ...] = (resolved, stamp, None)
             tool_versions[cmd_key] = fingerprint, version
             return version if full_banner else version.partition("\n")[0]
         version = prev_get_version(tool, full_banner=True)
         if version is None or version.startswith("Error:"):
             return version
-        with _MEM_LOCK:
-            _VERSION_MEM[key] = version
-        _save_json_entry(version_store, key, version)
+        if _runtime_unmodified(trusted_spawns):
+            with _MEM_LOCK:
+                _VERSION_MEM[key] = version
+            _write_immutable_entry(version_dir, key, version)
         return version if full_banner else version.partition("\n")[0]
 
     monkeypatch.setattr(dependency_checks, "get_tool_version", fast_get_tool_version)
     for mod in extra_version_modules:
         monkeypatch.setattr(mod, "get_tool_version", fast_get_tool_version)
 
-    prev_spawn = process_registry.ProcessRegistry.spawn
+    prev_run_captured = pixi_tools.run_captured
 
-    def cached_pixi_spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
+    def cached_pixi_run_captured(
+        command: Sequence[str],
         *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        stdin = kwargs.get("stdin")
-        if factory is None and stdin in (None, subprocess.DEVNULL):
-            cwd = kwargs.get("cwd")
-            env = kwargs.get("env")
-            cache_key = _pixi_info_cache_key(
-                cmd_list,
-                cwd=cwd,
-                env=env if isinstance(env, Mapping) else None,
+        timeout: float,
+        stdin: Any = subprocess.DEVNULL,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        check: bool = False,
+        checkpoint: Callable[[], None] = operation_signals.checkpoint,
+        during_cleanup: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd_list = [str(part) for part in command]
+        cache_key = (
+            _pixi_info_cache_key(cmd_list, cwd=cwd)
+            if (
+                env is None
+                and not during_cleanup
+                and stdin in (None, subprocess.DEVNULL)
+                and _runtime_unmodified(trusted_spawns)
             )
-            if cache_key is not None:
-                with _MEM_LOCK:
-                    cached = _PIXI_INFO_MEM.get(cache_key)
-                if cached is None:
-                    disk = _load_json(pixi_store)
-                    with _MEM_LOCK:
-                        for k, v in disk.items():
-                            if isinstance(v, list) and len(v) == 2:
-                                _PIXI_INFO_MEM[k] = (str(v[0]), str(v[1]))
-                        cached = _PIXI_INFO_MEM.get(cache_key)
-                if cached is None:
-                    proc = subprocess.run(
-                        cmd_list,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        cwd=cwd,
-                        env=env,
-                        check=False,
-                    )
-                    if proc.returncode != 0:
-                        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-                    cached = (proc.stdout, proc.stderr)
+            else None
+        )
+        if cache_key is not None:
+            with _MEM_LOCK:
+                cached = _PIXI_INFO_MEM.get(cache_key)
+            if cached is None:
+                disk_val = _read_immutable_entry(pixi_dir, cache_key)
+                if isinstance(disk_val, list) and len(disk_val) == 2:
+                    cached = (str(disk_val[0]), str(disk_val[1]))
                     with _MEM_LOCK:
                         _PIXI_INFO_MEM[cache_key] = cached
-                    _save_json_entry(pixi_store, cache_key, [cached[0], cached[1]])
-                stdout_text, stderr_text = cached
-                text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                stdout_target = kwargs.get("stdout")
-                stderr_target = kwargs.get("stderr")
-                if stderr_target == subprocess.STDOUT:
-                    stdout_text += stderr_text
-                    stderr_text = ""
-                    stderr_target = None
-                out_stream, out_data = _deliver_stream(
-                    stdout_target,
-                    stdout_text,
-                    text=text,
-                    fallback_stream=None,
-                )
-                err_stream, err_data = _deliver_stream(
-                    stderr_target,
-                    stderr_text,
-                    text=text,
-                    fallback_stream=None,
-                )
-                return _CompletedProcess(
-                    cmd_list,
-                    0,
-                    out_stream,
-                    err_stream,
-                    stdout_data=out_data,
-                    stderr_data=err_data,
-                )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if cached is not None:
+                checkpoint()
+                return subprocess.CompletedProcess(command, 0, cached[0], cached[1])
 
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", cached_pixi_spawn)
+        result = prev_run_captured(
+            command,
+            timeout=timeout,
+            stdin=stdin,
+            cwd=cwd,
+            env=env,
+            check=check,
+            checkpoint=checkpoint,
+            during_cleanup=during_cleanup,
+        )
+        if (
+            cache_key is not None
+            and result.returncode == 0
+            and isinstance(result.stdout, str)
+            and isinstance(result.stderr, str)
+            and _runtime_unmodified(trusted_spawns)
+        ):
+            entry = (result.stdout, result.stderr)
+            with _MEM_LOCK:
+                _PIXI_INFO_MEM[cache_key] = entry
+            _write_immutable_entry(pixi_dir, cache_key, [entry[0], entry[1]])
+        return result
+
+    monkeypatch.setattr(pixi_tools, "run_captured", cached_pixi_run_captured)

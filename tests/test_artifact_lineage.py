@@ -49,23 +49,16 @@ from wgsextract_cli.core.utils import run_command
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
-@pytest.fixture(scope="module")
-def _lineage_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("lineage-xdg-cache")
-
-
 @pytest.fixture(autouse=True)
 def _fast_lineage_runtime(
     reuse_tool_versions: None,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
-    _lineage_xdg_cache: Path,
 ) -> None:
     del reuse_tool_versions
     install_session_probe_cache(monkeypatch, tmp_path_factory)
     install_in_process_cli_children(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(_lineage_xdg_cache))
 
 
 @pytest.fixture(scope="module")

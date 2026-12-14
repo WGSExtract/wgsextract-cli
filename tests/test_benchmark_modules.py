@@ -126,8 +126,11 @@ def _parse_fake_data_bam_cmd(
     )
 
 
-def _install_fake_data_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Cache deterministic ``qc fake-data --type bam`` synthetic inputs atomically."""
+def _install_fake_data_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    trusted_spawns: set[Any] | None = None,
+) -> None:
+    """Cache fresh deterministic ``qc fake-data --type bam`` benchmark inputs atomically."""
     prev_spawn = process_registry.ProcessRegistry.spawn
 
     def cached_spawn(
@@ -148,6 +151,9 @@ def _install_fake_data_cache(monkeypatch: pytest.MonkeyPatch) -> None:
             if (
                 outdir.is_absolute()
                 and ref_path.is_absolute()
+                and ref_path == outdir / "benchmark_ref.fa"
+                and not ref_path.exists()
+                and not (outdir / "fake.bam").exists()
                 and samtools
                 and cacheable_tool(samtools)
             ):
@@ -197,7 +203,12 @@ def _install_fake_data_cache(monkeypatch: pytest.MonkeyPatch) -> None:
                 return _CompletedProcess(cmd, 0)
         return prev_spawn(self, key, command, **kwargs)
 
+    if trusted_spawns is not None:
+        trusted_spawns.add(cached_spawn)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", cached_spawn)
+
+
+_TRUSTED_BENCH_SPAWNS: set[Any] = set()
 
 
 @pytest.fixture(autouse=True)
@@ -207,13 +218,17 @@ def _in_process_benchmark_cli(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     del reuse_tool_versions
+    _TRUSTED_BENCH_SPAWNS.clear()
     install_session_probe_cache(
-        monkeypatch, tmp_path_factory, extra_version_modules=(environment,)
+        monkeypatch,
+        tmp_path_factory,
+        extra_version_modules=(environment,),
+        trusted_spawns=_TRUSTED_BENCH_SPAWNS,
     )
     install_fast_samtools_collate(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
     install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
-    _install_fake_data_cache(monkeypatch)
+    _install_fake_data_cache(monkeypatch, _TRUSTED_BENCH_SPAWNS)
 
 
 DATASET_DIR = "wgsextract-benchmark-hg19-mini"
@@ -950,7 +965,7 @@ def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
         noop=noop,
     )
     if not noop and not any("fake-data" in f for f in fail):
-        _install_fake_data_cache(monkeypatch)
+        _install_fake_data_cache(monkeypatch, _TRUSTED_BENCH_SPAWNS)
 
 
 def _report(tmp_path: Path) -> dict:
