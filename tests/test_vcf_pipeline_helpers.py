@@ -480,3 +480,24 @@ def test_cached_lazy_parser_isolates_monkeypatched_command_names(
         ],
     )
     assert args.annotate_cmd == "chain"
+
+
+def test_cached_build_parser_reuses_across_state_dir_and_tracks_parser_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.cli import parser as cli_parser
+    from wgsextract_cli.core.config import settings
+
+    vcf_pipeline_helpers._cached_parser_for.cache_clear()
+    vcf_pipeline_helpers.install_cached_build_parser(monkeypatch)
+
+    monkeypatch.setitem(settings, "state_directory", "/tmp/state-a")
+    first = cli_parser.build_parser(lazy=True)
+    monkeypatch.setitem(settings, "state_directory", "/tmp/state-b")
+    second = cli_parser.build_parser(lazy=True)
+    assert second is first
+
+    monkeypatch.setitem(settings, "memory_limit", "768M")
+    third = cli_parser.build_parser(lazy=True)
+    assert third is not first
+    assert third[0].get_default("memory") == "768M"

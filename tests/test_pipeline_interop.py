@@ -3,18 +3,31 @@ multi-sample VCF and DeepVariant gVCF become microarray kits, and the results
 reach MultiQC as custom content."""
 
 import json
-import subprocess
-import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import install_all_sites, kit_text, microarray_params
 from tests.test_microarray_library import _library
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+)
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
 
 HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -44,24 +57,28 @@ def _vcf(
         parts[8] += ":DP"
         parts[9:] = [sample + ":30" for sample in parts[9:]]
         prepared.append("\t".join(parts) + "\n")
-    path.write_text(
+    text = (
         HEADER.format(contig=contig)
         + f"{columns}\tINFO\tFORMAT\t"
         + "\t".join(samples)
         + "\n"
-        + "".join(prepared),
-        encoding="utf-8",
+        + "".join(prepared)
     )
-    return str(bgzip_index(path, out))
+    return fast_bgzip_index_text(out or Path(f"{path}.gz"), text)
 
 
 def _microarray(
     config: Path, vcf: str, fasta: Path, target: str, outdir: Path, *extra: str
-):
-    return subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-        + ["microarray", "--formats", "23andme_v3", "--input", vcf]
-        + [
+) -> SimpleNamespace:
+    code, stdout, stderr = run_cli_in_process(
+        [
+            "--config",
+            str(config),
+            "microarray",
+            "--formats",
+            "23andme_v3",
+            "--input",
+            vcf,
             "--ref",
             str(fasta),
             "--ref-vcf-tab",
@@ -69,11 +86,9 @@ def _microarray(
             "--outdir",
             str(outdir),
             *extra,
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        ]
     )
+    return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
 
 
 def _kit(path: Path) -> dict[str, str]:
@@ -84,10 +99,23 @@ def _kit(path: Path) -> dict[str, str]:
     }
 
 
-@pytest.fixture
-def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
-    root = tmp_path / "reference"
+@pytest.fixture(scope="module")
+def _shared_library(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path, str, str]:
+    root = tmp_path_factory.mktemp("interop-library")
     fasta, seq = _library(root)
+    target_root = tmp_path_factory.mktemp("interop-target")
+    _library(target_root)
+    target = install_all_sites(str(target_root), "hg19", [str(target_root)])
+    return root, fasta, seq, target
+
+
+@pytest.fixture
+def library(
+    tmp_path: Path, _shared_library: tuple[Path, Path, str, str]
+) -> tuple[Path, Path, str, str]:
+    root, fasta, seq, marker_target = _shared_library
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{root.as_posix()}"\n'
@@ -95,13 +123,6 @@ def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
         encoding="utf-8",
     )
     return config, fasta, seq, marker_target
-
-
-@pytest.fixture(scope="module")
-def marker_target(tmp_path_factory: pytest.TempPathFactory) -> str:
-    root = tmp_path_factory.mktemp("interop-target")
-    _library(root)
-    return install_all_sites(str(root), "hg19", [str(root)])
 
 
 def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library):
@@ -140,11 +161,10 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
     assert manifest["metrics"]["sample"] == "P2_N"
 
     # ... and the kit's summary reaches MultiQC under the sample's name.
-    subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-        + ["qc", "multiqc-metrics", "--input", str(outdir)],
-        check=True,
+    mqc_code, _mqc_out, mqc_err = run_cli_in_process(
+        ["--config", str(config), "qc", "multiqc-metrics", "--input", str(outdir)]
     )
+    assert mqc_code == 0, mqc_err
     rows = json.loads(
         (outdir / "wgsextract_microarray_mqc.json").read_text(encoding="utf-8")
     )

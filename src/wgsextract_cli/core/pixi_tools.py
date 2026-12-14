@@ -248,20 +248,27 @@ class _Environment(NamedTuple):
     platform: str | None
 
 
+class _LockedQueryBatch(NamedTuple):
+    lock: threading.Lock
+    packages: dict[tuple[_Workspace, str], frozenset[str] | None]
+    workspaces: dict[tuple[str, Path | None], _Workspace]
+
+
 _metadata_lock = threading.Lock()
-_locked_query_batch: contextvars.ContextVar[
-    tuple[threading.Lock, dict[tuple[_Workspace, str], frozenset[str] | None]] | None
-] = contextvars.ContextVar("wgse_locked_query_batch", default=None)
+_locked_query_batch: contextvars.ContextVar[_LockedQueryBatch | None] = (
+    contextvars.ContextVar("wgse_locked_query_batch", default=None)
+)
 
 
 @contextlib.contextmanager
 def batch_locked_queries() -> Iterator[None]:
-    """Memoize fallback ``pixi list`` queries (including unavailable answers)
-    for the duration of one inventory report, without caching across calls."""
+    """Memoize workspace fingerprints and fallback ``pixi list`` queries
+    (including unavailable answers) for the duration of one inventory report,
+    without caching across calls."""
     if _locked_query_batch.get() is not None:
         yield
         return
-    token = _locked_query_batch.set((threading.Lock(), {}))
+    token = _locked_query_batch.set(_LockedQueryBatch(threading.Lock(), {}, {}))
     try:
         yield
     finally:
@@ -324,7 +331,18 @@ def _pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
 
 def _app_workspace(pixi_cmd: str) -> _Workspace:
     manifest = _pixi_manifest_args()
-    return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
+    manifest_path = Path(manifest[1]) if manifest else None
+    batch = _locked_query_batch.get()
+    if batch is not None:
+        key = (pixi_cmd, manifest_path)
+        with batch.lock:
+            cached = batch.workspaces.get(key)
+        if cached is not None:
+            return cached
+        built = _workspace(pixi_cmd, manifest_path)
+        with batch.lock:
+            return batch.workspaces.setdefault(key, built)
+    return _workspace(pixi_cmd, manifest_path)
 
 
 def _pixi_run_workspace(command: list[str]) -> _Workspace:
@@ -388,24 +406,21 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     return packages
     batch = _locked_query_batch.get()
     if batch is not None:
-        batch_lock, batch_cache = batch
-        with batch_lock:
-            if (workspace, env) in batch_cache:
-                return batch_cache[(workspace, env)]
+        with batch.lock:
+            if (workspace, env) in batch.packages:
+                return batch.packages[(workspace, env)]
     try:
         result = coalesced_package_query(
             (workspace, env), lambda: _pixi_list_packages(workspace, env)
         )
     except _PixiQueryUnavailable:
         if batch is not None:
-            batch_lock, batch_cache = batch
-            with batch_lock:
-                batch_cache[(workspace, env)] = None
+            with batch.lock:
+                batch.packages[(workspace, env)] = None
         return None
     if batch is not None:
-        batch_lock, batch_cache = batch
-        with batch_lock:
-            batch_cache[(workspace, env)] = result
+        with batch.lock:
+            batch.packages[(workspace, env)] = result
     return result
 
 
@@ -657,6 +672,19 @@ def _probe_environment(
     return None
 
 
+@lru_cache(maxsize=1)
+def _probe_environment_script() -> str:
+    return (
+        inspect.getsource(_probe_environment)
+        + "\nimport os, sys\n"
+        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
+        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
+        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
+        + "print(found or '')\n"
+        + "raise SystemExit(0 if found else 1)\n"
+    )
+
+
 def _probe_environment_with_pixi(
     pixi_cmd: str, env: str, tool_names: list[str]
 ) -> subprocess.CompletedProcess[str] | None:
@@ -671,15 +699,7 @@ def _probe_environment_with_pixi(
         return None
     # `pixi run --no-install` runs a missing environment's command with the
     # host's Python and PATH; only a finished install has conda-meta/pixi.
-    script = (
-        inspect.getsource(_probe_environment)
-        + "\nimport os, sys\n"
-        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
-        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
-        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
-        + "print(found or '')\n"
-        + "raise SystemExit(0 if found else 1)\n"
-    )
+    script = _probe_environment_script()
     try:
         return _pixi_query(
             [

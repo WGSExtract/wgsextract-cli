@@ -15,6 +15,9 @@ from wgsextract_cli.core.alignment.read_counts import (
 from wgsextract_cli.core.constants import SEQUENCERS
 
 LONG_READ_MIN_MEDIAN = 1000
+_TAG_KEY_RE = re.compile(rb"[a-z_]+")
+_ONT_TAGS = frozenset({b"runid", b"ch", b"start_time", b"basecall_model_version_id"})
+_PACBIO_TAGS = frozenset({b"np", b"rq"})
 
 
 class FastqPlatform(NamedTuple):
@@ -113,19 +116,26 @@ def fastq_platform(path: str, size: int, mtime: int, ctime: int) -> FastqPlatfor
         bases += len(quality)
         high_quality += sum(q >= 63 for q in quality)
         max_q = max(max_q, max(quality) - 33)
-        tags = set(re.findall(rb"(?:^|\s)([a-z_]+)=", name))
-        ont += bool(
-            tags & {b"runid", b"ch", b"start_time", b"basecall_model_version_id"}
-        )
-        pacbio += bool(tags & {b"np", b"rq"})
-        values = dict(re.findall(rb"(?:^|\s)(np|rq)=([^\s]+)", name))
-        try:
-            if b"rq" in values:
-                pacbio_hifi += float(values[b"rq"]) >= 0.99
-            elif b"np" in values:
-                pacbio_hifi += int(values[b"np"]) >= 2
-        except ValueError:
-            pass
+        if b"=" in name:
+            tags: set[bytes] = set()
+            values: dict[bytes, bytes] = {}
+            for token in name.split():
+                if b"=" not in token:
+                    continue
+                key, _, value = token.partition(b"=")
+                if _TAG_KEY_RE.fullmatch(key):
+                    tags.add(key)
+                    if key in _PACBIO_TAGS and value:
+                        values[key] = value
+            ont += bool(tags & _ONT_TAGS)
+            pacbio += bool(tags & _PACBIO_TAGS)
+            try:
+                if b"rq" in values:
+                    pacbio_hifi += float(values[b"rq"]) >= 0.99
+                elif b"np" in values:
+                    pacbio_hifi += int(values[b"np"]) >= 2
+            except ValueError:
+                pass
     if not lengths:
         if not exact:
             raise FastqSampleLimit("no complete record within the FASTQ sample budget")

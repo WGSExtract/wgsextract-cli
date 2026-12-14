@@ -21,7 +21,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
@@ -29,14 +28,16 @@ from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     require_runnable,
     sam_to_bam,
-    snp_sample,
     vcf_calls,
     write_fasta,
 )
+from tests.lineage_test_helpers import snp_bam_sample
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import containers, native_deepvariant, parabricks
@@ -78,6 +79,85 @@ def _require_core_tools() -> None:
         _CORE_TOOLS_CHECKED = True
 
 
+class _LazyCramSample:
+    """Identical to ``snp_sample`` while building ``s.cram`` only on first access."""
+
+    def __init__(self, work: Path, *args, **kwargs) -> None:
+        base = snp_bam_sample(work, *args, **kwargs)
+        self._work = work
+        self.ref: str = base.ref
+        self.bam: str = base.bam
+        self.calls: list[tuple[str, str, str, str, str]] = base.calls
+        self._cram: str | None = None
+
+    @property
+    def cram(self) -> str:
+        if self._cram is None:
+            cram = str(self._work / "s.cram")
+            fasta = Path(self.ref)
+            samtools = CORE_TOOLS["samtools"] or get_tool_path("samtools")
+            assert samtools is not None
+            if not cacheable_tool(samtools):
+                run_command(
+                    [samtools, "view", "-C", "-T", self.ref, "-o", cram, self.bam]
+                )
+                run_command([samtools, "index", cram])
+            else:
+                fasta_path = fasta.resolve()
+                fasta_digest = hashlib.sha256(fasta.read_bytes()).digest()
+                key = (
+                    Path(self.bam).read_bytes()
+                    + b"\0"
+                    + str(fasta_path).encode()
+                    + b"\0"
+                    + fasta_digest
+                )
+
+                def build_cram(root: Path) -> None:
+                    run_command(
+                        [
+                            samtools,
+                            "view",
+                            "-C",
+                            "-T",
+                            self.ref,
+                            "-o",
+                            str(root / "s.cram"),
+                            self.bam,
+                        ]
+                    )
+                    run_command([samtools, "index", str(root / "s.cram")])
+
+                prepared = prepared_files(
+                    key, samtools, ("s.cram", "s.cram.crai"), build_cram
+                )
+                copy_prepared(prepared / "s.cram", Path(cram))
+                copy_prepared(prepared / "s.cram.crai", Path(cram + ".crai"))
+            self._cram = cram
+        return self._cram
+
+
+class _DvContext(SimpleNamespace):
+    """Test harness namespace that builds the default sample only if read."""
+
+    def __init__(self, reads_dir: Path, **kwargs) -> None:
+        super().__init__(**kwargs)
+        object.__setattr__(self, "_reads_dir", reads_dir)
+        object.__setattr__(self, "_sample", None)
+
+    @property
+    def sample(self) -> _LazyCramSample:
+        current = object.__getattribute__(self, "_sample")
+        if current is None:
+            current = _LazyCramSample(object.__getattribute__(self, "_reads_dir"))
+            object.__setattr__(self, "_sample", current)
+        return current
+
+    @sample.setter
+    def sample(self, value) -> None:
+        object.__setattr__(self, "_sample", value)
+
+
 @pytest.fixture
 def dv(request, tmp_path, monkeypatch, linux_x86, ram):
     """Reads, Google's image in a fake Docker, 64 GiB of free RAM, and no
@@ -99,9 +179,10 @@ def dv(request, tmp_path, monkeypatch, linux_x86, ram):
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
     if uses_in_process_dv(request.node):
         enable_in_process_dv(monkeypatch, docker, fake)
+        install_fast_htslib_queries(monkeypatch)
     clear_tool_caches()
-    return SimpleNamespace(
-        sample=snp_sample(tmp_path / "reads"),
+    return _DvContext(
+        tmp_path / "reads",
         deepvariant=fake,
         docker=docker,
         out=tmp_path / "out",
@@ -129,7 +210,7 @@ def apple(dv, monkeypatch):
 
 
 def call(dv, *options, reads=None, out=None, threads="4"):
-    run_wgsextract(
+    fast_run_wgsextract(
         "call", "small", "--caller", "deepvariant", "--input", str(reads or dv.sample.bam),
         "--ref", dv.sample.ref, "--outdir", str(out or dv.out), "--threads", threads,
         *options,
@@ -139,9 +220,9 @@ def call(dv, *options, reads=None, out=None, threads="4"):
 @pytest.mark.parametrize("contig", ["chrM", "chrY", "chrX"])
 @pytest.mark.parametrize("bounded", [False, True])
 def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bounded):
-    dv.sample = snp_sample(dv.tmp / "hg38", contig=contig, assembly="GRCh38")
+    dv.sample = _LazyCramSample(dv.tmp / "hg38", contig=contig, assembly="GRCh38")
     if contig != "chrM":
-        run_wgsextract("sample", "set", "--input", dv.sample.bam, "--sex", "Male")
+        fast_run_wgsextract("sample", "set", "--input", dv.sample.bam, "--sex", "Male")
     call(dv, *(["--region", contig] if bounded else []))
     calls = [
         (*row[:-1], row[-1].replace("|", "/"))
@@ -165,7 +246,7 @@ def rerun(dv, *options, **kwargs):
 def other_sample(dv, *args, **kwargs):
     work = dv.tmp / "other"
     work.mkdir()
-    return snp_sample(work, *args, **kwargs)
+    return _LazyCramSample(work, *args, **kwargs)
 
 
 def visible(out):
@@ -266,7 +347,7 @@ def test_windows_is_refused(monkeypatch):
     get_tool_path("run_deepvariant")  # No local runner in the isolated PATH.
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="Windows"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "call", "small", "--caller", "deepvariant", "--input", "missing.bam"
         )
 
@@ -683,5 +764,5 @@ def woman_sample(dv, extra_contigs: tuple[str, ...] = ()):
         for i, start in enumerate(range(500, 2400, 5))
     ]
     bam = sam_to_bam(lines, root / "woman.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    fast_run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
     return SimpleNamespace(ref=str(ref), bam=bam)

@@ -4,15 +4,17 @@ offer "Install and Continue" before a run, as it does for a missing genome."""
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.pixi import _read_checkout_sizes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core import pixi_lock, pixi_tools, runtime, windows_arm64
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.managed_binaries import MANAGED_BINARIES, managed_binary
@@ -25,6 +27,45 @@ from wgsextract_cli.core.tool_catalog import (
     platform_unavailable_tools,
 )
 from wgsextract_cli.main import main
+
+
+def _echo_tool(bindir: Path, name: str, output: str) -> Path:
+    """Fast POSIX shell stand-in for single-line version probes, Python on Windows."""
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / name
+        path.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(output)}\n", encoding="utf-8"
+        )
+        path.chmod(0o755)
+        return path
+    return python_tool(bindir, name, f"print({output!r})")
+
+
+def _java_tool(bindir: Path, jar_output: str, version_output: str) -> Path:
+    """Fast POSIX shell stand-in for fake ``java`` probes, Python on Windows."""
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / "java"
+        path.write_text(
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = "-jar" ]; then\n'
+            f"    printf '%s\\n' {shlex.quote(jar_output)}\n"
+            "    exit 0\n"
+            "  fi\n"
+            "done\n"
+            f"printf '%s\\n' {shlex.quote(version_output)}\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
+    return python_tool(
+        bindir,
+        "java",
+        f"import sys; print({jar_output!r} if '-jar' in sys.argv else {version_output!r})",
+    )
+
 
 # Finding a tool in another environment sends pixi a multi-line `python -c`
 # argument, which a batch-file pixi stand-in can't pass on.
@@ -46,6 +87,7 @@ def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture
@@ -62,7 +104,7 @@ def host(fake_pixi, monkeypatch):
 def multiqc_env(fake_pixi):
     """MultiQC's own environment, in the lockfile but not installed."""
     prefix = fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
-    python_tool(prefix / "bin", "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(prefix / "bin", "multiqc", "multiqc, version 1.33")
     return prefix
 
 
@@ -105,8 +147,8 @@ def test_tools_shipped_with_the_cli_are_preinstalled(host, monkeypatch, capsys):
     """fastp in the CLI's own environment can't be removed on its own, so the
     Tools page labels it pre-installed; the same kind of tool on PATH isn't."""
     shipped = Path(sys.prefix, "bin")
-    python_tool(shipped, "fastp", "print('fastp 1.4.0')")
-    python_tool(host, "fastqc", "print('FastQC v0.13.0')")
+    _echo_tool(shipped, "fastp", "fastp 1.4.0")
+    _echo_tool(host, "fastqc", "FastQC v0.13.0")
     monkeypatch.setenv("PATH", f"{shipped}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
 
@@ -188,7 +230,7 @@ def test_install_then_uninstall_an_optional_tool(host, fake_pixi, multiqc_env, c
 def test_a_tool_on_path_is_the_users_not_uninstallable(host, fake_pixi, capsys):
     """Only the copy in its own environment is the app's to remove."""
     fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
 
     _, document = _json(capsys, "deps", "list")
 
@@ -212,7 +254,7 @@ def test_needs_names_a_missing_tool_with_its_install(host, multiqc_env, capsys):
 
 def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):
     """`qc fastqc --multiqc` needs MultiQC too; without the flag it doesn't."""
-    python_tool(host, "fastqc", "print('FastQC v0.13.0')")
+    _echo_tool(host, "fastqc", "FastQC v0.13.0")
 
     with_flag = _needs(capsys, "qc", "fastqc", "--multiqc", "-i", "x.bam")
     without = _needs(capsys, "qc", "fastqc", "-i", "x.bam")
@@ -297,7 +339,7 @@ def test_a_copy_in_another_environment_is_not_uninstallable(
     """MultiQC from the active (dev) environment is reported as Pixi's, but
     cleaning the multiqc environment wouldn't remove it."""
     fake_pixi.env("multiqc", locked=("multiqc",))
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
     monkeypatch.setenv("PIXI_PREFIX", str(host.parent))
 
     _, document = _json(capsys, "deps", "list")
@@ -386,7 +428,7 @@ def test_a_native_release_without_a_pixi_build_is_installed_by_hand(
 def test_needs_ignores_a_path_named_like_a_tool(host, fake_pixi, capsys):
     """`qc multiqc --input fastqc` reads a folder called fastqc; it doesn't
     need FastQC."""
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
 
     assert _needs(capsys, "qc", "multiqc", "--input", "fastqc") == []
 
@@ -499,11 +541,7 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     jar_dir = tmp_path / "jartools"
     cfg = tmp_path / "config.toml"
     cfg.write_text(f'jar_directory = "{jar_dir.as_posix()}"\n', encoding="utf-8")
-    python_tool(
-        host,
-        "java",
-        "import sys; print('Version: 1.3.92' if '-jar' in sys.argv else 'openjdk version \"25.0.2\"')",
-    )
+    _java_tool(host, "Version: 1.3.92", 'openjdk version "25.0.2"')
     clear_tool_caches()
 
     # Before install: both java17 and discvrseq are missing and installable, and
@@ -603,11 +641,7 @@ def test_user_configured_discvrseq_jar_is_not_uninstallable(host, tmp_path, caps
         f'discvrseq_jar = "{custom.as_posix()}"\n',
         encoding="utf-8",
     )
-    python_tool(
-        host,
-        "java",
-        "import sys; print('Version: 1.3.92' if '-jar' in sys.argv else 'openjdk 25')",
-    )
+    _java_tool(host, "Version: 1.3.92", "openjdk 25")
     clear_tool_caches()
 
     _, document = _json(capsys, "--config", str(cfg), "deps", "list")
@@ -880,7 +914,7 @@ def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress
         f"marker = pathlib.Path({str(delly_done)!r})\n"
         "deadline = time.monotonic() + 10\n"
         "while not marker.exists() and time.monotonic() < deadline:\n"
-        "    time.sleep(0.02)\n"
+        "    time.sleep(0.005)\n"
         "assert marker.exists(), 'delly did not run concurrently with samtools'\n"
         "print('samtools 1.24')\n",
     )
@@ -891,12 +925,12 @@ def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress
         f"started = pathlib.Path({str(samtools_started)!r})\n"
         "deadline = time.monotonic() + 10\n"
         "while not started.exists() and time.monotonic() < deadline:\n"
-        "    time.sleep(0.02)\n"
+        "    time.sleep(0.005)\n"
         f"pathlib.Path({str(delly_done)!r}).write_text('1', encoding='utf-8')\n"
         "print('Delly version: v2.8.2')\n",
     )
     for tool in ("bcftools", "bwa", "minimap2", "fastp", "fastqc"):
-        python_tool(host, tool, f"print({f'{tool} 1.0'!r})")
+        _echo_tool(host, tool, f"{tool} 1.0")
     clear_tool_caches()
 
     events: list[ProgressEvent] = []
@@ -928,7 +962,7 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
     from wgsextract_cli.core import dependency_checks, process_registry
 
     for tool in ("samtools", "bcftools", "bwa", "minimap2"):
-        python_tool(host, tool, f"print({f'{tool} 1.24'!r})")
+        _echo_tool(host, tool, f"{tool} 1.24")
     clear_tool_caches()
 
     real_run = process_registry.run_captured_pipes
