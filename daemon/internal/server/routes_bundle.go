@@ -763,6 +763,9 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 	}()
 	select {
 	case <-stateDone:
+		if testHookAfterStateWriteWait != nil {
+			testHookAfterStateWriteWait()
+		}
 	case <-stopCtx.Done():
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
 		return
@@ -871,17 +874,17 @@ func (s *Server) handleStateSave(w http.ResponseWriter, r *http.Request, info re
 
 func defaultBundleState() map[string]any {
 	return map[string]any{
-		"localizationCode":        nil,
-		"configFilePaths":         map[string]any{},
-		"fieldValues":             map[string]any{},
-		"autoFilledFieldIDs":      []any{},
-		"checkedOptions":          map[string]any{},
-		"selectedPageID":          nil,
-		"sectionExpansion":        map[string]any{},
-		"setupRun":                nil,
-		"jobHistory":              []any{},
-		"dismissedJobIDs":         []any{},
-		"iconSet":                 "platform",
+		"localizationCode":          nil,
+		"configFilePaths":           map[string]any{},
+		"fieldValues":               map[string]any{},
+		"autoFilledFieldIDs":        []any{},
+		"checkedOptions":            map[string]any{},
+		"selectedPageID":            nil,
+		"sectionExpansion":          map[string]any{},
+		"setupRun":                  nil,
+		"jobHistory":                []any{},
+		"dismissedJobIDs":           []any{},
+		"iconSet":                   "platform",
 		"colorTheme":                "system",
 		"useNamesInLinks":           true,
 		"healthTasksAcknowledged":   false,
@@ -1164,6 +1167,12 @@ func applyBundleStatePatch(current, patch map[string]any) {
 	}
 }
 
+// Optional white-box test hooks (nil in production).
+var (
+	testHookBeforeStateWriteAdmit func()
+	testHookAfterStateWriteWait   func()
+)
+
 func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, verify func() error) (map[string]any, error) {
 	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
 	if err != nil {
@@ -1182,7 +1191,16 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 		return nil, mapBundleStateError(serr)
 	}
 
+	if testHookBeforeStateWriteAdmit != nil {
+		testHookBeforeStateWriteAdmit()
+	}
+	s.bundleMu.RLock()
+	if s.setupContextChanging {
+		s.bundleMu.RUnlock()
+		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+	}
 	s.admittedStateWritesWg.Add(1)
+	s.bundleMu.RUnlock()
 	defer s.admittedStateWritesWg.Done()
 
 	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
