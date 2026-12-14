@@ -161,12 +161,27 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   assert.equal(await formats.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
   assert.equal(await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
   assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
-  await page.route("**/api/next/references", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.status.managedResources.shared = { ...(body.status.managedResources.shared ?? {}), aadr: "installed" };
-    await route.fulfill({ response, json: body });
-  });
+  await page.route("**/api/next/references", (route) =>
+    route.fulfill({
+      json: {
+        status: {
+          referenceLibrary: { path: "/fixtures/ref", exists: true },
+          referenceGenomeLibrary: { available: true },
+          genomes: [],
+          annotations: {},
+          managedResources: {
+            hg38: { "microarray-targets": "installed" },
+            hg19: { "microarray-targets": "installed" },
+            shared: { aadr: "installed" },
+          },
+          vepCache: { versions: [] },
+        },
+        listing: { genomes: [] },
+        removalAllowed: false,
+        downloadsAvailable: true,
+      },
+    })
+  );
   await go("microarray");
   await formats.getByRole("button", { name: "Select recommended" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);

@@ -12,12 +12,31 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
+const installedAadrReferences = () => ({
+  status: {
+    referenceLibrary: { path: "/fixtures/ref", exists: true },
+    referenceGenomeLibrary: { available: true },
+    genomes: [],
+    annotations: {},
+    managedResources: {
+      hg38: { "microarray-targets": "installed" },
+      hg19: { "microarray-targets": "installed" },
+      shared: { aadr: "installed" },
+    },
+    vepCache: { versions: [] },
+  },
+  listing: { genomes: [] },
+  removalAllowed: false,
+  downloadsAvailable: true,
+});
+
 test(
   "DNA-test restores a non-first library source and submitted formats after navigation",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
     const outbound = [];
     page.on("request", (request) => {
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
@@ -222,12 +241,7 @@ test(
     await assertMainFits(page);
 
     // Once the unified AADR package is installed, HO, 1240K, and 2M all unlock together.
-    await page.route("**/api/next/references", async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      body.status.managedResources.shared = { ...(body.status.managedResources.shared ?? {}), aadr: "installed" };
-      await route.fulfill({ response, json: body });
-    });
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
     await page.reload();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
     await aadr1240k.waitFor();

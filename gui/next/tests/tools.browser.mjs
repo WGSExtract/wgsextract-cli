@@ -872,7 +872,7 @@ test(
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
     await page.route("**/v1/ops/microarray", (route) => route.fulfill({ json: operation }));
     await page.route("**/api/next/references", (route) =>
-      route.fulfill({ json: microarrayReferencesFixture("missing") })
+      route.fulfill({ json: microarrayReferencesFixture("installed") })
     );
     const explicitRef = Promise.withResolvers();
     await page.route("**/v1/estimate", async (route) => {
