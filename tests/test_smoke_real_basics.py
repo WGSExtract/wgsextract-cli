@@ -1,21 +1,19 @@
 import glob
 import gzip
-import io
 import os
 import shutil
 import subprocess
-import sys
 
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.microarray_helpers import kit_text
-from tests.prepared_data import cacheable_tool, prepared_files
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
+    get_cli_command,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
@@ -30,6 +28,7 @@ from tests.vcf_pipeline_helpers import (
     fast_bgzip_index_text,
     fast_tabix_tsv,
 )
+from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = [
     pytest.mark.usefixtures("reuse_tool_versions"),
@@ -52,13 +51,20 @@ def run_cli(
     stdin_str: str | None = None,
     timeout: float | None = None,
 ) -> tuple[int, str, str]:
-    """Run CLI in-process (feeding ``sys.stdin`` when pipe input is provided)."""
-    del timeout
+    """Run CLI in-process (or as a real subprocess when stdin is piped)."""
     merged_env = {**os.environ, **env} if env else None
     if stdin_str is not None:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(sys, "stdin", io.StringIO(stdin_str))
-            return run_cli_in_process(args, env=merged_env)
+        proc = subprocess.run(
+            [*get_cli_command(), *args],
+            input=stdin_str,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=merged_env,
+            timeout=30.0 if timeout is None else timeout,
+            check=False,
+        )
+        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
     return run_cli_in_process(args, env=merged_env)
 
 
@@ -80,45 +86,54 @@ def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
-    def _generate(dest: str) -> None:
-        rc, _stdout, stderr = run_cli_in_process(
-            [
-                "qc",
-                "fake-data",
-                "--outdir",
-                dest,
-                "--build",
-                "hg38",
-                "--type",
-                "fastq",
-                "--coverage",
-                "0.01",
-                "--seed",
-                "123",
-                "--ref",
-                dest,
-            ]
-        )
-        assert rc == 0, stderr
-
-    samtools = shutil.which("samtools")
-    if samtools is None or not cacheable_tool(samtools):
-        fastq_dir = str(tmp_path_factory.mktemp("align_fastq"))
-        _generate(fastq_dir)
-        return fastq_dir
-
-    def _build(staging) -> None:
-        _generate(str(staging))
-
-    prepared = prepared_files(
-        b"smoke-align-fastq:hg38:0.01:123",
-        str(os.path.realpath(samtools)),
-        ("fake_R1.fastq.gz", "fake_R2.fastq.gz", "fake_ref_hg38_scaled.fa"),
-        _build,
-    )
-    return str(prepared)
+    """Session-scoped synthetic FASTQ + reference shared across xdist workers."""
+    base = tmp_path_factory.getbasetemp()
+    shared_parent = (
+        base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    ) / "smoke-align-fastq"
+    ready_dir = shared_parent / "ready"
+    ready_marker = ready_dir / ".ready"
+    if ready_marker.is_file():
+        return str(ready_dir)
+    shared_parent.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(shared_parent / "build.lock")):
+        if ready_marker.is_file():
+            return str(ready_dir)
+        staging = shared_parent / f"staging-{os.getpid()}"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            rc, _stdout, stderr = run_cli_in_process(
+                [
+                    "qc",
+                    "fake-data",
+                    "--outdir",
+                    str(staging),
+                    "--build",
+                    "hg38",
+                    "--type",
+                    "fastq",
+                    "--coverage",
+                    "0.01",
+                    "--seed",
+                    "123",
+                    "--ref",
+                    str(staging),
+                ]
+            )
+            assert rc == 0, stderr
+            (staging / ".ready").write_text("ok\n", encoding="utf-8")
+            if ready_dir.exists():
+                shutil.rmtree(ready_dir)
+            staging.rename(ready_dir)
+        except BaseException:
+            if staging.exists():
+                shutil.rmtree(staging)
+            raise
+    return str(ready_dir)
 
 
 @pytest.fixture(scope="session", autouse=True)

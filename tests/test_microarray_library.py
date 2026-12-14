@@ -11,6 +11,8 @@ import gzip
 import json
 import random
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,12 +139,39 @@ def _copy_hs38(inputs: SimpleNamespace, dest_dir: Path) -> Path:
 
 
 def _run(
-    config: Path, bam: str, fasta: Path | str, outdir: Path, *extra: str
+    config: Path,
+    bam: str,
+    fasta: Path | str,
+    outdir: Path,
+    *extra: str,
+    in_process: bool = True,
 ) -> SimpleNamespace:
-    rc, stdout, stderr = run_cli_in_process(
-        ["--config", str(config), "microarray", "--formats", "23andme_v3"]
-        + ["--input", bam, "--ref", str(fasta), "--outdir", str(outdir), *extra]
-    )
+    args = [
+        "--config",
+        str(config),
+        "microarray",
+        "--formats",
+        "23andme_v3",
+        "--input",
+        bam,
+        "--ref",
+        str(fasta),
+        "--outdir",
+        str(outdir),
+        *extra,
+    ]
+    if not in_process:
+        proc = subprocess.run(
+            [sys.executable, "-m", "wgsextract_cli.main", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        return SimpleNamespace(
+            returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr
+        )
+    rc, stdout, stderr = run_cli_in_process(args)
     return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
 
 
@@ -170,12 +199,19 @@ EXPECTED = {rsid: genotype for rsid, _, genotype in MARKERS}
 def test_microarray_calls_the_chip_markers_on_the_bootstrap_target(
     tmp_path: Path, _library_inputs: SimpleNamespace
 ) -> None:
+    # Real subprocess contract: proves config loading and kit output across a process boundary.
     library = tmp_path / "reference"
     shutil.copytree(_library_inputs.bootstrapped, library)
     fasta = library / "genomes" / "hg19.fa"
     outdir = tmp_path / "out"
 
-    run = _run(_config(tmp_path, library), _library_inputs.bam, fasta, outdir)
+    run = _run(
+        _config(tmp_path, library),
+        _library_inputs.bam,
+        fasta,
+        outdir,
+        in_process=False,
+    )
 
     assert run.returncode == 0, run.stderr
     assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED

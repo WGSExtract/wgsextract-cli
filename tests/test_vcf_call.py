@@ -289,7 +289,7 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(
 
 @pytest.fixture(scope="module")
 def _male_crams(tmp_path_factory: pytest.TempPathFactory):
-    """Build each read-only male chrX CRAM + workspace metadata once per module."""
+    """Build each read-only chrX CRAM + reference once per module."""
     root = tmp_path_factory.mktemp("vcf-call-male-crams")
     cache: dict[str | None, Namespace] = {}
 
@@ -297,15 +297,26 @@ def _male_crams(tmp_path_factory: pytest.TempPathFactory):
         if name not in cache:
             slot = root / ("unnamed" if name is None else "named")
             read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
-            sample = snp_sample(slot / "sample folder", read_group, contig="chrX")
-            run_wgsextract(
-                "sample", "set", "--input", sample.cram, "--sex", "Male",
-                "--platform", "illumina",
-            )  # fmt: skip
-            cache[name] = sample
+            cache[name] = snp_sample(slot / "sample folder", read_group, contig="chrX")
         return cache[name]
 
     return get
+
+
+def _male_cram(tmp_path: Path, _male_crams, name: str | None) -> Namespace:
+    """Give each test its own writable sample workspace for ``sample set``."""
+    base = _male_crams(name)
+    workspace = tmp_path / "sample folder"
+    workspace.mkdir(parents=True, exist_ok=True)
+    src_cram = Path(base.cram)
+    dst_cram = workspace / src_cram.name
+    shutil.copyfile(src_cram, dst_cram)
+    shutil.copyfile(f"{src_cram}.crai", f"{dst_cram}.crai")
+    run_wgsextract(
+        "sample", "set", "--input", str(dst_cram), "--sex", "Male",
+        "--platform", "illumina",
+    )  # fmt: skip
+    return Namespace(cram=str(dst_cram), ref=base.ref, calls=base.calls)
 
 
 @needs_htslib
@@ -313,7 +324,7 @@ def _male_crams(tmp_path_factory: pytest.TempPathFactory):
 def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
     tmp_path: Path, _male_crams, name: str | None
 ) -> None:
-    sample = _male_crams(name)
+    sample = _male_cram(tmp_path, _male_crams, name)
     out = tmp_path / "gvcf output"
 
     roles, document = _call(
@@ -335,7 +346,7 @@ def test_1865_gvcf_preserves_spaced_cram_sample_and_male_ploidy(
 def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     tmp_path: Path, _male_crams
 ) -> None:
-    sample = _male_crams("Sample name")
+    sample = _male_cram(tmp_path, _male_crams, "Sample name")
     table = tmp_path / "custom ploidy.txt"
     table.write_text("chrX 1 1300 M 1\nchrX 1 3000 F 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "gvcf output"

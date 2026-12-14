@@ -102,21 +102,6 @@ def _indexed_tsv(path: Path, header: str, rows: list[str]) -> str:
     return out
 
 
-def _vcf_body_text(path: Path) -> str:
-    with gzip.open(path, "rt", encoding="utf-8") as stream:
-        return "".join(line for line in stream if not line.startswith("#"))
-
-
-def _vcf_header_text(path: Path) -> str:
-    with gzip.open(path, "rt", encoding="utf-8") as stream:
-        lines: list[str] = []
-        for line in stream:
-            if not line.startswith("#"):
-                break
-            lines.append(line)
-    return "".join(lines)
-
-
 def _run_chain_cli(args: list[str]) -> tuple[int, str, str]:
     return _run_main_in_process(args)
 
@@ -157,12 +142,17 @@ def chain_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path
 
 
-def _install_shared_revel(chain_inputs: Path, dest: Path) -> None:
+def _install_shared_revel(
+    chain_inputs: Path, dest: Path, *, include_index: bool = True
+) -> None:
     shutil.copyfile(chain_inputs / "revel.tsv.gz", dest)
     tbi = Path(f"{dest}.tbi")
-    shutil.copyfile(chain_inputs / "revel.tsv.gz.tbi", tbi)
-    st = dest.stat()
-    os.utime(tbi, (st.st_atime, st.st_mtime + 1.0))
+    if include_index:
+        shutil.copyfile(chain_inputs / "revel.tsv.gz.tbi", tbi)
+        st = dest.stat()
+        os.utime(tbi, (st.st_atime, st.st_mtime + 1.0))
+    else:
+        tbi.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -256,7 +246,14 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
         (selected,) = (out / "chain_select").glob("*.vcf.gz")
         assert _query(selected, "%CHROM\n") == ["chr1"] * 5
         target = out / "chain_annotated.vcf.gz"
-        assert _vcf_body_text(target) == full_slice
+        assert (
+            subprocess.check_output(
+                [_tool("bcftools"), "view", "-H", str(target)],
+                text=True,
+                encoding="utf-8",
+            )
+            == full_slice
+        )
         for child in ("clinvar", "revel"):
             (manifest,) = out.glob(f"chain_step_*_{child}/manifests/*.manifest.json")
             expected = None if threads == "auto" else int(threads)
@@ -590,7 +587,9 @@ def test_1291_empty_target_keeps_the_bigwig_annotation_header(
     assert code == 0, (stdout, errors)
     vcf = out / "chain_annotated.vcf.gz"
     assert _query(vcf) == []
-    assert "##INFO=<ID=GERP," in _vcf_header_text(vcf)
+    assert "##INFO=<ID=GERP," in subprocess.check_output(
+        [_tool("bcftools"), "view", "-h", str(vcf)], text=True, encoding="utf-8"
+    )
 
 
 def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
@@ -606,7 +605,9 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
     assert not (out / "chain_annotated.vcf.gz").exists()
     revisited = out / "chain_step_1_clinvar" / "clinvar_annotated.vcf.gz"
     original_mtime = revisited.stat().st_mtime_ns
-    _install_shared_revel(chain_inputs, revel)
+    # Leave .tbi absent so the resumed chain must index the BGZF REVEL table.
+    _install_shared_revel(chain_inputs, revel, include_index=False)
+    assert not Path(f"{revel}.tbi").exists()
 
     def rerun(annotations: str, *options: str) -> list[tuple[str, str]]:
         code, stdout, errors = _run_chain_cli(
@@ -622,6 +623,7 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
         ("clinvar:1", "skip"),
         ("revel:2", "run"),
     ]
+    assert Path(f"{revel}.tbi").is_file()
     assert revisited.stat().st_mtime_ns == original_mtime
     final = out / "chain_annotated.vcf.gz"
     assert "snv:Pathogenic:0.9" in _query(final, "%ID:%CLNSIG:%REVEL\n")
