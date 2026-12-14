@@ -53,6 +53,30 @@ var (
 		"working_copy_idle_hours": "storage",
 	}
 
+	// configAliasOrder preserves the exact deterministic precedence of CONFIG_ALIASES
+	// in src/wgsextract_cli/core/config.py (e.g. dataset_library before genome_library before genomes).
+	configAliasOrder = []struct {
+		alias     string
+		canonical string
+	}{
+		{"input", "input_path"},
+		{"outdir", "output_directory"},
+		{"ref", "reference_fasta"},
+		{"reflib", "reference_library"},
+		{"dataset_library", "mygenomes_library"},
+		{"genome_library", "mygenomes_library"},
+		{"genomes", "mygenomes_library"},
+		{"threads", "cpu_threads"},
+		{"memory", "memory_limit"},
+		{"haplogrep_path", "haplogrep_executable"},
+		{"haplocheck_path", "haplocheck_executable"},
+		{"jar_dir", "jar_directory"},
+		{"vep_cache", "vep_cache_directory"},
+		{"input_vcf", "default_input_vcf"},
+		{"mother_vcf", "mother_vcf_path"},
+		{"father_vcf", "father_vcf_path"},
+	}
+
 	// configAliases mirrors CONFIG_ALIASES in src/wgsextract_cli/core/config.py.
 	configAliases = map[string]string{
 		"input":           "input_path",
@@ -1479,9 +1503,9 @@ func extractEditableSettings(doc map[string]any) map[string]any {
 		} else if v, exists := doc[k]; exists {
 			values[k] = v
 		} else {
-			for alias, canonical := range configAliases {
-				if canonical == k {
-					if av, aok := doc[alias]; aok {
+			for _, pair := range configAliasOrder {
+				if pair.canonical == k {
+					if av, aok := doc[pair.alias]; aok {
 						values[k] = av
 						break
 					}
@@ -1580,6 +1604,14 @@ func (s *Server) activeCLIInstallRoot() string {
 		}
 		if pyPF.ResolvePython != nil {
 			if pyPath, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
+				supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
+				if supportDir == "" {
+					supportDir = runner.AppSupportDirectory()
+				}
+				if rtExec, rtAppDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" &&
+					filepath.Clean(rtExec) == filepath.Clean(pyPath) {
+					return rtAppDir
+				}
 				return cliRootForPython(pyPath)
 			}
 		}
@@ -1590,14 +1622,15 @@ func (s *Server) activeCLIInstallRoot() string {
 	if appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")); appDir != "" {
 		return filepath.Clean(appDir)
 	}
-	// Exact same default-runtime fallback as daemon/cmd/wgsextractd/main.go:441-453.
+	// Exact same default-runtime fallback as daemon/cmd/wgsextractd/main.go:441-453,
+	// preserving the owning app directory even for detached Pixi environments.
 	supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
 	if supportDir == "" {
 		supportDir = runner.AppSupportDirectory()
 	}
 	if supportDir != "" {
-		if pyPath, _ := jobs.ResolveInstalledRuntimePython(supportDir); pyPath != "" {
-			return cliRootForPython(pyPath)
+		if _, appDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); appDir != "" {
+			return appDir
 		}
 		defaultAppDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
 		if info, err := os.Stat(defaultAppDir); err == nil && info.IsDir() {
@@ -1667,7 +1700,7 @@ func (s *Server) readMachineConfigTOMLDoc() (map[string]any, error) {
 }
 
 // normalizeConfigAliases maps legacy config.toml aliases onto canonical keys on
-// a single TOML layer (matching core/config.py:378-380) without dropping canonical keys.
+// a single TOML layer in deterministic Python CONFIG_ALIASES order (matching core/config.py:378-380).
 func normalizeConfigAliases(doc map[string]any) map[string]any {
 	if len(doc) == 0 {
 		return map[string]any{}
@@ -1676,12 +1709,12 @@ func normalizeConfigAliases(doc map[string]any) map[string]any {
 	for k, v := range doc {
 		out[k] = v
 	}
-	for alias, canonical := range configAliases {
-		if val, hasAlias := out[alias]; hasAlias {
-			if _, hasCanonical := out[canonical]; !hasCanonical {
-				out[canonical] = val
+	for _, pair := range configAliasOrder {
+		if val, hasAlias := out[pair.alias]; hasAlias {
+			if _, hasCanonical := out[pair.canonical]; !hasCanonical {
+				out[pair.canonical] = val
 			}
-			delete(out, alias)
+			delete(out, pair.alias)
 		}
 	}
 	return out

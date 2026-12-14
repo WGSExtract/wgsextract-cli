@@ -724,12 +724,13 @@ def test_pgs_metadata_and_local_license_header_enforcement(
     assert pgs_license_text_allowed_use(
         "Freely available to the academic community for research use."
     ) == ("personal", "academic")
-    # Permissive / attribution-only / non-NC / unknown custom licences stay unblocked.
+    # Permissive / attribution-only / negated / non-NC / unknown custom licences stay unblocked.
     for unblocked in (
         "Creative Commons Attribution 4.0 International (CC BY 4.0).",
         "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
         "Commercial use requires attribution.",
         "Commercial use requires citation.",
+        "Commercial use requires no additional permission.",
         "MIT License",
         "Custom laboratory terms",
         None,

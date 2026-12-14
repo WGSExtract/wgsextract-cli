@@ -496,6 +496,79 @@ func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
 		}
 	})
 
+	// 1b. Detached Pixi environment whose Python lives outside appDir still finds appDir/install.toml!
+	t.Run("detached Pixi environment resolves owning appDir install.toml", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("WGSEXTRACT_CLI_ROOT", "")
+		t.Setenv("WGSEXTRACT_APP_DIR", "")
+		t.Setenv("XDG_DATA_HOME", tmp)
+		t.Setenv("LOCALAPPDATA", tmp)
+		t.Setenv("HOME", tmp)
+		t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "wgse-detached-pixi-test")
+
+		supportDir := runner.AppSupportDirectory()
+		appDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
+		if err := os.MkdirAll(filepath.Join(appDir, ".pixi"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Detached Pixi env prefix lives completely outside appDir.
+		detachedPrefix := filepath.Join(tmp, "detached-pixi-prefix")
+		detachedPyDir := filepath.Join(detachedPrefix, "bin")
+		pyName := "python"
+		if filepath.Separator == '\\' {
+			detachedPyDir = detachedPrefix
+			pyName = "python.exe"
+		}
+		if err := os.MkdirAll(detachedPyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(detachedPyDir, pyName), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		activation := `{"prefix":"` + filepath.ToSlash(detachedPrefix) + `"}`
+		if err := os.WriteFile(filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), []byte(activation), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		machineData := filepath.Join(tmp, "detached-machine-data")
+		if err := os.MkdirAll(machineData, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		installRecord := "scope = \"machine\"\ndata_root = \"" + filepath.ToSlash(machineData) + "\"\n"
+		if err := os.WriteFile(filepath.Join(appDir, "install.toml"), []byte(installRecord), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(machineData, "config.toml"), []byte("use_type = \"commercial\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		userCfg := filepath.Join(tmp, "user-config.toml")
+		appSettingsFile := filepath.Join(tmp, "settings.json")
+		if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			ConfigFilePath:      userCfg,
+			AppSettingsFilePath: appSettingsFile,
+			DetectNetworkCost:   func() string { return "unconstrained" },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+		resp, iobioErr := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+			"consentVersion": geneIobioConsentVer,
+			"gene":           "BRCA1",
+			"build":          "hg38",
+		}, desktopHdr)
+		if resp.StatusCode != http.StatusForbidden || iobioErr["code"] != "use_type_disallowed" {
+			t.Fatalf("detached Pixi machine discovery = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, iobioErr)
+		}
+	})
+
 	// 2. Per-user CLI MUST NOT fall through to an unrelated machine-wide install.
 	t.Run("per-user CLI does not inherit unrelated machine install", func(t *testing.T) {
 		tmp := t.TempDir()
@@ -623,5 +696,20 @@ func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
 	savedValues, _ := saveBody["values"].(map[string]any)
 	if savedValues["output_directory"] != userFinalOut {
 		t.Fatalf("saved output_directory = %v, want %q", savedValues["output_directory"], userFinalOut)
+	}
+
+	// Deterministic alias precedence: dataset_library must win over genomes in the same layer.
+	for iter := 0; iter < 20; iter++ {
+		merged := normalizeConfigAliases(map[string]any{
+			"genomes":         "/from/genomes",
+			"genome_library":  "/from/genome_library",
+			"dataset_library": "/from/dataset_library",
+		})
+		if merged["mygenomes_library"] != "/from/dataset_library" {
+			t.Fatalf("iter %d: mygenomes_library = %v, want /from/dataset_library", iter, merged["mygenomes_library"])
+		}
+		if _, left := merged["genomes"]; left {
+			t.Fatalf("iter %d: stale alias 'genomes' not removed after normalization", iter)
+		}
 	}
 }
