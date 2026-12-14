@@ -499,6 +499,12 @@ def _index_name_uses(
                 shadowed.add(arg.arg)
         elif isinstance(node, ast.ClassDef):
             shadowed.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            shadowed.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            shadowed.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            shadowed.add(node.rest)
         elif isinstance(node, ast.Name):
             by_name.setdefault(node.id, []).append(node)
     return shadowed, by_name
@@ -867,18 +873,29 @@ def _is_lazy_true_build_parser(call: ast.Call) -> bool:
     )
 
 
-def _unconditional_top_level_aliases(
-    tree: ast.Module,
-    nodes: list[ast.AST],
-    target_mod: str,
-    shadowed: set[str],
-) -> set[str]:
-    """Return top-level ``import <target_mod> [as alias]`` names never rebound, deleted, or shadowed."""
+def _mutated_or_rebound_names(
+    nodes: list[ast.AST], shadowed: set[str]
+) -> tuple[set[str], dict[str, int]]:
+    """Collect names rebound, deleted, pattern/except-bound, or attribute-written, plus import counts."""
     rebound: set[str] = set(shadowed)
     import_counts: dict[str, int] = {}
     for node in nodes:
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             rebound.add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        ):
+            root: ast.AST = node.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name):
+                rebound.add(root.id)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            rebound.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            rebound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            rebound.add(node.rest)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 local = alias.asname or alias.name.partition(".")[0]
@@ -888,6 +905,17 @@ def _unconditional_top_level_aliases(
                 if alias.name != "*":
                     local = alias.asname or alias.name
                     import_counts[local] = import_counts.get(local, 0) + 1
+    return rebound, import_counts
+
+
+def _unconditional_top_level_aliases(
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    target_mod: str,
+    shadowed: set[str],
+) -> set[str]:
+    """Return top-level ``import <target_mod> [as alias]`` names never rebound, deleted, shadowed, or attr-written."""
+    rebound, import_counts = _mutated_or_rebound_names(nodes, shadowed)
     aliases: set[str] = set()
     for stmt in tree.body:
         if isinstance(stmt, ast.Import):
@@ -904,21 +932,8 @@ def _unconditional_patch_bindings(
     nodes: list[ast.AST],
     shadowed: set[str],
 ) -> tuple[set[str], set[str], set[str]]:
-    """Return unshadowed, never-rebound top-level ``(patch_funcs, mock_mods, unittest_mods)``."""
-    rebound: set[str] = set(shadowed)
-    import_counts: dict[str, int] = {}
-    for node in nodes:
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            rebound.add(node.id)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.partition(".")[0]
-                import_counts[local] = import_counts.get(local, 0) + 1
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if alias.name != "*":
-                    local = alias.asname or alias.name
-                    import_counts[local] = import_counts.get(local, 0) + 1
+    """Return unshadowed, never-rebound, never-attr-written top-level ``(patch_funcs, mock_mods, unittest_mods)``."""
+    rebound, import_counts = _mutated_or_rebound_names(nodes, shadowed)
     patch_funcs: set[str] = set()
     mock_mods: set[str] = set()
     unittest_mods: set[str] = set()

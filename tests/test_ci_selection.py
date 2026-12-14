@@ -2534,6 +2534,33 @@ def test_2606_r4_dunder_getattr_key_in_lazy_exports_fails_open(
             "        main()\n"
             'def test_fake(): _run("reads")\n',
         ),
+        (
+            "match_case_rebound_pytest_alias",
+            "import pytest\n"
+            "import pytest as p\n"
+            "from wgsextract_cli.main import main\n"
+            "class factory:\n"
+            '    @staticmethod\n    def param(_x): return ("vcf",)\n'
+            "match factory:\n"
+            "    case p:\n"
+            "        pass\n"
+            '@pytest.mark.parametrize("argv", [p.param(("reads",))])\n'
+            "def test_mp(argv): main(argv)\n",
+        ),
+        (
+            "mutated_mock_patch_attribute",
+            "import contextlib, sys\n"
+            "from unittest import mock\n"
+            "from wgsextract_cli.main import main\n"
+            "class fake:\n"
+            "    @staticmethod\n"
+            "    def object(_o, _a, _v): return contextlib.nullcontext()\n"
+            "mock.patch = fake\n"
+            "def _run(*argv):\n"
+            '    with mock.patch.object(sys, "argv", ["wgsextract", *argv]):\n'
+            "        main()\n"
+            'def test_mp2(): _run("reads")\n',
+        ),
     ],
 )
 def test_2606_r5_p1_fail_closed_regressions(
