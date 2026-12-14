@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -86,6 +87,18 @@ func relocateAnyStringsChanged(v any, from, to string) (any, bool) {
 	}
 }
 
+func slicePrefixEqual(prefix, full []any) bool {
+	if len(full) < len(prefix) {
+		return false
+	}
+	for i := range prefix {
+		if !reflect.DeepEqual(prefix[i], full[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // revertRelocatedValue performs a 3-way rollback merge of (orig, written, cur) for config.toml
 // when another writer modified the file between forward relocation and rollback. Only values
 // that our forward move rewrote (orig != written) and that still hold our rewritten value
@@ -131,64 +144,76 @@ func revertRelocatedValue(orig, written, cur any) (any, bool) {
 		if !oOK || !wOK || len(oSlice) != len(wSlice) {
 			return cur, false
 		}
-		out := make([]any, len(c))
-		copy(out, c)
-		changed := false
-		rewritten := make(map[string][]string)
-		matchedIdx := make([]bool, len(c))
-
-		if len(c) == len(wSlice) {
-			for i := range c {
-				cs, cStr := c[i].(string)
-				os, oStr := oSlice[i].(string)
-				ws, wStr := wSlice[i].(string)
-				if cStr && oStr && wStr {
-					if os != ws {
-						if cs == ws {
-							out[i] = os
-							matchedIdx[i] = true
-							changed = true
-						} else {
-							rewritten[ws] = append(rewritten[ws], os)
-						}
-					} else if cs == ws {
-						// Pre-existing unchanged value at the same slot; do not revert it.
-						matchedIdx[i] = true
-					}
-					continue
-				}
+		// Match by position when the slice kept the same length or appended onto an
+		// unchanged prefix, recursing into nested maps/tables and slices while leaving
+		// any appended suffix untouched.
+		if len(c) == len(wSlice) || (len(c) > len(wSlice) && slicePrefixEqual(wSlice, c)) {
+			out := make([]any, len(c))
+			copy(out, c)
+			changed := false
+			for i := range wSlice {
 				rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
 				out[i] = rv
 				if ch {
 					changed = true
 				}
-				matchedIdx[i] = true
 			}
-		} else {
-			for i := range oSlice {
-				os, oStr := oSlice[i].(string)
-				ws, wStr := wSlice[i].(string)
-				if oStr && wStr && os != ws {
-					rewritten[ws] = append(rewritten[ws], os)
-				}
+			if !changed {
+				return cur, false
 			}
+			return out, true
 		}
 
-		if len(rewritten) > 0 {
-			for i, item := range out {
-				if matchedIdx[i] {
-					continue
+		// Non-prefix length change (e.g. removal or prepend): revert only unambiguous
+		// string rewrites where every occurrence of the written string came from the
+		// same orig != written rewrite and cur has no more copies than were rewritten.
+		// Ambiguous or reordered elements are preserved conservatively.
+		type rewriteMapping struct {
+			orig      string
+			count     int
+			ambiguous bool
+		}
+		mappings := make(map[string]*rewriteMapping)
+		for i := range wSlice {
+			ws, wStr := wSlice[i].(string)
+			os, oStr := oSlice[i].(string)
+			if !wStr || !oStr {
+				continue
+			}
+			m := mappings[ws]
+			if os == ws {
+				if m == nil {
+					mappings[ws] = &rewriteMapping{ambiguous: true}
+				} else {
+					m.ambiguous = true
 				}
-				cs, ok := item.(string)
-				if !ok {
-					continue
-				}
-				if queue := rewritten[cs]; len(queue) > 0 {
-					out[i] = queue[0]
-					rewritten[cs] = queue[1:]
+				continue
+			}
+			if m == nil {
+				mappings[ws] = &rewriteMapping{orig: os, count: 1}
+			} else if m.ambiguous || m.orig != os {
+				m.ambiguous = true
+			} else {
+				m.count++
+			}
+		}
+		curCounts := make(map[string]int)
+		for _, item := range c {
+			if cs, ok := item.(string); ok {
+				curCounts[cs]++
+			}
+		}
+		out := make([]any, len(c))
+		changed := false
+		for i, item := range c {
+			if cs, ok := item.(string); ok {
+				if m := mappings[cs]; m != nil && !m.ambiguous && curCounts[cs] <= m.count {
+					out[i] = m.orig
 					changed = true
+					continue
 				}
 			}
+			out[i] = item
 		}
 		if !changed {
 			return cur, false

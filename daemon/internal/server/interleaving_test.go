@@ -893,6 +893,151 @@ func TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit(t *testi
 			t.Fatalf("rollback corrupted pre-existing external_dest %q, got %q", preExistingDest, got)
 		}
 	})
+
+	t.Run("array_prefix_and_nested_tables", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		oldWS := filepath.Join(tmp, "ws-old")
+		newWS := filepath.Join(tmp, "ws-new")
+		extraPath := filepath.Join(tmp, "extra-root")
+
+		writeMinimalBundleManifest(t, bundle1, "bundle-one")
+		if err := os.MkdirAll(oldWS, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Case 1: [new/x, old/x] -> rewritten [new/x, new/x] + concurrent append extra.
+		// Positional prefix matching must preserve slot 0 (new/x) and restore slot 1 (old/x).
+		newX := filepath.Join(newWS, "shared")
+		oldX := filepath.Join(oldWS, "shared")
+
+		// Case 2: array of tables with a relocated table + pre-existing table + appended table.
+		oldT1 := filepath.Join(oldWS, "table-one")
+		newT2 := filepath.Join(newWS, "table-two")
+		newT3 := filepath.Join(newWS, "table-three")
+
+		// Case 3: ambiguous removal from [new/dup, old/dup] -> [new/dup, new/dup] -> [new/dup].
+		newDup := filepath.Join(newWS, "dup")
+		oldDup := filepath.Join(oldWS, "dup")
+
+		cfgPath := filepath.Join(oldWS, "config.toml")
+		if err := writeConfigTOMLDocAtomically(cfgPath, map[string]any{
+			"ordered_paths":   []any{newX, oldX},
+			"ambiguous_paths": []any{newDup, oldDup},
+			"entries": []any{
+				map[string]any{"name": "moved", "dir": oldT1},
+				map[string]any{"name": "preexisting", "dir": newT2},
+			},
+		}); err != nil {
+			t.Fatalf("write config.toml: %v", err)
+		}
+
+		initStateRaw, _ := json.Marshal(map[string]any{
+			"configFilePaths": map[string]any{"main": cfgPath},
+		})
+		statePath := filepath.Join(bundle1, "state.json")
+		if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        oldWS,
+			ConfigFilePath:      cfgPath,
+			AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+		})
+		if err != nil {
+			t.Fatalf("New server: %v", err)
+		}
+		defer srv.Close()
+
+		var hookErr error
+		var once sync.Once
+		srv.onBeforeStateWriteAdmit = func() {
+			once.Do(func() {
+				movedCfg := filepath.Join(newWS, "config.toml")
+				hookErr = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
+					doc, rerr := readConfigTOMLDoc(lockedTarget)
+					if rerr != nil {
+						return rerr
+					}
+					if ordered, ok := doc["ordered_paths"].([]any); ok {
+						doc["ordered_paths"] = append(ordered, extraPath)
+					}
+					if entries, ok := doc["entries"].([]any); ok {
+						doc["entries"] = append(entries, map[string]any{
+							"name": "added",
+							"dir":  newT3,
+						})
+					}
+					doc["ambiguous_paths"] = []any{newDup}
+					return writeConfigTOMLDocAtomically(lockedTarget, doc)
+				})
+				_ = os.Remove(statePath)
+				_ = os.Mkdir(statePath, 0o700)
+			})
+		}
+
+		moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+		moveRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		}))
+
+		if hookErr != nil {
+			t.Fatalf("interleaving hook failed: %v", hookErr)
+		}
+		if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+			t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+		}
+		if got := srv.activeWorkspaceDir(); got != oldWS {
+			t.Fatalf("expected active workspace to remain %q after rollback, got %q", oldWS, got)
+		}
+
+		gotDoc, err := readConfigTOMLDoc(cfgPath)
+		if err != nil {
+			t.Fatalf("read restored config.toml: %v", err)
+		}
+
+		// Verify Case 1: [new/x, old/x, extra] (NOT [old/x, new/x, extra]!).
+		gotOrdered, _ := gotDoc["ordered_paths"].([]any)
+		wantOrdered := []string{newX, oldX, extraPath}
+		if len(gotOrdered) != len(wantOrdered) {
+			t.Fatalf("ordered_paths len = %d (%#v), want %#v", len(gotOrdered), gotOrdered, wantOrdered)
+		}
+		for i, want := range wantOrdered {
+			if got, _ := gotOrdered[i].(string); got != want {
+				t.Fatalf("ordered_paths[%d] = %q, want %q (all=%#v)", i, got, want, gotOrdered)
+			}
+		}
+
+		// Verify Case 2: array of tables reverted original moved table while keeping pre-existing & appended tables.
+		gotEntries, _ := gotDoc["entries"].([]any)
+		wantEntries := []struct {
+			name string
+			dir  string
+		}{
+			{name: "moved", dir: oldT1},
+			{name: "preexisting", dir: newT2},
+			{name: "added", dir: newT3},
+		}
+		if len(gotEntries) != len(wantEntries) {
+			t.Fatalf("entries len = %d (%#v), want %d", len(gotEntries), gotEntries, len(wantEntries))
+		}
+		for i, want := range wantEntries {
+			tbl, _ := gotEntries[i].(map[string]any)
+			if tbl["name"] != want.name || tbl["dir"] != want.dir {
+				t.Fatalf("entries[%d] = %#v, want name=%q dir=%q", i, tbl, want.name, want.dir)
+			}
+		}
+
+		// Verify Case 3: ambiguous removal left conservatively untouched as [new/dup].
+		gotAmbig, _ := gotDoc["ambiguous_paths"].([]any)
+		if len(gotAmbig) != 1 || gotAmbig[0] != newDup {
+			t.Fatalf("ambiguous_paths = %#v, want conservative [%q]", gotAmbig, newDup)
+		}
+	})
 }
 
 // TestInterleavingWorkspaceMoveFailedRollbackPersistsDestinationAcrossRestart deterministically
