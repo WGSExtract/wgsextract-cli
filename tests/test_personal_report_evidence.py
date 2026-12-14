@@ -166,7 +166,9 @@ def _copy_provenance_stage(
             shutil.copy2(src, dst)
 
 
-def _cached_provenance_workspace(cache_dir: Path) -> tuple[Path, str]:
+def _cached_provenance_workspace(
+    cache_dir: Path,
+) -> tuple[Path, str, tuple[str, str]]:
     samtools = get_tool_path("samtools")
     assert samtools is not None
     entries = (("first", "A"), ("second", "T"))
@@ -185,43 +187,67 @@ def _cached_provenance_workspace(cache_dir: Path) -> tuple[Path, str]:
                 ],
                 directory / "sample.bam",
             )
-        for argv in (
+        steps = (
             (
-                "reads",
-                "sort",
-                "--input",
-                str(first / "sample.bam"),
-                "--outdir",
-                str(first),
-                "--threads",
-                "1",
-                "--json",
+                (
+                    "reads",
+                    "sort",
+                    "--input",
+                    str(first / "sample.bam"),
+                    "--outdir",
+                    str(first),
+                    "--threads",
+                    "1",
+                    "--json",
+                ),
+                first / "manifests" / "sample_sorted.bam.manifest.json",
             ),
             (
-                "info",
-                "--input",
-                str(first / "sample_sorted.bam"),
-                "--outdir",
-                str(first),
-                "--format",
-                "tsv",
-                "--json",
+                (
+                    "info",
+                    "--input",
+                    str(first / "sample_sorted.bam"),
+                    "--outdir",
+                    str(first),
+                    "--format",
+                    "tsv",
+                    "--json",
+                ),
+                first / "manifests" / "sample_sorted.bam_chromosomes.tsv.manifest.json",
             ),
             (
-                "info",
-                "--input",
-                str(second / "sample.bam"),
-                "--outdir",
-                str(second),
-                "--format",
-                "tsv",
-                "--json",
+                (
+                    "info",
+                    "--input",
+                    str(second / "sample.bam"),
+                    "--outdir",
+                    str(second),
+                    "--format",
+                    "tsv",
+                    "--json",
+                ),
+                second / "manifests" / "sample.bam_chromosomes.tsv.manifest.json",
             ),
-        ):
+        )
+        reported_manifests: list[str] = []
+        for argv, expected_manifest in steps:
             code, out = _cli(*argv)
             assert code == 0, out
+            payload = json.loads(out)
+            manifest = Path(payload["manifest"]).resolve()
+            assert manifest == expected_manifest.resolve(), (
+                f"unexpected manifest path for {argv[:2]}: {manifest} != {expected_manifest}"
+            )
+            assert manifest.is_file()
+            reported_manifests.append(manifest.relative_to(shared).as_posix())
         (root / "template_meta.json").write_text(
-            json.dumps({"shared": str(shared)}), encoding="utf-8"
+            json.dumps(
+                {
+                    "shared": str(shared),
+                    "first_manifests": reported_manifests[:2],
+                }
+            ),
+            encoding="utf-8",
         )
 
     names = (
@@ -231,14 +257,15 @@ def _cached_provenance_workspace(cache_dir: Path) -> tuple[Path, str]:
     )
     cached = atomic_fixture_cache(
         cache_dir,
-        json.dumps(("provenance-workspace-v1", entries)).encode("utf-8"),
+        json.dumps(("provenance-workspace-v2", entries)).encode("utf-8"),
         source_files=(Path(__file__),),
         tools=(samtools,),
         names=names,
         build=_build,
     )
     meta = json.loads((cached / "template_meta.json").read_text(encoding="utf-8"))
-    return cached, meta["shared"]
+    sorted_rel, descendant_rel = meta["first_manifests"]
+    return cached, meta["shared"], (sorted_rel, descendant_rel)
 
 
 def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
@@ -291,15 +318,14 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(
     first_bam = str(first / "sample.bam")
     # Build the shared reads sort + info workspace once via the real CLI and
     # materialize independent per-test copies for all four evidence modes.
-    cached_root, template_shared = _cached_provenance_workspace(_evidence_cache_dir)
+    cached_root, template_shared, (sorted_rel, descendant_rel) = (
+        _cached_provenance_workspace(_evidence_cache_dir)
+    )
     _copy_provenance_stage(
         cached_root, template_shared, folder, _PROVENANCE_STAGE1_FILES
     )
-    expected = {
-        first / "manifests" / "sample_sorted.bam.manifest.json",
-        first / "manifests" / "sample_sorted.bam_chromosomes.tsv.manifest.json",
-    }
-    descendant_manifest_name = "sample_sorted.bam_chromosomes.tsv.manifest.json"
+    expected = {folder / sorted_rel, folder / descendant_rel}
+    descendant_manifest_name = Path(descendant_rel).name
 
     if evidence == "aligned_from_reads":
         expected.add(

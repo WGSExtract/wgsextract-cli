@@ -4,25 +4,20 @@ run (a CRAM whose hs37d5 wasn't installed ran `info` and reported "Could not
 compute" for every read-based field)."""
 
 import json
-import os
 import shutil
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import sam_to_bam
-from tests.prepared_data import cacheable_tool
+from tests.prepared_data import sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import _command_names_snapshot
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.main import main
@@ -68,94 +63,6 @@ def _cached_parser_for(
     return _real_build_parser()(lazy=lazy)
 
 
-def _resolve_cacheable_tool(tool: str) -> Path | None:
-    configured = get_tool_path(tool)
-    if not configured or not cacheable_tool(configured):
-        return None
-    try:
-        return Path(configured).resolve()
-    except OSError:
-        return None
-
-
-def _matches_resolved_tool(
-    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
-) -> bool:
-    if expected is None:
-        return False
-    is_abs = os.path.isabs(exe)
-    if env is not None and not is_abs:
-        return False
-    candidate = (
-        exe
-        if (os.sep in exe or (os.altsep and os.altsep in exe))
-        else shutil.which(exe)
-    )
-    if not candidate:
-        return False
-    try:
-        return Path(candidate).resolve() == expected
-    except OSError:
-        return False
-
-
-def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    bcftools_path = _resolve_cacheable_tool("bcftools")
-    tabix_path = _resolve_cacheable_tool("tabix")
-    if bcftools_path is None and tabix_path is None:
-        return
-
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [
-            proc
-            for proc in processes
-            if not isinstance(proc, _CompletedProcess)
-            and isinstance(getattr(proc, "pid", None), int)
-            and proc.pid > 0
-        ]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
-
-    real_spawn = process_registry.ProcessRegistry.spawn
-    install_fast_htslib_queries(monkeypatch)
-    fast_spawn = process_registry.ProcessRegistry.spawn
-    if fast_spawn is real_spawn:
-        return
-
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
-            cmd_list = [str(part) for part in cmd]
-            env = kwargs.get("env")
-            if (
-                cmd_list[1:] != ["--version"]
-                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
-                and (
-                    kwargs.get("cwd") is None
-                    or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
-                )
-                and (
-                    _matches_resolved_tool(cmd_list[0], bcftools_path, env)
-                    or _matches_resolved_tool(cmd_list[0], tabix_path, env)
-                )
-            ):
-                return fast_spawn(self, name, cmd, factory=factory, **kwargs)
-        return real_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
-
-
 @pytest.fixture(scope="module", autouse=True)
 def _ref_needs_cache_dir(
     tmp_path_factory: pytest.TempPathFactory,
@@ -183,13 +90,11 @@ def _fast_ref_needs_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
     install_tool_version_cache(monkeypatch)
-    _install_guarded_fast_htslib(monkeypatch)
 
 
 def _write_sized_placeholder(path: Path, size: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as handle:
-        handle.truncate(size)
+    sparse_truncate(path, size)
 
 
 def _header(contigs):
@@ -240,9 +145,11 @@ def _install_fasta(
     return fasta
 
 
-def _build_cram(dest_dir: Path, contigs: Sequence[tuple[str, int]]) -> Path:
-    work = dest_dir / "writer"
-    work.mkdir(parents=True, exist_ok=True)
+def _cram(tmp_path: Path, contigs) -> str:
+    """A real CRAM with this sequence dictionary (written against a throwaway
+    FASTA so the library under test doesn't hold its reference)."""
+    work = tmp_path / "writer"
+    work.mkdir()
     ref = work / "ref.fa"
     ref.write_text(
         "".join(f">{n}\n{'A' * min(ln, 50)}\n" for n, ln in contigs), encoding="utf-8"
@@ -255,32 +162,12 @@ def _build_cram(dest_dir: Path, contigs: Sequence[tuple[str, int]]) -> Path:
         "\n".join(_header(contigs) + [READ.replace("ACGT", "AAAA")]) + "\n",
         encoding="utf-8",
     )
-    cram = dest_dir / "sample.cram"
+    cram = tmp_path / "sample.cram"
     subprocess.run(
         [samtools, "view", "-C", "-T", str(ref), "-o", str(cram), str(sam)],
         check=True,
     )
-    return cram
-
-
-def _cram(tmp_path: Path, contigs) -> str:
-    """A real CRAM with this sequence dictionary (written against a throwaway
-    FASTA so the library under test doesn't hold its reference)."""
-    normalized = tuple((str(n), int(ln)) for n, ln in contigs)
-    samtools = get_tool_path("samtools")
-    if _FIXTURE_CACHE_DIR is not None and samtools is not None:
-        cached = atomic_fixture_cache(
-            _FIXTURE_CACHE_DIR,
-            json.dumps(("cram", normalized)).encode("utf-8"),
-            source_files=(Path(__file__),),
-            tools=(samtools,),
-            names=("sample.cram",),
-            build=lambda root: _build_cram(root, normalized),
-        )
-        cram = tmp_path / "sample.cram"
-        shutil.copy2(cached / "sample.cram", cram)
-        return str(cram)
-    return str(_build_cram(tmp_path, normalized))
+    return str(cram)
 
 
 def _hs37d5_bam(tmp_path: Path) -> str:

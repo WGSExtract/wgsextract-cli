@@ -55,12 +55,6 @@ from wgsextract_cli.core.utils import run_command
 _PARSER_IGNORED_SETTINGS = frozenset(
     {"state_directory", "reference_library", "genome_library"}
 )
-_CRAM_PARTICIPANTS = (
-    ("MOTHER", "\tSM:MOTHER", "", "J1a"),
-    ("unknown", "", "", "K1a"),
-    ("CHILD", "\tSM:CHILD", "", "H1a"),
-    ("partial", "\tSM:CHILD", "@RG\tID:other\n", "U5a"),
-)
 
 
 @cache
@@ -133,42 +127,6 @@ def _cached_audit_inputs(dest: Path, cache_dir: Path) -> tuple[Path, Path, Path]
     return dest / "panel.json", dest / "audit.vcf.gz", dest / "audit.g.vcf"
 
 
-def _cached_cram_headers(version: str, cache_dir: Path) -> Path:
-    samtools = get_tool_path("samtools")
-    assert samtools is not None
-    names = tuple(f"{label}.cram" for label, _, _, _ in _CRAM_PARTICIPANTS)
-
-    def _build(root: Path) -> None:
-        reference = write_fasta(root / "tiny.fa", {"chr1": "A" * 50})
-        for label, rg, extra, _ in _CRAM_PARTICIPANTS:
-            reads = root / f"{label}.cram"
-            sam = reads.with_suffix(".sam")
-            sam.write_text(
-                "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:50\n"
-                f"@RG\tID:run{rg}\n{extra}"
-                "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run\n"
-                + (
-                    "other\t0\tchr1\t6\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:other\n"
-                    if extra
-                    else ""
-                ),
-                encoding="utf-8",
-            )
-            run_command([
-                "samtools", "view", "-C", "--output-fmt-option", f"version={version}",
-                "-T", reference, "-o", reads, sam,
-            ])  # fmt: skip
-
-    return atomic_fixture_cache(
-        cache_dir,
-        json.dumps(("cram-headers", version, _CRAM_PARTICIPANTS)).encode("utf-8"),
-        source_files=(Path(__file__),),
-        tools=(samtools,),
-        names=names,
-        build=_build,
-    )
-
-
 def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
     sections = pr.build_report(sample)["sections"]
     (cyp2d6,) = sections["pharmacogenomics"]["findings"]
@@ -235,13 +193,33 @@ def test_1967_folder_override_requires_a_single_person(
 @needs_htslib
 @pytest.mark.parametrize("version", ["2.1", "3.0", "3.1"])
 def test_1967_cram_report_evidence_requires_a_matching_header(
-    tmp_path: Path, family_vcf: Path, version: str, _sections_cache_dir: Path
+    tmp_path: Path, family_vcf: Path, version: str
 ) -> None:
     (tmp_path / "genome-config.toml").touch()
-    cached_crams = _cached_cram_headers(version, _sections_cache_dir)
-    for label, _, _, haplogroup in _CRAM_PARTICIPANTS:
+    reference = write_fasta(tmp_path / "tiny.fa", {"chr1": "A" * 50})
+    for label, rg, extra, haplogroup in (
+        ("MOTHER", "\tSM:MOTHER", "", "J1a"),
+        ("unknown", "", "", "K1a"),
+        ("CHILD", "\tSM:CHILD", "", "H1a"),
+        ("partial", "\tSM:CHILD", "@RG\tID:other\n", "U5a"),
+    ):
         reads = tmp_path / f"{label}.cram"
-        shutil.copy2(cached_crams / f"{label}.cram", reads)
+        sam = reads.with_suffix(".sam")
+        sam.write_text(
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:50\n"
+            f"@RG\tID:run{rg}\n{extra}"
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run\n"
+            + (
+                "other\t0\tchr1\t6\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:other\n"
+                if extra
+                else ""
+            ),
+            encoding="utf-8",
+        )
+        run_command([
+            "samtools", "view", "-C", "--output-fmt-option", f"version={version}",
+            "-T", reference, "-o", reads, sam,
+        ])  # fmt: skip
         evidence = _touch(tmp_path / f"{label}-lineage.txt")
         _manifest(
             tmp_path, f"{label}-lineage", "lineage mt",
@@ -251,6 +229,7 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
         if label == "unknown":
             with pytest.raises(pr.UsageError, match="--input"):
                 pr.build_report(tmp_path)
+    reference.unlink()
 
     with pytest.raises(pr.UsageError, match="--input"):
         pr.build_report(tmp_path)

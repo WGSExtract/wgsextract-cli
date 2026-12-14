@@ -1,6 +1,5 @@
-import importlib
-import os
 import shutil
+import subprocess
 import sys
 import zipfile
 from importlib.resources import files
@@ -59,11 +58,11 @@ def _cached_sam_to_bam(lines: tuple[str, ...], dest: Path, cache_dir: Path) -> s
 def _bam_read_names(bam_path: Path) -> set[str]:
     if _pysam is not None:
         with _pysam.AlignmentFile(str(bam_path), "rb") as alignment:
-            return {
-                read.query_name
-                for read in alignment.fetch(until_eof=True)
-                if read.query_name is not None
-            }
+            names: set[str] = set()
+            for read in alignment.fetch(until_eof=True):
+                assert read.query_name is not None
+                names.add(read.query_name)
+            return names
     records = run_command(["samtools", "view", bam_path], capture_output=True).stdout
     return {row.split("\t")[0] for row in records.splitlines()}
 
@@ -200,47 +199,25 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(
 def test_poz_resources_work_when_package_is_zip_imported(tmp_path):
     repo_root = Path(__file__).resolve().parents[1]
     source = repo_root / "src" / "wgsextract_cli"
+    policy_dir = repo_root / "policy"
     archive = tmp_path / "package.zip"
-    entries = (
-        source / "__init__.py",
-        source / "commands" / "__init__.py",
-        source / "commands" / "_extract_poz.py",
-        *sorted(source.glob("assets/reference/poz/*")),
-    )
     with zipfile.ZipFile(archive, "w") as bundle:
-        for path in entries:
+        for path in [*source.rglob("*.py"), *source.glob("assets/reference/poz/*")]:
             bundle.write(path, path.relative_to(source.parent).as_posix())
-
-    archive_str = str(archive)
-    target_names = (
-        "wgsextract_cli",
-        "wgsextract_cli.commands",
-        "wgsextract_cli.commands._extract_poz",
+        for path in policy_dir.rglob("*.json"):
+            bundle.write(
+                path,
+                (
+                    Path("wgsextract_cli/assets/policy") / path.relative_to(policy_dir)
+                ).as_posix(),
+            )
+    code = (
+        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
+        "from wgsextract_cli.commands import _extract_poz as p;"
+        "assert 'package.zip' in p.__file__;"
+        "\nwith p.poz_bed({'Y': 57227415}, 'Y', sys.argv[2]) as bed:"
+        "\n    assert Path(bed).read_text().startswith('Y\\t')"
     )
-    saved_sys_path = list(sys.path)
-    before_keys = set(sys.modules)
-    saved_modules = {
-        name: sys.modules.pop(name) for name in target_names if name in sys.modules
-    }
-    try:
-        sys.path.insert(0, archive_str)
-        importlib.invalidate_caches()
-        module = importlib.import_module("wgsextract_cli.commands._extract_poz")
-        assert "package.zip" in (module.__file__ or "")
-        assert "package.zip" in str(module._BEDS)
-        with module.poz_bed({"Y": 57227415}, "Y", str(tmp_path)) as bed:
-            assert Path(bed).read_text(encoding="utf-8").startswith("Y\t")
-    finally:
-        sys.path[:] = saved_sys_path
-        for name in list(sys.modules):
-            if name in target_names or name not in before_keys:
-                sys.modules.pop(name, None)
-        sys.modules.update(saved_modules)
-        for key in list(sys.path_importer_cache):
-            if (
-                key == archive_str
-                or key.startswith(archive_str + os.sep)
-                or key.startswith(archive_str + "/")
-            ):
-                sys.path_importer_cache.pop(key, None)
-        importlib.invalidate_caches()
+    subprocess.run(
+        [sys.executable, "-c", code, str(archive), str(tmp_path)], check=True
+    )
