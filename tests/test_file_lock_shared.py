@@ -1164,6 +1164,156 @@ def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
     assert explored >= 12
 
 
+def test_2294_timed_out_maker_during_reclaim_never_strands_live_lock_for_peer_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a reclaimer holds .reclaim (both after unlinking a stale lock and
+    while a stalled maker writes to an aged empty lock) and a racing maker
+    times out, no live-looking record is stranded: once .reclaim clears, a
+    different OS process acquires the lock while this process is still alive."""
+    import subprocess
+    import threading
+
+    def acquire_in_peer_process(*targets: Path) -> None:
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from wgsextract_cli.core.file_lock import shared_file_lock_at\n"
+            "for arg in sys.argv[1:]:\n"
+            "    with shared_file_lock_at(Path(arg), timeout=1.0) as confirm:\n"
+            "        confirm()\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, *(str(t) for t in targets)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=10,
+        )
+        assert result.returncode == 0, result.stderr
+
+    # Case A: reclaimer unlinks stale lock and pauses before releasing .reclaim
+    # -> maker times out -> reclaimer releases .reclaim -> different process acquires.
+    dir_a = tmp_path / "case-a"
+    dir_a.mkdir()
+    target_a = dir_a / "config.toml"
+    lock_a = target_a.with_name(f".{target_a.name}.lock")
+    guard_a = lock_a.with_name(f"{lock_a.name}.reclaim")
+    lock_a.write_text(
+        json.dumps(
+            file_lock._with_process_identity(
+                {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale"}
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    unlinked_stale = threading.Event()
+    release_reclaimer = threading.Event()
+    reclaimer_tid: list[int] = []
+    real_unlink = Path.unlink
+
+    def pause_after_stale_unlink(self: Path, missing_ok: bool = False) -> None:
+        real_unlink(self, missing_ok=missing_ok)
+        if (
+            reclaimer_tid
+            and threading.get_ident() == reclaimer_tid[0]
+            and self == lock_a
+            and not unlinked_stale.is_set()
+        ):
+            unlinked_stale.set()
+            assert release_reclaimer.wait(5)
+
+    reclaimer_errors: list[BaseException] = []
+
+    def run_reclaimer_a() -> None:
+        reclaimer_tid.append(threading.get_ident())
+        try:
+            with shared_file_lock_at(target_a, timeout=5.0) as confirm:
+                confirm()
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            reclaimer_errors.append(exc)
+
+    monkeypatch.setattr(Path, "unlink", pause_after_stale_unlink)
+    thread_a = threading.Thread(target=run_reclaimer_a)
+    try:
+        thread_a.start()
+        assert unlinked_stale.wait(5)
+        assert guard_a.exists()
+        assert not lock_a.exists()
+
+        # Maker attempts acquisition while .reclaim is held and times out immediately.
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target_a, timeout=0):
+                pytest.fail("acquired lock while .reclaim guard was held")
+        # Maker must not have stranded a live-looking lock file.
+        assert not lock_a.exists()
+
+        release_reclaimer.set()
+        thread_a.join(5)
+        assert not thread_a.is_alive()
+        assert not reclaimer_errors
+    finally:
+        release_reclaimer.set()
+        if thread_a.is_alive():
+            thread_a.join(5)
+        monkeypatch.undo()
+
+    assert not lock_a.exists()
+    assert not guard_a.exists()
+
+    # Case B: maker creates empty lock and writes record just as .reclaim
+    # appears, then times out -> open inode is invalidated so a different
+    # process reclaims it immediately even though maker's PID is still alive.
+    dir_b = tmp_path / "case-b"
+    dir_b.mkdir()
+    target_b = dir_b / "config.toml"
+    lock_b = target_b.with_name(f".{target_b.name}.lock")
+    guard_b = lock_b.with_name(f"{lock_b.name}.reclaim")
+
+    real_write = os.write
+    injected_guard = False
+
+    def inject_guard_during_write(fd: int, data: bytes) -> int:
+        nonlocal injected_guard
+        written = real_write(fd, data)
+        if not injected_guard and lock_b.exists():
+            injected_guard = True
+            guard_b.write_text(
+                json.dumps(
+                    file_lock._with_process_identity(
+                        {
+                            "pid": os.getppid(),
+                            "host": socket.gethostname(),
+                            "token": "active-reclaimer",
+                        }
+                    )
+                ),
+                encoding="utf-8",
+            )
+        return written
+
+    monkeypatch.setattr(os, "write", inject_guard_during_write)
+    try:
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target_b, timeout=0):
+                pytest.fail("acquired lock after .reclaim appeared during write")
+    finally:
+        monkeypatch.undo()
+
+    assert injected_guard
+    # Reclaimer finishes and releases .reclaim without having unlinked lock_b.
+    guard_b.unlink()
+    # A different OS process must acquire both targets immediately while this
+    # process's PID is still alive (no live-looking record was stranded).
+    acquire_in_peer_process(target_a, target_b)
+    assert not lock_a.exists()
+    assert not guard_a.exists()
+    assert not lock_b.exists()
+    assert not guard_b.exists()
+
+
 def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
     tmp_path: Path,
 ) -> None:
@@ -1200,6 +1350,7 @@ def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
 
         real_wait = threading.Event.wait
         real_start = threading.Thread.start
+        real_run = threading.Thread.run
         hb_threads: list[threading.Thread] = []
         hb_woke = False
         peer_replaced = False
@@ -1210,24 +1361,37 @@ def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
                 scheduler.spawn_expected()
             real_start(self)
 
+        def hooked_run(self: threading.Thread) -> None:
+            if self.name == "builder-lock-heartbeat" and self in hb_threads:
+                with scheduler.worker("hb", pre_accounted=True):
+                    real_run(self)
+                return
+            real_run(self)
+
         def hooked_wait(self: threading.Event, timeout: float | None = None) -> bool:
             nonlocal hb_woke
             current = threading.current_thread()
-            if current.name == "builder-lock-heartbeat" and not hb_woke:
+            if current in hb_threads and not hb_woke:
                 hb_woke = True
-                with scheduler.worker("hb", pre_accounted=True):
-                    scheduler.hold("hb:before_refresh")
-                    # Return False so _heartbeat enters _reclaim_guard and must
-                    # rely on its ownership check under the guard.
-                    return False
-            if current.name == "builder-lock-heartbeat":
+                scheduler.hold("hb:before_refresh")
+                # Return False so _heartbeat enters _reclaim_guard and must
+                # rely on its ownership check under the guard.
+                return False
+            if current in hb_threads:
                 # Second wait after one refresh: exit cleanly once builder stops.
                 return True
             return real_wait(self, timeout)
 
         patch = pytest.MonkeyPatch()
         patch.setattr(threading.Thread, "start", hooked_start)
+        patch.setattr(threading.Thread, "run", hooked_run)
         patch.setattr(threading.Event, "wait", hooked_wait)
+
+        def cleanup() -> None:
+            patch.undo()
+            for hb in hb_threads:
+                if hb.is_alive():
+                    hb.join(timeout=5)
 
         def run_builder() -> None:
             with build_lock(str(lock), timeout=5):
@@ -1255,7 +1419,7 @@ def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
         return ScenarioSpec(
             operations={"builder": run_builder, "peer": run_peer},
             check=check,
-            cleanup=patch.undo,
+            cleanup=cleanup,
         )
 
     explored = explore_schedules(scenario, max_schedules=100)

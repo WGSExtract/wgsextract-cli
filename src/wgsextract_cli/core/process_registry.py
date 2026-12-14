@@ -88,11 +88,14 @@ class ProcessRegistry:
                 self._spawn_owner.reset(token)
                 self._posix_run = previous
 
-    def register_process(self, key: str, process: subprocess.Popen[Any]) -> None:
+    def register_process(self, key: str, process: subprocess.Popen[Any]) -> bool:
+        """Register ``process`` under ``key``; return False when refused by cancel."""
         from wgsextract_cli.core.execution_context import current
 
         scope = current().process_scope
         with self._lock:
+            self.processes.setdefault(key, set()).add(process)
+            self._scopes[process] = scope
             if uses_windows_processes():
                 # Popen closes the primary thread handle before returning. Assign
                 # immediately, but the launcher may have already spawned a child.
@@ -111,14 +114,17 @@ class ProcessRegistry:
             refusing = self._refusing_all or (
                 scope is not None and scope in self._refusing
             )
-            if not refusing:
-                self.processes.setdefault(key, set()).add(process)
-                self._scopes[process] = scope
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])
             if (run := self._spawn_owner.get()) is not None:
                 run.cleanup(scope, rescan=True)
+            # Drop confirmed-stopped processes so refused launches do not leak,
+            # while retaining any survivor for subsequent cleanup/shutdown.
+            if process.poll() is not None:
+                self._unregister_process(key, process)
+            return False
+        return True
 
     def spawn(
         self,
@@ -195,8 +201,8 @@ class ProcessRegistry:
                 process = launch(command, **flags, **kwargs)
                 if new_group:
                     remember_process_group(process)
-                self.register_process(key, process)
-            if uses_windows_processes() and process.poll() is None:
+                admitted = self.register_process(key, process)
+            if admitted and uses_windows_processes() and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
                 import psutil
 

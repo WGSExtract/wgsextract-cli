@@ -635,21 +635,58 @@ class _LockFile:
             os.unlink(self.path.name, dir_fd=self.dir_fd)
 
 
+def _abandoned_reclaim_guard_error(
+    lock: _LockFile, guard: _LockFile
+) -> WGSExtractError:
+    return WGSExtractError(
+        f"Abandoned lock reclaim guard {guard} prevents automatic "
+        f"recovery of {lock}. If no other WGS Extract command or "
+        f"the app is saving this file, delete {guard} and {lock} "
+        "and try again."
+    )
+
+
+def _discard_unclaimed_fd(fd: int) -> None:
+    """Make an open lock inode immediately reclaimable without touching any path."""
+    os.ftruncate(fd, 0)
+    try:
+        os.utime(fd, (0, 0))
+    except (NotImplementedError, OSError):
+        # Windows does not support utime on an open fd: overwrite with a
+        # same-PID record whose creation timestamps cannot match this live
+        # process, so both this process and any peer reclaim it immediately.
+        cancelled = json.dumps(
+            _with_process_identity(
+                {
+                    "pid": os.getpid(),
+                    "host": socket.gethostname(),
+                    "token": uuid.uuid4().hex,
+                    "created": 0,
+                    "win_proc_creation_time": "0",
+                }
+            )
+        ).encode()
+        os.lseek(fd, 0, os.SEEK_SET)
+        offset = 0
+        while offset < len(cancelled):
+            written = os.write(fd, cancelled if offset == 0 else cancelled[offset:])
+            if written <= 0:
+                break
+            offset += written
+
+
 def _create_shared_lock(
     lock: _LockFile,
     record: bytes,
     *,
     reclaim_guard: _LockFile | None = None,
-    deadline: float | None = None,
 ) -> bool:
     """Create ``lock`` holding ``record``; False if another holds it. One this
     leaves behind on failing, this process reclaims."""
     _HELD.add(record)
     created = False
     try:
-        created = _publish_shared_lock(
-            lock, record, reclaim_guard=reclaim_guard, deadline=deadline
-        )
+        created = _publish_shared_lock(lock, record, reclaim_guard=reclaim_guard)
     finally:
         if not created:
             _HELD.discard(record)
@@ -661,19 +698,33 @@ def _publish_shared_lock(
     record: bytes,
     *,
     reclaim_guard: _LockFile | None = None,
-    deadline: float | None = None,
 ) -> bool:
+    if reclaim_guard is not None and reclaim_guard.exists():
+        if _read_abandoned_record(reclaim_guard) is not None:
+            raise _abandoned_reclaim_guard_error(lock, reclaim_guard)
+        return False
     try:
         fd = lock.create()
     except FileExistsError:
         return False
     try:
+        if reclaim_guard is not None and reclaim_guard.exists():
+            os.close(fd)
+            return False
         offset = 0
         while offset < len(record):
             written = os.write(fd, record if offset == 0 else record[offset:])
             if written <= 0:
                 raise OSError(errno.EIO, "Short write on lock file")
             offset += written
+        if reclaim_guard is not None and reclaim_guard.exists():
+            # A reclaimer acquired the guard while we wrote; it may have read
+            # an empty file and be poised to unlink it. Invalidate our open
+            # inode directly (never by pathname) so we neither overlap the
+            # reclaimer nor strand a live-looking record if this attempt fails.
+            _discard_unclaimed_fd(fd)
+            os.close(fd)
+            return False
     except BaseException:
         # Never unlink by pathname after a failed write: another saver may have
         # reclaimed and replaced an empty lock during a stall. The guarded
@@ -682,17 +733,7 @@ def _publish_shared_lock(
             os.close(fd)
         raise
     os.close(fd)
-    # A maker that stalled before writing may have lost its empty lock, or a
-    # reclaimer holding the reclaim guard may have read the empty file and be
-    # about to unlink it. Wait for any active reclaimer to release its guard
-    # before verifying that our record survived on disk.
-    if reclaim_guard is not None:
-        while reclaim_guard.exists():
-            if _read_abandoned_record(reclaim_guard) is not None or (
-                deadline is not None and time.monotonic() >= deadline
-            ):
-                return False
-            time.sleep(0.02)
+    # A maker that stalled before writing may have lost its empty lock.
     try:
         return lock.read() == record
     except FileNotFoundError:
@@ -765,12 +806,7 @@ def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
     try:
         if not _create_shared_lock(guard, record):
             if _read_abandoned_record(guard) is not None:
-                raise WGSExtractError(
-                    f"Abandoned lock reclaim guard {guard} prevents automatic "
-                    f"recovery of {lock}. If no other WGS Extract command or "
-                    f"the app is saving this file, delete {guard} and {lock} "
-                    "and try again."
-                )
+                raise _abandoned_reclaim_guard_error(lock, guard)
             return
     except OSError as error:
         if _windows_busy(error):
@@ -836,9 +872,7 @@ def _hold_shared_lock(
         # A new record each try: one left by a failed try is reclaimable.
         record = _shared_lock_record()
         try:
-            if _create_shared_lock(
-                lock, record, reclaim_guard=reclaim_guard, deadline=deadline
-            ):
+            if _create_shared_lock(lock, record, reclaim_guard=reclaim_guard):
                 break
             busy_since = None
             _reclaim_abandoned_shared_lock(lock)

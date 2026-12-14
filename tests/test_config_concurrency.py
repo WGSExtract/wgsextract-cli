@@ -394,7 +394,7 @@ def test_2294_save_config_refuses_stale_publish_after_lock_takeover(
             nonlocal saw_refusal
             assert outcomes["intruder"].status == "returned"
             on_disk = tomllib.loads(config_path.read_text(encoding="utf-8"))
-            assert on_disk["output_directory"] == "/out"
+            expected: dict[str, object] = {"output_directory": "/out"}
             for name, key, expected_value in (
                 ("a", "cpu_threads", 4),
                 ("b", "memory_limit", "8G"),
@@ -405,7 +405,10 @@ def test_2294_save_config_refuses_stale_publish_after_lock_takeover(
                     assert "Lost the lock" in str(out.error)
                     saw_refusal = True
                 else:
-                    assert on_disk.get(key) == expected_value
+                    expected[key] = expected_value
+            # Exact equality proves both that every succeeded write persisted
+            # and that refused writers' updates are absent from disk.
+            assert on_disk == expected
             assert sorted(p.name for p in run_dir.iterdir()) == ["config.toml"]
 
         return ScenarioSpec(

@@ -310,31 +310,26 @@ def _install_fake_pool_seams(
         nonlocal submit_index, in_flight_workers
         submit_index += 1
         worker_name = f"worker_{submit_index}"
-        entered = False
+        settled = False
 
         def wrapped() -> Any:
-            nonlocal entered, in_flight_workers
-            entered = True
-            with scheduler.worker(worker_name, pre_accounted=True):
-                try:
-                    return fn(*args, **kwargs)
-                finally:
-                    with worker_lock:
-                        in_flight_workers -= 1
-                    scheduler.unblock()
+            with scheduler.worker(worker_name, pre_accounted=True, defer_finish=True):
+                return fn(*args, **kwargs)
 
         with worker_lock:
             in_flight_workers += 1
         scheduler.spawn_expected()
         future = real_submit(self, wrapped)
 
-        def on_done(fut: Future[Any]) -> None:
-            nonlocal in_flight_workers
-            if fut.cancelled() and not entered:
-                with worker_lock:
-                    in_flight_workers -= 1
-                scheduler.cancel_expected()
+        def on_done(_fut: Future[Any]) -> None:
+            nonlocal in_flight_workers, settled
+            with worker_lock:
+                if settled:
+                    return
+                settled = True
+                in_flight_workers -= 1
             scheduler.unblock()
+            scheduler.complete_expected()
 
         future.add_done_callback(on_done)
         return future
@@ -355,6 +350,7 @@ def _install_fake_pool_seams(
 
     patch.setattr(process_registry, "terminate_trees", fake_terminate_trees)
     patch.setattr(process_registry, "remember_process_group", lambda _proc: None)
+    patch.setattr(process_registry, "uses_windows_processes", lambda: False)
     patch.setattr(job_pool, "wait", fake_wait)
     patch.setattr(execution_context.ContextThreadPoolExecutor, "submit", tracked_submit)
     patch.setattr(
@@ -481,6 +477,75 @@ def test_2294_process_registry_cancel_racing_spawn_and_unregister() -> None:
     assert saw_cleanup_kill
 
 
+def test_2294_process_registry_refused_survivor_kept_for_cleanup_and_never_resumed_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a refused launch survives its first termination attempt
+    (poll() is None), ProcessRegistry keeps cleanup ownership until a later
+    cleanup stops it, and Windows _spawn never resumes a refused launcher."""
+    from typing import Any
+
+    import psutil
+
+    from wgsextract_cli.core import process_registry
+
+    registry = process_registry.ProcessRegistry()
+    scope = object()
+    terminate_calls = 0
+
+    def flaky_terminate(processes: list[Any]) -> None:
+        nonlocal terminate_calls
+        if not processes:
+            return
+        terminate_calls += 1
+        for proc in processes:
+            if isinstance(proc, _FakeProcess) and terminate_calls >= 2:
+                proc.terminate()
+
+    def forbid_psutil_process(pid: int | None = None) -> Any:
+        raise AssertionError(f"must never resume refused mock PID {pid}")
+
+    monkeypatch.setattr(process_registry, "terminate_trees", flaky_terminate)
+    monkeypatch.setattr(process_registry, "remember_process_group", lambda _proc: None)
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
+    monkeypatch.setattr(psutil, "Process", forbid_psutil_process)
+
+    registry.cancel(scope)
+    spawned: list[_FakeProcess] = []
+    errors: list[BaseException] = []
+
+    def spawn_on_worker() -> None:
+        try:
+            with execution_context.bound(process_scope=scope):
+                proc = registry.spawn(
+                    "win-tool",
+                    ["win-tool"],
+                    new_group=False,
+                    factory=lambda command, **_kw: _FakeProcess(930_001, command),
+                )
+                spawned.append(proc)  # type: ignore[arg-type]
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    worker = threading.Thread(target=spawn_on_worker)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert not errors
+    (proc,) = spawned
+
+    # First termination left the process alive: never resumed and still tracked.
+    assert terminate_calls == 1
+    assert proc.poll() is None
+    assert proc in registry.processes.get("win-tool", set())
+
+    # Subsequent cleanup terminates the survivor and clears the registry.
+    registry.cleanup(scope)
+    assert terminate_calls == 2
+    assert proc.poll() == -15
+    assert registry.processes == {}
+
+
 def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_followup() -> (
     None
 ):
@@ -500,6 +565,7 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
     saw_prevented_j2 = False
     saw_cancelled_mid_run = False
     saw_completed_group = False
+    saw_tool_terminated = False
 
     def scenario(scheduler: Scheduler) -> ScenarioSpec:
         token = api.CancelToken()
@@ -510,6 +576,17 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
         spawned: list[_FakeProcess] = []
         next_pid = 910_000
         j2_admit_held = False
+        j1_holding_proc = False
+        cancel_covered_j1 = False
+        real_registry_cancel = process_registry.proc_registry.cancel
+
+        def spy_registry_cancel(scope: object | None = None) -> None:
+            nonlocal cancel_covered_j1
+            if j1_holding_proc:
+                cancel_covered_j1 = True
+            real_registry_cancel(scope)
+
+        patch.setattr(process_registry.proc_registry, "cancel", spy_registry_cancel)
 
         class _AdmitMemory(int):
             def __radd__(self, used: int) -> int:
@@ -527,13 +604,16 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
             return proc
 
         def run_j1() -> None:
+            nonlocal j1_holding_proc
             events.append("start:j1")
             proc = process_registry.proc_registry.spawn(
                 "j1-tool", ["j1-tool"], new_group=False, factory=fake_factory
             )
+            j1_holding_proc = True
             try:
                 scheduler.hold("j1:running")
             finally:
+                j1_holding_proc = False
                 process_registry.proc_registry.unregister_process(
                     "j1-tool", proc, wait_for_tree=False
                 )
@@ -564,7 +644,8 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
             scheduler.unblock()
 
         def check(outcomes: dict[str, Outcome], trace: list[str]) -> None:
-            nonlocal saw_prevented_j2, saw_cancelled_mid_run, saw_completed_group
+            nonlocal saw_prevented_j2, saw_cancelled_mid_run
+            nonlocal saw_completed_group, saw_tool_terminated
             assert outcomes["canceller"].status == "returned"
             runner_out = outcomes["runner"]
             if runner_out.status == "raised":
@@ -588,7 +669,10 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
                 assert "start:j2" not in events
 
             assert "j1-tool" not in process_registry.proc_registry.processes
-            # Every terminated tool has a non-zero exit code.
+            if cancel_covered_j1:
+                assert spawned and spawned[0] in terminated
+                assert spawned[0].returncode == -15
+                saw_tool_terminated = True
             for proc in terminated:
                 assert proc.returncode == -15
 
@@ -603,6 +687,7 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
     assert saw_prevented_j2
     assert saw_cancelled_mid_run
     assert saw_completed_group
+    assert saw_tool_terminated
 
 
 def test_2294_run_jobs_failure_racing_sibling_spawn_and_cancel_preserves_failure() -> (

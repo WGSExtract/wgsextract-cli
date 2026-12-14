@@ -110,15 +110,30 @@ class Scheduler:
                 raise _ScheduleAborted
             self._active += 1
 
-    def cancel_expected(self) -> None:
-        """Release a ``spawn_expected()`` slot if the task was cancelled early."""
+    def complete_expected(self) -> None:
+        """Release a ``spawn_expected()`` slot once its work/Future has settled."""
         with self._cv:
             self._active -= 1
             self._cv.notify_all()
 
+    def cancel_expected(self) -> None:
+        """Release a ``spawn_expected()`` slot if the task was cancelled early."""
+        self.complete_expected()
+
     @contextmanager
-    def worker(self, name: str, *, pre_accounted: bool = True) -> Iterator[None]:
-        """Track a production-spawned worker thread (e.g. thread-pool task)."""
+    def worker(
+        self,
+        name: str,
+        *,
+        pre_accounted: bool = True,
+        defer_finish: bool = False,
+    ) -> Iterator[None]:
+        """Track a production-spawned worker thread (e.g. thread-pool task).
+
+        With ``defer_finish=True``, exiting the context detaches the thread
+        without decrementing ``_active``; the caller must invoke
+        ``complete_expected()`` once the task's ``Future`` has settled.
+        """
         tid = threading.get_ident()
         with self._cv:
             if not pre_accounted:
@@ -131,8 +146,9 @@ class Scheduler:
         finally:
             with self._cv:
                 self._thread_names.pop(tid, None)
-                self._active -= 1
-                self._cv.notify_all()
+                if not defer_finish:
+                    self._active -= 1
+                    self._cv.notify_all()
 
     def abort(self) -> None:
         with self._cv:

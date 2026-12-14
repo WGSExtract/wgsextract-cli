@@ -322,11 +322,13 @@ def test_2294_two_concurrent_creators_and_remover_on_uncached_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exhaustively interleave two creators racing to stage the same uncached
-    bundle and a concurrent remove(): the second creator waits for the in-flight
-    partial and reuses the published bundle, while remove() never deletes an
+    bundle and a concurrent remove(): pausing creator_a during copy (outside
+    the cache lock) lets creator_b genuinely observe the in-flight partial,
+    wait, and reuse the single published copy, while remove() never deletes an
     in-flight or actively leased bundle."""
     archive_root, ssd_root, _ = _setup_volumes(monkeypatch, tmp_path)
     run_index = 0
+    saw_observed_in_flight_partial = False
 
     def scenario(scheduler: Scheduler) -> ScenarioSpec:
         nonlocal run_index
@@ -342,32 +344,50 @@ def test_2294_two_concurrent_creators_and_remover_on_uncached_bundle(
         policy = StorageSettings(working_copies="always", working_copy_max_size=1.0)
         cache = working_copies.WorkingCopyCache(ssd, policy)
 
+        real_mkdir = Path.mkdir
         real_rename = Path.rename
         real_sleep = time.sleep
-        a_paused_publish = False
+        a_paused_copy = False
+        copy_runs = 0
+        b_observed_partial = False
 
-        def hooked_rename(self: Path, target: Any) -> Path:
-            nonlocal a_paused_publish
+        def hooked_mkdir(
+            self: Path,
+            mode: int = 0o777,
+            parents: bool = False,
+            exist_ok: bool = False,
+        ) -> None:
+            nonlocal a_paused_copy, copy_runs
+            real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
             op = scheduler.current_op()
             if (
-                op == "creator_a"
-                and self.name.endswith(".partial")
-                and not a_paused_publish
+                op in ("creator_a", "creator_b")
+                and self.name == "data"
+                and self.parent.name.endswith(".partial")
             ):
-                a_paused_publish = True
-                scheduler.hold("creator_a:before_publish")
+                copy_runs += 1
+                if op == "creator_a" and not a_paused_copy:
+                    a_paused_copy = True
+                    # Pause outside _admission/_locked while partial is in flight.
+                    scheduler.hold("creator_a:copying")
+
+        def hooked_rename(self: Path, target: Any) -> Path:
             result = real_rename(self, target)
-            if op is not None and self.name.endswith(".partial"):
+            if scheduler.is_tracked() and self.name.endswith(".partial"):
                 scheduler.unblock()
             return result
 
         def hooked_sleep(seconds: float) -> None:
+            nonlocal b_observed_partial
             op = scheduler.current_op()
             if op is not None:
+                if op == "creator_b" and seconds >= 0.1:
+                    b_observed_partial = True
                 scheduler.yield_blocked(f"{op}:wait_partial")
                 return
             real_sleep(seconds)
 
+        patch.setattr(Path, "mkdir", hooked_mkdir)
         patch.setattr(Path, "rename", hooked_rename)
         patch.setattr(time, "sleep", hooked_sleep)
 
@@ -397,12 +417,20 @@ def test_2294_two_concurrent_creators_and_remover_on_uncached_bundle(
             return result
 
         def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            nonlocal saw_observed_in_flight_partial
             for name, out in outcomes.items():
                 assert out.status == "returned", f"{name} raised {out.error!r}"
             assert outcomes["creator_a"].value == outcomes["creator_b"].value
             assert read_back == {"creator_a": b"S" * 4096, "creator_b": b"S" * 4096}
             assert not removed_while_active
             assert outcomes["remover"].value in {"missing", "busy", "removed"}
+            if outcomes["remover"].value != "removed":
+                assert copy_runs == 1, (
+                    f"second creator copied despite bundle remaining cached "
+                    f"(copy_runs={copy_runs})"
+                )
+                if b_observed_partial:
+                    saw_observed_in_flight_partial = True
             assert not any(
                 item.name.endswith(".partial") for item in cache.root.iterdir()
             )
@@ -419,3 +447,4 @@ def test_2294_two_concurrent_creators_and_remover_on_uncached_bundle(
 
     explored = explore_schedules(scenario, max_schedules=100)
     assert explored >= 12
+    assert saw_observed_in_flight_partial
