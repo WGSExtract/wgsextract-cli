@@ -32,7 +32,7 @@ from tests.test_parabricks import posix_only
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import parabricks, process_registry, utils
+from wgsextract_cli.core import containers, parabricks, process_registry, utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import estimate_resources
@@ -42,8 +42,11 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 @pytest.fixture(autouse=True)
 def _fast_temp_calling_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
 ) -> None:
+    del reuse_tool_versions
     real_terminate = process_registry.terminate_trees
 
     def _safe_terminate_trees(processes: Sequence[Any]) -> None:
@@ -53,6 +56,7 @@ def _fast_temp_calling_env(
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(containers, "terminate_trees", _safe_terminate_trees)
     install_fast_htslib_queries(monkeypatch)
     install_session_probe_cache(monkeypatch, tmp_path_factory)
 

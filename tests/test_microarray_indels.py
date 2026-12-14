@@ -42,8 +42,11 @@ CONTEXT = LEFT + "[GT/-]" + RIGHT
 
 @pytest.fixture(autouse=True)
 def _fast_indel_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
 ) -> None:
+    del reuse_tool_versions
     real_terminate = process_registry.terminate_trees
 
     def _safe_terminate_trees(processes: Sequence[Any]) -> None:

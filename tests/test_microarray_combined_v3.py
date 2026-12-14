@@ -139,18 +139,6 @@ def test_combined_v3_resolve_rsids_and_offline_chain_lookup(tmp_path):
     assert (tally.sites, tally.called, tally.het) == (2, 1, 0)
 
 
-def _delta_base_consumed(delta_path: Path) -> tuple[str, int]:
-    """Return (base_name, base_rows_consumed) from a packaged template delta."""
-    consumed = 0
-    with gzip.open(delta_path, "rt", encoding="utf-8") as handle:
-        header = handle.readline().rstrip("\r\n").split("\t")
-        assert len(header) == 2 and header[0] == "#base"
-        for line in handle:
-            if line[:1] in {"=", "-"}:
-                consumed += int(line[1:])
-    return header[1], consumed
-
-
 def test_format_aliases_and_removed_or_internal_formats_in_v04_templates():
     from wgsextract_cli.core.microarray.templates import (
         _PACKAGED_TEMPLATES,
@@ -175,26 +163,33 @@ def test_format_aliases_and_removed_or_internal_formats_in_v04_templates():
             resolve_format_key(rejected)
 
     # Merged 23andMe_V4 (v4a-c) and FTDNA_V2 (v2a-d) expand their frozen v3 deltas.
-    # Expanding each delta decodes its base template once and fails if the base
-    # has fewer rows than the delta consumes, proving merged >= consumed > frozen
-    # without decoding the ~1.35M-row bases a second time.
-    v4_base_path = _PACKAGED_TEMPLATES / "body/23andMe_V4.txt.gz"
-    v4_delta_path = _PACKAGED_TEMPLATES / "body/23andMe_V4_v3.txt.delta.gz"
-    f2_base_path = _PACKAGED_TEMPLATES / "body/FTDNA_V2.csv.gz"
-    f2_delta_path = _PACKAGED_TEMPLATES / "body/FTDNA_V2_v3.csv.delta.gz"
-
-    assert next(template_rows("23andMe_V4", str(v4_base_path)))
-    assert next(template_rows("FTDNA_V2", str(f2_base_path)))
-
-    v4_base_name, v4_base_consumed = _delta_base_consumed(v4_delta_path)
-    f2_base_name, f2_base_consumed = _delta_base_consumed(f2_delta_path)
-    assert v4_base_name == "23andMe_V4"
-    assert f2_base_name == "FTDNA_V2"
-
-    v4_frozen = sum(1 for _ in template_rows("23andMe_V4_v3", str(v4_delta_path)))
-    f2_frozen = sum(1 for _ in template_rows("FTDNA_V2_v3", str(f2_delta_path)))
-    assert v4_base_consumed > v4_frozen == 601_885
-    assert f2_base_consumed > f2_frozen == 720_449
+    v4_merged = sum(
+        1
+        for _ in template_rows(
+            "23andMe_V4", str(_PACKAGED_TEMPLATES / "body/23andMe_V4.txt.gz")
+        )
+    )
+    v4_frozen = sum(
+        1
+        for _ in template_rows(
+            "23andMe_V4_v3",
+            str(_PACKAGED_TEMPLATES / "body/23andMe_V4_v3.txt.delta.gz"),
+        )
+    )
+    f2_merged = sum(
+        1
+        for _ in template_rows(
+            "FTDNA_V2", str(_PACKAGED_TEMPLATES / "body/FTDNA_V2.csv.gz")
+        )
+    )
+    f2_frozen = sum(
+        1
+        for _ in template_rows(
+            "FTDNA_V2_v3", str(_PACKAGED_TEMPLATES / "body/FTDNA_V2_v3.csv.delta.gz")
+        )
+    )
+    assert v4_merged > v4_frozen == 601_885
+    assert f2_merged > f2_frozen == 720_449
 
 
 def test_stale_v03_delta_falls_through_to_packaged_templates(tmp_path):

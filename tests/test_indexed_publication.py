@@ -22,7 +22,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import parabricks, process_registry, utils
+from wgsextract_cli.core import containers, parabricks, process_registry, utils
 from wgsextract_cli.core.atomic_output import output_publication_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import build_lock
@@ -41,8 +41,11 @@ pytestmark = [
 
 @pytest.fixture(autouse=True)
 def _fast_publication_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
 ) -> None:
+    del reuse_tool_versions
     real_terminate = process_registry.terminate_trees
 
     def _safe_terminate_trees(processes: Sequence[Any]) -> None:
@@ -52,15 +55,9 @@ def _fast_publication_env(
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(containers, "terminate_trees", _safe_terminate_trees)
     install_fast_htslib_queries(monkeypatch)
     install_session_probe_cache(monkeypatch, tmp_path_factory)
-
-
-def _copy_dir_files(src: Path, dst: Path) -> None:
-    dst.mkdir(parents=True, exist_ok=True)
-    for entry in src.iterdir():
-        if entry.is_file() and not entry.match(".wgse_publish-*.guard"):
-            shutil.copy2(entry, dst / entry.name)
 
 
 def _seed_initial_output(
@@ -189,7 +186,7 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
         )  # fmt: skip
         command = api.call.small
         final = output / "s_snp.indel.deepvariant.vcf.gz"
-    _copy_dir_files(seed / "out", output)
+    shutil.copytree(seed / "out", output, dirs_exist_ok=True)
     index = Path(str(final) + ".tbi")
     files = [final, index]
     if engine == "parabricks":
