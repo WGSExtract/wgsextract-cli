@@ -8,24 +8,43 @@ person's alleles at the sites. somalier, samtools and bcftools run for real.
 import gzip
 import hashlib
 import io
+import os
 import random
 import re
+import shutil
+import subprocess
 import sys
 import tarfile
+from collections.abc import Iterator, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import (
+    atomic_fixture_cache,
+    bgzip_index_fast,
+    shared_basetemp_cache,
+)
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry.relate import UNCERTAIN, infer_sex
-from wgsextract_cli.core import somalier_resources
+from wgsextract_cli.core import process_registry, somalier_resources
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -33,11 +52,184 @@ needs_somalier = needs_tools("somalier")
 pytestmark = [
     needs_htslib,
     pytest.mark.skipif(sys.platform == "win32", reason="somalier is Unix-only"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
 ]
+
+_THIS_FILE = Path(__file__).resolve()
+_FAMILY_FILES: tuple[str, ...] = (
+    "ref.fa",
+    "ref.fa.fai",
+    "sites.vcf.gz",
+    "sites.vcf.gz.tbi",
+    "dad.bam",
+    "dad.bam.bai",
+    "mom.bam",
+    "mom.bam.bai",
+    "kid.bam",
+    "kid.bam.bai",
+    "stranger.bam",
+    "stranger.bam.bai",
+)
+_SKETCH_FILES: tuple[str, ...] = (
+    "dad.somalier",
+    "mom.somalier",
+    "kid.somalier",
+    "stranger.somalier",
+)
 
 CONTIGS = {"chr1": 400_000, "chrX": 150_000, "chrY": 60_000}
 STEPS = {"chr1": 200, "chrX": 300, "chrY": 1000}
 SWAP = {"A": "C", "C": "G", "G": "T", "T": "A"}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_htslib() -> Iterator[None]:
+    """Route read-only bcftools/tabix/samtools header queries through libhts (pysam)."""
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+        monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+        for mod in list(sys.modules.values()):
+            if getattr(mod, "terminate_trees", None) is real_terminate:
+                monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+        try:
+            resolved_tools: dict[str, Path] = {}
+            for tool_name in ("bcftools", "tabix", "samtools"):
+                configured = get_tool_path(tool_name)
+                if configured and cacheable_tool(configured):
+                    with suppress(OSError):
+                        resolved_tools[tool_name] = Path(configured).resolve()
+            bcftools_exe = resolved_tools.get("bcftools")
+            tabix_exe = resolved_tools.get("tabix")
+            samtools_exe = resolved_tools.get("samtools")
+            real_spawn = process_registry.ProcessRegistry.spawn
+            install_fast_htslib_queries(monkeypatch)
+            fast_spawn = process_registry.ProcessRegistry.spawn
+
+            if fast_spawn is not real_spawn or (
+                samtools_exe is not None and _pysam is not None
+            ):
+
+                def _resolve_exe(exe: str) -> Path | None:
+                    try:
+                        has_sep = (
+                            os.sep in exe
+                            or "/" in exe
+                            or (os.altsep is not None and os.altsep in exe)
+                        )
+                        candidate = exe if has_sep else shutil.which(exe)
+                        if not candidate:
+                            return None
+                        return Path(candidate).resolve()
+                    except OSError:
+                        return None
+
+                def _guarded_spawn(
+                    self: process_registry.ProcessRegistry,
+                    name: str,
+                    cmd: Sequence[str],
+                    *,
+                    factory: Any = None,
+                    **kwargs: Any,
+                ) -> Any:
+                    if (
+                        not isinstance(cmd, (list, tuple))
+                        or len(cmd) < 2
+                        or kwargs.get("shell")
+                        or "--version" in cmd[1:]
+                    ):
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    exe = str(cmd[0])
+                    if kwargs.get("env") is not None and not os.path.isabs(exe):
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    resolved = _resolve_exe(exe)
+                    if resolved is None:
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    if (
+                        resolved in (bcftools_exe, tabix_exe)
+                        and fast_spawn is not real_spawn
+                    ):
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+                    if (
+                        resolved == samtools_exe
+                        and _pysam is not None
+                        and len(cmd) == 4
+                        and str(cmd[1]) == "view"
+                        and str(cmd[2]) == "-H"
+                    ):
+                        cwd = kwargs.get("cwd")
+                        stdin = kwargs.get("stdin")
+                        same_cwd = (
+                            cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+                        )
+                        target = str(cmd[3])
+                        if (
+                            same_cwd
+                            and stdin in (None, subprocess.DEVNULL)
+                            and target != "-"
+                            and Path(target).is_file()
+                        ):
+                            with _PYSAM_LOCK:
+                                prev = _pysam.set_verbosity(0)
+                                try:
+                                    with _pysam.AlignmentFile(target, "rb") as af:
+                                        header_text = str(af.header)
+                                except (OSError, ValueError):
+                                    header_text = None
+                                finally:
+                                    _pysam.set_verbosity(prev)
+                            if header_text is not None:
+                                cmd_list = [str(part) for part in cmd]
+                                text = bool(
+                                    kwargs.get("text") or kwargs.get("encoding")
+                                )
+                                out_stream, out_data = _deliver_stream(
+                                    kwargs.get("stdout"),
+                                    header_text,
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                err_target = (
+                                    None
+                                    if kwargs.get("stderr") == subprocess.STDOUT
+                                    else kwargs.get("stderr")
+                                )
+                                err_stream, err_data = _deliver_stream(
+                                    err_target,
+                                    "",
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                return _CompletedProcess(
+                                    cmd_list,
+                                    0,
+                                    out_stream,
+                                    err_stream,
+                                    stdout_data=out_data,
+                                    stderr_data=err_data,
+                                )
+                    return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+                monkeypatch.setattr(
+                    process_registry.ProcessRegistry, "spawn", _guarded_spawn
+                )
+
+            yield
+        finally:
+            for mod in list(sys.modules.values()):
+                if getattr(mod, "terminate_trees", None) is _safe_terminate:
+                    mod.terminate_trees = real_terminate
 
 
 def _person(rng, sites, male):
@@ -62,10 +254,11 @@ def _son(rng, sites, father, mother):
     return genotype
 
 
-@pytest.fixture(scope="module")
-def family(tmp_path_factory):
-    """ref.fa, sites.vcf.gz and dad/mom/kid/stranger .bam (SM = file stem)."""
-    work = tmp_path_factory.mktemp("family")
+def bgzip_index(plain: str | Path, dest: str | Path | None = None) -> str:
+    return bgzip_index_fast(Path(plain), Path(dest) if dest is not None else None)
+
+
+def _build_family(work: Path) -> None:
     rng = random.Random(614)
     seqs = {
         c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in CONTIGS.items()
@@ -85,8 +278,7 @@ def family(tmp_path_factory):
         + "".join(f"{c}\t{p}\t.\t{r}\t{a}\t.\tPASS\tAF=0.5\n" for c, p, r, a in sites),
         encoding="utf-8",
     )
-    run_command([get_tool_path("bgzip"), "-f", str(vcf)])
-    run_command([get_tool_path("tabix"), "-f", "-p", "vcf", f"{vcf}.gz"])
+    bgzip_index(vcf)
     dad, mom = _person(rng, sites, True), _person(rng, sites, False)
     people = {
         "dad": (True, dad),
@@ -94,6 +286,7 @@ def family(tmp_path_factory):
         "kid": (True, _son(rng, sites, dad, mom)),
         "stranger": (False, _person(rng, sites, False)),
     }
+    qual = "I" * 50
     for name, (male, genotype) in people.items():
         lines = ["@HD\tVN:1.6\tSO:unsorted"]
         lines += [f"@SQ\tSN:{c}\tLN:{n}" for c, n in CONTIGS.items()]
@@ -102,19 +295,117 @@ def family(tmp_path_factory):
             contig, pos, _ref, alt = site
             if contig == "chrY" and not male:
                 continue
+            seq = seqs[contig]
             alleles = genotype[site]
-            for j in range(10 * len(alleles)):
+            n_alleles = len(alleles)
+            for j in range(10 * n_alleles):
                 start = pos - rng.randint(5, 45)
-                read = list(seqs[contig][start - 1 : start + 49])
-                if alleles[j % len(alleles)]:
-                    read[pos - start] = alt
+                if alleles[j % n_alleles]:
+                    read = f"{seq[start - 1 : pos - 1]}{alt}{seq[pos : start + 49]}"
+                else:
+                    read = seq[start - 1 : start + 49]
                 lines.append(
                     f"r{i}_{j}\t0\t{contig}\t{start}\t60\t50M\t*\t0\t0\t"
-                    f"{''.join(read)}\t{'I' * 50}\tRG:Z:rg"
+                    f"{read}\t{qual}\tRG:Z:rg"
                 )
         sam_to_bam(lines, work / f"{name}.bam")
         (work / f"{name}.sam").unlink()
+
+
+@pytest.fixture(scope="module")
+def family(tmp_path_factory):
+    """ref.fa, sites.vcf.gz and dad/mom/kid/stranger .bam (SM = file stem)."""
+    template = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "somalier-family"),
+        b"somalier-family-v1",
+        source_files=(_THIS_FILE,),
+        tools=(
+            get_tool_path("samtools") or "samtools",
+            get_tool_path("bgzip") or "bgzip",
+            get_tool_path("tabix") or "tabix",
+        ),
+        names=_FAMILY_FILES,
+        build=_build_family,
+    )
+    work = tmp_path_factory.mktemp("family")
+    for fname in _FAMILY_FILES:
+        shutil.copy2(template / fname, work / fname)
     return work
+
+
+@pytest.fixture(scope="module")
+def _family_sketches(family: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Real somalier sketches for dad/mom/kid/stranger, cached per session."""
+
+    def build(root: Path) -> None:
+        run_dir = root / "_run"
+        inputs_dir = run_dir / "inputs"
+        inputs_dir.mkdir(parents=True, exist_ok=True)
+        bams: list[Path] = []
+        for person in ("dad", "mom", "kid", "stranger"):
+            bam = inputs_dir / f"{person}.bam"
+            shutil.copy2(family / f"{person}.bam", bam)
+            shutil.copy2(family / f"{person}.bam.bai", inputs_dir / f"{person}.bam.bai")
+            bams.append(bam)
+        result = _relate(family, run_dir / "out", *bams)
+        for output in result.outputs:
+            if output.role == "somalier_sketch":
+                src = Path(output.path)
+                shutil.copy2(src, root / src.name)
+        shutil.rmtree(run_dir)
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "somalier-sketches"),
+        b"somalier-sketches-v1",
+        source_files=(_THIS_FILE,),
+        tools=(
+            get_tool_path("somalier") or "somalier",
+            get_tool_path("samtools") or "samtools",
+            get_tool_path("bcftools") or "bcftools",
+        ),
+        names=_SKETCH_FILES,
+        build=build,
+    )
+
+
+def _copy_sketches(sketches_dir: Path, dest: Path, *names: str) -> dict[str, Path]:
+    dest.mkdir(parents=True, exist_ok=True)
+    copied: dict[str, Path] = {}
+    for name in names:
+        target = dest / f"{name}.somalier"
+        shutil.copy2(sketches_dir / f"{name}.somalier", target)
+        copied[name] = target
+    return copied
+
+
+@pytest.fixture(scope="module")
+def _dad_variants_template(
+    family: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Cached variant-only VCF for dad (bcftools mpileup | call -mv)."""
+
+    def build(root: Path) -> None:
+        _variants_vcf(family, root, "dad")
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "somalier-dad-variants"),
+        b"somalier-dad-variants-v1",
+        source_files=(_THIS_FILE,),
+        tools=(
+            get_tool_path("bcftools") or "bcftools",
+            get_tool_path("tabix") or "tabix",
+        ),
+        names=("dad.vcf.gz", "dad.vcf.gz.tbi"),
+        build=build,
+    )
+
+
+def _copy_dad_variants(template: Path, folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    vcf = folder / "dad.vcf.gz"
+    shutil.copy2(template / "dad.vcf.gz", vcf)
+    shutil.copy2(template / "dad.vcf.gz.tbi", folder / "dad.vcf.gz.tbi")
+    return vcf
 
 
 def _relate(family, outdir, *inputs, **params):
@@ -180,15 +471,14 @@ def test_trio_relatedness_and_sex(family, tmp_path):
 
 
 @needs_somalier
-def test_a_swapped_parent_is_flagged_against_the_pedigree(family, tmp_path):
+def test_a_swapped_parent_is_flagged_against_the_pedigree(
+    family, _family_sketches, tmp_path
+):
     """#614: a pedigree naming the stranger as the mother flags that pair, and
     her sex if the pedigree says male."""
-    first = _relate(
-        family, tmp_path / "a", "dad.bam", "mom.bam", "kid.bam", "stranger.bam"
+    sketches = _copy_sketches(
+        _family_sketches, tmp_path / "a", "dad", "stranger", "kid"
     )
-    sketches = {
-        Path(o.path).stem: o.path for o in first.outputs if o.role == "somalier_sketch"
-    }
     ped = tmp_path / "trio.ped"
     # Space-separated, as PLINK writes .fam files.
     ped.write_text(
@@ -199,7 +489,7 @@ def test_a_swapped_parent_is_flagged_against_the_pedigree(family, tmp_path):
     result = _relate(
         family,
         tmp_path / "b",
-        *(Path(sketches[n]) for n in ("dad", "stranger", "kid")),
+        *(sketches[n] for n in ("dad", "stranger", "kid")),
         ped=ped,
     )
 
@@ -282,10 +572,15 @@ def _relatedness(result, a, b):
 
 
 @needs_somalier
-def test_variant_only_vcfs_relate_and_their_sketches_reuse_the_same(family, tmp_path):
+def test_variant_only_vcfs_relate_and_their_sketches_reuse_the_same(
+    family, _dad_variants_template, tmp_path
+):
     """#614 review: a VCF lists only variants, so its missing sites are
     hom-ref; a sketch reused from that run gives the same relatedness."""
-    vcfs = [_variants_vcf(family, tmp_path, n) for n in ("dad", "kid", "stranger")]
+    vcfs = [
+        _copy_dad_variants(_dad_variants_template, tmp_path),
+        *(_variants_vcf(family, tmp_path, n) for n in ("kid", "stranger")),
+    ]
 
     first = _relate(family, tmp_path / "vcf", *vcfs)
     sketches = [o.path for o in first.outputs if o.role == "somalier_sketch"]
@@ -301,9 +596,11 @@ def test_variant_only_vcfs_relate_and_their_sketches_reuse_the_same(family, tmp_
 
 
 @needs_somalier
-def test_1630_a_vcf_and_a_bam_relate_with_lowercase_sites(family, tmp_path):
+def test_1630_a_vcf_and_a_bam_relate_with_lowercase_sites(
+    family, _dad_variants_template, tmp_path
+):
     """Lowercase --sites alleles must not drop genotypes from the parent's VCF."""
-    vcf = _variants_vcf(family, tmp_path, "dad")
+    vcf = _copy_dad_variants(_dad_variants_template, tmp_path)
     sites = tmp_path / "lowercase.vcf"
     alleles = r"(?<=\t\.\t)[ACGT]\t[ACGT](?=\t)"
     with gzip.open(family / "sites.vcf.gz", "rt", encoding="utf-8") as source:
@@ -315,17 +612,12 @@ def test_1630_a_vcf_and_a_bam_relate_with_lowercase_sites(family, tmp_path):
 
 
 @needs_somalier
-def test_a_renamed_sketch_keeps_its_sample(family, tmp_path):
+def test_a_renamed_sketch_keeps_its_sample(family, _family_sketches, tmp_path):
     """#614 review: a .somalier file renamed by its user is matched by the
     sample inside it: the PED warning still applies, without values (#1726)."""
-    first = _relate(family, tmp_path / "a", "dad.bam", "kid.bam")
-    sketches = {
-        Path(o.path).stem: Path(o.path)
-        for o in first.outputs
-        if o.role == "somalier_sketch"
-    }
+    sketches = _copy_sketches(_family_sketches, tmp_path / "a", "dad", "kid")
     renamed = tmp_path / "from-uncle-bob.somalier"
-    renamed.write_bytes(sketches["dad"].read_bytes())
+    shutil.copy2(sketches["dad"], renamed)
     ped = tmp_path / "f.ped"
     ped.write_text("f dad 0 0 2 -9\nf kid dad 0 1 -9\n", encoding="utf-8")
 
@@ -373,10 +665,12 @@ def test_ancestry_without_the_1kg_sketches_says_how_to_install_them(family, tmp_
     assert "ref somalier --install" in result.error.message
 
 
-def test_windows_is_refused_with_a_reason(family, tmp_path, monkeypatch):
+def test_windows_is_refused_with_a_reason(tmp_path, monkeypatch):
+    bam = tmp_path / "dad.bam"
+    bam.touch()
     monkeypatch.setattr(sys, "platform", "win32")
     result = api.ancestry.relate(
-        api.AncestryRelateParams(inputs=(family / "dad.bam",), outdir=tmp_path),
+        api.AncestryRelateParams(inputs=(bam,), outdir=tmp_path),
         check=False,
     )
     assert result.status == "failed"
@@ -503,10 +797,15 @@ def test_deps_check_says_somalier_is_unavailable_on_windows(monkeypatch):
 # --- review of 160a0850: VCF coverage, names and publishing ----------------
 
 
-def _region_vcf(family, folder, name, region, out_name):
+def _region_vcf(
+    family, folder, name, region, out_name, *, full_vcf: Path | None = None
+):
     """A provider VCF of ``name``'s variants in ``region`` only."""
-    (folder / "full").mkdir(exist_ok=True)
-    full = _variants_vcf(family, folder / "full", name)
+    if full_vcf is None:
+        (folder / "full").mkdir(exist_ok=True)
+        full = _variants_vcf(family, folder / "full", name)
+    else:
+        full = full_vcf
     vcf = folder / out_name
     bcftools = get_tool_path("bcftools")
     run_command([bcftools, "view", "-r", region, "-Oz", "-o", str(vcf), str(full)])
@@ -515,11 +814,16 @@ def _region_vcf(family, folder, name, region, out_name):
 
 
 @needs_somalier
-def test_a_one_region_vcf_is_not_filled_and_claims_no_relationship(family, tmp_path):
+def test_a_one_region_vcf_is_not_filled_and_claims_no_relationship(
+    family, _dad_variants_template, tmp_path
+):
     """#614 re-review: a VCF of one region against the same person's and the
     son's genome BAMs: its missing sites aren't made hom-ref, no relationship
     is claimed from its called sites, and it is warned about."""
-    vcf = _region_vcf(family, tmp_path, "dad", "chr1:1-60000", "dad_part.vcf.gz")
+    full_dad = _copy_dad_variants(_dad_variants_template, tmp_path / "full")
+    vcf = _region_vcf(
+        family, tmp_path, "dad", "chr1:1-60000", "dad_part.vcf.gz", full_vcf=full_dad
+    )
 
     result = _relate(family, tmp_path / "out", vcf, "dad.bam", "kid.bam")
 
@@ -568,15 +872,16 @@ def test_a_gvcf_is_refused(family, tmp_path):
 
 
 @needs_somalier
-def test_another_record_at_a_site_doesnt_hide_its_snp(family, tmp_path):
+def test_another_record_at_a_site_doesnt_hide_its_snp(
+    family, _dad_variants_template, tmp_path
+):
     """#614 re-review: a second record at a site's position (another ALT,
     as in split multiallelics) doesn't replace the record of the site's SNP."""
-    vcf = _variants_vcf(family, tmp_path, "dad")
+    vcf = _copy_dad_variants(_dad_variants_template, tmp_path)
     plain = tmp_path / "decoyed.vcf"
     lines = []
-    text = run_command(
-        [get_tool_path("bcftools"), "view", str(vcf)], capture_output=True
-    ).stdout
+    with gzip.open(vcf, "rt", encoding="utf-8") as source:
+        text = source.read()
     for line in text.splitlines():
         if line.startswith("#"):
             lines.append(line)
@@ -605,11 +910,12 @@ def test_another_record_at_a_site_doesnt_hide_its_snp(family, tmp_path):
 
 
 @needs_somalier
-def test_a_bam_of_a_sketched_sample_is_compared_with_the_sketch(family, tmp_path):
+def test_a_bam_of_a_sketched_sample_is_compared_with_the_sketch(
+    family, _family_sketches, tmp_path
+):
     """#614 review: a second kit of a person whose sketch is given is
     prefixed rather than refused, and found to be the same person."""
-    first = _relate(family, tmp_path / "a", "dad.bam", "kid.bam")
-    [dad] = [Path(o.path) for o in first.outputs if Path(o.path).name == "dad.somalier"]
+    dad = _copy_sketches(_family_sketches, tmp_path / "a", "dad")["dad"]
 
     result = _relate(family, tmp_path / "b", dad, "dad.bam")
 
@@ -683,20 +989,15 @@ def test_ambiguous_or_unsafe_sample_names_are_refused(
 
 @needs_somalier
 def test_sketches_swapped_by_name_are_refused_before_any_is_overwritten(
-    family, tmp_path
+    family, _family_sketches, tmp_path
 ):
     """#614 review: one.somalier holding sample two and two.somalier holding
     one would overwrite each other in somalier/."""
-    first = _relate(family, tmp_path / "a", "dad.bam", "kid.bam")
-    sketches = {
-        Path(o.path).stem: Path(o.path)
-        for o in first.outputs
-        if o.role == "somalier_sketch"
-    }
+    sketches = _copy_sketches(_family_sketches, tmp_path / "a", "dad", "kid")
     folder = tmp_path / "run" / "somalier"
     folder.mkdir(parents=True)
-    (folder / "kid.somalier").write_bytes(sketches["dad"].read_bytes())
-    (folder / "dad.somalier").write_bytes(sketches["kid"].read_bytes())
+    shutil.copy2(sketches["dad"], folder / "kid.somalier")
+    shutil.copy2(sketches["kid"], folder / "dad.somalier")
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
 
     result = api.ancestry.relate(
@@ -713,13 +1014,17 @@ def test_sketches_swapped_by_name_are_refused_before_any_is_overwritten(
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
 
 
-def test_ancestry_with_custom_sites_is_refused(family, tmp_path):
+def test_ancestry_with_custom_sites_is_refused(tmp_path):
     """#614 review: the 1000 Genomes sketches are of somalier's own sites."""
+    bam = tmp_path / "dad.bam"
+    sites = tmp_path / "sites.vcf.gz"
+    bam.touch()
+    sites.touch()
     result = api.ancestry.relate(
         api.AncestryRelateParams(
-            inputs=(family / "dad.bam",),
+            inputs=(bam,),
             outdir=tmp_path,
-            sites=family / "sites.vcf.gz",
+            sites=sites,
             ancestry=True,
         ),
         check=False,
@@ -743,9 +1048,8 @@ def test_a_few_chrx_calls_dont_decide_the_sex():
 
 def _with_header(vcf, out, old, new):
     """``vcf`` with one header line changed, bgzipped and indexed."""
-    text = run_command(
-        [get_tool_path("bcftools"), "view", str(vcf)], capture_output=True
-    ).stdout
+    with gzip.open(vcf, "rt", encoding="utf-8") as source:
+        text = source.read()
     assert old in text
     plain = out.with_suffix("")
     plain.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -753,11 +1057,11 @@ def _with_header(vcf, out, old, new):
 
 
 @needs_somalier
-def test_an_exome_like_vcf_is_not_filled(family, tmp_path):
+def test_an_exome_like_vcf_is_not_filled(family, _dad_variants_template, tmp_path):
     """#614 final review: an exome VCF reaches somalier's (exome-friendly)
     sites but has few records across the genome; its missing sites aren't
     made hom-ref and its pairs are uncertain."""
-    vcf = _variants_vcf(family, tmp_path, "dad")
+    vcf = _copy_dad_variants(_dad_variants_template, tmp_path)
     # The same calls in a genome whose chr1 is human-sized: ~6 records/Mb.
     exome = _with_header(
         vcf,

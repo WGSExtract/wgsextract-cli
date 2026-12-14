@@ -1,16 +1,184 @@
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.prepared_data import cacheable_tool
+from tests.vep_pgs_helpers import bgzip_index_fast as bgzip_index
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import build_from_path
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
     fasta_build,
     select_reference_fasta,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_htslib() -> Iterator[None]:
+    """Route read-only bcftools/tabix/samtools header queries through libhts (pysam)."""
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+        monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+        for mod in list(sys.modules.values()):
+            if getattr(mod, "terminate_trees", None) is real_terminate:
+                monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+        try:
+            resolved_tools: dict[str, Path] = {}
+            for tool_name in ("bcftools", "tabix", "samtools"):
+                configured = get_tool_path(tool_name)
+                if configured and cacheable_tool(configured):
+                    with suppress(OSError):
+                        resolved_tools[tool_name] = Path(configured).resolve()
+            bcftools_exe = resolved_tools.get("bcftools")
+            tabix_exe = resolved_tools.get("tabix")
+            samtools_exe = resolved_tools.get("samtools")
+            real_spawn = process_registry.ProcessRegistry.spawn
+            install_fast_htslib_queries(monkeypatch)
+            fast_spawn = process_registry.ProcessRegistry.spawn
+
+            if fast_spawn is not real_spawn or (
+                samtools_exe is not None and _pysam is not None
+            ):
+
+                def _resolve_exe(exe: str) -> Path | None:
+                    try:
+                        has_sep = (
+                            os.sep in exe
+                            or "/" in exe
+                            or (os.altsep is not None and os.altsep in exe)
+                        )
+                        candidate = exe if has_sep else shutil.which(exe)
+                        if not candidate:
+                            return None
+                        return Path(candidate).resolve()
+                    except OSError:
+                        return None
+
+                def _guarded_spawn(
+                    self: process_registry.ProcessRegistry,
+                    name: str,
+                    cmd: Sequence[str],
+                    *,
+                    factory: Any = None,
+                    **kwargs: Any,
+                ) -> Any:
+                    if (
+                        not isinstance(cmd, (list, tuple))
+                        or len(cmd) < 2
+                        or kwargs.get("shell")
+                        or "--version" in cmd[1:]
+                    ):
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    exe = str(cmd[0])
+                    if kwargs.get("env") is not None and not os.path.isabs(exe):
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    resolved = _resolve_exe(exe)
+                    if resolved is None:
+                        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+                    if (
+                        resolved in (bcftools_exe, tabix_exe)
+                        and fast_spawn is not real_spawn
+                    ):
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+                    if (
+                        resolved == samtools_exe
+                        and _pysam is not None
+                        and len(cmd) == 4
+                        and str(cmd[1]) == "view"
+                        and str(cmd[2]) == "-H"
+                    ):
+                        cwd = kwargs.get("cwd")
+                        stdin = kwargs.get("stdin")
+                        same_cwd = (
+                            cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+                        )
+                        target = str(cmd[3])
+                        if (
+                            same_cwd
+                            and stdin in (None, subprocess.DEVNULL)
+                            and target != "-"
+                            and Path(target).is_file()
+                        ):
+                            with _PYSAM_LOCK:
+                                prev = _pysam.set_verbosity(0)
+                                try:
+                                    with _pysam.AlignmentFile(target, "rb") as af:
+                                        header_text = str(af.header)
+                                except (OSError, ValueError):
+                                    header_text = None
+                                finally:
+                                    _pysam.set_verbosity(prev)
+                            if header_text is not None:
+                                cmd_list = [str(part) for part in cmd]
+                                text = bool(
+                                    kwargs.get("text") or kwargs.get("encoding")
+                                )
+                                out_stream, out_data = _deliver_stream(
+                                    kwargs.get("stdout"),
+                                    header_text,
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                err_target = (
+                                    None
+                                    if kwargs.get("stderr") == subprocess.STDOUT
+                                    else kwargs.get("stderr")
+                                )
+                                err_stream, err_data = _deliver_stream(
+                                    err_target,
+                                    "",
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                return _CompletedProcess(
+                                    cmd_list,
+                                    0,
+                                    out_stream,
+                                    err_stream,
+                                    stdout_data=out_data,
+                                    stderr_data=err_data,
+                                )
+                    return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+                monkeypatch.setattr(
+                    process_registry.ProcessRegistry, "spawn", _guarded_spawn
+                )
+
+            yield
+        finally:
+            for mod in list(sys.modules.values()):
+                if getattr(mod, "terminate_trees", None) is _safe_terminate:
+                    mod.terminate_trees = real_terminate
 
 
 @pytest.mark.parametrize(

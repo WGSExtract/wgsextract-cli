@@ -1,18 +1,25 @@
 """`health pgs` runs bcftools as its dependency check found it (#1233)."""
 
+import json
+import os
 import shutil
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pgs"
+_REAL_BCFTOOLS = shutil.which("bcftools")
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32" or not shutil.which("bcftools"),
+    sys.platform == "win32" or not _REAL_BCFTOOLS,
     reason="Pixi executable script fixture; needs real bcftools",
 )
 
@@ -27,21 +34,122 @@ def _params(vcf: Path, outdir: Path, sample: str | None = None) -> api.HealthPgs
     )
 
 
+def _resolve_fake_pixi_run(
+    state_file: Path,
+    argv: Sequence[str],
+    cwd: Path,
+    base_env: dict[str, str],
+) -> tuple[list[str], dict[str, str]] | None:
+    """Resolve a valid ``pixi run`` invocation against FakePixi state in-process
+    so managed tool launches execute the real target binary directly without
+    spawning FakePixi's Python wrapper on every bcftools call."""
+    if len(argv) < 2 or argv[0] != "run":
+        return None
+    manifest: str | Path | None = None
+    env = "default"
+    flags: set[str] = set()
+    command: list[str] = []
+    rest = list(argv[1:])
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--manifest-path":
+            if i + 1 >= len(rest):
+                return None
+            manifest, i = rest[i + 1], i + 2
+        elif arg.startswith("--manifest-path="):
+            manifest, i = arg.split("=", 1)[1], i + 1
+        elif arg in ("-e", "--environment"):
+            if i + 1 >= len(rest):
+                return None
+            env, i = rest[i + 1], i + 2
+        elif arg.startswith("--"):
+            flags.add(arg)
+            i += 1
+        else:
+            command = rest[i:]
+            break
+    if not command:
+        return None
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    if state.get("run_stdout") is not None:
+        return None
+    manifest = manifest or next(
+        (p / "pixi.toml" for p in (cwd, *cwd.parents) if (p / "pixi.toml").is_file()),
+        None,
+    )
+    if manifest is None or (
+        state["manifest"] is not None
+        and os.path.normcase(os.path.abspath(cwd / manifest))
+        != os.path.normcase(os.path.abspath(cwd / state["manifest"]))
+    ):
+        return None
+    if env not in state["envs"]:
+        return None
+    prefix = state["envs"][env]["prefix"]
+    marker = Path(prefix, "conda-meta", "pixi")
+    if not marker.is_file():
+        return None
+    bins = ["Library/bin", "Scripts", "bin", "."] if os.name == "nt" else ["bin"]
+    path = os.pathsep.join(
+        [os.path.join(prefix, b) for b in bins] + [base_env.get("PATH", "")]
+    )
+    exe = shutil.which(command[0], path=path)
+    if exe is None:
+        return None
+    run_env = dict(base_env, PATH=path, CONDA_PREFIX=prefix, PIXI_ENVIRONMENT_NAME=env)
+    return [exe, *command[1:]], run_env
+
+
 @pytest.fixture
-def managed_bcftools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def managed_bcftools(fake_pixi: FakePixi, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Issue #1233: bcftools only in the CLI's Pixi environment, not on PATH.
     Dependency checks found it there, but the sample and header probes ran a
     bare `bcftools` and failed with "No such file or directory"."""
-    real = shutil.which("bcftools")
-    assert real
-    pixi = FakePixi(
-        tmp_path / "pixi", Path(__file__).resolve().parents[1] / "pixi.toml"
-    )
-    prefix = pixi.env("default", locked=("bcftools",))
-    (prefix / "bin" / "bcftools").symlink_to(real)
-    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
-    monkeypatch.setenv("PATH", str(pixi.host_bin))
-    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    assert _REAL_BCFTOOLS
+    prefix = fake_pixi.env("default", locked=("bcftools",))
+    (prefix / "bin" / "bcftools").symlink_to(_REAL_BCFTOOLS)
+
+    pixi_exe = os.path.normcase(os.path.abspath(fake_pixi.exe))
+    state_file = fake_pixi.root / "pixi-state.json"
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _fast_pixi_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            isinstance(cmd, (list, tuple))
+            and len(cmd) >= 3
+            and not kwargs.get("shell")
+            and os.path.normcase(os.path.abspath(str(cmd[0]))) == pixi_exe
+            and str(cmd[1]) == "run"
+        ):
+            cwd = Path(kwargs["cwd"]) if kwargs.get("cwd") else Path.cwd()
+            base_env = (
+                dict(kwargs["env"])
+                if kwargs.get("env") is not None
+                else dict(os.environ)
+            )
+            resolved = _resolve_fake_pixi_run(
+                state_file, [str(part) for part in cmd[1:]], cwd, base_env
+            )
+            if resolved is not None:
+                target_cmd, target_env = resolved
+                return prev_spawn(
+                    self,
+                    name,
+                    target_cmd,
+                    factory=factory,
+                    **{**kwargs, "env": target_env},
+                )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _fast_pixi_spawn)
     return prefix / "bin"
 
 
