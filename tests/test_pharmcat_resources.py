@@ -1,6 +1,8 @@
 import hashlib
 import io
+import os
 import random
+import shutil
 import tarfile
 import threading
 import time
@@ -8,6 +10,7 @@ from argparse import Namespace
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.request import Request, urlopen
 
@@ -15,18 +18,29 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._runtime import Cancelled
 from wgsextract_cli.commands.health.pharmcat import pharmcat_directory
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, file_lock
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
+
+_BASE_TABLE = bytes(ord("ACGT"[i & 3]) for i in range(256))
+# 1.2M random bases compresses to ~374 KiB (> 256 KiB download chunk / pause offset).
+_REFERENCE_BASES = 1_200_000
+_REFERENCE_NAMES = (
+    resources.REFERENCE_FASTA,
+    resources.REFERENCE_FASTA + ".fai",
+    resources.REFERENCE_FASTA + ".gzi",
+)
 
 
 def test_a_missing_pharmcat_install_says_where_to_get_it(tmp_path: Path) -> None:
@@ -74,28 +88,67 @@ def update_positions(directory: Path, text: str) -> None:
         run_command(["bgzip", "-c", str(definitions)], stdout=stream)
 
 
+def _ensure_reference_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "pharmcat-reference")
+    entry = cache_dir / "ref-v1"
+    complete = entry / "complete"
+    if complete.is_file():
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if complete.is_file():
+            return entry
+        staging = cache_dir / f"ref-v1.{os.getpid()}.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            sequence = (
+                random.Random(1146)
+                .randbytes(_REFERENCE_BASES)
+                .translate(_BASE_TABLE)
+                .decode("ascii")
+            )
+            plain = write_fasta(staging / "reference.fa", {"chr1": sequence})
+            reference = staging / resources.REFERENCE_FASTA
+            with reference.open("wb") as stream:
+                run_command(
+                    ["bgzip", "-@", "1", "-l", "1", "-c", str(plain)], stdout=stream
+                )
+            run_command(["samtools", "faidx", str(reference)])
+            plain.unlink(missing_ok=True)
+            files = {name: (staging / name).read_bytes() for name in _REFERENCE_NAMES}
+            (staging / "archive.tar.gz").write_bytes(reference_archive(files))
+            (staging / "complete").touch()
+            if entry.exists():
+                shutil.rmtree(entry)
+            staging.rename(entry)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return entry
+
+
 @pytest.fixture(scope="module")
-def reference_files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, bytes]:
-    root = tmp_path_factory.mktemp("pharmcat-reference")
-    sequence = "".join(random.Random(1146).choices("ACGT", k=2_000_000))
-    plain = write_fasta(root / "reference.fa", {"chr1": sequence})
-    reference = root / resources.REFERENCE_FASTA
-    with reference.open("wb") as stream:
-        run_command(["bgzip", "-@", "1", "-c", str(plain)], stdout=stream)
-    run_command(["samtools", "faidx", str(reference)])
-    return {
-        name: (root / name).read_bytes()
-        for name in (
-            resources.REFERENCE_FASTA,
-            resources.REFERENCE_FASTA + ".fai",
-            resources.REFERENCE_FASTA + ".gzi",
-        )
-    }
+def _reference_bundle(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[tuple[tuple[str, bytes], ...], bytes, str]:
+    entry = _ensure_reference_cache(tmp_path_factory)
+    files = tuple((name, (entry / name).read_bytes()) for name in _REFERENCE_NAMES)
+    archive = (entry / "archive.tar.gz").read_bytes()
+    return files, archive, hashlib.sha256(archive).hexdigest()
+
+
+@pytest.fixture
+def reference_files(
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
+) -> dict[str, bytes]:
+    return dict(_reference_bundle[0])
 
 
 def reference_archive(files: dict[str, bytes]) -> bytes:
     output = io.BytesIO()
-    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+    with tarfile.open(fileobj=output, mode="w:gz", compresslevel=1) as archive:
         for name, data in files.items():
             member = tarfile.TarInfo(name)
             member.size = len(data)
@@ -104,15 +157,16 @@ def reference_archive(files: dict[str, bytes]) -> bytes:
 
 
 def test_1591_pharmcat_reuses_verified_archive_in_off_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference_files: dict[str, bytes]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    archive = reference_archive(reference_files)
+    files_entries, archive, archive_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
     (tmp_path / ".pharmcat-reference.tar").write_bytes(archive)
     with closing(RangeServer(archive)) as http:
         monkeypatch.setattr(resources, "REFERENCE_URL", http.url_for("archive.tar"))
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(archive).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", archive_sha256)
         with execution_context.bound(network_mode="off", allow_downloads=True):
             path = Path(resources.ensure_reference(str(tmp_path)))
         assert path.read_bytes() == reference_files[resources.REFERENCE_FASTA]
@@ -124,15 +178,14 @@ def test_pharmcat_bad_reference_download_is_not_installed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     truncated: bool,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    complete = reference_archive(reference_files)
+    files_entries, complete, complete_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
     bad = complete[: len(complete) // 2] if truncated else b"x" * len(complete)
     with closing(RangeServer(bad)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         with pytest.raises(WGSExtractError, match="verify PharmCAT"):
             resources.ensure_reference(str(tmp_path))
         assert not any((tmp_path / name).exists() for name in reference_files)
@@ -147,16 +200,14 @@ def test_pharmcat_bad_reference_download_is_not_installed(
 def test_pharmcat_partial_upstream_extraction_is_repaired_and_stays_offline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
     (tmp_path / resources.REFERENCE_FASTA).write_bytes(b"truncated upstream extraction")
-    files = reference_files
-    complete = reference_archive(files)
+    files_entries, complete, complete_sha256 = _reference_bundle
+    files = dict(files_entries)
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         resources.ensure_reference(str(tmp_path))
     monkeypatch.setattr(resources, "REFERENCE_URL", "https://invalid.invalid/offline")
     resources.ensure_reference(str(tmp_path))
@@ -167,23 +218,25 @@ def test_pharmcat_partial_upstream_extraction_is_repaired_and_stays_offline(
 def test_1146_nonempty_damaged_reference_index_requires_consent_and_is_repaired(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
     index: str,
 ) -> None:
+    files_entries, complete, complete_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
     for name, data in reference_files.items():
         (tmp_path / name).write_bytes(data)
     broken = tmp_path / (resources.REFERENCE_FASTA + index)
-    broken.write_bytes(
-        reference_files[broken.name][:-1]
-        if index == ".gzi"
-        else b"chr1\t2000000\t6\t0\t1\n"
-    )
-    complete = reference_archive(reference_files)
+    if index == ".gzi":
+        damaged = reference_files[broken.name][:-1]
+    else:
+        contig, length, offset, _bases, _width = (
+            reference_files[broken.name].decode("ascii").splitlines()[0].split("\t")
+        )
+        damaged = f"{contig}\t{length}\t{offset}\t0\t1\n".encode("ascii")
+    broken.write_bytes(damaged)
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         with execution_context.bound(allow_downloads=False):
             with pytest.raises(DownloadRequired, match="--download"):
                 resources.ensure_reference(str(tmp_path))
@@ -196,26 +249,63 @@ def test_1146_nonempty_damaged_reference_index_requires_consent_and_is_repaired(
 def test_1146_concurrent_first_use_reuses_the_first_completed_install(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    complete = reference_archive(reference_files)
-    start = threading.Barrier(3)
+    files_entries, complete, complete_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
+    receiving, release, waiting = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    sleep = time.sleep
+    waiter_ident: int | None = None
 
-    def install() -> str:
-        start.wait(timeout=10)
+    def blocked_urlopen(request: Request, timeout: float) -> Any:
+        response = urlopen(request, timeout=timeout)
+        read: Callable[[int], bytes] = response.read
+
+        def blocked_read(size: int = -1) -> bytes:
+            receiving.set()
+            if not release.wait(timeout=15):
+                raise TimeoutError("test transfer was not released")
+            return read(size)
+
+        response.read = blocked_read
+        return response
+
+    def run_second() -> str:
+        nonlocal waiter_ident
+        waiter_ident = threading.get_ident()
         return resources.ensure_reference(str(tmp_path))
 
+    def waiting_sleep(seconds: float) -> None:
+        if threading.get_ident() == waiter_ident:
+            waiting.set()
+            sleep(min(seconds, 0.01))
+        else:
+            sleep(seconds)
+
+    lock_time = SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=waiting_sleep
+    )
+
     with closing(RangeServer(complete)) as server:
-        server.delays["hs38.fa.gz"] = 0.1
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
+        monkeypatch.setattr(downloads, "urlopen", blocked_urlopen)
         with ContextThreadPoolExecutor(max_workers=2) as pool:
-            first, second = pool.submit(install), pool.submit(install)
-            start.wait(timeout=10)
-            reference = first.result(timeout=15)
-            assert second.result(timeout=15) == reference
+            first = pool.submit(resources.ensure_reference, str(tmp_path))
+            try:
+                assert receiving.wait(timeout=5)
+                monkeypatch.setattr(file_lock, "time", lock_time)
+                second = pool.submit(run_second)
+                assert waiting.wait(timeout=5)
+                release.set()
+                reference = first.result(timeout=15)
+                assert second.result(timeout=15) == reference
+            finally:
+                release.set()
         assert len(server.gets()) == 1
     assert {
         name: (tmp_path / name).read_bytes() for name in reference_files
@@ -225,9 +315,10 @@ def test_1146_concurrent_first_use_reuses_the_first_completed_install(
 def test_1146_reference_download_resumes_after_interrupt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    complete = reference_archive(reference_files)
+    files_entries, complete, complete_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
 
     def interrupted_urlopen(request: Request, timeout: float) -> Any:
         response = urlopen(request, timeout=timeout)
@@ -246,9 +337,7 @@ def test_1146_reference_download_resumes_after_interrupt(
 
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         with monkeypatch.context() as network:
             network.setattr(downloads, "urlopen", interrupted_urlopen)
             with pytest.raises(KeyboardInterrupt):
@@ -267,16 +356,15 @@ def test_1146_reference_download_resumes_after_interrupt(
 def test_1146_cancelled_reference_transfer_neither_retries_nor_extracts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    complete = reference_archive(reference_files)
+    files_entries, complete, complete_sha256 = _reference_bundle
+    reference_files = dict(files_entries)
     token = CancelToken()
 
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         started, release = threading.Event(), threading.Event()
         server.body_pauses["hs38.fa.gz"] = (256 * 1024, started, release)
         with ContextThreadPoolExecutor(max_workers=1) as pool:
@@ -311,9 +399,9 @@ def test_1146_cancelled_reference_transfer_neither_retries_nor_extracts(
 def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reference_files: dict[str, bytes],
+    _reference_bundle: tuple[tuple[tuple[str, bytes], ...], bytes, str],
 ) -> None:
-    complete = reference_archive(reference_files)
+    _, complete, complete_sha256 = _reference_bundle
     receiving, release, waiting = (
         threading.Event(),
         threading.Event(),
@@ -321,6 +409,7 @@ def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
     )
     token = CancelToken()
     sleep = time.sleep
+    waiter_ident: int | None = None
 
     def blocked_urlopen(request: Request, timeout: float) -> Any:
         response = urlopen(request, timeout=timeout)
@@ -335,23 +424,33 @@ def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
         response.read = blocked_read
         return response
 
+    def run_second() -> str:
+        nonlocal waiter_ident
+        waiter_ident = threading.get_ident()
+        return resources.ensure_reference(str(tmp_path))
+
     def waiting_sleep(seconds: float) -> None:
-        waiting.set()
-        sleep(seconds)
+        if threading.get_ident() == waiter_ident:
+            waiting.set()
+            sleep(min(seconds, 0.01))
+        else:
+            sleep(seconds)
+
+    lock_time = SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=waiting_sleep
+    )
 
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        monkeypatch.setattr(
-            resources, "REFERENCE_SHA256", hashlib.sha256(complete).hexdigest()
-        )
+        monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
         monkeypatch.setattr(downloads, "urlopen", blocked_urlopen)
         with ContextThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(resources.ensure_reference, str(tmp_path))
             try:
                 assert receiving.wait(timeout=5)
-                monkeypatch.setattr(time, "sleep", waiting_sleep)
+                monkeypatch.setattr(file_lock, "time", lock_time)
                 with execution_context.bound(cancel=token):
-                    second = pool.submit(resources.ensure_reference, str(tmp_path))
+                    second = pool.submit(run_second)
                 assert waiting.wait(timeout=5)
                 token.cancel()
                 with pytest.raises(Cancelled):

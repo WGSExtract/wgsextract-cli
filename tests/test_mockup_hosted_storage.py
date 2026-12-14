@@ -36,7 +36,7 @@ def test_776_api_outage_does_not_write_browser_notes() -> None:
     if node is None:
         pytest.skip("Node.js is required for the mockup browser storage regressions")
     subprocess.run(
-        [node, "--test", str(SCRIPT.parents[2] / "tests/mockup_store_checks.cjs")],
+        [node, str(SCRIPT.parents[2] / "tests/mockup_store_checks.cjs")],
         check=True,
         capture_output=True,
         timeout=90,

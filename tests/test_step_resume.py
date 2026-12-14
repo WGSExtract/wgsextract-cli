@@ -387,6 +387,10 @@ def test_process_exiting_during_the_tag_scan_is_skipped(
 # output was recorded by its kind alone, so deleting a file in it didn't rerun.
 
 MIB = 1 << 20
+# 4 MiB is above wgse-fp1's 3 MiB full-read cutoff; its three 1 MiB blocks
+# cover [0, 1), [1.5, 2.5) and [3, 4) MiB, leaving 1.25 MiB strictly unread.
+_FOUR_MIB_PAYLOAD = bytes(range(256)) * (4 * MIB // 256)
+_UNSAMPLED_OFFSET = MIB + (MIB // 4)
 
 
 def copy_step(root: Path, source: Path) -> tuple[str, Path]:
@@ -397,6 +401,17 @@ def copy_step(root: Path, source: Path) -> tuple[str, Path]:
         if decision.run:
             with j.running(decision):
                 shutil.copyfile(source, output)
+    return ("ran: " if decision.run else "skipped: ") + decision.reason, output
+
+
+def _record_step(root: Path, source: Path) -> tuple[str, Path]:
+    """Run a step that depends on ``source`` and writes a small marker output."""
+    output = root / "copy.bin"
+    with StepJournal(root / "copy.steps.json", "synthetic", ResumePolicy()) as j:
+        decision = j.decide(Step("copy", inputs={"source": source}, outputs=(output,)))
+        if decision.run:
+            with j.running(decision):
+                output.write_bytes(b"ok")
     return ("ran: " if decision.run else "skipped: ") + decision.reason, output
 
 
@@ -416,15 +431,15 @@ def edit_byte(path: Path, offset: int, *, keep_mtime: bool = False) -> None:
 
 def test_1181_edit_outside_sampled_blocks_reruns_the_step(tmp_path: Path) -> None:
     source = tmp_path / "reads.bin"
-    source.write_bytes(os.urandom(8 * MIB))
+    source.write_bytes(_FOUR_MIB_PAYLOAD)
     copy_step(tmp_path, source)
     assert copy_step(tmp_path, source)[0].startswith("skipped: complete"), (
         "an unchanged input reuses the step"
     )
 
-    # The issue's case: one byte at 2 MiB, which the sampled fingerprint
-    # (first, middle and last MiB) never reads.
-    edit_byte(source, 2 * MIB)
+    # The issue's case: one byte at 1.25 MiB, which the sampled fingerprint
+    # (first, middle and last MiB of a 4 MiB file) never reads.
+    edit_byte(source, _UNSAMPLED_OFFSET)
     reason, output = copy_step(tmp_path, source)
 
     assert reason.startswith("ran: its source")
@@ -436,12 +451,12 @@ def test_1181_recorded_digest_cannot_vouch_for_an_edit_that_restores_mtime(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "reads.bin"
-    source.write_bytes(os.urandom(8 * MIB))
-    copy_step(tmp_path, source)
+    source.write_bytes(_FOUR_MIB_PAYLOAD)
+    _record_step(tmp_path, source)
 
-    edit_byte(source, 2 * MIB, keep_mtime=True)
+    edit_byte(source, _UNSAMPLED_OFFSET, keep_mtime=True)
 
-    assert copy_step(tmp_path, source)[0].startswith("ran: its source")
+    assert _record_step(tmp_path, source)[0].startswith("ran: its source")
 
 
 def test_1181_large_input_is_reused_until_modified(tmp_path: Path) -> None:
@@ -450,16 +465,16 @@ def test_1181_large_input_is_reused_until_modified(tmp_path: Path) -> None:
     source = tmp_path / "reads.bin"
     with open(source, "wb") as stream:
         stream.truncate(FULL_DIGEST_LIMIT + 8 * MIB)
-    copy_step(tmp_path, source)
+    _record_step(tmp_path, source)
     # Moved (rename keeps the mtime): still the same data.
     moved = tmp_path / "moved.bin"
     source.rename(moved)
-    reason, _ = copy_step(tmp_path, moved)
+    reason, _ = _record_step(tmp_path, moved)
     assert reason.startswith("skipped: complete")
     assert "wgse-fp1 sampled" in reason
 
     edit_byte(moved, 2 * MIB)
-    reason, _ = copy_step(tmp_path, moved)
+    reason, _ = _record_step(tmp_path, moved)
     assert reason.startswith("ran: its source")
     assert "was modified" in reason
 
@@ -602,7 +617,7 @@ def test_1181_unreadable_large_input_is_not_a_digest_match(tmp_path: Path) -> No
     source = tmp_path / "reads.bin"
     with open(source, "wb") as stream:
         stream.truncate(FULL_DIGEST_LIMIT + MIB)
-    _, output = copy_step(tmp_path, source)
+    _, output = _record_step(tmp_path, source)
     # A completion whose sampled read failed recorded no fingerprint.
     journal = tmp_path / "copy.steps.json"
     document = json.loads(journal.read_text(encoding="utf-8"))
