@@ -3,13 +3,11 @@ import os
 import platform
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextvars import Context
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +17,7 @@ from tests.home_isolation import isolate_home, state_directory_setting
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
 from wgsextract_cli.core import config as config_module
+from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.runtime import repo_root
@@ -45,22 +44,6 @@ else:
     set_hypothesis_home_dir(
         str(Path(__file__).resolve().parents[1] / "out" / ".hypothesis")
     )
-
-
-@pytest.fixture(params=["native", "windows-polling"])
-def cancellable_socket_mode(monkeypatch, request) -> None:
-    if request.param == "windows-polling":
-        from wgsextract_cli.core import cancellable_http
-
-        shutdown = socket.socket.shutdown
-
-        def delayed_shutdown(sock, how):
-            if how != socket.SHUT_RDWR:
-                shutdown(sock, how)
-
-        monkeypatch.setattr(cancellable_http, "is_windows_host", lambda: True)
-        # Winsock need not wake a thread blocked in a socket read on shutdown.
-        monkeypatch.setattr(socket.socket, "shutdown", delayed_shutdown)
 
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:
@@ -410,12 +393,8 @@ def _isolate_user_config(
 def _no_segmented_size_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """download_file asks a server for the file's size (HEAD) before a large
     download; keep tests that mock urlopen off the network. Tests of the
-    segmented path call it directly."""
-    from wgsextract_cli.core.ref_library import segmented
-
-    monkeypatch.setattr(
-        segmented, "ranged_revision", lambda url, cancel_event=None: None
-    )
+    segmented path enable download_progress.SEGMENTED_SIZE_PROBES_ENABLED."""
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", False)
 
 
 @pytest.fixture(autouse=True)
@@ -440,15 +419,6 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
-
-
-@pytest.fixture(scope="session")
-def packaged_templates() -> Iterator[Context]:
-    """Reuse packaged microarray template IDs across modules and workers."""
-    from tests.microarray_template_cache import packaged_template_context
-
-    with packaged_template_context() as context:
-        yield context
 
 
 @pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
@@ -512,24 +482,3 @@ def open_stdin() -> Iterator[None]:
     os.dup2(saved, 0)
     for fd in (read, write, saved):
         os.close(fd)
-
-
-@pytest.fixture
-def fake_aadr_download(monkeypatch: pytest.MonkeyPatch) -> bytes:
-    """Serve a stand-in AADR 2M panel instead of fetching it; returns its bytes.
-    Its GRCh37_to_GRCh38 chain ships with the bootstrap (#2609)."""
-    import hashlib
-
-    from wgsextract_cli.core import aadr_resources
-
-    data = b"rs1 1 0.001 100 A G\n"
-    monkeypatch.setattr(
-        aadr_resources, "AADR_2M_SHA256", hashlib.sha256(data).hexdigest()
-    )
-
-    def fetch(url: str, dest: str, **kwargs: Any) -> bool:
-        Path(dest).write_bytes(data)
-        return True
-
-    monkeypatch.setattr(aadr_resources, "download_file", fetch)
-    return data

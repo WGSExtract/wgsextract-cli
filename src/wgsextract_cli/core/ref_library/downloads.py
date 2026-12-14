@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
+from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.atomic_output import (
     output_publication_scope,
     publication_lock,
@@ -502,9 +503,13 @@ def _download_file(
     single_partial = partial_path.exists() and not segments_path.exists()
     if not single_partial:
         remote = (
-            segmented.ranged_revision(url, cancel_event)
-            if cancel_event is not None
-            else segmented.ranged_revision(url)
+            None
+            if not download_progress.SEGMENTED_SIZE_PROBES_ENABLED
+            else (
+                segmented.ranged_revision(url, cancel_event)
+                if cancel_event is not None
+                else segmented.ranged_revision(url)
+            )
         )
         if cancel_event and cancel_event.is_set():
             return False

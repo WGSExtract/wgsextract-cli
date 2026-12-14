@@ -24,6 +24,9 @@ from tests.ancestry_helpers import build, calls_vcf, raw_23andme, reads_bam
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.server_helpers import _serve
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text

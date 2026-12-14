@@ -3,7 +3,8 @@ import os
 
 import pytest
 
-from tests.smoke_utils import check_tool, run_cli, verify_bam, verify_vcf
+from tests.cli_helpers import run_cli
+from tests.smoke_utils import check_tool, verify_bam, verify_vcf
 from wgsextract_cli.core.config import typed_settings
 
 _DEV = typed_settings().dev

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import sam_to_bam, write_fasta
-from tests.smoke_utils import run_cli
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 

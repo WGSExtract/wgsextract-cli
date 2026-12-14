@@ -7,10 +7,9 @@ import sys
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.cli_helpers import parse_wgsextract, run_wgsextract
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
-from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.genome_library import apply_genome_selection
@@ -228,10 +227,10 @@ def test_genome_workspace_of_pacbio_reads_aligns(
     settings["genome_library"] = str(library)
     out = tmp_path / "out"
 
-    args, explicit = parse_args(*build_parser(), [
+    args, explicit = parse_wgsextract(
         "--genome", "sample", "reads", "align", "--aligner", "minimap2", "--ref", str(ref),
         "--outdir", str(out), "--threads", "1", "--memory", "256M",
-    ])  # fmt: skip
+    )  # fmt: skip
     apply_genome_selection(args, explicit)
     args.func(args)
 

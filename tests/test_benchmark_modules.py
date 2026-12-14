@@ -29,6 +29,9 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark

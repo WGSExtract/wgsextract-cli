@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,

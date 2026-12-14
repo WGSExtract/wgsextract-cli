@@ -19,10 +19,7 @@ from tests.server_helpers import Client, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from wgsextract_cli.server import plan_helper, queries
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-)
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 
 def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):

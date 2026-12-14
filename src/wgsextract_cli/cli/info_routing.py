@@ -91,6 +91,9 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
 
 
 def _usage_error(parser: argparse.ArgumentParser, message: str) -> None:
-    from wgsextract_cli.cli.help import resolve_command
-
-    resolve_command(parser, ["info"]).error(message)
+    target = parser
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction) and "info" in action.choices:
+            target = action.choices["info"]
+            break
+    target.error(message)

@@ -386,7 +386,7 @@ def test_download_that_fails_partway_puts_the_old_cache_back(tmp_path, ensembl):
 def test_a_server_download_refuses_a_cache_link_leading_elsewhere(tmp_path, ensembl):
     # PR #498 review: the guard checks the cache folder, not a link in it.
     from wgsextract_cli.core import read_scope
-    from wgsextract_cli.server.operations import PathGuard
+    from wgsextract_cli.server.path_guard import PathGuard
 
     cache, outside = tmp_path / "cache", tmp_path / "outside"
     cache.mkdir()

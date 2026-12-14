@@ -14,22 +14,38 @@ import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.fakes.in_process_cli import (
+from tests.fakes._subprocess_shim import (
     _CompletedProcess,
-)
-from tests.fakes.in_process_cli import (
-    run_cli_in_process as run_cli_in_process,
 )
 from tests.htslib_helpers import bgzip_index as _subprocess_bgzip_index
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
+
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "run_cli_in_process": ("tests.fakes.in_process_cli", "run_cli_in_process"),
+}
+if TYPE_CHECKING:
+    from tests.fakes.in_process_cli import (
+        run_cli_in_process as run_cli_in_process,
+    )
+else:
+
+    def __getattr__(name: str) -> Any:
+        target = _LAZY_EXPORTS.get(name)
+        if target is not None:
+            module_name, attr_name = target
+            module = import_module(module_name, __package__)
+            return module if attr_name is None else getattr(module, attr_name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 try:
     import pysam as _pysam

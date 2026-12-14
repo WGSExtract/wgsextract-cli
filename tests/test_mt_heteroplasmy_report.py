@@ -18,7 +18,7 @@ import pytest
 
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands import lineage as lineage_cmd

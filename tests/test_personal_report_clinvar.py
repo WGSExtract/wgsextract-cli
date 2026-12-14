@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import needs_tools
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
 from tests.test_personal_report import (
     ACMG_SF_TABLE_1 as ACMG_SF_TABLE_1,
 )

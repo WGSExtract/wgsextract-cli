@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
-from tests.smoke_utils import run_cli
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
 from tests.test_clinvar_matching import SEQ, vcf
 from tests.test_vcf_annotations import SAMPLE_ROWS, _sample, _tsv
 from wgsextract_cli import api

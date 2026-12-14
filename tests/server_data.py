@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.server_helpers import FAKE_DIR
-from tests.smoke_utils import ensure_fake_data
+from tests.smoke_utils import REPO_ROOT, ensure_fake_data
+
+FAKE_DIR = REPO_ROOT / "out" / "fake_30x"
 
 
 @pytest.fixture

@@ -34,3 +34,19 @@ READ_ONLY_COMMANDS = frozenset(
 CLI_READ_ONLY_COMMANDS = frozenset(
     {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
 )
+
+CALL_TYPES = ("snp", "indel", "sv", "cnv")
+
+
+def call_types(value: str) -> list[str]:
+    """``--types``' variant types, each once, in ``CALL_TYPES`` order."""
+    from wgsextract_cli.core.utils import UsageError
+
+    given = {t.strip().lower() for t in value.split(",")} - {""}
+    unknown = sorted(given - set(CALL_TYPES))
+    if unknown or not given:
+        raise UsageError(
+            f"--types takes a comma-separated list of {', '.join(CALL_TYPES)}"
+            + (f"; not {', '.join(unknown)}." if unknown else ".")
+        )
+    return [t for t in CALL_TYPES if t in given]

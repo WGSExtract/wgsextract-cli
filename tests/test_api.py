@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
-from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.smoke_utils import ensure_fake_data
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace

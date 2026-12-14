@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.prepared_data import cacheable_tool
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path

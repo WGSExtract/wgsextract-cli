@@ -25,6 +25,7 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
+from tests.cli_helpers import get_cli_command
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
@@ -34,7 +35,6 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import Client, Mcp, _serve
-from tests.smoke_utils import get_cli_command
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings, scoped_config

@@ -8,6 +8,7 @@ from argparse import Namespace
 import psutil
 import pytest
 
+from tests.alignment_test_helpers import _old_alignment
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
@@ -46,7 +47,6 @@ from tests.test_native_aligners import (
 from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.alignment import common, preparation, short_reads
 from wgsextract_cli.core import config, native_aligners

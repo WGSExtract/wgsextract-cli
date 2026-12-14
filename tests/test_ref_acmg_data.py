@@ -1021,10 +1021,10 @@ def test_a_server_checks_the_library_and_folders_ref_acmg_data_writes(
     against serve --allow, and a ref/acmg or sa folder linked out of an
     allowed library led the downloads and databases outside it."""
     from wgsextract_cli.core.config import settings
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -1051,10 +1051,10 @@ def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path)
     """#1010 review: an allowed databases folder whose acmg_data.json names a
     GFF3 elsewhere made health acmg read it, and write fastVEP's transcript cache
     beside it, outside serve --allow and without the job lock on that folder."""
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -1093,10 +1093,10 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
     """Issue 629: per-run site data writes the databases folder's sites/ cache
     and reads the library's SpliceAI VCF; either linked out of an allowed
     library would lead the run outside serve --allow."""
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
