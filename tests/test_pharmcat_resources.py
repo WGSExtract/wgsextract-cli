@@ -10,6 +10,7 @@ from argparse import Namespace
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.request import Request, urlopen
 
@@ -21,7 +22,7 @@ from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._runtime import Cancelled
 from wgsextract_cli.commands.health.pharmcat import pharmcat_directory
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, file_lock
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_lock import build_lock
@@ -225,11 +226,14 @@ def test_1146_nonempty_damaged_reference_index_requires_consent_and_is_repaired(
     for name, data in reference_files.items():
         (tmp_path / name).write_bytes(data)
     broken = tmp_path / (resources.REFERENCE_FASTA + index)
-    broken.write_bytes(
-        reference_files[broken.name][:-1]
-        if index == ".gzi"
-        else b"chr1\t2000000\t6\t0\t1\n"
-    )
+    if index == ".gzi":
+        damaged = reference_files[broken.name][:-1]
+    else:
+        contig, length, offset, _bases, _width = (
+            reference_files[broken.name].decode("ascii").splitlines()[0].split("\t")
+        )
+        damaged = f"{contig}\t{length}\t{offset}\t0\t1\n".encode("ascii")
+    broken.write_bytes(damaged)
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
         monkeypatch.setattr(resources, "REFERENCE_SHA256", complete_sha256)
@@ -255,6 +259,7 @@ def test_1146_concurrent_first_use_reuses_the_first_completed_install(
         threading.Event(),
     )
     sleep = time.sleep
+    waiter_ident: int | None = None
 
     def blocked_urlopen(request: Request, timeout: float) -> Any:
         response = urlopen(request, timeout=timeout)
@@ -269,9 +274,21 @@ def test_1146_concurrent_first_use_reuses_the_first_completed_install(
         response.read = blocked_read
         return response
 
+    def run_second() -> str:
+        nonlocal waiter_ident
+        waiter_ident = threading.get_ident()
+        return resources.ensure_reference(str(tmp_path))
+
     def waiting_sleep(seconds: float) -> None:
-        waiting.set()
-        sleep(min(seconds, 0.01))
+        if threading.get_ident() == waiter_ident:
+            waiting.set()
+            sleep(min(seconds, 0.01))
+        else:
+            sleep(seconds)
+
+    lock_time = SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=waiting_sleep
+    )
 
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
@@ -281,8 +298,8 @@ def test_1146_concurrent_first_use_reuses_the_first_completed_install(
             first = pool.submit(resources.ensure_reference, str(tmp_path))
             try:
                 assert receiving.wait(timeout=5)
-                monkeypatch.setattr(time, "sleep", waiting_sleep)
-                second = pool.submit(resources.ensure_reference, str(tmp_path))
+                monkeypatch.setattr(file_lock, "time", lock_time)
+                second = pool.submit(run_second)
                 assert waiting.wait(timeout=5)
                 release.set()
                 reference = first.result(timeout=15)
@@ -392,6 +409,7 @@ def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
     )
     token = CancelToken()
     sleep = time.sleep
+    waiter_ident: int | None = None
 
     def blocked_urlopen(request: Request, timeout: float) -> Any:
         response = urlopen(request, timeout=timeout)
@@ -406,9 +424,21 @@ def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
         response.read = blocked_read
         return response
 
+    def run_second() -> str:
+        nonlocal waiter_ident
+        waiter_ident = threading.get_ident()
+        return resources.ensure_reference(str(tmp_path))
+
     def waiting_sleep(seconds: float) -> None:
-        waiting.set()
-        sleep(min(seconds, 0.01))
+        if threading.get_ident() == waiter_ident:
+            waiting.set()
+            sleep(min(seconds, 0.01))
+        else:
+            sleep(seconds)
+
+    lock_time = SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=waiting_sleep
+    )
 
     with closing(RangeServer(complete)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
@@ -418,9 +448,9 @@ def test_1146_cancelled_waiter_stops_while_first_installer_keeps_downloading(
             first = pool.submit(resources.ensure_reference, str(tmp_path))
             try:
                 assert receiving.wait(timeout=5)
-                monkeypatch.setattr(time, "sleep", waiting_sleep)
+                monkeypatch.setattr(file_lock, "time", lock_time)
                 with execution_context.bound(cancel=token):
-                    second = pool.submit(resources.ensure_reference, str(tmp_path))
+                    second = pool.submit(run_second)
                 assert waiting.wait(timeout=5)
                 token.cancel()
                 with pytest.raises(Cancelled):

@@ -6,7 +6,6 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json"
 
 _SCHEMA_CACHE_DIR: Path | None = None
-_PARSED_SCHEMAS: dict[str, dict[str, Any]] = {}
 _CHECKED_DIGESTS: set[str] = set()
-_COMPONENT_VALIDATORS: dict[tuple[str, str], Draft202012Validator] = {}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -40,13 +37,10 @@ def _init_schema_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Non
         _SCHEMA_CACHE_DIR = previous
 
 
-def _published_schema_checked() -> tuple[str, dict[str, Any]]:
+def _published_schema_checked() -> dict[str, Any]:
     raw = SCHEMA.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
-    schema = _PARSED_SCHEMAS.get(digest)
-    if schema is None:
-        schema = json.loads(raw.decode("utf-8"))
-        _PARSED_SCHEMAS[digest] = schema
+    schema: dict[str, Any] = json.loads(raw.decode("utf-8"))
     if digest not in _CHECKED_DIGESTS:
         marker = (
             _SCHEMA_CACHE_DIR / f"checked-{digest}.ok"
@@ -64,27 +58,17 @@ def _published_schema_checked() -> tuple[str, dict[str, Any]]:
                     staging.write_bytes(b"ok\n")
                     os.replace(staging, marker)
         _CHECKED_DIGESTS.add(digest)
-    return digest, schema
+    return schema
 
 
 def component_validator(name: str) -> Draft202012Validator:
-    digest, schema = _published_schema_checked()
-    key = (digest, name)
-    validator = _COMPONENT_VALIDATORS.get(key)
-    if validator is None:
-        validator = Draft202012Validator(
-            {
-                "$ref": f"#/$defs/{name}",
-                "$defs": schema["$defs"],
-            }
-        )
-        _COMPONENT_VALIDATORS[key] = validator
-    return validator
-
-
-@cache
-def _full_report_validator() -> Draft202012Validator:
-    return Draft202012Validator(report_schema())
+    schema = _published_schema_checked()
+    return Draft202012Validator(
+        {
+            "$ref": f"#/$defs/{name}",
+            "$defs": schema["$defs"],
+        }
+    )
 
 
 def test_929_complete_writer_report_schema_cannot_drift() -> None:
@@ -314,7 +298,7 @@ def test_929_complete_report_keeps_closed_headers_and_open_section_extensions(
     document = json.loads(
         json.dumps(personal_report.build_report(tmp_path, sources=[], gene_list=genes))
     )
-    validate = _full_report_validator()
+    validate = Draft202012Validator(report_schema())
     validate.validate(document)
     for field in document:
         assert not validate.is_valid(
@@ -369,7 +353,7 @@ def test_1709_report_schema_requires_a_research_only_panel_audit(
         "research_only": True,
         "disclaimer": "Research use only; not a diagnosis.",
     }
-    validator = _full_report_validator()
+    validator = Draft202012Validator(report_schema())
 
     validator.validate(
         {**report, "sections": {**sections, "panel_audit": panel_section}}

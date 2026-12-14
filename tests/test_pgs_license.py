@@ -1,8 +1,11 @@
 import gzip
+import importlib.util
 import io
 import json
 import os
 import shutil
+import sys
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -49,7 +52,7 @@ def _resolve_cmd_exe(exe: str) -> Path | None:
 
 
 @pytest.fixture(autouse=True)
-def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Guard ``install_fast_htslib_queries`` with pre-resolved paths, ``--version``
     and non-htslib bypass, and ``pid <= 0`` filtering on all ``terminate_trees`` bindings."""
     htslib_exes = {
@@ -58,6 +61,7 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
         if (exe := _resolve_tool_exe(tool)) is not None
     }
     if not htslib_exes:
+        yield
         return
 
     real_terminate_trees = process_registry.terminate_trees
@@ -70,6 +74,15 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(_managed_popen, "terminate_trees", _safe_terminate_trees)
+    for mod in list(sys.modules.values()):
+        if mod is None:
+            continue
+        mod_dict = getattr(mod, "__dict__", None)
+        if (
+            isinstance(mod_dict, dict)
+            and mod_dict.get("terminate_trees") is real_terminate_trees
+        ):
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate_trees)
 
     orig_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
@@ -96,20 +109,43 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
         return orig_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    try:
+        yield
+    finally:
+        for mod in list(sys.modules.values()):
+            if mod is None:
+                continue
+            mod_dict = getattr(mod, "__dict__", None)
+            if (
+                isinstance(mod_dict, dict)
+                and mod_dict.get("terminate_trees") is _safe_terminate_trees
+            ):
+                mod_dict["terminate_trees"] = real_terminate_trees
+
+
+def _can_bgzip_index() -> bool:
+    return importlib.util.find_spec("pysam") is not None or (
+        shutil.which("bgzip") is not None and shutil.which("tabix") is not None
+    )
 
 
 @pytest.fixture(scope="module")
-def _indexed_sample_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def _indexed_sample_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path] | None:
+    if not _can_bgzip_index():
+        return None
     cache_dir = shared_basetemp_cache(tmp_path_factory, "pgs-license-sample")
     entry = cache_dir / "sample-v1"
     target = entry / "sample.vcf.gz"
+    index = entry / "sample.vcf.gz.tbi"
     complete = entry / "complete"
-    if complete.is_file() and target.is_file():
-        return target
+    if complete.is_file() and target.is_file() and index.is_file():
+        return target, index
     cache_dir.mkdir(parents=True, exist_ok=True)
     with build_lock(str(entry) + ".lock"):
-        if complete.is_file() and target.is_file():
-            return target
+        if complete.is_file() and target.is_file() and index.is_file():
+            return target, index
         staging = cache_dir / f"sample-v1.{os.getpid()}.staging"
         if staging.exists():
             shutil.rmtree(staging)
@@ -125,7 +161,22 @@ def _indexed_sample_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
-    return target
+    return target, index
+
+
+@pytest.fixture
+def _sample_input(
+    tmp_path: Path, _indexed_sample_template: tuple[Path, Path] | None
+) -> Path:
+    if _indexed_sample_template is None:
+        return FIXTURES / "sample.vcf"
+    cached_vcf, cached_tbi = _indexed_sample_template
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    local_vcf = input_dir / cached_vcf.name
+    shutil.copy2(cached_vcf, local_vcf)
+    shutil.copy2(cached_tbi, input_dir / cached_tbi.name)
+    return local_vcf
 
 
 @cache
@@ -158,7 +209,7 @@ def _scoring_payload(pgs_id: str) -> bytes:
 def test_864_1165_trait_warns_only_of_restrictive_author_licences(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    _indexed_sample_vcf: Path,
+    _sample_input: Path,
     license: str,
     restricted: bool,
 ) -> None:
@@ -188,7 +239,7 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     result = api.health.pgs(
         api.HealthPgsParams(
-            input=_indexed_sample_vcf,
+            input=_sample_input,
             build="GRCh38",
             trait="bmi",
             outdir=tmp_path,
