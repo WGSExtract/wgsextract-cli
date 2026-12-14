@@ -1292,6 +1292,7 @@ ARM64_PLATFORM_FILES = frozenset(
         "src/wgsextract_cli/core/imputed_vcf.py",
         "src/wgsextract_cli/core/issue_report/environment.py",
         "src/wgsextract_cli/core/managed_binaries.py",
+        "src/wgsextract_cli/core/managed_binary_catalog.py",
         "src/wgsextract_cli/core/mimalloc.py",
         "src/wgsextract_cli/core/optional_tools.py",
         "src/wgsextract_cli/core/parabricks.py",

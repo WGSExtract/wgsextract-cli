@@ -455,8 +455,17 @@ def cached_packaged_raw_export(
     return root / filename
 
 
+_PACKAGED_TEMPLATES_KEY = pytest.StashKey[Context]()
+
+
 @pytest.fixture(scope="session")
-def packaged_templates() -> Iterator[Context]:
-    """Reuse packaged microarray template IDs across modules and workers."""
-    with packaged_template_context() as context:
-        yield context
+def packaged_templates(request: pytest.FixtureRequest) -> Context:
+    """Reuse one packaged microarray template ID context across modules per worker."""
+    session = request.session
+    context = session.stash.get(_PACKAGED_TEMPLATES_KEY, None)
+    if context is None:
+        stack = contextlib.ExitStack()
+        context = stack.enter_context(packaged_template_context())
+        session.stash[_PACKAGED_TEMPLATES_KEY] = context
+        session.addfinalizer(stack.close)
+    return context

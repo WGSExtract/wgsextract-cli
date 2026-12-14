@@ -1240,6 +1240,11 @@ def test_2393_pre_commit_config_selects_agent_text_test(
             "tests/test_ci_capacity.py",
         ),
         (
+            "tests/online_only_helpers.py",
+            {"tests/test_child_online_only_approvals.py"},
+            "tests/test_ci_capacity.py",
+        ),
+        (
             "tests/cli_helpers.py",
             {"tests/test_gtex.py"},
             "tests/test_ci_capacity.py",
@@ -1603,6 +1608,7 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("packaging/windows-arm64/install_candidate.ps1", False),
         ("src/wgsextract_cli/core/windows_arm64.py", False),
         ("src/wgsextract_cli/core/dependencies.py", True),
+        ("src/wgsextract_cli/core/managed_binary_catalog.py", True),
         ("src/wgsextract_cli/core/alignment/memory.py", True),
         ("src/wgsextract_cli/api/_platform_support.py", True),
         ("src/wgsextract_cli/commands/align.py", True),

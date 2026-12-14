@@ -1038,3 +1038,42 @@ def test_packaged_raw_export_cache_invalidates_on_corrections_only_change(
     )
     assert set(mtc._load_packaged_template_ids("23andMe_V3")) == {"rs1", "rs2"}
     assert calls == id_calls_before + 2
+
+
+def test_2606_packaged_templates_shares_one_context_across_modules(tmp_path) -> None:
+    """Importing packaged_templates in multiple modules must share one session Context."""
+    import subprocess
+    import sys
+
+    record = tmp_path / "context_ids.txt"
+    for name in ("test_mod_a.py", "test_mod_b.py"):
+        (tmp_path / name).write_text(
+            "from pathlib import Path\n"
+            "from tests.microarray_template_cache import (\n"
+            "    packaged_templates as packaged_templates,\n"
+            ")\n\n"
+            "def test_record(packaged_templates):\n"
+            f"    with Path({str(record)!r}).open('a', encoding='utf-8') as fh:\n"
+            "        fh.write(f'{id(packaged_templates)}\\n')\n",
+            encoding="utf-8",
+        )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--no-header",
+            "-o",
+            "addopts=",
+            str(tmp_path / "test_mod_a.py"),
+            str(tmp_path / "test_mod_b.py"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    ids = record.read_text(encoding="utf-8").splitlines()
+    assert len(ids) == 2
+    assert ids[0] == ids[1]
