@@ -92,7 +92,7 @@ def _copy_sample(template: Namespace, dest: Path) -> Namespace:
         ref=str(dest / Path(template.ref).name),
         bam=str(dest / Path(template.bam).name),
         cram=str(dest / Path(template.cram).name),
-        calls=list(template.calls),
+        calls=[tuple(row) for row in template.calls],
     )
 
 
@@ -116,7 +116,7 @@ def _ont_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
                             "ref": Path(built.ref).name,
                             "bam": Path(built.bam).name,
                             "cram": Path(built.cram).name,
-                            "calls": list(built.calls),
+                            "calls": [list(row) for row in built.calls],
                         }
                     ),
                     encoding="utf-8",
@@ -129,14 +129,14 @@ def _ont_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
         ref=str(entry / meta["ref"]),
         bam=str(entry / meta["bam"]),
         cram=str(entry / meta["cram"]),
-        calls=list(meta["calls"]),
+        calls=tuple(tuple(row) for row in meta["calls"]),
     )
 
 
 @pytest.fixture
-def ont(tmp_path: Path, fake_clair3, _ont_template: Namespace) -> Namespace:
+def ont(tmp_path: Path, fake_clair3, request: pytest.FixtureRequest) -> Namespace:
     """Build reads only after the caller fixture checks launcher support."""
-    return _copy_sample(_ont_template, tmp_path / "ont")
+    return _copy_sample(request.getfixturevalue("_ont_template"), tmp_path / "ont")
 
 
 @pytest.fixture(scope="module")
@@ -290,12 +290,13 @@ def _cache_tool_versions(
 
 @pytest.fixture
 def cuda_readiness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _ont_template: Namespace
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Use x86 Linux CUDA for readiness without changing the OS of local I/O."""
     require_bare_name_fakes()
     monkeypatch.setattr(clair3, "verify_gpu", clair3.verify_cuda)
     require_runnable("samtools", "bcftools", "tabix")
+    ont_template: Namespace = request.getfixturevalue("_ont_template")
     image_bin = tmp_path / "image" / "bin"
     fake = FakeClair3(image_bin, CORE_TOOLS["bcftools"] or "bcftools", "2.0.6")
     fake_image_torch(image_bin)
@@ -311,7 +312,7 @@ def cuda_readiness(
     monkeypatch.delitem(clair3.settings, "clair3_model", raising=False)
     monkeypatch.delitem(clair3.settings, "clair3_gpu_image", raising=False)
     clear_tool_caches()
-    reads = _copy_sample(_ont_template, tmp_path / "reads")
+    reads = _copy_sample(ont_template, tmp_path / "reads")
     gpu = SimpleNamespace(
         clair3=fake,
         docker=docker,

@@ -1,7 +1,6 @@
 """Exercise gnomAD v4.1 setup and annotation against local VCFs (#1419)."""
 
 import gzip
-import math
 import os
 import subprocess
 from pathlib import Path
@@ -19,7 +18,7 @@ from tests.vcf_pipeline_helpers import (
     fast_tabix_tsv,
 )
 from wgsextract_cli import api
-from wgsextract_cli.core import gnomad_af
+from wgsextract_cli.core import gnomad_af, process_registry, utils
 from wgsextract_cli.core.utils import run_command
 
 _pysam: Any
@@ -44,8 +43,29 @@ JOINT_INFO = (
 )
 
 
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(gnomad_af, "terminate_trees", _safe_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
 
 
@@ -58,39 +78,36 @@ def _vcf(path: Path, contig: str, body: str, info: str = "") -> Path:
     return Path(fast_bgzip_index_text(f"{path}.gz", text))
 
 
-def _format_info_value(value: Any) -> str:
-    if value is None:
-        return "."
-    if isinstance(value, tuple):
-        return ",".join(_format_info_value(item) for item in value)
-    if isinstance(value, float):
-        return "." if math.isnan(value) else f"{value:g}"
-    return str(value)
-
-
 def _query(path: Path, fmt: str) -> list[str]:
     tokens = fmt.split(":")
-    if _pysam is not None and all(token.startswith("%") for token in tokens):
-        prev = _pysam.set_verbosity(0)
-        try:
-            with _pysam.VariantFile(str(path)) as vf:
-                rows: list[str] = []
-                for rec in vf:
-                    parts: list[str] = []
-                    for token in tokens:
-                        name = token[1:]
-                        if name == "CHROM":
-                            parts.append(rec.chrom)
-                        elif name == "ID":
-                            parts.append(rec.id or ".")
-                        elif name == "ALT":
-                            parts.append(",".join(rec.alts) if rec.alts else ".")
-                        else:
-                            parts.append(_format_info_value(rec.info.get(name)))
-                    rows.append(":".join(parts))
-                return rows
-        finally:
-            _pysam.set_verbosity(prev)
+    if path.name.endswith(".vcf.gz") and all(token.startswith("%") for token in tokens):
+        rows: list[str] = []
+        with gzip.open(path, "rt", encoding="utf-8") as stream:
+            for line in stream:
+                if line.startswith("#") or not line.strip():
+                    continue
+                chrom, _pos, vid, _ref, alt, _qual, _flt, info_col = line.rstrip(
+                    "\r\n"
+                ).split("\t", 8)[:8]
+                info_map: dict[str, str] = {}
+                if info_col and info_col != ".":
+                    for item in info_col.split(";"):
+                        if "=" in item:
+                            key, val = item.split("=", 1)
+                            info_map[key] = val
+                parts: list[str] = []
+                for token in tokens:
+                    name = token[1:]
+                    if name == "CHROM":
+                        parts.append(chrom)
+                    elif name == "ID":
+                        parts.append(vid)
+                    elif name == "ALT":
+                        parts.append(alt)
+                    else:
+                        parts.append(info_map.get(name, "."))
+                rows.append(":".join(parts))
+        return rows
     return run_command(
         ["bcftools", "query", "-f", fmt + "\n", str(path)], capture_output=True
     ).stdout.splitlines()

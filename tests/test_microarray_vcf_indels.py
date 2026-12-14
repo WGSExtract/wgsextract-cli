@@ -25,13 +25,34 @@ from tests.test_microarray_simulation import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index, fast_tabix_tsv
 from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_microarray_indels(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate(monkeypatch)
     install_cached_build_parser(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
 
