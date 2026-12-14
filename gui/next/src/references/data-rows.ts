@@ -320,9 +320,11 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     const mode = resourceId ? ANNOTATION_MODES[resourceId] : undefined;
     const activeJob = resourceId ? activeDataJob(jobs, `ref/${resourceId}`) : undefined;
     const baseState = combinedResourceState(builds.map((item) => item.state));
-    const meta = datasetMetadata(resource);
     const releases = resourceId === "gnomad" ? gnomadReleases(inventory) : undefined;
     const installedRelease = releases ? gnomadInstalledRelease(releases) : undefined;
+    const defaultRelease: GnomadRelease | undefined =
+      resourceId === "gnomad" ? (installedRelease === "4.1" ? "4.1" : "2.1.1") : undefined;
+    const meta = datasetMetadata(resource, defaultRelease ? { release: defaultRelease } : undefined);
     const version = installedRelease ? r.versionPair(`v${installedRelease}`, meta.version) : meta.version;
     rows.push({
       kind: "annotation",
@@ -358,6 +360,14 @@ function compareDataRows(a: DataRow, b: DataRow): number {
   const rankDiff = dataRank(a) - dataRank(b);
   if (rankDiff !== 0) return rankDiff;
   return a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+}
+
+export function dataRowLicense(row: DataRow, selectedRelease?: GnomadRelease): string {
+  if (row.kind === "annotation" && row.resourceId === "gnomad") {
+    const release = selectedRelease ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1");
+    return datasetMetadata("gnomad", { release }).license;
+  }
+  return row.license;
 }
 
 export function isInstalledData(row: DataRow): boolean {

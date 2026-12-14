@@ -20,6 +20,8 @@
     stopping,
     store,
     copy: r,
+    selectedRelease: controlledRelease,
+    onSelectRelease,
     review,
     changed,
     stopTransfer,
@@ -32,15 +34,23 @@
     stopping?: string;
     store: JobsStore;
     copy: ReturnType<typeof resourceText>;
+    selectedRelease?: GnomadRelease;
+    onSelectRelease?: (release: GnomadRelease) => void;
     review: (item: DownloadSelection) => void;
     changed: () => void;
     stopTransfer: (job: Job) => void;
   } = $props();
 
   let selectedBuild = $state<"hg38" | "hg19">("hg38");
-  let selectedRelease = $state<GnomadRelease>(
+  let localRelease = $state<GnomadRelease>(
     untrack(() => (row.kind === "annotation" && row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
   );
+  const selectedRelease = $derived(controlledRelease ?? localRelease);
+
+  function chooseRelease(next: GnomadRelease) {
+    localRelease = next;
+    onSelectRelease?.(next);
+  }
 
   const installLabel = $derived(message("next.references.installAction"));
   const verifyLabel = $derived(message("next.references.verifyAction"));
@@ -287,7 +297,12 @@
       {@const releaseBuilds = row.releases?.[selectedRelease] ?? []}
       {@const releasePresent = releaseBuilds.some((item) => item.state !== "missing")}
       <div class="action-primary">
-        <select class="inline-select" aria-label={r.releaseFor(row.name)} bind:value={selectedRelease}>
+        <select
+          class="inline-select"
+          aria-label={r.releaseFor(row.name)}
+          value={selectedRelease}
+          onchange={(event) => chooseRelease(event.currentTarget.value === "4.1" ? "4.1" : "2.1.1")}
+        >
           <option value="2.1.1">{r.gnomad211}</option>
           <option value="4.1">{r.gnomad41}</option>
         </select>

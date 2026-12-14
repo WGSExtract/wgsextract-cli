@@ -37,6 +37,51 @@
       "minimum": 0,
       "maximum": 1
     },
+    "useType": {
+      "type": "string",
+      "enum": ["personal", "academic", "commercial"]
+    },
+    "licenseStatus": {
+      "type": "string",
+      "enum": ["verified", "unverified"]
+    },
+    "commercialStatus": {
+      "type": "string",
+      "enum": ["allowed", "restricted", "unverified"]
+    },
+    "allowedUseList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/useType" }
+    },
+    "optionalAllowedUseList": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/useType" }
+    },
+    "useTypesPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_use_type", "ordered_use_types"],
+      "properties": {
+        "default_use_type": { "$ref": "#/$defs/useType" },
+        "ordered_use_types": { "$ref": "#/$defs/allowedUseList" }
+      }
+    },
+    "pgsRestrictedScoreEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_use", "license_url", "summary"],
+      "properties": {
+        "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+        "license_url": { "$ref": "#/$defs/httpsUrl" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
     "disclaimerRule": {
       "type": "object",
       "additionalProperties": false,
@@ -133,20 +178,26 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "allowed_use",
         "attribution",
+        "commercial_status",
         "license",
         "license_url",
         "redistributable",
         "restrictions",
-        "summary"
+        "summary",
+        "use_status"
       ],
       "properties": {
+        "allowed_use": { "$ref": "#/$defs/optionalAllowedUseList" },
         "attribution": { "$ref": "#/$defs/nonEmptyString" },
+        "commercial_status": { "$ref": "#/$defs/commercialStatus" },
         "license": { "$ref": "#/$defs/nonEmptyString" },
         "license_url": { "type": "string" },
         "redistributable": { "type": "boolean" },
         "restrictions": { "type": "string" },
-        "summary": { "$ref": "#/$defs/nonEmptyString" }
+        "summary": { "$ref": "#/$defs/nonEmptyString" },
+        "use_status": { "$ref": "#/$defs/licenseStatus" }
       }
     },
     "licensesDocument": {
@@ -158,7 +209,8 @@
         "pgs_catalog",
         "readiness_terms_notice_key",
         "resource_licenses",
-        "tool_licenses"
+        "tool_licenses",
+        "use_types"
       ],
       "properties": {
         "$schema": { "type": "string" },
@@ -168,13 +220,18 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "academic_only_license_regex",
             "attribution_license_regex",
             "catalog_origin",
             "curated_scores",
             "default_license",
+            "noncommercial_license_regex",
+            "noncommercial_negation_regex",
+            "restricted_scores",
             "weights_root"
           ],
           "properties": {
+            "academic_only_license_regex": { "$ref": "#/$defs/nonEmptyString" },
             "attribution_license_regex": { "$ref": "#/$defs/nonEmptyString" },
             "catalog_origin": { "$ref": "#/$defs/httpsUrl" },
             "curated_scores": {
@@ -186,6 +243,14 @@
               }
             },
             "default_license": { "$ref": "#/$defs/nonEmptyString" },
+            "noncommercial_license_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "noncommercial_negation_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "restricted_scores": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/pgsRestrictedScoreEntry"
+              }
+            },
             "weights_root": { "$ref": "#/$defs/httpsUrl" }
           }
         },
@@ -204,15 +269,19 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "allowed_use",
                 "bundle_allowed",
                 "license_name",
+                "license_url",
                 "noncommercial_only",
                 "note",
                 "pinned_version"
               ],
               "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
                 "bundle_allowed": { "type": "boolean" },
                 "license_name": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
                 "noncommercial_only": { "type": "boolean" },
                 "note": { "$ref": "#/$defs/nonEmptyString" },
                 "pinned_version": { "$ref": "#/$defs/nonEmptyString" }
@@ -222,6 +291,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "allowed_use",
                 "consent_version",
                 "name",
                 "requires_acceptance",
@@ -229,6 +299,7 @@
                 "url"
               ],
               "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
                 "consent_version": { "$ref": "#/$defs/positiveInt" },
                 "name": { "$ref": "#/$defs/nonEmptyString" },
                 "requires_acceptance": { "type": "boolean" },
@@ -240,14 +311,18 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "allowed_use",
                 "consent_version",
                 "license_summary",
+                "license_url",
                 "not_for_clinical_use",
                 "vendor_contact"
               ],
               "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
                 "consent_version": { "$ref": "#/$defs/positiveInt" },
                 "license_summary": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
                 "not_for_clinical_use": { "type": "boolean" },
                 "vendor_contact": { "$ref": "#/$defs/nonEmptyString" }
               }
@@ -256,13 +331,17 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "allowed_use",
                 "bsd_license",
+                "license_url",
                 "pacbio_license",
                 "pacbio_required_platform_tag",
                 "pinned_bsd_version"
               ],
               "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
                 "bsd_license": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
                 "pacbio_license": { "$ref": "#/$defs/nonEmptyString" },
                 "pacbio_required_platform_tag": {
                   "$ref": "#/$defs/nonEmptyString"
@@ -271,7 +350,8 @@
               }
             }
           }
-        }
+        },
+        "use_types": { "$ref": "#/$defs/useTypesPolicy" }
       }
     },
     "lineageLinkTemplate": {

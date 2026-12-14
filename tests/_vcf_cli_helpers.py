@@ -9,9 +9,18 @@ from typing import Any
 
 from wgsextract_cli.core.config import settings
 
+# Keys verified never read by ``build_parser`` or any command registration.
+_PARSER_IGNORED_SETTINGS_KEYS = frozenset({"state_directory"})
+
 
 def _settings_snapshot() -> tuple[tuple[str, str], ...]:
-    return tuple(sorted((key, repr(value)) for key, value in settings.items()))
+    return tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key not in _PARSER_IGNORED_SETTINGS_KEYS
+        )
+    )
 
 
 def _command_names_snapshot() -> tuple[tuple[str, str], ...]:
@@ -40,9 +49,14 @@ def _cached_parser_for(
     lazy: bool,
 ) -> tuple[Any, Any]:
     del snapshot, command_names
+    return _real_build_parser()(lazy=lazy)
+
+
+@functools.cache
+def _real_build_parser() -> Any:
     from wgsextract_cli.cli import parser as cli_parser
 
-    return cli_parser.build_parser(lazy=lazy)
+    return cli_parser.build_parser
 
 
 def cached_lazy_parser() -> tuple[Any, Any]:
@@ -53,6 +67,19 @@ def cached_lazy_parser() -> tuple[Any, Any]:
 def cached_eager_parser() -> tuple[Any, Any]:
     """Return a cached full CLI parser matching live ``settings`` and commands."""
     return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), False)
+
+
+def install_cached_build_parser(monkeypatch: Any) -> None:
+    """Route ``cli.parser.build_parser`` through the settings-keyed parser cache."""
+    from wgsextract_cli.cli import parser as cli_parser
+
+    # Capture the real builder before monkeypatching so recursive calls use it.
+    _real_build_parser()
+
+    def _cached(*, lazy: bool = False) -> tuple[Any, Any]:
+        return cached_lazy_parser() if lazy else cached_eager_parser()
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached)
 
 
 def fast_run_wgsextract(*argv: str) -> None:

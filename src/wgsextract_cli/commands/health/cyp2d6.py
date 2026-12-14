@@ -39,7 +39,7 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
-from wgsextract_cli.policy import cyrius_license_policy
+from wgsextract_cli.policy import cyrius_license_policy, require_allowed_use
 
 from .common import (
     Alignment,
@@ -232,6 +232,7 @@ def rescue_alt_reads(
 
 
 def run_cyp2d6(params: HealthCyp2d6Params) -> None:
+    require_allowed_use("cyrius", label="Cyrius")
     aln = open_alignment(params, purpose="health cyp2d6")
     genome = cyrius_genome(aln)
     cyrius = env_tool("cyrius", "cyrius", LICENSE_NOTE)

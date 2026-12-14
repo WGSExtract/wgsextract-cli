@@ -59,6 +59,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "cached_lazy_parser": ("tests._vcf_cli_helpers", "cached_lazy_parser"),
     "cached_eager_parser": ("tests._vcf_cli_helpers", "cached_eager_parser"),
     "fast_run_wgsextract": ("tests._vcf_cli_helpers", "fast_run_wgsextract"),
+    "install_cached_build_parser": (
+        "tests._vcf_cli_helpers",
+        "install_cached_build_parser",
+    ),
     "fast_parse_and_dispatch": (
         "tests._vcf_cli_helpers",
         "fast_parse_and_dispatch",
@@ -85,6 +89,9 @@ if TYPE_CHECKING:
     )
     from tests._vcf_cli_helpers import (
         fast_run_wgsextract as fast_run_wgsextract,
+    )
+    from tests._vcf_cli_helpers import (
+        install_cached_build_parser as install_cached_build_parser,
     )
     from tests.fakes.in_process_cli import (
         _is_wgsextract_cli_command as _is_wgsextract_cli_command,

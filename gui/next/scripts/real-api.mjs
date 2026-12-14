@@ -98,5 +98,13 @@ export async function connectRealApi(values, root) {
         request.setHeader("Authorization", authorization);
       });
     },
+    proxyHeaders(headers) {
+      const next = { ...headers };
+      delete next.origin;
+      delete next["x-wgse-job-invocation"];
+      delete next["x-wgse-job-inputs"];
+      next.authorization = authorization;
+      return next;
+    },
   };
 }

@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from tests import test_personal_report as _pr_mod
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
 from tests.network_helpers import blocked_network as blocked_network
 from tests.test_personal_report import (
@@ -19,9 +21,6 @@ from tests.test_personal_report import (
 )
 from tests.test_personal_report import (
     TSV_HEADER as TSV_HEADER,
-)
-from tests.test_personal_report import (
-    _bgzipped_vcf as _bgzipped_vcf,
 )
 from tests.test_personal_report import (
     _cli as _cli,
@@ -45,18 +44,47 @@ from tests.test_personal_report import (
     _validate_report as _validate_report,
 )
 from tests.test_personal_report import (
-    _vcf_on_1 as _vcf_on_1,
-)
-from tests.test_personal_report import (
     sample as sample,
 )
 from tests.test_personal_report import (
     served_lists as served_lists,
 )
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.core import gene_lists
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.config import settings
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _fast_bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
+    """Fast in-process equivalent of ``test_personal_report._bgzipped_vcf``."""
+    return fast_bgzip_index_text(
+        path,
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+        + info
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows),
+    )
+
+
+def _fast_vcf_on_1(path: Path, header: str, rows: list[str]) -> str:
+    """Fast in-process equivalent of ``test_personal_report._vcf_on_1``."""
+    return fast_bgzip_index_text(
+        path,
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n"
+        + header
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows),
+    )
 
 
 @pytest.fixture(scope="module")
@@ -69,6 +97,9 @@ def _share_normalized_resource_cache(
     monkeypatch: pytest.MonkeyPatch, _clinvar_cache_dir: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(_pr_mod, "_bgzipped_vcf", _fast_bgzipped_vcf)
+    monkeypatch.setattr(_pr_mod, "_vcf_on_1", _fast_vcf_on_1)
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +112,7 @@ def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, 
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _bgzipped_vcf(
+    clinvar = _fast_bgzipped_vcf(
         root / "clinvar.vcf.gz",
         info,
         [f"{p} {i} A {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
@@ -100,7 +131,7 @@ def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Pat
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _vcf_on_1(
+    clinvar = _fast_vcf_on_1(
         root / "clinvar.vcf.gz",
         info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
         [
@@ -134,6 +165,8 @@ def _phased_mutyh_runs(
     root = tmp_path_factory.mktemp("phased-mutyh-runs")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
         for second in ("0|1", "1|0"):
             case_dir = root / second.replace("|", "_")
             case_dir.mkdir()
@@ -141,7 +174,7 @@ def _phased_mutyh_runs(
                 f"{first_pos} . {first_ref} {first_alt} 50 PASS . GT:PS:DP:GQ:AD 0|1:45329439:30:99:15,15",
                 f"{pos} . {ref} {alt} 50 PASS . GT:PS:DP:GQ:AD {second}:45329439:30:99:15,15",
             ]
-            vcf = _vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
+            vcf = _fast_vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
             results = case_dir / "clinvar"
             code, log = _cli(
                 "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
@@ -327,7 +360,7 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(
 ):
     _, pos = _mid("MUTYH")
     fields = {"pos": pos, "next": pos + 5}
-    vcf = _bgzipped_vcf(
+    vcf = _fast_bgzipped_vcf(
         sample / "calls.vcf.gz", "", [c.format(**fields) for c in calls]
     )
     clinvar, reference = _two_alts_resources

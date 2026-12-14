@@ -12,18 +12,26 @@ import re
 import sys
 import urllib.error
 import zipfile
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import (
+    _CompletedProcess,
+    _is_wgsextract_cli_command,
+    install_spawn_hooks,
+    run_cli_in_process,
+)
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
@@ -32,7 +40,10 @@ from tests.htslib_helpers import (
 from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
+from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.commands import benchmark as benchmark_entry
@@ -43,7 +54,12 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.commands.qc import bam_writer as qc_bam_writer
+from wgsextract_cli.commands.qc import fake_data as qc_fake_data
+from wgsextract_cli.core import (
+    dev_download_cache,
+    process_registry,
+)
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
@@ -59,10 +75,163 @@ from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "packaged_templates")
 
+_FAKE_DATA_DIGEST = hashlib.sha256(
+    Path(qc_fake_data.__file__).read_bytes() + Path(qc_bam_writer.__file__).read_bytes()
+).digest()
+
+
+def _parse_fake_data_bam_cmd(
+    cmd: Sequence[str],
+) -> tuple[Path, Path, str, str, str, bool] | None:
+    """Match ``python -m wgsextract_cli.main ... qc fake-data ... --type bam``."""
+    if not _is_wgsextract_cli_command(cmd):
+        return None
+    try:
+        idx = list(cmd).index("qc")
+    except ValueError:
+        return None
+    if idx + 1 >= len(cmd) or cmd[idx + 1] != "fake-data":
+        return None
+    tokens = list(cmd[idx + 2 :])
+    opts: dict[str, str] = {}
+    full_size = False
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--full-size":
+            full_size = True
+            i += 1
+        elif tok in {
+            "--outdir",
+            "--ref",
+            "--build",
+            "--coverage",
+            "--type",
+            "--seed",
+            "--threads",
+            "--memory",
+        } and i + 1 < len(tokens):
+            opts[tok] = tokens[i + 1]
+            i += 2
+        else:
+            return None
+    if opts.get("--type") != "bam":
+        return None
+    if not {"--outdir", "--ref", "--build", "--coverage", "--seed"} <= opts.keys():
+        return None
+    return (
+        Path(opts["--outdir"]),
+        Path(opts["--ref"]),
+        opts["--build"],
+        opts["--coverage"],
+        opts["--seed"],
+        full_size,
+    )
+
+
+def _install_fake_data_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    trusted_spawns: set[Any] | None = None,
+) -> None:
+    """Cache fresh deterministic ``qc fake-data --type bam`` benchmark inputs atomically."""
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def cached_spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        cmd = [os.fspath(part) for part in command]
+        parsed = (
+            _parse_fake_data_bam_cmd(cmd)
+            if kwargs.get("factory") is None and kwargs.get("stdin") is None
+            else None
+        )
+        if parsed is not None:
+            outdir, ref_path, build, coverage, seed, full_size = parsed
+            samtools = get_tool_path("samtools")
+            if (
+                outdir.is_absolute()
+                and ref_path.is_absolute()
+                and ref_path == outdir / "benchmark_ref.fa"
+                and not ref_path.exists()
+                and not (outdir / "fake.bam").exists()
+                and samtools
+                and cacheable_tool(samtools)
+            ):
+                content = (
+                    b"benchmark-fake-data-bam-v1\0"
+                    + _FAKE_DATA_DIGEST
+                    + f"\0{build}\0{coverage}\0{seed}\0{full_size}".encode("ascii")
+                )
+                names = (
+                    "benchmark_ref.fa",
+                    "benchmark_ref.fa.fai",
+                    "fake.bam",
+                    "fake.bam.bai",
+                )
+
+                def _build(staging: Path) -> None:
+                    staged_ref = staging / "benchmark_ref.fa"
+                    argv = [
+                        "qc",
+                        "fake-data",
+                        "--outdir",
+                        str(staging),
+                        "--ref",
+                        str(staged_ref),
+                        "--build",
+                        build,
+                        "--coverage",
+                        coverage,
+                        "--type",
+                        "bam",
+                        "--seed",
+                        seed,
+                        *(["--full-size"] if full_size else []),
+                    ]
+                    code, _, stderr = run_cli_in_process(argv)
+                    if code != 0:
+                        raise RuntimeError(f"qc fake-data failed ({code}): {stderr}")
+
+                prepared = prepared_files(content, samtools, names, _build)
+                outdir.mkdir(parents=True, exist_ok=True)
+                copy_prepared(prepared / "benchmark_ref.fa", ref_path)
+                copy_prepared(
+                    prepared / "benchmark_ref.fa.fai", Path(f"{ref_path}.fai")
+                )
+                copy_prepared(prepared / "fake.bam", outdir / "fake.bam")
+                copy_prepared(prepared / "fake.bam.bai", outdir / "fake.bam.bai")
+                return _CompletedProcess(cmd, 0)
+        return prev_spawn(self, key, command, **kwargs)
+
+    if trusted_spawns is not None:
+        trusted_spawns.add(cached_spawn)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", cached_spawn)
+
+
+_TRUSTED_BENCH_SPAWNS: set[Any] = set()
+
 
 @pytest.fixture(autouse=True)
-def _in_process_benchmark_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+def _in_process_benchmark_cli(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    del reuse_tool_versions
+    _TRUSTED_BENCH_SPAWNS.clear()
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        extra_version_modules=(environment,),
+        trusted_spawns=_TRUSTED_BENCH_SPAWNS,
+    )
+    install_fast_samtools_collate(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
     install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
+    _install_fake_data_cache(monkeypatch, _TRUSTED_BENCH_SPAWNS)
 
 
 DATASET_DIR = "wgsextract-benchmark-hg19-mini"
@@ -798,6 +967,8 @@ def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
         fail=fail,
         noop=noop,
     )
+    if not noop and not any("fake-data" in f for f in fail):
+        _install_fake_data_cache(monkeypatch, _TRUSTED_BENCH_SPAWNS)
 
 
 def _report(tmp_path: Path) -> dict:
@@ -946,15 +1117,15 @@ def test_cli_run_ignores_the_configured_output_directory(tmp_path, monkeypatch, 
 
 @needs_htslib
 def test_trio_inputs_are_renamed_copies_with_indexes(tmp_path):
-    plain = tmp_path / "src.vcf"
-    plain.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chrM,length=100>\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
-        encoding="utf-8",
+    source = Path(
+        fast_bgzip_index_text(
+            tmp_path / "src.vcf.gz",
+            "##fileformat=VCFv4.2\n##contig=<ID=chrM,length=100>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        )
     )
-    source = Path(bgzip_index(plain))
     outputs = {
         name: tmp_path / f"{name}.vcf.gz" for name in ("child", "mother", "father")
     }

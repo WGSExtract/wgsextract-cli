@@ -562,12 +562,15 @@ def get_chr_name(
     bam_path: PathInput,
     target_chr: str,
     cram_opt: Sequence[str] | PathInput | None = None,
+    *,
+    header: str | None = None,
 ) -> str:
     """
     Dynamically map a target chromosome (like MT or Y) to the specific
     naming convention used in the BAM header (e.g., chrM, MT, M, chrY).
     """
-    header = get_bam_header(bam_path, cram_opt)
+    if not header:
+        header = get_bam_header(bam_path, cram_opt)
     sn_names = [
         field[3:]
         for line in header.splitlines()
