@@ -102,12 +102,8 @@ def test_1760_stream_reduced_cancels_stalled_http_stream(
     publishers.body_disconnects["gnomad/stalled.vcf.bgz"] = disconnected
 
     def trigger_cancel() -> None:
-        try:
-            if streaming.wait(10):
-                cancel.set()
-                disconnected.wait(0.5)
-        finally:
-            release.set()
+        if streaming.wait(10):
+            cancel.set()
 
     canceller = threading.Thread(target=trigger_cancel, daemon=True)
     canceller.start()

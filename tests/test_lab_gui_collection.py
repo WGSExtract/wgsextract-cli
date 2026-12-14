@@ -147,7 +147,7 @@ def test_801_gui_collects_info_from_released_and_tree_plan_locations(
     tmp_path: Path, platform: str, workspace: str, folder: str
 ) -> None:
     shell = shutil.which("pwsh" if platform == "windows" else "sh")
-    if shell is None:
+    if shell is None or (os.name == "nt" and platform != "windows"):
         pytest.skip(f"{platform} shell not installed")
     bundle = tmp_path / "bundle workspace"
     users = tmp_path / "users workspace"
