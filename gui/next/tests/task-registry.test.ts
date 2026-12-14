@@ -7,12 +7,14 @@ import type { GenomeFile, Person } from "../src/library.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import { setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
 import { maternalTool } from "../src/sample-sex.ts";
+import { searchEntries } from "../src/search.ts";
 import { personTaskHref, topTasks } from "../src/tasks/person.ts";
 import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
 import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
 import { partOps, taskSearchText, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog, toolForOperation } from "../src/tools/catalog.ts";
+import { compactRecipes } from "../src/tools/compatibility.ts";
 import { fileRecipeHidden } from "../src/tools/file-recipes.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
@@ -468,4 +470,35 @@ test("#2301: every reachable task operation has a curated recipe in all locales 
       `${slug}/${op}: curated form must keep every schema field accessible`
     );
   }
+});
+
+test("#2301: Phase 3 i18n leaves no #2301 i18n-ignore placeholders in de, fr, or pt-BR", () => {
+  for (const locale of ["de", "fr", "pt-BR"] as const) {
+    const raw = readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
+    const placeholders = raw
+      .split(/\r?\n/)
+      .filter((line) => /#2301/.test(line) || (line.startsWith('"next.tasks.') && /i18n-ignore/.test(line)));
+    assert.deepEqual(placeholders, [], `${locale} still has #2301 or next.tasks.* i18n-ignore placeholders`);
+  }
+});
+
+test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while keeping search and compact ops", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("en");
+
+  for (const entry of catalog) {
+    assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
+  }
+  assert.equal(compactRecipes.size, 62);
+  assert.equal(compactRecipes.has("reads/sort"), true);
+  assert.equal(compactRecipes.has("lineage/y"), true);
+  assert.equal(compactRecipes.has("call/small"), false);
+
+  const vep = searchEntries("vep", [], [], true).find(({ key }) => key === "tool:vep");
+  assert.equal(vep?.detail, taskById("annotate")?.name);
+  assert.equal(vep?.href, "/next/task/annotate?tool=vep");
+  const deepvariant = searchEntries("deepvariant", [], [], true).find(({ key }) => key === "tool:deepvariant");
+  assert.equal(deepvariant?.detail, taskById("variants")?.name);
+  assert.equal(deepvariant?.href, "/next/task/variants?tool=deepvariant");
 });

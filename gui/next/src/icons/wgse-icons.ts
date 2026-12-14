@@ -66,20 +66,6 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
   }
 }
 
-const groupIcons: Readonly<Record<string, WgseIconName>> = {
-  Align: "reference-genome",
-  "Long reads": "genome",
-  "Call variants": "vcf",
-  Quality: "coverage",
-  Annotate: "vcf",
-  Extract: "chromosome",
-  Lineage: "haplogroup",
-};
-
-export function toolGroupIcon(group: string): WgseIconName | undefined {
-  return groupIcons[group];
-}
-
 const slugIcons: Readonly<Record<string, WgseIconName>> = {
   // Files
   "merge-reads": "genome",
