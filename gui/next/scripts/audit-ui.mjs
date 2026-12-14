@@ -121,7 +121,11 @@ async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiB
     });
 
     const t0 = performance.now();
-    await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 20_000 }).catch(() => {});
+    const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 20_000 });
+    if (!response || response.status() >= 400) {
+      throw new Error(`Navigation to ${route} failed (${response ? response.status() : "no response"})`);
+    }
+    await page.locator('#app[data-state="ready"]').waitFor({ timeout: 10_000 });
     await page.waitForTimeout(300);
     const wallMs = Math.round(performance.now() - t0 - 300);
 
@@ -179,7 +183,13 @@ async function auditLayoutWidths(browser, baseUrl, routes, widths) {
   for (const width of widths) {
     const page = await browser.newPage({ viewport: { width, height: 874 } });
     for (const route of routes) {
-      await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 15_000 }).catch(() => {});
+      const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 15_000 });
+      if (!response || response.status() >= 400) {
+        throw new Error(
+          `Layout audit navigation to ${route} at ${width}px failed (${response ? response.status() : "no response"})`
+        );
+      }
+      await page.locator('#app[data-state="ready"]').waitFor({ timeout: 10_000 });
       await page.waitForTimeout(150);
       const found = await page.evaluate(() => {
         const vw = globalThis.innerWidth;

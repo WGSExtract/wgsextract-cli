@@ -2158,8 +2158,19 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	payload = append(payload, '\n')
 
 	if len(e.Args) == 0 && len(iopts.extraArgs) == 0 {
+		action := ""
+		if br, ok := req.(preflightBridgeRequest); ok {
+			action = br.Action
+		} else if m, ok := req.(map[string]any); ok {
+			if s, ok := m["action"].(string); ok {
+				action = s
+			}
+		}
 		bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
-		return e.invokeWarm(runCtx, resolved.Executable, e.Cwd, bridgeEnv, payload, maxStdout)
+		data, werr := e.invokeWarm(runCtx, resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, action, payload, maxStdout)
+		if !errors.Is(werr, errServeUnsupported) {
+			return data, werr
+		}
 	}
 
 	cmd := exec.Command(resolved.Executable, resolved.Args...)

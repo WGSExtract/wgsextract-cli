@@ -3,25 +3,9 @@ import { conversions } from "./convert.ts";
 import { hirisplexOp } from "./hirisplex-s.ts";
 import { isStringArray } from "../json.ts";
 import { sharedJobsStore } from "../jobs/store.svelte.ts";
-import {
-  readSavedResults,
-  readSavedResultsByIds,
-  type SavedResult,
-  type SavedResultSummary,
-} from "./saved-results-fetch.ts";
+import { readSavedResults, type SavedResult, type SavedResultSummary } from "./saved-results-fetch.ts";
 
 export type { SavedResult };
-
-const MAX_RESULT_CACHE = 512;
-const savedResultCache = new SvelteMap<string, SavedResult[]>();
-
-function rememberCached(key: string, jobs: SavedResult[]) {
-  if (savedResultCache.size >= MAX_RESULT_CACHE) {
-    const oldest = savedResultCache.keys().next().value;
-    if (oldest !== undefined) savedResultCache.delete(oldest);
-  }
-  savedResultCache.set(key, jobs);
-}
 
 const ops = new Set([
   ...conversions.map(({ op }) => op),
@@ -50,7 +34,6 @@ export function useSavedResults(
   operations: ReadonlySet<string> = ops
 ) {
   const store = sharedJobsStore();
-  const opsKey = [...operations].sort().join(",");
   const queries = new SvelteMap<string, Query>();
   let retry = $state(0);
   const revision = $derived(`${retry}:${getRevision()}`);
@@ -72,41 +55,28 @@ export function useSavedResults(
     };
 
     // When /api/next/jobs returned the complete local job list (with inputs.paths),
-    // index succeeded matching jobs in memory to avoid an N+1 /v1/jobs?source=... storm.
-    let bySource: SvelteMap<string, SavedResultSummary[]> | undefined;
+    // sources with ZERO matching succeeded jobs cannot have a saved result and need
+    // no HTTP call. Any source with 1+ candidate jobs still uses the server-validated
+    // /v1/jobs?source=... lookup so allowed-folder, fingerprint, and sample-selection
+    // checks remain authoritative.
+    let candidateSources: Record<string, true> | undefined;
     if (knownJobs) {
-      bySource = new SvelteMap();
+      candidateSources = Object.create(null) as Record<string, true>;
       for (const job of knownJobs) {
         if (job.status !== "succeeded" || !operations.has(job.op)) continue;
         const pathsForJob = job.inputs?.paths;
         if (!pathsForJob?.length) continue;
-        for (const p of pathsForJob) {
-          const list = bySource.get(p);
-          if (list) list.push(job);
-          else bySource.set(p, [job]);
-        }
+        for (const p of pathsForJob) candidateSources[p] = true;
       }
     }
 
-    const toFetch: { source: string; candidates?: SavedResultSummary[] }[] = [];
+    const toFetch: string[] = [];
     for (const source of sources) {
-      const cacheKey = `${version}\0${opsKey}\0${source}`;
-      const cached = savedResultCache.get(cacheKey);
-      if (cached !== undefined) {
-        update(source, { state: "ready", jobs: cached });
+      if (candidateSources && !candidateSources[source]) {
+        update(source, { state: "ready", jobs: [] });
         continue;
       }
-      if (bySource) {
-        const candidates = bySource.get(source);
-        if (!candidates?.length) {
-          rememberCached(cacheKey, []);
-          update(source, { state: "ready", jobs: [] });
-          continue;
-        }
-        toFetch.push({ source, candidates });
-      } else {
-        toFetch.push({ source });
-      }
+      toFetch.push(source);
     }
     if (!toFetch.length) return () => controller.abort();
 
@@ -114,17 +84,13 @@ export function useSavedResults(
       let next = 0;
       async function worker() {
         while (!controller.signal.aborted && next < toFetch.length) {
-          const item = toFetch[next++];
-          if (!item) break;
-          const cacheKey = `${version}\0${opsKey}\0${item.source}`;
+          const source = toFetch[next++];
+          if (!source) break;
           try {
-            const jobs = item.candidates
-              ? await readSavedResultsByIds(item.candidates, controller.signal, operations)
-              : await readSavedResults(item.source, controller.signal, operations);
-            rememberCached(cacheKey, jobs);
-            update(item.source, { state: "ready", jobs });
+            const jobs = await readSavedResults(source, controller.signal, operations);
+            update(source, { state: "ready", jobs });
           } catch {
-            update(item.source, { state: "unavailable" });
+            update(source, { state: "unavailable" });
           }
         }
       }

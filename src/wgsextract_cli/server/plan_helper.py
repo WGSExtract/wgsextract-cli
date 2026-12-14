@@ -1601,8 +1601,17 @@ def run_serve_loop(
     max_request_bytes: int = MAX_REQUEST_BYTES,
 ) -> int:
     """Serve newline-delimited JSON preflight requests until EOF on ``stdin``."""
+    from wgsextract_cli.server import library_mygenomes
+
     in_stream = sys.stdin if stdin is None else stdin
     out_stream = sys.stdout if stdout is None else stdout
+
+    # Protocol handshake so the Go daemon can verify --serve support before
+    # dispatching requests and fall back to one-shot mode on older CLIs.
+    out_stream.write(
+        json.dumps({"ready": True, "protocol": 1}, separators=(",", ":")) + "\n"
+    )
+    out_stream.flush()
 
     while True:
         raw = in_stream.readline(max_request_bytes + 1)
@@ -1642,13 +1651,17 @@ def run_serve_loop(
             and ctx_raw["config_path"].strip()
             else None
         )
-        # Keep stdout exclusively for NDJSON responses and reload config fresh per turn.
+        # Keep stdout exclusively for NDJSON responses, reload config fresh, and
+        # invalidate the process-global catalog allowlist cache per turn.
+        library_mygenomes.clear_allowed_cache()
         with contextlib.redirect_stdout(sys.stderr):
             try:
                 with scoped_config(cfg_path):
                     response = handle_request(decoded)
             except Exception as exc:
                 response = _error_response(500, "internal", f"Preflight failed: {exc}")
+            finally:
+                library_mygenomes.clear_allowed_cache()
         _write_response(out_stream, response)
 
 

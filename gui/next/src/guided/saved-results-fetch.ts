@@ -15,7 +15,7 @@ export type SavedResult = SavedResultSummary &
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
-export async function readSavedResultsByIds(
+async function fetchSavedResultsByIds(
   candidates: readonly SavedResultSummary[],
   parentSignal: AbortSignal,
   operations: ReadonlySet<string>,
@@ -67,5 +67,5 @@ export async function readSavedResults(
   const listing = (await requestJson(`/v1/jobs?${new URLSearchParams({ source })}`, { signal: listSignal })) as
     { jobs?: SavedResultSummary[] } | undefined;
   if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
-  return readSavedResultsByIds(listing.jobs, parentSignal, operations, timeoutMs);
+  return fetchSavedResultsByIds(listing.jobs, parentSignal, operations, timeoutMs);
 }

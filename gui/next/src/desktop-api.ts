@@ -30,13 +30,13 @@ export function invalidateDesktopManifest() {
 }
 
 /** Shared `/api/manifest` read so language, viewer labels, and state saves avoid duplicate fetches. */
-export async function readDesktopManifest<T>(signal?: AbortSignal): Promise<T> {
+export async function readDesktopManifest<T>(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<T> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   const now = Date.now();
-  if (!cachedManifest || cachedManifest.expiresAt <= now) {
+  if (options.fresh || !cachedManifest || cachedManifest.expiresAt <= now) {
     const promise: Promise<unknown> = desktopFetch("/api/manifest").then(async (response) => {
       if (!response.ok) {
-        cachedManifest = undefined;
+        if (cachedManifest?.promise === promise) cachedManifest = undefined;
         throw new Error(`Manifest unavailable (${response.status})`);
       }
       return (await response.json()) as unknown;

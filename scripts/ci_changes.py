@@ -13,7 +13,6 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import ci_scan_cache  # noqa: E402
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
@@ -332,10 +331,6 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if ci_scan_cache.DIRECTORY is None:
-        ci_scan_cache.DIRECTORY = (
-            Path(__file__).resolve().parents[1] / "out" / "test-fixtures" / "repo-scan"
-        )
     entries = changed_entries(args.base, args.head)
     paths = [path for _, path in entries]
     live_paths = [path for status, path in entries if status != "D"]

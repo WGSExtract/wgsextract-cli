@@ -287,6 +287,12 @@ _ALLOWED_CACHE: dict[
 ] = {}
 
 
+def clear_allowed_cache() -> None:
+    """Clear the process-global catalog allowlist cache between served requests."""
+    with _ALLOWED_CACHE_LOCK:
+        _ALLOWED_CACHE.clear()
+
+
 def _catalog_stamp(canon_root: Path) -> tuple[tuple[str, int, int], ...]:
     """Cheap mtime/size fingerprint of ``canon_root`` and its entry configs."""
     items: list[tuple[str, int, int]] = []

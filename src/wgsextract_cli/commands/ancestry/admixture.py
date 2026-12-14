@@ -654,11 +654,14 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
         dfasta = _dfasta.routed_dfasta(params, path, outdir)
         kind = "dfasta"
-    elif kind == "alignment":
-        # Non-paint Ancestral Roots reuses an existing up-to-date dFASTA when one
-        # is already on disk, and otherwise runs the fast targeted panel-site read
-        # likelihoods directly instead of calling a full-genome gVCF.
-        existing = _dfasta.find_existing_dfasta(path, outdir)
+    elif kind == "alignment" and not _too_shallow_to_call(path, outdir, params.ref):
+        # Non-paint Ancestral Roots reuses a manifest-verified dFASTA for this
+        # exact alignment and reference when one already exists, and otherwise
+        # runs fast targeted panel-site read likelihoods directly instead of
+        # calling a full-genome gVCF. Shallow (<15x) alignments stay on reads.
+        existing = _dfasta.find_existing_dfasta(
+            path, outdir, ref=params.ref, require_provenance=True
+        )
         if existing is not None:
             logging.info(f"Reading from the existing diploid FASTA {existing.name}.")
             result.add_input(existing, _dfasta.ROLE)

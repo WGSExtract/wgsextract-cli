@@ -130,15 +130,24 @@ export async function saveDesktopState<T = void>(
   let generation = bundleGeneration;
   if (generation === undefined) {
     try {
-      const manifest = await readDesktopManifest<{ bundleGeneration?: unknown }>(signal);
+      const manifest = await readDesktopManifest<{ bundleGeneration?: unknown }>(signal, { fresh: true });
       if (typeof manifest.bundleGeneration === "number") generation = manifest.bundleGeneration;
     } catch (error) {
       if (signal?.aborted) throw error;
     }
   }
-  const result = await desktop<T>("state/save", { bundleGeneration: generation ?? 0, state }, signal);
-  invalidateDesktopManifest();
-  return result;
+  try {
+    const result = await desktop<T>("state/save", { bundleGeneration: generation ?? 0, state }, signal);
+    invalidateDesktopManifest();
+    return result;
+  } catch (error) {
+    if (error instanceof HttpStatusError && error.status === 412) {
+      invalidateDesktopManifest();
+    } else if (error instanceof DesktopResponseError && error.status === 412) {
+      invalidateDesktopManifest();
+    }
+    throw error;
+  }
 }
 
 let uiWrite = Promise.resolve();

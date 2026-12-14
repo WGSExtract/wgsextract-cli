@@ -64,12 +64,37 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	}
 	eval.pool.mu.Unlock()
 
-	// 4. Close() tears down all idle workers cleanly.
+	// 4. Close() tears down all idle workers cleanly and rejects subsequent acquisition.
 	eval.Close()
 	eval.pool.mu.Lock()
 	remaining := len(eval.pool.idle)
+	active := len(eval.pool.active)
 	eval.pool.mu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("expected 0 idle workers after Close(), got %d", remaining)
+	if remaining != 0 || active != 0 {
+		t.Fatalf("expected 0 idle and 0 active workers after Close(), got idle=%d active=%d", remaining, active)
+	}
+	if _, err := eval.ListOperations(context.Background(), pctx); err == nil {
+		t.Fatalf("expected ListOperations after Close() to fail")
+	}
+}
+
+func TestWarmWorkerKeyCanonicalizesEnvOrder(t *testing.T) {
+	k1 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"B=2", "A=1", "A=3"})
+	k2 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"A=1", "A=3", "B=2"})
+	if k1 != k2 {
+		t.Fatalf("expected canonical env key to ignore slice order: %s != %s", k1, k2)
+	}
+	k3 := warmWorkerKey("/bin/python", []string{"-m", "other", "--serve"}, "/work", []string{"A=3", "B=2"})
+	if k1 == k3 {
+		t.Fatalf("expected resolved args to participate in warmWorkerKey")
+	}
+}
+
+func TestIsIdempotentPreflightActionExcludesMutations(t *testing.T) {
+	if !isIdempotentPreflightAction("list_ops") || !isIdempotentPreflightAction("lookup") {
+		t.Fatalf("expected read-only actions to be idempotent")
+	}
+	if isIdempotentPreflightAction("remove_working_copy") || isIdempotentPreflightAction("library_import") {
+		t.Fatalf("mutating actions must never be retried after write")
 	}
 }
