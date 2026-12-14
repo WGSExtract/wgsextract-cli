@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
@@ -81,22 +82,86 @@ def reusable(before: Fingerprint, after: Fingerprint) -> set[str]:
     }
 
 
-def test_915_hash_follows_each_test_files_imports_and_inputs(tmp_path: Path) -> None:
-    before = dependency_hashes("job", repository=checkout(tmp_path / "before", FILES))
+@cache
+def _runner_script_paths() -> tuple[str, ...]:
+    """Transitive ``scripts/*.py`` modules imported by ``scripts/ci_run_tests.py``."""
+    scripts_dir = ROOT / "scripts"
+    pending = ["scripts/ci_run_tests.py"]
+    seen: set[str] = set()
+    if (scripts_dir / "__init__.py").is_file():
+        seen.add("scripts/__init__.py")
+    while pending:
+        rel = pending.pop()
+        if rel in seen:
+            continue
+        source = ROOT / rel
+        if not source.is_file():
+            continue
+        seen.add(rel)
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=rel)
+        candidates: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                candidates.extend(
+                    alias.name
+                    for alias in node.names
+                    if alias.name.startswith("scripts.")
+                )
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "scripts":
+                    candidates.extend(f"scripts.{alias.name}" for alias in node.names)
+                elif node.module.startswith("scripts."):
+                    candidates.append(node.module)
+        for mod in candidates:
+            mod_rel = mod.replace(".", "/") + ".py"
+            if mod_rel not in seen and (ROOT / mod_rel).is_file():
+                pending.append(mod_rel)
+    return tuple(sorted(seen))
+
+
+def _clone_checkout(
+    template: Path, dest: Path, edits: Mapping[str, str | None] | None = None
+) -> Path:
+    shutil.copytree(template, dest)
+    return checkout(dest, edits) if edits else dest
+
+
+@pytest.fixture(scope="module")
+def _files_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return checkout(tmp_path_factory.mktemp("files-repo") / "checkout", FILES)
+
+
+@pytest.fixture(scope="module")
+def _base_files_fingerprint(_files_repo_template: Path) -> Fingerprint:
+    return fingerprint("job", repository=_files_repo_template)
+
+
+def test_915_hash_follows_each_test_files_imports_and_inputs(
+    _files_repo_template: Path,
+    _base_files_fingerprint: Fingerprint,
+    tmp_path: Path,
+) -> None:
+    before = _base_files_fingerprint.hashes
     cases = {
         "src/wgsextract_cli/core/alpha.py": {"tests/test_alpha.py"},
         "reference/input.csv": {"tests/test_reader.py"},
         "pixi.lock": set(before),
     }
     for path, expected in cases.items():
-        root = checkout(tmp_path / path.replace("/", "_"), FILES | {path: "changed"})
+        root = _clone_checkout(
+            _files_repo_template,
+            tmp_path / path.replace("/", "_"),
+            {path: "changed"},
+        )
         after = dependency_hashes("job", repository=root)
         assert changed_hashes(before, after) == expected, path
-    other_job = dependency_hashes("other-job", repository=tmp_path / "before")
+    other_job = dependency_hashes("other-job", repository=_files_repo_template)
     assert changed_hashes(before, other_job) == set(before)
 
 
 def test_915_unchanged_hash_never_hides_a_test_the_selector_would_run(
+    _files_repo_template: Path,
+    _base_files_fingerprint: Fingerprint,
     tmp_path: Path,
 ) -> None:
     """Never less safe than #914's selection, for edits and deletions alike."""
@@ -111,46 +176,60 @@ def test_915_unchanged_hash_never_hides_a_test_the_selector_would_run(
         {"gui/assets/logo.txt": None},
         {"unknown/config": "x"},
     ]
-    before = fingerprint("job", repository=checkout(tmp_path / "before", FILES))
+    before = _base_files_fingerprint
     for index, edit in enumerate(edits):
-        root = checkout(checkout(tmp_path / str(index), FILES), edit)
+        root = _clone_checkout(_files_repo_template, tmp_path / str(index), edit)
         after = fingerprint("job", repository=root)
         selection = select_tests(list(edit), repository=root)
         selected = set(after.hashes) if selection == "all" else set(selection)
         assert not reusable(before, after) & selected, edit
 
 
-def test_915_adding_a_test_file_keeps_unrelated_passes(tmp_path: Path) -> None:
-    before = fingerprint("job", repository=checkout(tmp_path / "before", FILES))
-    root = checkout(tmp_path / "after", FILES | {"tests/test_new.py": "import json"})
+def test_915_adding_a_test_file_keeps_unrelated_passes(
+    _files_repo_template: Path,
+    _base_files_fingerprint: Fingerprint,
+    tmp_path: Path,
+) -> None:
+    before = _base_files_fingerprint
+    root = _clone_checkout(
+        _files_repo_template, tmp_path / "after", {"tests/test_new.py": "import json"}
+    )
     after = fingerprint("job", repository=root)
     assert reusable(before, after) == set(before.hashes)
 
 
 def test_1509_updated_hs38_pin_cannot_reuse_old_reference_passes(
+    _files_repo_template: Path,
     tmp_path: Path,
 ) -> None:
-    files = FILES | {
-        "scripts/ci_hs38.sh": "sha256=old",
-        "tests/test_install_hs38.py": 'from pathlib import Path\nPath("scripts/ci_hs38.sh")',
-    }
-    before = fingerprint("ubuntu", repository=checkout(tmp_path / "before", files))
-    after = fingerprint(
-        "ubuntu",
-        repository=checkout(
-            tmp_path / "after", files | {"scripts/ci_hs38.sh": "sha256=new"}
-        ),
+    before_repo = _clone_checkout(
+        _files_repo_template,
+        tmp_path / "before",
+        {
+            "scripts/ci_hs38.sh": "sha256=old",
+            "tests/test_install_hs38.py": (
+                'from pathlib import Path\nPath("scripts/ci_hs38.sh")'
+            ),
+        },
     )
+    before = fingerprint("ubuntu", repository=before_repo)
+    after_repo = _clone_checkout(
+        before_repo,
+        tmp_path / "after",
+        {"scripts/ci_hs38.sh": "sha256=new"},
+    )
+    after = fingerprint("ubuntu", repository=after_repo)
     assert not reusable(before, after)
 
 
 def test_915_passed_hashes_skip_pytest_and_are_listed_in_the_summary(
     suite_repo: Path,
+    _suite_repo_fingerprint: Fingerprint,
     tmp_path: Path,
 ) -> None:
     test = "tests/test_helper_cached.py"
     manifest = tmp_path / "main" / "passed.json"
-    current = fingerprint(JOB, repository=suite_repo)
+    current = _suite_repo_fingerprint
     passed = Manifest()
     passed.record({current.hashes[test]}, current.names, NOW)
     passed.save(manifest)
@@ -244,10 +323,16 @@ JOB = "os=test tier=all"
 @pytest.fixture(scope="module")
 def _suite_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     repo = checkout(tmp_path_factory.mktemp("suite-repo") / "checkout", QUEUE_FILES)
-    shutil.copytree(
-        ROOT / "scripts", repo / "scripts", ignore=shutil.ignore_patterns("__pycache__")
-    )
+    for rel in _runner_script_paths():
+        dst = repo / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, dst)
     return repo
+
+
+@pytest.fixture(scope="module")
+def _suite_repo_fingerprint(_suite_repo_template: Path) -> Fingerprint:
+    return fingerprint(JOB, repository=_suite_repo_template)
 
 
 @pytest.fixture
@@ -298,11 +383,11 @@ def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX stand-in for pixi")
 def test_1373_queue_and_main_together_run_every_test_file(
-    suite_repo: Path, tmp_path: Path
+    suite_repo: Path, _suite_repo_fingerprint: Fingerprint, tmp_path: Path
 ) -> None:
     """Main reruns files the queue skipped, ignored, or did not collect."""
     cached, executed = "tests/test_helper_cached.py", "tests/test_helper_executed.py"
-    current = fingerprint(JOB, repository=suite_repo)
+    current = _suite_repo_fingerprint
     main_manifest = Manifest()
     main_manifest.record({current.hashes[cached]}, current.names, NOW)
     main_manifest.save(tmp_path / "main" / "passed.json")
@@ -339,6 +424,7 @@ def test_1373_queue_and_main_together_run_every_test_file(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX stand-in for pixi")
 def test_1373_main_without_a_queue_manifest_runs_the_full_suite(
     suite_repo: Path,
+    _suite_repo_fingerprint: Fingerprint,
     tmp_path: Path,
 ) -> None:
     scope = run_suite(
@@ -348,7 +434,7 @@ def test_1373_main_without_a_queue_manifest_runs_the_full_suite(
         *("--cache-record", str(tmp_path / "main" / "passed.json")),
     )
     assert scope["skipped"] == {}
-    assert set(scope["ran"]) == set(fingerprint(JOB, repository=suite_repo).hashes)
+    assert set(scope["ran"]) == set(_suite_repo_fingerprint.hashes)
 
 
 def queue_api(**changes: Any) -> dict[str, Any]:
@@ -554,9 +640,10 @@ def test_2649_record_passes_requires_junit_verified_non_skipped_passes(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX stand-in for pixi")
 def test_2649_cache_record_cli_excludes_skipped_and_zero_test_files(
     suite_repo: Path,
+    _suite_repo_fingerprint: Fingerprint,
     tmp_path: Path,
 ) -> None:
-    current = fingerprint(JOB, repository=suite_repo)
+    current = _suite_repo_fingerprint
     recorded = tmp_path / "pr" / "passed.json"
     run_suite(
         suite_repo,
