@@ -315,20 +315,37 @@ func (s *Server) defaultMoveWorkspace(
 		return "", "", serr
 	}
 
-	rewriteConfigPaths := func(cfgFile, srcPrefix, dstPrefix string) {
-		if _, serr := os.Stat(cfgFile); serr == nil {
-			_ = auth.WithSettingsFileLock(cfgFile, func(lockedTarget string) error {
-				doc, rerr := readConfigTOMLDoc(lockedTarget)
-				if rerr != nil {
-					return rerr
-				}
-				relocated, _ := relocateAnyStrings(doc, srcPrefix, dstPrefix).(map[string]any)
-				if relocated == nil {
-					relocated = doc
-				}
-				return writeConfigTOMLDocAtomically(lockedTarget, relocated)
-			})
+	var (
+		origCfgBytes []byte
+		origCfgMode  os.FileMode = 0o600
+		hadOrigCfg   bool
+	)
+
+	// Rewrite path references inside the moved config.toml (if it exists), snapshotting
+	// the exact original bytes first so rollback restores them verbatim without reverse-
+	// substituting unrelated paths that already pointed under dest.
+	movedCfg := filepath.Join(dest, "config.toml")
+	if info, serr := os.Stat(movedCfg); serr == nil {
+		if perm := info.Mode().Perm(); perm != 0 {
+			origCfgMode = perm
 		}
+		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
+			raw, rerr := os.ReadFile(lockedTarget)
+			if rerr != nil {
+				return rerr
+			}
+			origCfgBytes = raw
+			hadOrigCfg = true
+			doc, derr := readConfigTOMLDoc(lockedTarget)
+			if derr != nil {
+				return derr
+			}
+			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
+			if relocated == nil {
+				relocated = doc
+			}
+			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+		})
 	}
 
 	rollbackMove := func() bool {
@@ -340,7 +357,12 @@ func (s *Server) defaultMoveWorkspace(
 		}
 		if remainingSource == "" {
 			if rerr := os.Rename(dest, from); rerr == nil {
-				rewriteConfigPaths(filepath.Join(from, "config.toml"), dest, from)
+				if hadOrigCfg {
+					restoredCfg := filepath.Join(from, "config.toml")
+					_ = auth.WithSettingsFileLock(restoredCfg, func(lockedTarget string) error {
+						return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+					})
+				}
 				return true
 			}
 			return false
@@ -352,9 +374,6 @@ func (s *Server) defaultMoveWorkspace(
 		}
 		return false
 	}
-
-	// Rewrite path references inside the moved config.toml (if it exists).
-	rewriteConfigPaths(filepath.Join(dest, "config.toml"), from, dest)
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {

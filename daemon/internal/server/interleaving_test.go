@@ -210,6 +210,7 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		w1Done <- err
 	}()
 
+	w1Deadline := time.Now().Add(5 * time.Second)
 	for {
 		srv.bundleMu.RLock()
 		count := srv.admittedStateWrites
@@ -217,8 +218,13 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		if count == 2 {
 			break
 		}
+		if time.Now().After(w1Deadline) {
+			unblockW0()
+			t.Fatalf("timed out waiting for W1 to reach admittedStateWrites==2 (count=%d)", count)
+		}
 		select {
 		case err := <-w1Done:
+			unblockW0()
 			t.Fatalf("W1 exited before reaching admittedStateWrites==2: %v", err)
 		default:
 			runtime.Gosched()
@@ -468,7 +474,10 @@ func TestInterleavingWorkspaceMoveRollsBackOnStateRewriteFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("original-workspace-data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origCfg := "outdir = \"" + filepath.ToSlash(filepath.Join(oldWS, "out")) + "\"\n"
+	origCfg := fmt.Sprintf("outdir = %q\nexternal_dest = %q\n",
+		filepath.ToSlash(filepath.Join(oldWS, "out")),
+		filepath.ToSlash(filepath.Join(newWS, "preexisting")),
+	)
 	if err := os.WriteFile(filepath.Join(oldWS, "config.toml"), []byte(origCfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -520,10 +529,9 @@ func TestInterleavingWorkspaceMoveRollsBackOnStateRewriteFailure(t *testing.T) {
 	if err != nil || string(gotMarker) != "original-workspace-data" {
 		t.Fatalf("active workspace missing original marker.txt after rollback: data=%q err=%v", gotMarker, err)
 	}
-	gotCfgDoc, err := readConfigTOMLDoc(filepath.Join(activeWS, "config.toml"))
-	wantOutdir := filepath.Join(oldWS, "out")
-	if err != nil || filepath.Clean(fmt.Sprint(gotCfgDoc["outdir"])) != filepath.Clean(wantOutdir) {
-		t.Fatalf("expected rolled-back config.toml outdir=%q, got %#v (err=%v)", wantOutdir, gotCfgDoc["outdir"], err)
+	gotCfgRaw, err := os.ReadFile(filepath.Join(activeWS, "config.toml"))
+	if err != nil || string(gotCfgRaw) != origCfg {
+		t.Fatalf("expected rolled-back config.toml restored verbatim, got %q want %q (err=%v)", gotCfgRaw, origCfg, err)
 	}
 	if _, err := os.Stat(newWS); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected rolled-back destination %q to be gone, stat err=%v", newWS, err)
