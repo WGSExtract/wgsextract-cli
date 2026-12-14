@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from typing import Any
 
@@ -15,40 +16,16 @@ from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.dependencies import tool_versions
 
 
-class _FakeProbeProcess:
-    """Minimal Popen-like handle with a non-zero sentinel PID (never pid=0)."""
-
-    def __init__(self, cmd: list[str], stdout: str) -> None:
-        self.args = cmd
-        # Non-existent positive 32-bit PID: never pass pid=0 into process-tree cleanup.
-        self.pid = 0x7FFFFFFF
-        self.returncode: int | None = 0
-        self.stdin = None
-        self.stdout = None
-        self.stderr = None
-        self._stdout = stdout
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        del timeout
-        return 0
-
-    def communicate(
-        self, input: Any = None, timeout: float | None = None
-    ) -> tuple[str, str]:
-        del input, timeout
-        return self._stdout, ""
-
-    def terminate(self) -> None:
-        pass
-
-    def kill(self) -> None:
-        pass
+def _spawn_fake_banner(
+    orig_popen: type[subprocess.Popen[str]], banner: str
+) -> subprocess.Popen[str]:
+    """Launch a tiny real Python child so Windows pipe probes get genuine OS pipes."""
+    return orig_popen(
+        [sys.executable, "-c", f"import sys; sys.stdout.write({banner!r})"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
 
 
 @needs_tools("samtools")
@@ -66,13 +43,14 @@ def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
     # Clear production's in-process dict so only the session probe cache is warm.
     tool_versions.clear()
     seen: list[list[str]] = []
+    orig_popen = subprocess.Popen
 
     if seam == "popen":
 
-        def fake_popen(cmd: Sequence[str], **_kwargs: Any) -> _FakeProbeProcess:
+        def fake_popen(cmd: Sequence[str], **_kwargs: Any) -> subprocess.Popen[str]:
             argv = [str(part) for part in cmd]
             seen.append(argv)
-            return _FakeProbeProcess(argv, "samtools 9.99-fake-popen\n")
+            return _spawn_fake_banner(orig_popen, "samtools 9.99-fake-popen\n")
 
         monkeypatch.setattr(subprocess, "Popen", fake_popen)
         version = dependency_checks.get_tool_version("samtools")
@@ -82,10 +60,10 @@ def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
 
         def fake_spawn(
             _key: str, cmd: Sequence[str], **_kwargs: Any
-        ) -> _FakeProbeProcess:
+        ) -> subprocess.Popen[str]:
             argv = [str(part) for part in cmd]
             seen.append(argv)
-            return _FakeProbeProcess(argv, "samtools 9.99-fake-spawn\n")
+            return _spawn_fake_banner(orig_popen, "samtools 9.99-fake-spawn\n")
 
         monkeypatch.setattr(process_registry.proc_registry, "spawn", fake_spawn)
         version = dependency_checks.get_tool_version("samtools")

@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock
+from urllib.parse import urlparse
 from urllib.response import addinfourl
 
 import pytest
@@ -612,7 +613,7 @@ def test_ont_hg002_reads_blocked_for_commercial_but_giab_truth_allowed(
             tmp_path / "out", ["HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz"]
         )
         assert len(downloads) == 1
-        assert "ftp-trace.ncbi.nlm.nih.gov" in downloads[0]
+        assert urlparse(downloads[0]).hostname == "ftp-trace.ncbi.nlm.nih.gov"
 
         # fixture and phasing-fixture commands are gated before creating outputs or reading CRAM.
         missing_out = tmp_path / "should_not_be_created"
