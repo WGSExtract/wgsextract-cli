@@ -1,4 +1,6 @@
-import subprocess
+import importlib
+import os
+import shutil
 import sys
 import zipfile
 from importlib.resources import files
@@ -8,8 +10,62 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands._extract_poz import poz_bed
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+
+@pytest.fixture(autouse=True)
+def _fast_cli_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _poz_bam_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "extract-poz-bams")
+
+
+def _cached_sam_to_bam(lines: tuple[str, ...], dest: Path, cache_dir: Path) -> str:
+    samtools = get_tool_path("samtools")
+    if samtools is None:
+        return sam_to_bam(list(lines), dest)
+
+    def _build(root: Path) -> None:
+        sam_to_bam(list(lines), root / "sample.bam")
+
+    cached = atomic_fixture_cache(
+        cache_dir,
+        "\n".join(lines).encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=(samtools,),
+        names=("sample.bam", "sample.bam.bai"),
+        build=_build,
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cached / "sample.bam", dest)
+    shutil.copy2(cached / "sample.bam.bai", Path(f"{dest}.bai"))
+    return str(dest)
+
+
+def _bam_read_names(bam_path: Path) -> set[str]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam_path), "rb") as alignment:
+            return {
+                read.query_name
+                for read in alignment.fetch(until_eof=True)
+                if read.query_name is not None
+            }
+    records = run_command(["samtools", "view", bam_path], capture_output=True).stdout
+    return {row.split("\t")[0] for row in records.splitlines()}
 
 
 @needs_htslib
@@ -30,7 +86,7 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
     ],
 )
 def test_poz_keeps_overlapping_reads_not_other_y_or_mt(
-    tmp_path, name, length, left, right, command
+    tmp_path, _poz_bam_cache, name, length, left, right, command
 ):
     lines = [f"@SQ\tSN:{name}\tLN:{length}", "@SQ\tSN:chrM\tLN:16569"]
     for label, pos, cigar, seq in [
@@ -44,7 +100,7 @@ def test_poz_keeps_overlapping_reads_not_other_y_or_mt(
             f"{label}\t0\t{name}\t{pos}\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
         )
     lines.append("mito\t0\tchrM\t3500\t60\t1M\t*\t0\t0\tA\tI")
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    bam = _cached_sam_to_bam(tuple(lines), tmp_path / "sample.bam", _poz_bam_cache)
     out = tmp_path / "o"
     run_wgsextract(
         *command,
@@ -56,8 +112,7 @@ def test_poz_keeps_overlapping_reads_not_other_y_or_mt(
         "2",
     )
     output = out / "sample_Y_poz.bam"
-    records = run_command(["samtools", "view", output], capture_output=True).stdout
-    assert {row.split("\t")[0] for row in records.splitlines()} == {
+    assert _bam_read_names(output) == {
         "left",
         "right",
         "overlap",
@@ -99,7 +154,9 @@ def test_t2t_poz_mask_keeps_most_of_the_lifted_hg38_regions():
 
 
 @needs_htslib
-def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path):
+def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(
+    tmp_path, _poz_bam_cache
+):
     """#1170: pyliftover's grch38-chm13v2 lift of hg38 Poz sites, 0-based, across
     regions and reverse-strand chains, must be kept; the T2T-only TSPY array
     insertion and the X-transposed region must not."""
@@ -115,11 +172,14 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
     }
     dropped = {"tspy_insertion": 9_300_000, "x_transposed": 4_000_000}
     sites = {f"hg38_{hg38}": t2t for hg38, t2t in kept.items()} | dropped
-    lines = ["@SQ\tSN:chrY\tLN:62460029"] + [
-        f"{name}\t0\tchrY\t{pos + 1}\t60\t1M\t*\t0\t0\tA\tI"
-        for name, pos in sorted(sites.items(), key=lambda item: item[1])
-    ]
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    lines = (
+        "@SQ\tSN:chrY\tLN:62460029",
+        *(
+            f"{name}\t0\tchrY\t{pos + 1}\t60\t1M\t*\t0\t0\tA\tI"
+            for name, pos in sorted(sites.items(), key=lambda item: item[1])
+        ),
+    )
+    bam = _cached_sam_to_bam(lines, tmp_path / "sample.bam", _poz_bam_cache)
     out = tmp_path / "o"
     run_wgsextract(
         "reads",
@@ -132,10 +192,7 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
         "--outdir",
         str(out),
     )
-    records = run_command(
-        ["samtools", "view", out / "sample_Y_poz.bam"], capture_output=True
-    ).stdout
-    assert {row.split("\t")[0] for row in records.splitlines()} == {
+    assert _bam_read_names(out / "sample_Y_poz.bam") == {
         f"hg38_{hg38}" for hg38 in kept
     }
 
@@ -143,25 +200,47 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
 def test_poz_resources_work_when_package_is_zip_imported(tmp_path):
     repo_root = Path(__file__).resolve().parents[1]
     source = repo_root / "src" / "wgsextract_cli"
-    policy_dir = repo_root / "policy"
     archive = tmp_path / "package.zip"
+    entries = (
+        source / "__init__.py",
+        source / "commands" / "__init__.py",
+        source / "commands" / "_extract_poz.py",
+        *sorted(source.glob("assets/reference/poz/*")),
+    )
     with zipfile.ZipFile(archive, "w") as bundle:
-        for path in [*source.rglob("*.py"), *source.glob("assets/reference/poz/*")]:
+        for path in entries:
             bundle.write(path, path.relative_to(source.parent).as_posix())
-        for path in policy_dir.rglob("*.json"):
-            bundle.write(
-                path,
-                (
-                    Path("wgsextract_cli/assets/policy") / path.relative_to(policy_dir)
-                ).as_posix(),
-            )
-    code = (
-        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
-        "from wgsextract_cli.commands import _extract_poz as p;"
-        "assert 'package.zip' in p.__file__;"
-        "\nwith p.poz_bed({'Y': 57227415}, 'Y', sys.argv[2]) as bed:"
-        "\n    assert Path(bed).read_text().startswith('Y\\t')"
+
+    archive_str = str(archive)
+    target_names = (
+        "wgsextract_cli",
+        "wgsextract_cli.commands",
+        "wgsextract_cli.commands._extract_poz",
     )
-    subprocess.run(
-        [sys.executable, "-c", code, str(archive), str(tmp_path)], check=True
-    )
+    saved_sys_path = list(sys.path)
+    before_keys = set(sys.modules)
+    saved_modules = {
+        name: sys.modules.pop(name) for name in target_names if name in sys.modules
+    }
+    try:
+        sys.path.insert(0, archive_str)
+        importlib.invalidate_caches()
+        module = importlib.import_module("wgsextract_cli.commands._extract_poz")
+        assert "package.zip" in (module.__file__ or "")
+        assert "package.zip" in str(module._BEDS)
+        with module.poz_bed({"Y": 57227415}, "Y", str(tmp_path)) as bed:
+            assert Path(bed).read_text(encoding="utf-8").startswith("Y\t")
+    finally:
+        sys.path[:] = saved_sys_path
+        for name in list(sys.modules):
+            if name in target_names or name not in before_keys:
+                sys.modules.pop(name, None)
+        sys.modules.update(saved_modules)
+        for key in list(sys.path_importer_cache):
+            if (
+                key == archive_str
+                or key.startswith(archive_str + os.sep)
+                or key.startswith(archive_str + "/")
+            ):
+                sys.path_importer_cache.pop(key, None)
+        importlib.invalidate_caches()
