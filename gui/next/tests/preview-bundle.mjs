@@ -1,23 +1,29 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { publishStagingSeed, rootCacheTag, SEED_READY_FILE } from "./vite-cache.mjs";
+import {
+  createOwnerRecord,
+  isPrunablePublishedSeed,
+  isPrunableStagingDir,
+  publishStagingSeed,
+  removeOwnedDir,
+  rootCacheTag,
+  SEED_READY_FILE,
+  writeOwnerJsonAtomic,
+} from "./vite-cache.mjs";
 
 const BUNDLE_VERSION = "v1";
-const STALE_BUNDLE_AGE_MS = 300_000;
-const activeStagingDirs = new Set();
-const resolvedByRoot = new Map();
+const BUILD_ABORT_KILL_MS = 5_000;
+const activeStagingDirs = new Map();
+const readyBundles = new Set();
+const inflightBuilds = new Map();
 let pruned = false;
 
 function cleanupBundleStagingOnExit() {
-  for (const dir of activeStagingDirs) {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Ignore concurrent cleanup.
-    }
+  for (const [dir, token] of activeStagingDirs) {
+    removeOwnedDir(dir, token);
   }
   activeStagingDirs.clear();
 }
@@ -64,6 +70,7 @@ export function previewBundlePath(root) {
     "index.html",
     "vite.config.js",
     "svelte.config.js",
+    "tsconfig.json",
     "package.json",
     "package-lock.json",
     "node_modules/.package-lock.json",
@@ -77,6 +84,8 @@ export function previewBundlePath(root) {
     hashFile(hash, rel, path.resolve(resolvedRoot, rel));
   }
   hashDirectory(hash, "src", path.join(resolvedRoot, "src"));
+  hashDirectory(hash, "public", path.join(resolvedRoot, "public"));
+  hashDirectory(hash, "patches", path.join(resolvedRoot, "patches"));
   hashDirectory(hash, "app/shared", path.resolve(resolvedRoot, "../app/shared"));
   hashDirectory(hash, "app/web/src/client", path.resolve(resolvedRoot, "../app/web/src/client"));
   const stamp = hash.digest("hex").slice(0, 16);
@@ -102,9 +111,10 @@ function stopChild(child, signal = "SIGTERM") {
   }
 }
 
-function pruneStaleBundleDirs(resolvedRoot, currentBundleDir) {
-  if (pruned) return;
+export function pruneStaleBundleDirs(root, currentBundleDir, { force = false } = {}) {
+  if (pruned && !force) return;
   pruned = true;
+  const resolvedRoot = path.resolve(root);
   const nodeModules = path.join(resolvedRoot, "node_modules");
   const prefix = `.vite-test-bundle-${rootCacheTag(resolvedRoot)}-`;
   const currentName = path.basename(currentBundleDir);
@@ -118,19 +128,20 @@ function pruneStaleBundleDirs(resolvedRoot, currentBundleDir) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefix) || entry.name === currentName) continue;
     const fullPath = path.join(nodeModules, entry.name);
-    if (activeStagingDirs.has(fullPath)) continue;
+    const prunable = entry.name.includes(".tmp-")
+      ? isPrunableStagingDir(fullPath, now, activeStagingDirs)
+      : isPrunablePublishedSeed(fullPath, now);
+    if (!prunable) continue;
     try {
-      if (now - statSync(fullPath).mtimeMs > STALE_BUNDLE_AGE_MS) {
-        rmSync(fullPath, { recursive: true, force: true });
-      }
+      rmSync(fullPath, { recursive: true, force: true });
     } catch {
       // Ignore concurrent cleanup.
     }
   }
 }
 
-async function runBundleBuild(root, stagingDir, signal) {
-  const child = spawn(process.execPath, ["scripts/dev.mjs", "--build-test-bundle", "--bundle-dir", stagingDir], {
+async function runBundleBuild(root, outDir, signal) {
+  const child = spawn(process.execPath, ["scripts/dev.mjs", "--build-test-bundle", "--bundle-dir", outDir], {
     cwd: root,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -142,15 +153,24 @@ async function runBundleBuild(root, stagingDir, signal) {
   child.stderr.on("data", (chunk) => {
     logs += chunk;
   });
-  const onAbort = () => stopChild(child);
+  let killTimer;
+  const onAbort = () => {
+    stopChild(child, "SIGTERM");
+    if (!killTimer) {
+      killTimer = setTimeout(() => stopChild(child, "SIGKILL"), BUILD_ABORT_KILL_MS);
+      killTimer.unref?.();
+    }
+  };
   signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
   try {
     const [code, exitSignal] = await once(child, "exit");
     if (signal?.aborted) throw new Error("Preview bundle build aborted");
-    if (code !== 0 || !existsSync(path.join(stagingDir, "index.html"))) {
+    if (code !== 0 || !existsSync(path.join(outDir, "index.html"))) {
       throw new Error(`Failed to build preview test bundle (code=${code}, signal=${exitSignal}):\n${logs}`);
     }
   } finally {
+    clearTimeout(killTimer);
     signal?.removeEventListener("abort", onAbort);
     stopChild(child, "SIGKILL");
   }
@@ -160,39 +180,57 @@ async function runBundleBuild(root, stagingDir, signal) {
  * Prepare a content-addressed prebuilt preview bundle for browser tests (#2297).
  * Built once per source stamp and shared read-only across all browser test files.
  */
-export async function preparePreviewBundle(root, signal) {
+export async function preparePreviewBundle(root, signal, { buildBundle = runBundleBuild } = {}) {
   if (signal?.aborted) throw new Error("Preview bundle preparation aborted");
   const resolvedRoot = path.resolve(root);
-  const cached = resolvedByRoot.get(resolvedRoot);
-  if (cached && isPreviewBundleReady(cached)) return cached;
-
   const bundleDir = previewBundlePath(resolvedRoot);
+  if (readyBundles.has(bundleDir) && isPreviewBundleReady(bundleDir)) return bundleDir;
+
   pruneStaleBundleDirs(resolvedRoot, bundleDir);
   if (isPreviewBundleReady(bundleDir)) {
-    resolvedByRoot.set(resolvedRoot, bundleDir);
+    readyBundles.add(bundleDir);
     return bundleDir;
   }
 
-  const stagingDir = `${bundleDir}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  activeStagingDirs.add(stagingDir);
-  try {
-    mkdirSync(stagingDir, { recursive: true });
-    await runBundleBuild(resolvedRoot, stagingDir, signal);
+  const existingBuild = inflightBuilds.get(bundleDir);
+  if (existingBuild) {
+    await existingBuild.catch(() => undefined);
     if (signal?.aborted) throw new Error("Preview bundle preparation aborted");
-    writeFileSync(
-      path.join(stagingDir, SEED_READY_FILE),
-      JSON.stringify({ version: BUNDLE_VERSION, pid: process.pid, readyAt: Date.now() }),
-      "utf8"
-    );
-    await publishStagingSeed(stagingDir, bundleDir, { isReady: isPreviewBundleReady, signal });
-    resolvedByRoot.set(resolvedRoot, bundleDir);
-    return bundleDir;
-  } finally {
-    activeStagingDirs.delete(stagingDir);
-    try {
-      rmSync(stagingDir, { recursive: true, force: true });
-    } catch {
-      // Ignore already moved or removed staging dir.
+    if (isPreviewBundleReady(bundleDir)) {
+      readyBundles.add(bundleDir);
+      return bundleDir;
     }
+  }
+
+  const stagingOwner = createOwnerRecord();
+  const stagingDir = `${bundleDir}.tmp-${process.pid}-${stagingOwner.token.slice(0, 12)}`;
+  const buildOutDir = path.join(stagingDir, "bundle");
+  activeStagingDirs.set(stagingDir, stagingOwner.token);
+
+  const buildPromise = (async () => {
+    try {
+      mkdirSync(stagingDir, { recursive: true });
+      writeOwnerJsonAtomic(stagingDir, stagingOwner);
+      await buildBundle(resolvedRoot, buildOutDir, signal);
+      if (signal?.aborted) throw new Error("Preview bundle preparation aborted");
+      writeFileSync(
+        path.join(buildOutDir, SEED_READY_FILE),
+        JSON.stringify({ version: BUNDLE_VERSION, pid: process.pid, readyAt: Date.now() }),
+        "utf8"
+      );
+      await publishStagingSeed(buildOutDir, bundleDir, { isReady: isPreviewBundleReady, signal });
+      readyBundles.add(bundleDir);
+      return bundleDir;
+    } finally {
+      activeStagingDirs.delete(stagingDir);
+      removeOwnedDir(stagingDir, stagingOwner.token);
+    }
+  })();
+
+  inflightBuilds.set(bundleDir, buildPromise);
+  try {
+    return await buildPromise;
+  } finally {
+    if (inflightBuilds.get(bundleDir) === buildPromise) inflightBuilds.delete(bundleDir);
   }
 }

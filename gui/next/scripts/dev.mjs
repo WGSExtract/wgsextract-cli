@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { isIP } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -113,6 +114,12 @@ if (process.channel) {
 }
 
 if (values["build-test-bundle"]) {
+  if (existsSync(bundleDir)) {
+    const info = statSync(bundleDir);
+    if (!info.isDirectory() || readdirSync(bundleDir).length > 0) {
+      throw new Error(`--bundle-dir must be nonexistent or empty: ${bundleDir}`);
+    }
+  }
   await build({
     root,
     logLevel: "error",
@@ -124,7 +131,7 @@ if (values["build-test-bundle"]) {
     },
     build: {
       outDir: bundleDir,
-      emptyOutDir: true,
+      emptyOutDir: false,
       minify: false,
       sourcemap: false,
     },
@@ -296,6 +303,33 @@ function createPreviewApiMiddleware(getActivePort, isStaticFile = () => false) {
   };
 }
 
+const configuredAllowedHosts = (values["allowed-host"] ?? [])
+  .map((entry) => entry.trim().toLowerCase())
+  .filter(Boolean);
+
+function parseHostHeader(hostHeader) {
+  if (typeof hostHeader !== "string" || hostHeader.length === 0) return null;
+  if (hostHeader.startsWith("[")) {
+    const match = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(hostHeader);
+    if (!match) return null;
+    if (match[2] !== undefined && Number(match[2]) > 65535) return null;
+    return isIP(match[1]) === 6 ? match[1].toLowerCase() : null;
+  }
+  const match = /^([^:\s/]+)(?::(\d{1,5}))?$/.exec(hostHeader);
+  if (!match) return null;
+  if (match[2] !== undefined && Number(match[2]) > 65535) return null;
+  return match[1].toLowerCase();
+}
+
+function isAllowedHost(hostHeader) {
+  const host = parseHostHeader(hostHeader);
+  if (!host) return false;
+  if (isIP(host) !== 0 || host === "localhost" || host.endsWith(".localhost")) return true;
+  return configuredAllowedHosts.some((allowed) =>
+    allowed.startsWith(".") ? host === allowed.slice(1) || host.endsWith(allowed) : host === allowed
+  );
+}
+
 let target = real?.target;
 if (!target) {
   const started = await listenMock(port);
@@ -320,6 +354,10 @@ try {
       (pathname) => staticFiles.has(pathname)
     );
     staticServer = createHttpServer((request, response) => {
+      if (!isAllowedHost(request.headers.host)) {
+        response.writeHead(403, { "Cache-Control": "no-store" }).end();
+        return;
+      }
       middleware(request, response, () => {
         if (request.url?.startsWith("/v1/")) {
           request.socket?.setNoDelay?.(true);
@@ -336,15 +374,30 @@ try {
             (upstreamResponse) => {
               response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);
               response.flushHeaders?.();
+              const abortDownstream = () => {
+                if (!response.writableEnded) response.destroy();
+              };
+              upstreamResponse.once("aborted", abortDownstream);
+              upstreamResponse.once("error", abortDownstream);
+              upstreamResponse.once("close", () => {
+                if (!upstreamResponse.complete) abortDownstream();
+              });
               upstreamResponse.pipe(response);
             }
           );
           upstream.on("error", () => {
-            if (!response.headersSent) response.writeHead(502);
-            response.end();
+            if (!response.headersSent) {
+              response.writeHead(502);
+              response.end();
+            } else if (!response.writableEnded) {
+              response.destroy();
+            }
           });
           response.on("close", () => {
             if (!response.writableEnded) upstream.destroy();
+          });
+          request.on("aborted", () => {
+            upstream.destroy();
           });
           request.pipe(upstream);
           return;

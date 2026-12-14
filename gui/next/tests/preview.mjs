@@ -285,6 +285,7 @@ async function spawnPreview(
   let url;
   let record;
   let stopped = false;
+  let shutdownPromise = null;
 
   async function stopCurrentChild() {
     const currentChild = child;
@@ -313,18 +314,26 @@ async function spawnPreview(
     }
   }
 
-  async function shutdown() {
-    if (stopped) return;
-    stopped = true;
-    try {
-      await stopCurrentChild();
-    } finally {
-      cache?.cleanup();
+  function abortChild() {
+    if (child) stop(child);
+  }
+
+  function shutdown() {
+    if (!shutdownPromise) {
+      stopped = true;
+      shutdownPromise = (async () => {
+        try {
+          await stopCurrentChild();
+        } finally {
+          cache?.cleanup();
+        }
+      })();
     }
+    return shutdownPromise;
   }
 
   const onStartupAbort = () => {
-    if (child) stop(child);
+    abortChild();
   };
   signal.addEventListener("abort", onStartupAbort, { once: true });
 
@@ -395,7 +404,7 @@ async function spawnPreview(
       previewsByOrigin.set(url, record);
       await waitForPreviewReady(url, headers, child, closed, () => logs, signal, attempts);
       signal.removeEventListener("abort", onStartupAbort);
-      return { url, child, shutdown };
+      return { url, child, abort: abortChild, shutdown };
     }
     throw createStartupError("Preview failed to bind a port after retries");
   } catch (error) {
@@ -442,7 +451,7 @@ export async function startPreview(
       };
       const onAbort = () => {
         evict();
-        void entry.shutdown();
+        entry.abort();
       };
       t.signal.addEventListener("abort", onAbort, { once: true });
       t.after(async () => {
@@ -488,7 +497,7 @@ export async function startPreview(
     dev,
   });
   const onAbort = () => {
-    void instance.shutdown();
+    instance.abort();
   };
   t.signal.addEventListener("abort", onAbort, { once: true });
   t.after(async () => {

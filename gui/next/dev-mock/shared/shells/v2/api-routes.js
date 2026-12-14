@@ -162,7 +162,7 @@
 
   /* request(): handle() plus ?wait=S, which polls in real time like the
    * real server's blocking wait (S ≤ 600). Returns a Promise. */
-  M.request = function (mock, method, url, body, jobId) {
+  M.request = function (mock, method, url, body, jobId, signal) {
     var out = mock.handle(method, url, body, jobId);
     var u = new URL(url, "http://mock");
     var wait = Math.min(600, parseFloat(u.searchParams.get("wait")) || 0);
@@ -174,13 +174,33 @@
     var until = Date.now() + wait * 1000;
     var again = "/v1/jobs/" + id + (u.searchParams.get("full") ? "?full=1" : "");
     return new Promise(function (resolve) {
-      (function poll() {
-        var job = mock.handle("GET", again, null);
-        if (done(job.body) || Date.now() >= until) {
-          resolve({ status: method === "POST" && !done(job.body) ? 202 : 200, body: job.body });
+      var timer = null;
+      var settled = false;
+      var finish = function (result) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      };
+      var onAbort = function () {
+        finish({ status: 499, body: { error: { code: "cancelled", message: "Request cancelled." } } });
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
           return;
         }
-        setTimeout(poll, 250);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      (function poll() {
+        if (settled) return;
+        var job = mock.handle("GET", again, null);
+        if (done(job.body) || Date.now() >= until) {
+          finish({ status: method === "POST" && !done(job.body) ? 202 : 200, body: job.body });
+          return;
+        }
+        timer = setTimeout(poll, 250);
       })();
     });
   };

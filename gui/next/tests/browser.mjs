@@ -162,18 +162,21 @@ function launchEngineBrowser(targetEngine) {
 }
 
 async function acquireSharedBrowser(targetEngine) {
-  const existing = sharedBrowsers.get(targetEngine);
-  if (existing) {
-    const browser = await existing.catch(() => null);
-    if (browser?.isConnected()) return browser;
-    if (sharedBrowsers.get(targetEngine) === existing) sharedBrowsers.delete(targetEngine);
+  while (true) {
+    const existing = sharedBrowsers.get(targetEngine);
+    if (existing) {
+      const browser = await existing.catch(() => null);
+      if (browser?.isConnected()) return browser;
+      if (sharedBrowsers.get(targetEngine) !== existing) continue;
+      sharedBrowsers.delete(targetEngine);
+    }
+    const launching = launchEngineBrowser(targetEngine).catch((error) => {
+      if (sharedBrowsers.get(targetEngine) === launching) sharedBrowsers.delete(targetEngine);
+      throw error;
+    });
+    sharedBrowsers.set(targetEngine, launching);
+    return launching;
   }
-  const launching = launchEngineBrowser(targetEngine).catch((error) => {
-    if (sharedBrowsers.get(targetEngine) === launching) sharedBrowsers.delete(targetEngine);
-    throw error;
-  });
-  sharedBrowsers.set(targetEngine, launching);
-  return launching;
 }
 
 /**
@@ -208,22 +211,50 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
 
   const shared = await acquireSharedBrowser(engine);
   const ownedContexts = new Set();
+  const registeredListeners = [];
+  let closed = false;
+  let closePromise = null;
+  const assertOpen = () => {
+    if (closed) throw new Error("Browser has been closed");
+  };
   const trackContext = (context) => {
     ownedContexts.add(context);
     context.once("close", () => ownedContexts.delete(context));
     return context;
   };
-  const closeOwnedContexts = async () => {
-    const contexts = [...ownedContexts];
-    ownedContexts.clear();
-    await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+  const removeTrackedListener = (event, listener) => {
+    for (let index = registeredListeners.length - 1; index >= 0; index--) {
+      const entry = registeredListeners[index];
+      if (entry.event === event && (entry.listener === listener || entry.wrapped === listener)) {
+        registeredListeners.splice(index, 1);
+        shared.off(event, entry.wrapped);
+      }
+    }
   };
-  t.after(closeOwnedContexts);
+  const closeOwned = () => {
+    if (!closePromise) {
+      closed = true;
+      for (const entry of registeredListeners.splice(0)) {
+        shared.off(entry.event, entry.wrapped);
+      }
+      const contexts = [...ownedContexts];
+      ownedContexts.clear();
+      closePromise = Promise.all(contexts.map((context) => context.close().catch(() => undefined))).then(
+        () => undefined
+      );
+    }
+    return closePromise;
+  };
+  t.after(closeOwned);
 
-  return new globalThis.Proxy(shared, {
+  const proxy = new globalThis.Proxy(shared, {
     get(target, property, receiver) {
+      if (property === "isConnected") {
+        return () => !closed && target.isConnected();
+      }
       if (property === "newPage") {
         return async (...args) => {
+          assertOpen();
           const page = await target.newPage(...args);
           trackContext(page.context());
           return prepare(page);
@@ -231,6 +262,7 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
       }
       if (property === "newContext") {
         return async (...args) => {
+          assertOpen();
           const context = trackContext(await target.newContext(...args));
           const originalContextNewPage = context.newPage.bind(context);
           context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
@@ -238,13 +270,54 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
         };
       }
       if (property === "close") {
-        return closeOwnedContexts;
+        return closeOwned;
       }
       if (property === "contexts") {
-        return () => [...ownedContexts];
+        return () => (closed ? [] : [...ownedContexts]);
+      }
+      if (property === "on" || property === "addListener" || property === "prependListener") {
+        return (event, listener) => {
+          assertOpen();
+          registeredListeners.push({ event, listener, wrapped: listener });
+          target[property](event, listener);
+          return proxy;
+        };
+      }
+      if (property === "once" || property === "prependOnceListener") {
+        return (event, listener) => {
+          assertOpen();
+          const entry = { event, listener, wrapped: null };
+          entry.wrapped = (...args) => {
+            const index = registeredListeners.indexOf(entry);
+            if (index >= 0) registeredListeners.splice(index, 1);
+            return listener(...args);
+          };
+          registeredListeners.push(entry);
+          target[property](event, entry.wrapped);
+          return proxy;
+        };
+      }
+      if (property === "off" || property === "removeListener") {
+        return (event, listener) => {
+          removeTrackedListener(event, listener);
+          return proxy;
+        };
+      }
+      if (property === "removeAllListeners") {
+        return (event) => {
+          for (let index = registeredListeners.length - 1; index >= 0; index--) {
+            const entry = registeredListeners[index];
+            if (event === undefined || entry.event === event) {
+              registeredListeners.splice(index, 1);
+              shared.off(entry.event, entry.wrapped);
+            }
+          }
+          return proxy;
+        };
       }
       const value = globalThis.Reflect.get(target, property, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+  return proxy;
 }

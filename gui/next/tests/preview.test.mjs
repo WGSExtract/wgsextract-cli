@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, rmSync, statSync } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { instrumentPage } from "./browser.mjs";
+import { instrumentPage, launchBrowser } from "./browser.mjs";
+import { preparePreviewBundle, previewBundlePath, pruneStaleBundleDirs } from "./preview-bundle.mjs";
 import { describePreviewForUrl, startPreview } from "./preview.mjs";
-import { preparePreviewCache } from "./vite-cache.mjs";
+import { preparePreviewCache, rootCacheTag, writeOwnerJsonAtomic } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -477,6 +479,313 @@ test(
       assert.notEqual(guidedUrl, firstUrl);
       const html = await (await fetch(`${guidedUrl}/next/`)).text();
       assert.match(html, /__WGSE_PREVIEW_FLAGS__=\{"libraryEdits":false,"realPreview":false,"mockGuided":true\}/);
+    });
+  }
+);
+
+test(
+  "bundled preview enforces allowedHosts before serving static assets or proxying real API (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-preview-hosts-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    let libraryHits = 0;
+    const token = "fixture-real-token";
+    const upstream = createHttpServer((request, response) => {
+      if (request.headers.authorization !== `Bearer ${token}`) {
+        response.writeHead(401).end();
+        return;
+      }
+      if (request.url === "/v1/") {
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ name: "wgsextract", version: "0.0.0-test" }));
+        return;
+      }
+      if (request.url === "/v1/library") {
+        libraryHits += 1;
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ people: [], unassigned: [] }));
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          upstream.closeAllConnections?.();
+          upstream.close(resolve);
+        })
+    );
+    const discoveryPath = path.join(temp, "server.json");
+    writeFileSync(
+      discoveryPath,
+      JSON.stringify({
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token,
+        pid: process.pid,
+      }),
+      { mode: 0o600 }
+    );
+    const previewUrl = await startPreview(t, [
+      "--api",
+      "real",
+      "--server-json",
+      discoveryPath,
+      "--allowed-host",
+      "review.example",
+    ]);
+    const port = Number(new URL(previewUrl).port);
+    const rawGet = (reqPath, host) =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest(
+          { hostname: "127.0.0.1", port, path: reqPath, method: "GET", headers: { host } },
+          (res) => {
+            res.resume();
+            res.once("end", () => resolve(res.statusCode));
+          }
+        );
+        req.once("error", reject);
+        req.end();
+      });
+
+    const hitsAfterReady = libraryHits;
+    assert.equal(await rawGet("/next/", `evil.example:${port}`), 403);
+    assert.equal(await rawGet("/v1/library", `evil.example:${port}`), 403);
+    assert.equal(libraryHits, hitsAfterReady, "Disallowed Host must be rejected before contacting real upstream");
+    assert.equal(await rawGet("/next/", `review.example:${port}`), 200);
+    assert.equal(await rawGet("/v1/library", `review.example:${port}`), 200);
+    assert.equal(libraryHits, hitsAfterReady + 1);
+  }
+);
+
+test(
+  "dev.mjs --build-test-bundle refuses a non-empty --bundle-dir without wiping existing files (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-nonempty-bundle-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const sentinel = path.join(temp, "keep.txt");
+    writeFileSync(sentinel, "preserve-me", "utf8");
+
+    const child = spawn(process.execPath, ["scripts/dev.mjs", "--build-test-bundle", "--bundle-dir", temp], {
+      cwd: nextRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    const [code] = await once(child, "exit");
+    assert.notEqual(code, 0, "Expected non-zero exit for non-empty --bundle-dir");
+    assert.match(stderr, /must be nonexistent or empty/);
+    assert.equal(readFileSync(sentinel, "utf8"), "preserve-me");
+  }
+);
+
+test(
+  "abort stops the preview immediately while keeping #2344 diagnostics until final cleanup (#2297)",
+  { timeout: 30_000 },
+  async () => {
+    const controller = new AbortController();
+    const hooks = [];
+    let url;
+    try {
+      url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
+      controller.abort();
+      assert.equal(await stopsAnswering(url), true);
+      // Even after the preview has fully exited, diagnostics must remain available until t.after runs.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const diagnostics = await describePreviewForUrl(url, { waitMs: 0 });
+      assert.ok(diagnostics, "Expected diagnostics to remain available after abort until teardown");
+      assert.match(diagnostics, /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+      assert.match(diagnostics, /stoppedByHarness=false/);
+    } finally {
+      controller.abort();
+      await Promise.all(hooks.map((hook) => hook()));
+    }
+    assert.equal(await describePreviewForUrl(url, { waitMs: 0 }), null);
+  }
+);
+
+test(
+  "mock preview reset cancels pending ?wait= polls and aborts open SSE streams cleanly (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    let previewUrl;
+    let waitOutcome;
+    let sseOutcome;
+    let initialJobCount;
+
+    await t.test("first test leaves an open ?wait= poll and an open SSE stream", async (sub) => {
+      previewUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
+      const beforeJobs = await (await fetch(`${previewUrl}/v1/jobs`)).json();
+      initialJobCount = beforeJobs.jobs.length;
+      const submitRes = await fetch(`${previewUrl}/v1/ops/info/coverage-sample`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: "/demo/alex.cram" }),
+      });
+      assert.ok(submitRes.status >= 200 && submitRes.status < 300);
+      const created = await submitRes.json();
+      const jobId = created.id;
+      assert.ok(jobId);
+
+      // Start a long blocking ?wait=60 poll that would otherwise sit for 60s.
+      waitOutcome = fetch(`${previewUrl}/v1/jobs/${jobId}?wait=60`)
+        .then(async (res) => {
+          await res.text().catch(() => "");
+          return "ended";
+        })
+        .catch(() => "aborted");
+
+      // Open an unfinished SSE stream and wait until its initial event arrives.
+      const sseRes = await fetch(`${previewUrl}/v1/jobs/${jobId}/events`);
+      assert.equal(sseRes.status, 200);
+      const reader = sseRes.body.getReader();
+      const firstChunk = await reader.read();
+      assert.equal(firstChunk.done, false, "Expected initial SSE event");
+      sseOutcome = (async () => {
+        try {
+          while (true) {
+            const next = await reader.read();
+            if (next.done) return "ended";
+          }
+        } catch {
+          return "aborted";
+        }
+      })();
+    });
+
+    await t.test("second test resets and reuses the preview without hanging open requests", async (sub) => {
+      const reusedUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
+      assert.equal(reusedUrl, previewUrl);
+      const settled = await Promise.race([
+        Promise.all([waitOutcome, sseOutcome]),
+        new Promise((resolve) => setTimeout(() => resolve("timed-out"), 3_000)),
+      ]);
+      assert.notEqual(settled, "timed-out", "Pending ?wait= and SSE streams must close promptly on reset");
+      const afterResetJobs = await (await fetch(`${reusedUrl}/v1/jobs`)).json();
+      assert.equal(afterResetJobs.jobs.length, initialJobCount);
+    });
+  }
+);
+
+test(
+  "preparePreviewBundle hashes tsconfig/public/patches and rebuilds on in-process input changes (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-stamp-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    mkdirSync(path.join(fakeNext, "node_modules"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "src"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "public"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "patches"), { recursive: true });
+    writeFileSync(path.join(fakeNext, "tsconfig.json"), '{"compilerOptions":{"strict":true}}', "utf8");
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const v = 1;\n", "utf8");
+    writeFileSync(path.join(fakeNext, "public", "logo.txt"), "v1", "utf8");
+    writeFileSync(path.join(fakeNext, "patches", "a.patch"), "p1", "utf8");
+
+    let buildCalls = 0;
+    const fakeBuild = async (_root, outDir) => {
+      buildCalls += 1;
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), `<head></head><body>build-${buildCalls}</body>`, "utf8");
+    };
+
+    const dir1 = await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild });
+    assert.equal(buildCalls, 1);
+    assert.equal(await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild }), dir1);
+    assert.equal(buildCalls, 1, "Unchanged inputs should reuse ready bundle");
+
+    writeFileSync(path.join(fakeNext, "tsconfig.json"), '{"compilerOptions":{"strict":false}}', "utf8");
+    const dir2 = await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild });
+    assert.notEqual(dir2, dir1, "Changing tsconfig.json in the same process must produce a new bundle dir");
+    assert.equal(buildCalls, 2);
+
+    const beforePublic = previewBundlePath(fakeNext);
+    writeFileSync(path.join(fakeNext, "public", "logo.txt"), "v2", "utf8");
+    const afterPublic = previewBundlePath(fakeNext);
+    assert.notEqual(afterPublic, beforePublic, "Changing public/ must update the bundle stamp");
+
+    writeFileSync(path.join(fakeNext, "patches", "a.patch"), "p2", "utf8");
+    assert.notEqual(previewBundlePath(fakeNext), afterPublic, "Changing patches/ must update the bundle stamp");
+  }
+);
+
+test(
+  "pruneStaleBundleDirs preserves aged staging dirs owned by a live PID and removes dead ones (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-prune-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    const nodeModules = path.join(fakeNext, "node_modules");
+    mkdirSync(nodeModules, { recursive: true });
+
+    const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    t.after(async () => {
+      if (sleeper.exitCode === null && sleeper.signalCode === null) sleeper.kill("SIGKILL");
+      await once(sleeper, "exit").catch(() => undefined);
+    });
+
+    const tag = rootCacheTag(fakeNext);
+    const currentDir = path.join(nodeModules, `.vite-test-bundle-${tag}-current`);
+    const liveStaging = path.join(nodeModules, `.vite-test-bundle-${tag}-other.tmp-${sleeper.pid}-live`);
+    const deadStaging = path.join(nodeModules, `.vite-test-bundle-${tag}-other.tmp-999999-dead`);
+    mkdirSync(currentDir, { recursive: true });
+    mkdirSync(liveStaging, { recursive: true });
+    mkdirSync(deadStaging, { recursive: true });
+
+    const oldTime = new Date(Date.now() - 600_000);
+    writeOwnerJsonAtomic(liveStaging, {
+      token: "live-token",
+      hostname: os.hostname(),
+      pid: sleeper.pid,
+      startedAt: oldTime.getTime(),
+    });
+    writeOwnerJsonAtomic(deadStaging, {
+      token: "dead-token",
+      hostname: os.hostname(),
+      pid: 999_999,
+      startedAt: oldTime.getTime(),
+    });
+    utimesSync(liveStaging, oldTime, oldTime);
+    utimesSync(deadStaging, oldTime, oldTime);
+
+    pruneStaleBundleDirs(fakeNext, currentDir, { force: true });
+
+    assert.equal(statSync(liveStaging).isDirectory(), true, "Live worker staging dir must not be pruned by age");
+    assert.throws(() => statSync(deadStaging), /ENOENT/, "Dead worker staging dir should be pruned");
+  }
+);
+
+test(
+  "scoped Browser handle tracks closed state and detaches listeners without closing the shared browser (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    await t.test("closing one test handle marks it closed and detaches listeners", async (sub) => {
+      const browser = await launchBrowser(sub);
+      assert.equal(browser.isConnected(), true);
+      const onDisconnect = () => {};
+      browser.on("disconnected", onDisconnect);
+      await browser.close();
+      assert.equal(browser.isConnected(), false);
+      assert.deepEqual(browser.contexts(), []);
+      await assert.rejects(() => browser.newPage(), /Browser has been closed/);
+      await assert.rejects(() => browser.newContext(), /Browser has been closed/);
+    });
+
+    await t.test("subsequent test still receives a live shared browser handle", async (sub) => {
+      const browser = await launchBrowser(sub);
+      assert.equal(browser.isConnected(), true);
+      const page = await browser.newPage();
+      assert.equal(browser.contexts().length, 1);
+      await page.close();
     });
   }
 );
