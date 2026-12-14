@@ -81,6 +81,8 @@ def _fast_minimap2_hooks(
 @pytest.fixture(scope="module")
 def _short_reads_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build deterministic short-read template once inside session basetemp."""
+    if not shutil.which("minimap2") or not shutil.which("samtools"):
+        pytest.skip("minimap2/samtools missing")
     cache_root = shared_basetemp_cache(tmp_path_factory, "minimap2-short-reads")
     template = cache_root / "template"
     marker = cache_root / "template.complete"
@@ -119,8 +121,6 @@ def _upstream_single_records(
     tmp_path_factory: pytest.TempPathFactory, _short_reads_template: Path
 ):
     """Build each upstream single-end ``minimap2 --native-aligners off`` SAM baseline once."""
-    if not shutil.which("minimap2") or not shutil.which("samtools"):
-        pytest.skip("minimap2/samtools missing")
     root = tmp_path_factory.mktemp("minimap2-upstream")
     shared = shared_basetemp_cache(tmp_path_factory, "minimap2-upstream")
 
