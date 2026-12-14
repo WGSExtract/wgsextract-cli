@@ -4,7 +4,7 @@ import os
 import shutil
 import sys
 import unittest
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +37,8 @@ from tests.vcf_pipeline_helpers import (
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.analyze import comprehensive
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core import dependencies
+from wgsextract_cli.core import dependencies, process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -48,6 +49,61 @@ pytestmark = [
 ]
 
 _REAL_BUILD_PARSER = cli_parser.build_parser
+_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
+
+
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is orig_spawn:
+        return
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        if (
+            not parts
+            or _executable_stem(parts[0]) not in _HTSLIB_NAMES
+            or "--version" in parts[1:]
+        ):
+            return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
 
 
 @functools.lru_cache(maxsize=16)
@@ -93,7 +149,8 @@ def _share_analyze_xdg_cache(
     monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
     monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
 
 

@@ -1,7 +1,11 @@
 """Focused personal_report clinvar regressions."""
 
 import functools
+import hashlib
 import json
+import os
+import shutil
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -62,20 +66,19 @@ from tests.tool_version_cache import (
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
-from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index_text,
-    prepared_multi_tool_files,
-)
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core import gene_lists
+from wgsextract_cli.core import gene_lists, process_registry
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _REAL_BUILD_PARSER = cli_parser.build_parser
+_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
 _PHASED_MUTYH_FILES = (
     "HG002.vcf.gz",
     "HG002.vcf.gz.tbi",
@@ -90,6 +93,112 @@ _PHASED_MUTYH_FILES = (
     "clinvar/manifests/clinvar_pathogenic.vcf.manifest.json",
     "build_root.json",
 )
+
+
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is orig_spawn:
+        return
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        if (
+            not parts
+            or _executable_stem(parts[0]) not in _HTSLIB_NAMES
+            or "--version" in parts[1:]
+        ):
+            return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+
+
+def _shared_basetemp_cache(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    return base / name
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _session_cached_files(
+    cache_dir: Path,
+    key_bytes: bytes,
+    names: tuple[str, ...],
+    build: Callable[[Path], None],
+) -> Path:
+    digest = hashlib.sha256(key_bytes + b"\0" + repr(names).encode()).hexdigest()
+    root = cache_dir / digest
+
+    def _complete(target: Path) -> bool:
+        return (target / "complete").is_file() and all(
+            (target / rel).is_file() for rel in names
+        )
+
+    if _complete(root):
+        return root
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging = cache_dir / f"{digest}.{os.getpid()}.staging"
+    with build_lock(str(root) + ".lock"):
+        if not _complete(root):
+            _clear_path(root)
+            _clear_path(staging)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                missing = [rel for rel in names if not (staging / rel).is_file()]
+                if missing:
+                    raise FileNotFoundError(
+                        f"Session cache builder did not produce: {', '.join(missing)}"
+                    )
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                _clear_path(staging)
+                raise
+    return root
 
 
 @functools.lru_cache(maxsize=16)
@@ -155,7 +264,8 @@ def _share_normalized_resource_cache(
     monkeypatch: pytest.MonkeyPatch, _clinvar_cache_dir: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
     monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
 
 
@@ -206,10 +316,6 @@ def _phased_mutyh_runs(
     _mutyh_resources: tuple[str, Path],
     _clinvar_cache_dir: Path,
 ) -> dict[str, tuple[str, Path]]:
-    from wgsextract_cli.commands.annotate import clinvar_revel
-    from wgsextract_cli.commands.vcf import annotation_helpers, matching
-    from wgsextract_cli.core import variant_confidence
-
     clinvar, reference = _mutyh_resources
     (first_pos, first_ref, first_alt), (pos, ref, alt) = MUTYH_CALLS
     header = "".join(
@@ -222,22 +328,14 @@ def _phased_mutyh_runs(
             ("AD", "R", "Integer"),
         )
     )
-    tools = [
-        tool for name in ("bcftools", "bgzip", "tabix") if (tool := get_tool_path(name))
-    ]
-    extra_sources = (
-        Path(__file__),
-        Path(clinvar_revel.__file__),
-        Path(annotation_helpers.__file__),
-        Path(matching.__file__),
-        Path(variant_confidence.__file__),
-    )
+    session_cache = _shared_basetemp_cache(tmp_path_factory, "phased-mutyh-session")
     runs: dict[str, tuple[str, Path]] = {}
     root = tmp_path_factory.mktemp("phased-mutyh-runs")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
         install_tool_version_cache(mp)
-        install_fast_htslib_queries(mp)
+        _install_safe_terminate(mp)
+        _install_guarded_fast_htslib_queries(mp)
         mp.setattr(cli_parser, "build_parser", _fast_build_parser)
         for second in ("0|1", "1|0"):
             case_dir = root / second.replace("|", "_")
@@ -272,39 +370,29 @@ def _phased_mutyh_runs(
                 + b"\0"
                 + reference.read_bytes()
             )
-            prepared = (
-                prepared_multi_tool_files(
-                    cache_key,
-                    tools,
-                    _PHASED_MUTYH_FILES,
-                    _build_case,
-                    extra_sources=extra_sources,
-                )
-                if len(tools) == 3
-                else None
+            prepared = _session_cached_files(
+                session_cache,
+                cache_key,
+                _PHASED_MUTYH_FILES,
+                _build_case,
             )
-            if prepared is None:
-                _build_case(case_dir)
-            else:
-                meta = json.loads(
-                    (prepared / "build_root.json").read_text(encoding="utf-8")
+            meta = json.loads(
+                (prepared / "build_root.json").read_text(encoding="utf-8")
+            )
+            for rel in _PHASED_MUTYH_FILES:
+                if rel == "build_root.json":
+                    continue
+                copy_prepared(prepared / rel, case_dir / rel)
+            for manifest in (case_dir / "clinvar" / "manifests").glob(
+                "*.manifest.json"
+            ):
+                document = json.loads(manifest.read_text(encoding="utf-8"))
+                document = _rebase_json_strings(document, meta["root"], str(case_dir))
+                document = _rebase_json_strings(document, meta["clinvar"], clinvar)
+                document = _rebase_json_strings(
+                    document, meta["reference"], str(reference)
                 )
-                for rel in _PHASED_MUTYH_FILES:
-                    if rel == "build_root.json":
-                        continue
-                    copy_prepared(prepared / rel, case_dir / rel)
-                for manifest in (case_dir / "clinvar" / "manifests").glob(
-                    "*.manifest.json"
-                ):
-                    document = json.loads(manifest.read_text(encoding="utf-8"))
-                    document = _rebase_json_strings(
-                        document, meta["root"], str(case_dir)
-                    )
-                    document = _rebase_json_strings(document, meta["clinvar"], clinvar)
-                    document = _rebase_json_strings(
-                        document, meta["reference"], str(reference)
-                    )
-                    manifest.write_text(json.dumps(document), encoding="utf-8")
+                manifest.write_text(json.dumps(document), encoding="utf-8")
             runs[second] = (str(case_dir / "HG002.vcf.gz"), case_dir / "clinvar")
     return runs
 

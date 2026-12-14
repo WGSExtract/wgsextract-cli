@@ -11,11 +11,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
 from wgsextract_cli.cli import help as cli_help
@@ -84,9 +82,16 @@ def _help_cache_env(cache_dir: Path) -> dict[str, str]:
     return env
 
 
+def _shared_basetemp_cache(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    return base / name
+
+
 @pytest.fixture(scope="module")
-def _help_cache_dir() -> Path:
-    cache_dir = ROOT / "out" / "test-fixtures" / "cli-help-cache"
+def _help_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = _shared_basetemp_cache(tmp_path_factory, "cli-help-cache")
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir
 
@@ -260,17 +265,24 @@ def _startup_probe_key(argv: list[str] | None) -> tuple[str, ...] | None:
 
 
 def _warm_help_index(cache_dir: Path) -> None:
+    """Materialize the help-index cache via the real CLI module once per session."""
+    key = help_index.registry_key()
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("XDG_CACHE_HOME", str(cache_dir))
         if sys.platform == "win32":
             mp.setenv("LOCALAPPDATA", str(cache_dir))
-        mp.setattr(parser, "build_parser", _fast_build_parser)
-        key = help_index.registry_key()
-        if help_index.read_index(help_index.cache_path(key), key) is not None:
+        destination = help_index.cache_path(key)
+        if help_index.read_index(destination, key) is not None:
             return
         with build_lock(str(cache_dir / "help-index.lock")):
-            if help_index.read_index(help_index.cache_path(key), key) is None:
-                help_index.load_index()
+            if help_index.read_index(destination, key) is None:
+                subprocess.run(
+                    [sys.executable, "-m", "wgsextract_cli.cli.help_index"],
+                    cwd=ROOT,
+                    env=_help_cache_env(cache_dir),
+                    check=True,
+                )
+            assert help_index.read_index(destination, key) is not None
 
 
 def _run_startup_probe(
@@ -600,7 +612,7 @@ def test_piped_help_has_no_colour():
     assert "Start here" in result.stdout and not ANSI.search(result.stdout)
 
 
-def test_help_index_has_no_settings_from_the_users_config(tmp_path, monkeypatch):
+def test_help_index_has_no_settings_from_the_users_config(tmp_path):
     private = "joes-private-dir"
     paths = {
         key: f"/home/{private}/{key}"
@@ -623,43 +635,57 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path, monkeypatch)
         + "cpu_threads = 7\n",
         encoding="utf-8",
     )
-    # Use a fresh per-test cache and parser cache so the index is built live
-    # while the user's private config is active.
+    # Run in a real subprocess against a verified cold cache so the index is
+    # built from scratch while the user's private config is active.
     fresh_cache = tmp_path / "help-cache"
     fresh_cache.mkdir()
-    local_parsers: dict[
-        tuple[tuple[tuple[str, str], ...], bool],
-        tuple[parser.argparse.ArgumentParser, parser.argparse.ArgumentParser],
-    ] = {}
-
-    def _local_build_parser(*, lazy: bool = False) -> Any:
-        snapshot = tuple(
-            sorted(
-                (key, repr(value))
-                for key, value in settings.items()
-                if key != "state_directory"
-            )
-        )
-        cache_key = (snapshot, lazy)
-        if cache_key not in local_parsers:
-            local_parsers[cache_key] = _REAL_BUILD_PARSER(lazy=lazy)
-        return local_parsers[cache_key]
-
-    monkeypatch.setattr(parser, "build_parser", _local_build_parser)
-    env = _help_cache_env(fresh_cache)
+    assert not list(fresh_cache.rglob("help-index.json"))
     commands = [
         ["help", "--all"],
         ["help", "--all", "--json"],
         ["help", "--all", "--json", "--full"],
         ["help", "vcf", "--json"],
     ]
-    outputs = {}
-    for words in commands:
-        code, stdout, stderr = run_cli_in_process(
-            ["--config", str(config), *words], env=env
-        )
-        assert code == 0, stderr
-        outputs[" ".join(words)] = stdout
+    probe = (
+        "import json, os, sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from wgsextract_cli.main import main\n"
+        "config = sys.argv[1]\n"
+        "commands = json.loads(sys.argv[2])\n"
+        "outputs = {}\n"
+        "with tempfile.TemporaryDirectory() as tmp:\n"
+        "    out_path = Path(tmp) / 'stdout.txt'\n"
+        "    for words in commands:\n"
+        "        sys.stdout.flush()\n"
+        "        saved_out = os.dup(1)\n"
+        "        try:\n"
+        "            with out_path.open('wb') as out_f:\n"
+        "                try:\n"
+        "                    os.dup2(out_f.fileno(), 1)\n"
+        "                    main(['--config', config, *words])\n"
+        "                finally:\n"
+        "                    sys.stdout.flush()\n"
+        "                    os.dup2(saved_out, 1)\n"
+        "        finally:\n"
+        "            os.close(saved_out)\n"
+        "        outputs[' '.join(words)] = out_path.read_text(\n"
+        "            encoding='utf-8', errors='replace'\n"
+        "        )\n"
+        "sys.stdout.write(json.dumps(outputs))\n"
+        "sys.stdout.flush()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(config), json.dumps(commands)],
+        env=_help_cache_env(fresh_cache),
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert result.stdout.startswith("{") and result.stdout.endswith("}"), (
+        f"Unexpected output on batch subprocess stdout: {result.stdout!r}"
+    )
+    outputs = json.loads(result.stdout)
     for words, out in outputs.items():
         assert private not in out, words
     doc = json.loads(outputs["help --all --json"])
@@ -693,6 +719,7 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
 ):
     # #352: a deprecated command keeps working and says what to use instead, in
     # the result and on stderr; 'help --all' lists it apart.
+    monkeypatch.setattr(parser, "build_parser", _REAL_BUILD_PARSER)
     retired = Deprecation("ref status", "ref library --list", "9.9.0")
     monkeypatch.setitem(DEPRECATED, retired.path, retired)
 
