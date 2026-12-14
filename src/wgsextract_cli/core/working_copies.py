@@ -283,13 +283,20 @@ class WorkingCopyCache:
             self.root / "cache", checkpoint=checkpoint if cancel else None
         ):
             marker = self.root / _OWNER
+            if not marker.exists():
+                uninitialized = all(
+                    item.name == "cache.guard" for item in self.root.iterdir()
+                )
+                if uninitialized:
+                    if not create:
+                        yield False
+                        return
+                    atomic_write(marker, _OWNER_VALUE)
             if (
                 not marker.exists()
-                and create
-                and all(item.name == "cache.guard" for item in self.root.iterdir())
+                or marker.is_symlink()
+                or marker.read_bytes() != _OWNER_VALUE
             ):
-                atomic_write(marker, _OWNER_VALUE)
-            if marker.is_symlink() or marker.read_bytes() != _OWNER_VALUE:
                 raise OSError("Working-copy directory does not belong to WGSE")
             yield True
 

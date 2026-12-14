@@ -88,7 +88,8 @@ class ProcessRegistry:
                 self._spawn_owner.reset(token)
                 self._posix_run = previous
 
-    def register_process(self, key: str, process: subprocess.Popen[Any]) -> None:
+    def register_process(self, key: str, process: subprocess.Popen[Any]) -> bool:
+        """Register ``process`` under ``key``; return False when refused by cancel."""
         from wgsextract_cli.core.execution_context import current
 
         scope = current().process_scope
@@ -118,6 +119,15 @@ class ProcessRegistry:
             terminate_trees([process])
             if (run := self._spawn_owner.get()) is not None:
                 run.cleanup(scope, rescan=True)
+            # Reconcile under _lock: drop confirmed-stopped processes so
+            # refused launches do not leak, while retaining any survivor even
+            # if a concurrent cleanup() popped it without confirming exit.
+            if self._reconcile_terminated([(key, process, scope)]):
+                if uses_windows_processes() and (job := _owned_jobs.get(process)):
+                    job.close()
+                _owned_groups.pop(process, None)
+            return False
+        return True
 
     def spawn(
         self,
@@ -194,8 +204,8 @@ class ProcessRegistry:
                 process = launch(command, **flags, **kwargs)
                 if new_group:
                     remember_process_group(process)
-                self.register_process(key, process)
-            if uses_windows_processes() and process.poll() is None:
+                admitted = self.register_process(key, process)
+            if admitted and uses_windows_processes() and process.poll() is None:
                 # Popen closes the primary thread handle; psutil can resume by PID.
                 import psutil
 
@@ -285,11 +295,31 @@ class ProcessRegistry:
             else:
                 self._refusing.discard(scope)
 
+    def _reconcile_terminated(
+        self, items: Sequence[tuple[str, subprocess.Popen[Any], object]]
+    ) -> list[subprocess.Popen[Any]]:
+        """Reconcile ownership after termination: keep survivors, drop exited."""
+        exited: list[subprocess.Popen[Any]] = []
+        with self._lock:
+            for key, process, proc_scope in items:
+                if process.poll() is None:
+                    self.processes.setdefault(key, set()).add(process)
+                    self._scopes[process] = proc_scope
+                else:
+                    processes = self.processes.get(key)
+                    if processes:
+                        processes.discard(process)
+                        if not processes:
+                            del self.processes[key]
+                    self._scopes.pop(process, None)
+                    exited.append(process)
+        return exited
+
     def cleanup(self, scope: object | None = None) -> None:
         """Terminate registered process trees (only ``scope``'s when given),
         escalating Unix groups to SIGKILL."""
         with self._lock:
-            stopped: list[subprocess.Popen[Any]] = []
+            stopped: list[tuple[str, subprocess.Popen[Any], object]] = []
             for key in list(self.processes):
                 processes = self.processes[key]
                 chosen = {
@@ -297,13 +327,16 @@ class ProcessRegistry:
                     for p in processes
                     if scope is None or self._scopes.get(p) is scope
                 }
-                stopped.extend(chosen)
+                for process in chosen:
+                    stopped.append((key, process, self._scopes.pop(process, None)))
                 processes -= chosen
                 if not processes:
                     del self.processes[key]
-            for process in stopped:
-                self._scopes.pop(process, None)
-        terminate_trees(stopped)
+        terminate_trees([process for _, process, _ in stopped])
+        # Keep unconfirmed survivors and drop any confirmed-exited process
+        # (including one reinserted by a racing refusal before this kill).
+        if stopped:
+            self._reconcile_terminated(stopped)
         if (run := self._posix_run) is not None:
             run.cleanup(scope)
 
