@@ -254,7 +254,7 @@ def _is_link(path: Path) -> bool:
 
     try:
         return is_reparse_link(path.lstat())
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
 
 
@@ -434,6 +434,10 @@ def _sweep(tool: str, folder: Path) -> None:
 def _tool_lock(tool: str) -> Iterator[None]:
     """One install or uninstall of ``tool`` at a time, across processes."""
     parent = managed_binary_dir(tool).parent
+    if _is_link(parent):
+        raise WGSExtractError(
+            f"Refusing to manage tool directory inside a symbolic link: {parent}"
+        )
     parent.mkdir(parents=True, exist_ok=True)
     with build_lock(str(parent / f".{tool}.lock")):
         yield

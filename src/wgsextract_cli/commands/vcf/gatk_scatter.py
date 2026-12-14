@@ -209,9 +209,12 @@ def call_scattered(
         "GATK scattering can change annotations and genotypes, including away "
         "from interval boundaries; it is opt-in."
     )
-    logging.info(
-        "Calling %s GATK shards with one CPU and a 4 GiB heap each.", len(shards)
-    )
+    if is_rgatk:
+        logging.info("Calling %s rgatk shards with one CPU each.", len(shards))
+    else:
+        logging.info(
+            "Calling %s GATK shards with one CPU and a 4 GiB heap each.", len(shards)
+        )
     logging.debug("GATK scatter intervals: %s", shards)
     with (
         ContextThreadPoolExecutor(max_workers=len(shards)) as pool,

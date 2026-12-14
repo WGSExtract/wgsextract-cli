@@ -165,7 +165,7 @@ def _configured_file(key: str) -> str | None:
     if isinstance(configured, str) and configured.strip():
         resolved = Path(expand_path(configured.strip()))
         if resolved.is_file():
-            return str(resolved)
+            return str(resolved.resolve())
     return None
 
 

@@ -352,7 +352,14 @@ def test_2689_configured_rgatk_executable_is_launched_instead_of_path_copy(
     monkeypatch.setenv("PATH", str(path_dir))
     dependencies.clear_tool_caches()
     monkeypatch.setitem(settings, "rgatk_executable", str(cfg_rgatk))
-    assert gatk_engines.gatk_invocation("rgatk") == [str(cfg_rgatk)]
+    assert gatk_engines.gatk_invocation("rgatk") == [str(cfg_rgatk.resolve())]
+
+    # Relative configured path (`./rgatk`) must also return an absolute path so
+    # PATH cannot shadow it.
+    monkeypatch.chdir(cfg_dir)
+    monkeypatch.setitem(settings, "rgatk_executable", "./rgatk")
+    dependencies.clear_tool_caches()
+    assert gatk_engines.gatk_invocation("rgatk") == [str(cfg_rgatk.resolve())]
 
 
 def test_2689_managed_binary_refuses_symlinked_tool_dir(
@@ -374,7 +381,26 @@ def test_2689_managed_binary_refuses_symlinked_tool_dir(
     assert managed_binaries.managed_executable("rgatk") is None
     spec = managed_binaries.MANAGED_BINARIES["rgatk"]["linux-64"]
     with pytest.raises(Exception, match="symlinked tool directory"):
-        managed_binaries.install("rgatk", spec, accept_license=False)
+        managed_binaries.install("rgatk", spec, accept_license=True)
     with pytest.raises(Exception, match="symlinked tool directory"):
         managed_binaries.uninstall("rgatk", spec)
     assert keep.exists(), "symlinked tool dir must never be swept"
+
+    # Symlinked jar_directory itself must fail BEFORE creating any lock file.
+    lock_target = tmp_path / "lock_target"
+    lock_target.mkdir()
+    symlinked_parent = tmp_path / "jartools_link"
+    symlinked_parent.symlink_to(lock_target)
+    monkeypatch.setitem(settings, "jar_directory", str(symlinked_parent))
+    with pytest.raises(Exception, match="symbolic link"):
+        managed_binaries.install("rgatk", spec, accept_license=True)
+    with pytest.raises(Exception, match="symbolic link"):
+        managed_binaries.uninstall("rgatk", spec)
+    assert list(lock_target.iterdir()) == [], "lock guard must not be written"
+
+    # Malformed non-directory `rgatk/release` file must report absent, not crash.
+    bad_jars = tmp_path / "bad_jars"
+    (bad_jars / "rgatk").mkdir(parents=True)
+    (bad_jars / "rgatk" / "release").write_text("not a dir", encoding="utf-8")
+    monkeypatch.setitem(settings, "jar_directory", str(bad_jars))
+    assert managed_binaries.managed_executable("rgatk") is None
