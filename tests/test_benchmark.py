@@ -327,6 +327,7 @@ def _install_file_stdin_cli_hook(mp: pytest.MonkeyPatch) -> None:
             text = bool(kwargs.get("text") or kwargs.get("encoding"))
             saved_stdin = sys.stdin
             saved_fd0 = os.dup(0)
+            was_inheritable = os.get_inheritable(0)
             try:
                 stdin.flush()
                 os.dup2(stdin.fileno(), 0)
@@ -347,7 +348,7 @@ def _install_file_stdin_cli_hook(mp: pytest.MonkeyPatch) -> None:
                 finally:
                     sys.stdin.close()
             finally:
-                os.dup2(saved_fd0, 0)
+                os.dup2(saved_fd0, 0, inheritable=was_inheritable)
                 os.close(saved_fd0)
                 sys.stdin = saved_stdin
         return prev_spawn(self, key, command, **kwargs)
@@ -367,9 +368,10 @@ def _benchmark(outdir: Path, *argv: str, packaged_templates: Context) -> Benchma
         str(outdir),
         *argv,
     ]
+    original_spawn = process_registry.ProcessRegistry.spawn
     with (
-        pytest.MonkeyPatch.context() as mp,
         spawn_hooks_context(in_process_cli=True, cache_bwa_index=True),
+        pytest.MonkeyPatch.context() as mp,
     ):
         install_tool_version_cache(mp)
         install_fast_samtools_collate(mp)
@@ -378,6 +380,7 @@ def _benchmark(outdir: Path, *argv: str, packaged_templates: Context) -> Benchma
         returncode, stdout, stderr = packaged_templates.run(
             run_cli_in_process, cli_argv
         )
+    assert process_registry.ProcessRegistry.spawn is original_spawn
     assert returncode == 0, stdout + stderr
     (run_dir,) = (outdir / "runs").iterdir()
     return BenchmarkRun(stdout, run_dir)

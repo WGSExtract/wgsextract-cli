@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import atexit
 import contextlib
-import gzip
 import io
 import json
 import os
@@ -56,12 +55,11 @@ def write_vcf(
 
 
 def ids(vcf: str | Path) -> list[str]:
-    with gzip.open(vcf, "rt", encoding="utf-8") as handle:
-        return [
-            line.split("\t", 3)[2]
-            for line in handle
-            if line and not line.startswith("#")
-        ]
+    out: str = run_command(
+        [get_tool_path("bcftools"), "query", "-f", "%ID\n", str(vcf)],
+        capture_output=True,
+    ).stdout
+    return out.split()
 
 
 # Annotated output the fake chain-annotate writes: id1 rare, id2 common and
@@ -258,10 +256,8 @@ class FakeSteps:
         (home / "library").mkdir()
         genomes = home / "library" / "genomes"
         genomes.mkdir()
-        (genomes / "hg38.fa").write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")  # fmt: skip
-        (genomes / "hg38.fa.fai").write_text(
-            "chr1\t1000\t6\t1000\t1001\n", encoding="utf-8"
-        )
+        (genomes / "hg38.fa").write_bytes(b">chr1\n" + b"A" * 1000 + b"\n")
+        (genomes / "hg38.fa.fai").write_bytes(b"chr1\t1000\t6\t1000\t1001\n")
         self.settings: dict[str, object] = {"reference_library": str(home / "library")}
         for ann, key in _ANNOTATION_DATA.items():
             (data / ann).write_text(f"{ann} release 1", encoding="utf-8")

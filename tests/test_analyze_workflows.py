@@ -26,7 +26,6 @@ from tests.fakes.analyze_steps import (
     ids,
     write_vcf,
 )
-from tests.fakes.in_process_cli import install_in_process_cli_children
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -76,9 +75,9 @@ def _shared_bam(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 
 @pytest.fixture
-def bam(_shared_bam: str) -> str:
+def bam(_shared_bam: str, tmp_path: Path) -> str:
     """A header-only BAM; the fake steps never read its reads."""
-    return _shared_bam
+    return _copy_bam(_shared_bam, tmp_path / "in" / "sample.bam")
 
 
 _ALL_STEPS = [
@@ -426,14 +425,13 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
 def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
-    sample_bam = _copy_bam(bam, tmp_path / "in" / "sample.bam")
     out = tmp_path / "out"
-    fake.run("--input", sample_bam, "--outdir", str(out))
+    fake.run("--input", bam, "--outdir", str(out))
 
     # A truncated call set is redone, with what was made from it.
     snps = out / "sample_snp.vcf.gz"
     snps.write_bytes(snps.read_bytes()[:20])
-    run = fake.run("--input", sample_bam, "--outdir", str(out))
+    run = fake.run("--input", bam, "--outdir", str(out))
     assert run.ran == [
         "snp",
         "annotate:snp-indel_sample_snp",
@@ -442,7 +440,7 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     assert list(fake.annotated()) == [str(snps)]
 
     # New thresholds only refilter.
-    run = fake.run("--input", sample_bam, "--outdir", str(out),
+    run = fake.run("--input", bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
     assert run.ran == [
         "discovery:snp-indel_sample_snp",
@@ -450,8 +448,8 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     ]
     assert fake.calls == []
 
-    _bam(Path(sample_bam), sample="another sample")
-    run = fake.run("--input", sample_bam, "--outdir", str(out),
+    _bam(Path(bam), sample="another sample")
+    run = fake.run("--input", bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
     assert run.ran == _ALL_STEPS
 
@@ -780,12 +778,9 @@ def test_console_text_survives_a_narrow_stdout_encoding(
 
 @needs_bcftools
 def test_vcf_input_end_to_end_with_clinvar(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Annotate with a tiny ClinVar through the real `annotate chain`."""
-    install_in_process_cli_children(monkeypatch)
     clinvar = write_vcf(
         tmp_path / "clinvar.vcf.gz",
         [(100, "cv1", ".", "CLNSIG=Pathogenic"), (200, "cv2", ".", "CLNSIG=Benign")],

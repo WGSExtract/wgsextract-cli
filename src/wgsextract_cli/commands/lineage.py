@@ -554,12 +554,16 @@ def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
     """Why ``lineage mt`` would refuse this BAM/CRAM's chrM, or None
     (also when that can't be told here: the command reports it then)."""
     try:
-        header = get_bam_header(alignment)
+        header = get_bam_header(alignment) or None
         lib = ReferenceLibrary(
-            ref, calculate_bam_md5(alignment, None, header=header), input_path=alignment
+            ref,
+            calculate_bam_md5(alignment, None, header=header),
+            input_path=alignment,
         )
         cram = alignment.lower().endswith(".cram")
         cram_opt = ["-T", lib.fasta] if cram and lib.fasta else []
+        if header is None and cram_opt:
+            header = get_bam_header(alignment, cram_opt) or None
         chr_m = get_chr_name(alignment, "MT", cram_opt, header=header)
         return _mito_check(alignment, chr_m, cram_opt, lib.fasta, header=header)[0]
     except (WGSExtractError, OSError, subprocess.SubprocessError):
@@ -592,7 +596,7 @@ def _mito_check(
             return f"{path} has mtDNA records on {', '.join(names)}; use one.", None
         # A plain VCF's chromosome name is a guess: its records have the real one.
         chr_m = names[0] if names else chr_m
-    if header is None:
+    if not header:
         header = get_bam_header(path, cram_opt)
     length = sequence_lengths(header).get(chr_m)
     if length is not None and length != 16569:

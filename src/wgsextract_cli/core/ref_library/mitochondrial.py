@@ -44,20 +44,7 @@ def fasta_mito(fasta: str, chr_m: str) -> str | None:
     """The FASTA's mitochondrial sequence under any of its names, or None."""
     from wgsextract_cli.core.variant_files import chromosome_aliases
 
-    candidates = list(dict.fromkeys((chr_m, *chromosome_aliases(chr_m))))
-    fai = Path(f"{fasta}.fai")
-    if fai.is_file():
-        try:
-            present = {
-                line.split("\t", 1)[0]
-                for line in fai.read_text(encoding="utf-8").splitlines()
-                if line
-            }
-        except (OSError, UnicodeDecodeError):
-            present = set()
-        if present:
-            candidates = [name for name in candidates if name in present]
-    for name in candidates:
+    for name in dict.fromkeys((chr_m, *chromosome_aliases(chr_m))):
         result = run_command(
             ["samtools", "faidx", fasta, name], capture_output=True, check=False
         )
