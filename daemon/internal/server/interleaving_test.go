@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func writeMinimalBundleManifest(t *testing.T, dir, id string) {
@@ -631,6 +633,513 @@ func TestInterleavingWorkspaceMoveSymlinkRootRollbackRestoresActualConfigTarget(
 	if err != nil || string(gotA) != origACfg {
 		t.Fatalf("expected A/data/config.toml untouched, got %q want %q (err=%v)", gotA, origACfg, err)
 	}
+}
+
+// TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit deterministically
+// interleaves a successful config.toml save AFTER defaultMoveWorkspace releases the config
+// lock and BEFORE rollback reacquires it (both through a symlinked external config.toml and
+// a regular in-workspace config.toml). Rollback must preserve all concurrent edits while
+// reverting only path references rewritten by the failed move that still hold our values.
+func TestInterleavingWorkspaceMoveRollbackPreservesConcurrentConfigEdit(t *testing.T) {
+	t.Run("symlink_external_config", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		oldWS := filepath.Join(tmp, "ws-old")
+		newWS := filepath.Join(tmp, "ws-new")
+		extDir := filepath.Join(tmp, "external")
+		extraAllowed := filepath.Join(tmp, "extra-allowed")
+		customOverride := filepath.Join(tmp, "custom-override")
+
+		writeMinimalBundleManifest(t, bundle1, "bundle-one")
+		for _, d := range []string{oldWS, extDir, extraAllowed} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("ws-marker"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		extCfg := filepath.Join(extDir, "config.toml")
+		origOutDir := filepath.Join(oldWS, "out")
+		origCustomDir := filepath.Join(oldWS, "custom")
+		preExistingDest := filepath.Join(newWS, "preexisting")
+		origAllowedWS := filepath.Join(oldWS, "data")
+		preAllowedDest := filepath.Join(newWS, "pre-allowed")
+		if err := writeConfigTOMLDocAtomically(extCfg, map[string]any{
+			"keep_awake":           false,
+			"threads":              int64(4),
+			"outdir":               origOutDir,
+			"custom_dir":           origCustomDir,
+			"external_dest":        preExistingDest,
+			"server_allowed_paths": []any{origAllowedWS, preAllowedDest},
+		}); err != nil {
+			t.Fatalf("write external config.toml: %v", err)
+		}
+		if err := os.Symlink(extCfg, filepath.Join(oldWS, "config.toml")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink unavailable on Windows: %v", err)
+			}
+			t.Fatalf("symlink config.toml -> external: %v", err)
+		}
+
+		initStateRaw, _ := json.Marshal(map[string]any{
+			"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+		})
+		statePath := filepath.Join(bundle1, "state.json")
+		if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        oldWS,
+			ConfigFilePath:      extCfg,
+			AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+		})
+		if err != nil {
+			t.Fatalf("New server: %v", err)
+		}
+		defer srv.Close()
+
+		resolvedExtCfg, err := auth.RealPathAllowingMissing(extCfg)
+		if err != nil {
+			t.Fatalf("resolve extCfg: %v", err)
+		}
+
+		var hookErr error
+		var once sync.Once
+		srv.onBeforeStateWriteAdmit = func() {
+			once.Do(func() {
+				// 1. Interleave a real desktop HTTP settings save while the move holds no config lock.
+				saveBody, _ := json.Marshal(map[string]any{
+					"path":   extCfg,
+					"target": resolvedExtCfg,
+					"values": map[string]any{"keep_awake": true},
+				})
+				saveRec := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(saveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/next/settings/save", saveBody, nil))
+				if saveRec.Code != http.StatusOK {
+					hookErr = fmt.Errorf("concurrent /api/next/settings/save failed: status=%d body=%s", saveRec.Code, saveRec.Body.String())
+					return
+				}
+
+				// 2. Also interleave additional external edits under WithSettingsFileLock:
+				//    an unrelated key, an explicit override of a relocated path key, and
+				//    an appended server_allowed_paths entry.
+				hookErr = auth.WithSettingsFileLock(extCfg, func(lockedTarget string) error {
+					doc, rerr := readConfigTOMLDoc(lockedTarget)
+					if rerr != nil {
+						return rerr
+					}
+					doc["theme"] = "dark"
+					doc["threads"] = int64(8)
+					doc["custom_dir"] = customOverride
+					curRoots := extractAllowedRoots(doc)
+					doc["server_allowed_paths"] = append(curRoots, extraAllowed)
+					return writeConfigTOMLDocAtomically(lockedTarget, doc)
+				})
+
+				// 3. Force state.json rewrite to fail so defaultMoveWorkspace triggers rollback.
+				_ = os.Remove(statePath)
+				_ = os.Mkdir(statePath, 0o700)
+			})
+		}
+
+		moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+		moveRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		}))
+
+		if hookErr != nil {
+			t.Fatalf("interleaving hook failed: %v", hookErr)
+		}
+		if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+			t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+		}
+		if got := srv.activeWorkspaceDir(); got != oldWS {
+			t.Fatalf("expected active workspace to remain %q after rollback, got %q", oldWS, got)
+		}
+		if _, err := os.Stat(newWS); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected rolled-back destination %q to be gone, stat err=%v", newWS, err)
+		}
+
+		gotDoc, err := readConfigTOMLDoc(extCfg)
+		if err != nil {
+			t.Fatalf("read external config.toml after rollback: %v", err)
+		}
+		if got, _ := gotDoc["keep_awake"].(bool); !got {
+			t.Fatalf("rollback clobbered concurrent HTTP keep_awake=true save: got %#v", gotDoc["keep_awake"])
+		}
+		if got, _ := gotDoc["theme"].(string); got != "dark" {
+			t.Fatalf("rollback clobbered concurrent theme=dark edit: got %#v", gotDoc["theme"])
+		}
+		if got, _ := gotDoc["threads"].(int64); got != 8 {
+			t.Fatalf("rollback clobbered concurrent threads=8 edit: got %#v", gotDoc["threads"])
+		}
+		if got, _ := gotDoc["outdir"].(string); got != origOutDir {
+			t.Fatalf("expected untouched relocated outdir reverted to %q, got %q", origOutDir, got)
+		}
+		if got, _ := gotDoc["custom_dir"].(string); got != customOverride {
+			t.Fatalf("rollback clobbered concurrent custom_dir override %q, got %q", customOverride, got)
+		}
+		if got, _ := gotDoc["external_dest"].(string); got != preExistingDest {
+			t.Fatalf("rollback corrupted pre-existing external_dest %q, got %q", preExistingDest, got)
+		}
+		gotRoots := extractAllowedRoots(gotDoc)
+		wantRoots := []string{origAllowedWS, preAllowedDest, extraAllowed}
+		if len(gotRoots) != len(wantRoots) {
+			t.Fatalf("unexpected server_allowed_paths after rollback: got %#v, want %#v", gotRoots, wantRoots)
+		}
+		for i := range wantRoots {
+			if gotRoots[i] != wantRoots[i] {
+				t.Fatalf("server_allowed_paths[%d] = %q, want %q (all=%#v)", i, gotRoots[i], wantRoots[i], gotRoots)
+			}
+		}
+	})
+
+	t.Run("regular_workspace_config", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		oldWS := filepath.Join(tmp, "ws-old")
+		newWS := filepath.Join(tmp, "ws-new")
+
+		writeMinimalBundleManifest(t, bundle1, "bundle-one")
+		if err := os.MkdirAll(oldWS, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origOutDir := filepath.Join(oldWS, "out")
+		preExistingDest := filepath.Join(newWS, "preexisting")
+		cfgPath := filepath.Join(oldWS, "config.toml")
+		if err := writeConfigTOMLDocAtomically(cfgPath, map[string]any{
+			"keep_awake":    false,
+			"outdir":        origOutDir,
+			"external_dest": preExistingDest,
+		}); err != nil {
+			t.Fatalf("write config.toml: %v", err)
+		}
+
+		initStateRaw, _ := json.Marshal(map[string]any{
+			"configFilePaths": map[string]any{"main": cfgPath},
+		})
+		statePath := filepath.Join(bundle1, "state.json")
+		if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        oldWS,
+			ConfigFilePath:      cfgPath,
+			AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+		})
+		if err != nil {
+			t.Fatalf("New server: %v", err)
+		}
+		defer srv.Close()
+
+		var hookErr error
+		var once sync.Once
+		srv.onBeforeStateWriteAdmit = func() {
+			once.Do(func() {
+				movedCfg := filepath.Join(newWS, "config.toml")
+				hookErr = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
+					doc, rerr := readConfigTOMLDoc(lockedTarget)
+					if rerr != nil {
+						return rerr
+					}
+					doc["keep_awake"] = true
+					doc["use_type"] = "WES"
+					return writeConfigTOMLDocAtomically(lockedTarget, doc)
+				})
+				_ = os.Remove(statePath)
+				_ = os.Mkdir(statePath, 0o700)
+			})
+		}
+
+		moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+		moveRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		}))
+
+		if hookErr != nil {
+			t.Fatalf("interleaving hook failed: %v", hookErr)
+		}
+		if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+			t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+		}
+		if got := srv.activeWorkspaceDir(); got != oldWS {
+			t.Fatalf("expected active workspace to remain %q after rollback, got %q", oldWS, got)
+		}
+
+		gotDoc, err := readConfigTOMLDoc(cfgPath)
+		if err != nil {
+			t.Fatalf("read restored config.toml: %v", err)
+		}
+		if got, _ := gotDoc["keep_awake"].(bool); !got {
+			t.Fatalf("rollback clobbered concurrent keep_awake=true edit: got %#v", gotDoc["keep_awake"])
+		}
+		if got, _ := gotDoc["use_type"].(string); got != "WES" {
+			t.Fatalf("rollback clobbered concurrent use_type=WES edit: got %#v", gotDoc["use_type"])
+		}
+		if got, _ := gotDoc["outdir"].(string); got != origOutDir {
+			t.Fatalf("expected relocated outdir reverted to %q, got %q", origOutDir, got)
+		}
+		if got, _ := gotDoc["external_dest"].(string); got != preExistingDest {
+			t.Fatalf("rollback corrupted pre-existing external_dest %q, got %q", preExistingDest, got)
+		}
+	})
+}
+
+// TestInterleavingWorkspaceMoveFailedRollbackPersistsDestinationAcrossRestart deterministically
+// triggers a state.json rewrite failure whose rollback cannot restore oldWS (because oldWS is
+// occupied by a non-empty directory). It proves that the recovery branch persists usersWorkspaces
+// to dest so a restarted desktop/server instance opens at dest, and that any persistence failure
+// is surfaced alongside dest and the triggering state-write error.
+func TestInterleavingWorkspaceMoveFailedRollbackPersistsDestinationAcrossRestart(t *testing.T) {
+	writeBundleManifestWithDefaultWS := func(t *testing.T, dir, id string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		raw := map[string]any{
+			"id":                    id,
+			"displayName":           "Test Bundle " + id,
+			"defaultUsersWorkspace": "~/wgs-test-restart",
+			"pages":                 []any{},
+		}
+		data, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatalf("marshal manifest: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o644); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+	}
+
+	t.Run("persists_usersWorkspaces_for_restart", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		appData := filepath.Join(tmp, "appdata")
+		settingsPath := filepath.Join(appData, "settings.json")
+		oldWS := filepath.Join(tmp, "ws-old")
+		newWS := filepath.Join(tmp, "ws-new")
+
+		writeBundleManifestWithDefaultWS(t, bundle1, "bundle-one")
+		for _, d := range []string{appData, oldWS} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("moved-workspace-data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeConfigTOMLDocAtomically(filepath.Join(oldWS, "config.toml"), map[string]any{
+			"outdir": filepath.Join(oldWS, "out"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		initStateRaw, _ := json.Marshal(map[string]any{
+			"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+		})
+		statePath := filepath.Join(bundle1, "state.json")
+		if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv1, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        oldWS,
+			ConfigFilePath:      filepath.Join(oldWS, "config.toml"),
+			AppSettingsFilePath: settingsPath,
+		})
+		if err != nil {
+			t.Fatalf("New srv1: %v", err)
+		}
+
+		var once sync.Once
+		srv1.onBeforeStateWriteAdmit = func() {
+			once.Do(func() {
+				// 1. Fail state.json rewrite deterministically across all OSes.
+				_ = os.Remove(statePath)
+				_ = os.Mkdir(statePath, 0o700)
+				// 2. Occupy oldWS with a non-empty directory so os.Rename(newWS, oldWS) fails
+				//    in rollbackMove on Linux, macOS, and Windows.
+				_ = os.MkdirAll(oldWS, 0o755)
+				_ = os.WriteFile(filepath.Join(oldWS, "blocker.txt"), []byte("blocks-rollback"), 0o600)
+			})
+		}
+
+		moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+		moveRec := httptest.NewRecorder()
+		srv1.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		}))
+
+		if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+			t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+		}
+		if got := srv1.activeWorkspaceDir(); got != newWS {
+			t.Fatalf("expected live server to adopt destination %q when rollback failed, got %q", newWS, got)
+		}
+		if got := srv1.activeConfigFilePath(); got != filepath.Join(newWS, "config.toml") {
+			t.Fatalf("expected live server config path relocated to %q, got %q", filepath.Join(newWS, "config.toml"), got)
+		}
+		srv1.Close()
+
+		// Verify settings.json persisted usersWorkspaces["bundle-one"] = newWS.
+		settingsDoc, unreadable, ioErr := readAppSettingsFile(settingsPath)
+		if ioErr != nil || unreadable || settingsDoc == nil {
+			t.Fatalf("expected readable settings.json after failed rollback: doc=%#v unreadable=%v err=%v", settingsDoc, unreadable, ioErr)
+		}
+		wsMap, _ := settingsDoc["usersWorkspaces"].(map[string]any)
+		if got, _ := wsMap["bundle-one"].(string); got != newWS {
+			t.Fatalf("expected persisted usersWorkspaces[bundle-one]=%q, got %#v (all=%#v)", newWS, wsMap["bundle-one"], settingsDoc)
+		}
+
+		// Simulate desktop restart: resolve the bundle's users workspace from settings.json
+		// (matching Tauri backend.rs / runner.ResolveUsersWorkspaceForUninstall) and start a
+		// fresh daemon instance with that resolved workspace.
+		manifest, err := runner.LoadManifestFromRoot(bundle1)
+		if err != nil {
+			t.Fatalf("LoadManifestFromRoot: %v", err)
+		}
+		resolvedWS, err := runner.ResolveUsersWorkspaceForUninstall(manifest, appData)
+		if err != nil {
+			t.Fatalf("ResolveUsersWorkspaceForUninstall: %v", err)
+		}
+		if resolvedWS != newWS {
+			t.Fatalf("restart resolved workspace %q, want moved destination %q", resolvedWS, newWS)
+		}
+
+		// Clear the injected state.json directory before booting the restarted server so
+		// GET /api/manifest verifies end-to-end bootstrap on the persisted destination.
+		_ = os.Remove(statePath)
+
+		srv2, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        resolvedWS,
+			ConfigFilePath:      filepath.Join(resolvedWS, "config.toml"),
+			AppSettingsFilePath: settingsPath,
+		})
+		if err != nil {
+			t.Fatalf("New srv2: %v", err)
+		}
+		defer srv2.Close()
+
+		manifestRec := httptest.NewRecorder()
+		srv2.Handler().ServeHTTP(manifestRec, desktopJSONRequest(context.Background(), http.MethodGet, "/api/manifest", nil, nil))
+		if manifestRec.Code != http.StatusOK {
+			t.Fatalf("restarted /api/manifest failed: status=%d body=%s", manifestRec.Code, manifestRec.Body.String())
+		}
+		var manifestPayload map[string]any
+		if err := json.Unmarshal(manifestRec.Body.Bytes(), &manifestPayload); err != nil {
+			t.Fatalf("decode /api/manifest: %v", err)
+		}
+		if got, _ := manifestPayload["usersWorkspacePath"].(string); got != newWS {
+			t.Fatalf("restarted daemon reported usersWorkspacePath=%q, want %q", got, newWS)
+		}
+		gotMarker, err := os.ReadFile(filepath.Join(resolvedWS, "marker.txt"))
+		if err != nil || string(gotMarker) != "moved-workspace-data" {
+			t.Fatalf("restarted workspace missing moved marker.txt: data=%q err=%v", gotMarker, err)
+		}
+	})
+
+	t.Run("reports_persistence_failure_with_destination", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		appData := filepath.Join(tmp, "appdata")
+		settingsPath := filepath.Join(appData, "settings.json")
+		oldWS := filepath.Join(tmp, "ws-old")
+		newWS := filepath.Join(tmp, "ws-new")
+
+		writeBundleManifestWithDefaultWS(t, bundle1, "bundle-one")
+		for _, d := range []string{appData, oldWS} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("moved-workspace-data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		initStateRaw, _ := json.Marshal(map[string]any{
+			"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+		})
+		statePath := filepath.Join(bundle1, "state.json")
+		if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			WorkspaceDir:        oldWS,
+			ConfigFilePath:      filepath.Join(oldWS, "config.toml"),
+			AppSettingsFilePath: settingsPath,
+		})
+		if err != nil {
+			t.Fatalf("New srv: %v", err)
+		}
+		defer srv.Close()
+
+		var once sync.Once
+		srv.onBeforeStateWriteAdmit = func() {
+			once.Do(func() {
+				// 1. Fail state.json rewrite.
+				_ = os.Remove(statePath)
+				_ = os.Mkdir(statePath, 0o700)
+				// 2. Block rollback rename of newWS -> oldWS.
+				_ = os.MkdirAll(oldWS, 0o755)
+				_ = os.WriteFile(filepath.Join(oldWS, "blocker.txt"), []byte("blocks-rollback"), 0o600)
+				// 3. Make settings.json unreadable/unwritable (a directory) so persistUsersWorkspace fails.
+				_ = os.Remove(settingsPath)
+				_ = os.Mkdir(settingsPath, 0o700)
+			})
+		}
+
+		moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+		moveRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		}))
+
+		if got := srv.activeWorkspaceDir(); got != newWS {
+			t.Fatalf("expected live server to still adopt destination %q, got %q", newWS, got)
+		}
+
+		// Parse the terminal NDJSON error event and verify it includes the triggering
+		// state-write error, the actual destination path, and the persistence failure.
+		var errEvent map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(moveRec.Body.String()), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var ev map[string]any
+			if jerr := json.Unmarshal([]byte(line), &ev); jerr == nil && ev["type"] == "error" {
+				errEvent = ev
+			}
+		}
+		if errEvent == nil {
+			t.Fatalf("expected terminal error event, got body=%s", moveRec.Body.String())
+		}
+		errMsg, _ := errEvent["error"].(string)
+		if !strings.Contains(errMsg, newWS) {
+			t.Fatalf("expected error message to report destination %q, got %q", newWS, errMsg)
+		}
+		if !strings.Contains(errMsg, "persist usersWorkspaces") || !strings.Contains(errMsg, "Could not read app settings file") {
+			t.Fatalf("expected error message to report usersWorkspaces persistence failure, got %q", errMsg)
+		}
+		if !strings.Contains(errMsg, "state") && !strings.Contains(errMsg, "regular") && !strings.Contains(errMsg, "directory") {
+			t.Fatalf("expected error message to preserve triggering state-write error, got %q", errMsg)
+		}
+	})
 }
 
 // TestInterleavingConcurrentClassicStateSavesPreserveAllPatchesAndMonotonicConsent verifies

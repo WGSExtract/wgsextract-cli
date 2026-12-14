@@ -1111,15 +1111,23 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	}
 
 	if err != nil {
-		var rebindErr error
+		var (
+			persistErr error
+			rebindErr  error
+		)
 		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
-			// Rollback could not restore oldWS; finalize the daemon onto the actual directory
-			// where the moved workspace files now live before reporting the state-write error.
+			// Rollback could not restore oldWS; persist the actual destination in app settings
+			// and finalize the daemon onto the directory where the moved workspace files now live
+			// before reporting the state-write error.
+			persistErr = s.persistUsersWorkspace(snap.bundleRoot, snap.manifest, newWorkspaceDir)
 			_, _, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
 		} else {
 			rebindErr = rebindNative("", "")
 		}
 		errMsg := err.Error()
+		if persistErr != nil {
+			errMsg = fmt.Sprintf("%s (workspace files remain at %s, but could not persist usersWorkspaces: %v)", errMsg, newWorkspaceDir, persistErr)
+		}
 		if rebindErr != nil {
 			errMsg = fmt.Sprintf("%s (could not restart job manager: %v)", errMsg, rebindErr)
 		}

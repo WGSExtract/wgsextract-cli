@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,29 +44,158 @@ func relocatePathPrefix(value, from, to string) string {
 }
 
 func relocateAnyStrings(v any, from, to string) any {
+	out, _ := relocateAnyStringsChanged(v, from, to)
+	return out
+}
+
+func relocateAnyStringsChanged(v any, from, to string) (any, bool) {
 	switch x := v.(type) {
 	case string:
 		if x == "" {
-			return x
+			return x, false
 		}
 		if filepath.IsAbs(x) && isSameOrInsidePath(from, x) {
-			return relocatePathPrefix(x, from, to)
+			next := relocatePathPrefix(x, from, to)
+			return next, next != x
 		}
-		return x
+		return x, false
 	case []any:
 		out := make([]any, len(x))
+		changed := false
 		for i, item := range x {
-			out[i] = relocateAnyStrings(item, from, to)
+			next, ch := relocateAnyStringsChanged(item, from, to)
+			out[i] = next
+			if ch {
+				changed = true
+			}
 		}
-		return out
+		return out, changed
 	case map[string]any:
 		out := make(map[string]any, len(x))
+		changed := false
 		for k, val := range x {
-			out[k] = relocateAnyStrings(val, from, to)
+			next, ch := relocateAnyStringsChanged(val, from, to)
+			out[k] = next
+			if ch {
+				changed = true
+			}
 		}
-		return out
+		return out, changed
 	default:
-		return v
+		return v, false
+	}
+}
+
+// revertRelocatedValue performs a 3-way rollback merge of (orig, written, cur) for config.toml
+// when another writer modified the file between forward relocation and rollback. Only values
+// that our forward move rewrote (orig != written) and that still hold our rewritten value
+// (cur == written) are reverted to orig; all concurrent edits, added keys/elements, and
+// pre-existing destination paths are preserved.
+func revertRelocatedValue(orig, written, cur any) (any, bool) {
+	switch c := cur.(type) {
+	case string:
+		o, oOK := orig.(string)
+		w, wOK := written.(string)
+		if oOK && wOK && o != w && c == w {
+			return o, true
+		}
+		return cur, false
+	case map[string]any:
+		oMap, oOK := orig.(map[string]any)
+		wMap, wOK := written.(map[string]any)
+		if !oOK || !wOK {
+			return cur, false
+		}
+		out := make(map[string]any, len(c))
+		changed := false
+		for k, cv := range c {
+			ov, hasO := oMap[k]
+			wv, hasW := wMap[k]
+			if hasO && hasW {
+				rv, ch := revertRelocatedValue(ov, wv, cv)
+				out[k] = rv
+				if ch {
+					changed = true
+				}
+			} else {
+				out[k] = cv
+			}
+		}
+		if !changed {
+			return cur, false
+		}
+		return out, true
+	case []any:
+		oSlice, oOK := orig.([]any)
+		wSlice, wOK := written.([]any)
+		if !oOK || !wOK || len(oSlice) != len(wSlice) {
+			return cur, false
+		}
+		out := make([]any, len(c))
+		copy(out, c)
+		changed := false
+		rewritten := make(map[string][]string)
+		matchedIdx := make([]bool, len(c))
+
+		if len(c) == len(wSlice) {
+			for i := range c {
+				cs, cStr := c[i].(string)
+				os, oStr := oSlice[i].(string)
+				ws, wStr := wSlice[i].(string)
+				if cStr && oStr && wStr {
+					if os != ws {
+						if cs == ws {
+							out[i] = os
+							matchedIdx[i] = true
+							changed = true
+						} else {
+							rewritten[ws] = append(rewritten[ws], os)
+						}
+					} else if cs == ws {
+						// Pre-existing unchanged value at the same slot; do not revert it.
+						matchedIdx[i] = true
+					}
+					continue
+				}
+				rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
+				out[i] = rv
+				if ch {
+					changed = true
+				}
+				matchedIdx[i] = true
+			}
+		} else {
+			for i := range oSlice {
+				os, oStr := oSlice[i].(string)
+				ws, wStr := wSlice[i].(string)
+				if oStr && wStr && os != ws {
+					rewritten[ws] = append(rewritten[ws], os)
+				}
+			}
+		}
+
+		if len(rewritten) > 0 {
+			for i, item := range out {
+				if matchedIdx[i] {
+					continue
+				}
+				cs, ok := item.(string)
+				if !ok {
+					continue
+				}
+				if queue := rewritten[cs]; len(queue) > 0 {
+					out[i] = queue[0]
+					rewritten[cs] = queue[1:]
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			return cur, false
+		}
+		return out, true
+	default:
+		return cur, false
 	}
 }
 
@@ -321,10 +451,14 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	var (
-		origCfgBytes  []byte
-		origCfgMode   os.FileMode = 0o600
-		origCfgTarget string
-		rewroteCfg    bool
+		origCfgBytes        []byte
+		writtenCfgBytes     []byte
+		haveWrittenCfgBytes bool
+		origCfgDoc          map[string]any
+		writtenCfgDoc       map[string]any
+		origCfgMode         os.FileMode = 0o600
+		origCfgTarget       string
+		rewroteCfg          bool
 	)
 
 	canonFrom, ferr := auth.RealPathAllowingMissing(from)
@@ -337,8 +471,8 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	// Rewrite path references inside the moved config.toml (if it exists), snapshotting
-	// the exact canonical target and original bytes first so rollback restores the exact
-	// file that was rewritten verbatim without corrupting unrelated paths or symlinks.
+	// the exact canonical target, original bytes/doc, and written bytes/doc first so
+	// rollback restores verbatim when untouched and preserves concurrent edits otherwise.
 	movedCfg := filepath.Join(dest, "config.toml")
 	if info, serr := os.Stat(movedCfg); serr == nil {
 		if perm := info.Mode().Perm(); perm != 0 {
@@ -353,14 +487,25 @@ func (s *Server) defaultMoveWorkspace(
 			if derr != nil {
 				return derr
 			}
-			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
+			relocatedVal, changed := relocateAnyStringsChanged(doc, from, dest)
+			if !changed {
+				return nil
+			}
+			relocated, _ := relocatedVal.(map[string]any)
 			if relocated == nil {
 				relocated = doc
 			}
 			if werr := writeConfigTOMLDocAtomically(lockedTarget, relocated); werr != nil {
 				return werr
 			}
+			writtenRaw, wrerr := os.ReadFile(lockedTarget)
 			origCfgBytes = raw
+			if wrerr == nil {
+				writtenCfgBytes = writtenRaw
+				haveWrittenCfgBytes = true
+			}
+			origCfgDoc = doc
+			writtenCfgDoc = relocated
 			origCfgTarget = filepath.Clean(lockedTarget)
 			rewroteCfg = true
 			return nil
@@ -369,7 +514,29 @@ func (s *Server) defaultMoveWorkspace(
 
 	restoreConfig := func(target string) error {
 		return auth.WithSettingsFileLock(target, func(lockedTarget string) error {
-			return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+			curBytes, rerr := os.ReadFile(lockedTarget)
+			if rerr != nil {
+				return rerr
+			}
+			if haveWrittenCfgBytes && bytes.Equal(curBytes, writtenCfgBytes) {
+				return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+			}
+			// Another writer modified config.toml between our forward rewrite and rollback.
+			// Preserve their save and revert only the path references our forward move rewrote
+			// that still hold our rewritten values.
+			curDoc, derr := readConfigTOMLDoc(lockedTarget)
+			if derr != nil {
+				return fmt.Errorf("preserved concurrent edit to config.toml (could not parse to revert paths: %w)", derr)
+			}
+			reverted, changed := revertRelocatedValue(origCfgDoc, writtenCfgDoc, curDoc)
+			if !changed {
+				return nil
+			}
+			revertedDoc, ok := reverted.(map[string]any)
+			if !ok {
+				return nil
+			}
+			return writeConfigTOMLDocAtomically(lockedTarget, revertedDoc)
 		})
 	}
 
@@ -445,11 +612,20 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	// Persist the relocated workspace path in app settings.
+	_ = s.persistUsersWorkspace(bundleRoot, manifest, dest)
+
+	return dest, remainingSource, nil
+}
+
+func (s *Server) persistUsersWorkspace(bundleRoot string, manifest *runner.BundleManifest, dest string) error {
 	bundleKey := bundleRoot
 	if manifest != nil && manifest.ID != "" {
 		bundleKey = runner.SafePathComponent(manifest.ID)
 	}
-	_ = s.updateAppSettingsMap(func(m map[string]any) {
+	if bundleKey == "" || dest == "" {
+		return nil
+	}
+	return s.updateAppSettingsMap(func(m map[string]any) {
 		wsMap, _ := m["usersWorkspaces"].(map[string]any)
 		if wsMap == nil {
 			wsMap = make(map[string]any)
@@ -457,8 +633,6 @@ func (s *Server) defaultMoveWorkspace(
 		wsMap[bundleKey] = dest
 		m["usersWorkspaces"] = wsMap
 	})
-
-	return dest, remainingSource, nil
 }
 
 func (s *Server) defaultMoveSettingFolder(
