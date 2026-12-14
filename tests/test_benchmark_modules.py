@@ -42,6 +42,9 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.prepared_data import copy_prepared
 from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
