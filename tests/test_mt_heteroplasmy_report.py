@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.haplogrep_helpers import mini_tree as mini_tree
@@ -29,6 +30,7 @@ from tests.prepared_data import cacheable_tool
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands import lineage as lineage_cmd
 from wgsextract_cli.core import dependency_checks, operation_signals
@@ -42,73 +44,90 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 RCRS = pinned_sequences()[0]
 MT = "lineage mt"
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_MT_JAVA_CACHE_DIR = _REPO_ROOT / "out" / "test-fixtures" / "mt-heteroplasmy-java"
-_TOOL_VERSION_DISK_DIR = _REPO_ROOT / "out" / "test-fixtures" / "tool-versions"
 _TOOL_VERSION_MEM: dict[str, str] = {}
 
 
-def _mt_disk_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
-    if reason := (
-        dependency_checks.unsupported_windows_arm64_tool(tool)
-        or dependency_checks.tool_unsupported_reason(tool)
-    ):
-        return f"Error: {reason}"
-    cmd_base = dependency_checks.get_tool_path(tool)
-    if not cmd_base or not cacheable_tool(cmd_base):
-        return cached_tool_version(tool, full_banner=full_banner)
-    try:
-        dependency_checks.assert_native_windows_command([cmd_base])
-    except (OSError, ValueError) as error:
-        return f"Error: {error}"
-    resolved = Path(cmd_base).resolve()
-    exe_stamp = file_stamp(resolved)
-    lock_path = _REPO_ROOT / "pixi.lock"
-    key = hashlib.sha256(
-        json.dumps(
-            [
-                tool,
-                str(resolved),
-                exe_stamp,
-                _raw_file_sha256(str(resolved), exe_stamp),
-                _raw_file_sha256(str(lock_path), file_stamp(lock_path)),
-                dependency_checks.sys.platform,
-                platform.machine(),
-            ],
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
-    version = _TOOL_VERSION_MEM.get(key)
-    if version is None:
-        cache_file = _TOOL_VERSION_DISK_DIR / f"{key}.txt"
-        if cache_file.is_file():
-            with open(cache_file, encoding="utf-8") as stream:
-                version = stream.read()
-            _TOOL_VERSION_MEM[key] = version
-    if version is not None:
-        operation_signals.checkpoint()
+def _make_mt_disk_tool_version(cache_dir: Path):
+    def _mt_disk_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
+        if reason := (
+            dependency_checks.unsupported_windows_arm64_tool(tool)
+            or dependency_checks.tool_unsupported_reason(tool)
+        ):
+            return f"Error: {reason}"
+        cmd_base = dependency_checks.get_tool_path(tool)
+        if not cmd_base or not cacheable_tool(cmd_base):
+            return cached_tool_version(tool, full_banner=full_banner)
+        try:
+            dependency_checks.assert_native_windows_command([cmd_base])
+        except (OSError, ValueError) as error:
+            return f"Error: {error}"
+        resolved = Path(cmd_base).resolve()
+        exe_stamp = file_stamp(resolved)
+        lock_path = _REPO_ROOT / "pixi.lock"
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    tool,
+                    str(resolved),
+                    exe_stamp,
+                    _raw_file_sha256(str(resolved), exe_stamp),
+                    _raw_file_sha256(str(lock_path), file_stamp(lock_path)),
+                    dependency_checks.sys.platform,
+                    platform.machine(),
+                ],
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        version = _TOOL_VERSION_MEM.get(key)
+        if version is None:
+            cache_file = cache_dir / f"{key}.txt"
+            if cache_file.is_file():
+                with open(cache_file, encoding="utf-8") as stream:
+                    version = stream.read()
+                _TOOL_VERSION_MEM[key] = version
+        if version is not None:
+            operation_signals.checkpoint()
+            return version if full_banner else version.partition("\n")[0]
+        version = cached_tool_version(tool, full_banner=True)
+        if version is None or version.startswith("Error:"):
+            return version
+        _TOOL_VERSION_MEM[key] = version
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_file = cache_dir / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as stream:
+                stream.write(version)
+            os.replace(tmp_file, cache_dir / f"{key}.txt")
+        except OSError:
+            tmp_file.unlink(missing_ok=True)
         return version if full_banner else version.partition("\n")[0]
-    version = cached_tool_version(tool, full_banner=True)
-    if version is None or version.startswith("Error:"):
-        return version
-    _TOOL_VERSION_MEM[key] = version
-    _TOOL_VERSION_DISK_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_file = (
-        _TOOL_VERSION_DISK_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        with open(tmp_file, "w", encoding="utf-8") as stream:
-            stream.write(version)
-        os.replace(tmp_file, _TOOL_VERSION_DISK_DIR / f"{key}.txt")
-    except OSError:
-        tmp_file.unlink(missing_ok=True)
-    return version if full_banner else version.partition("\n")[0]
+
+    return _mt_disk_tool_version
+
+
+@pytest.fixture(scope="module")
+def _mt_session_tool_version_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "mt-tool-versions")
+
+
+@pytest.fixture(scope="module")
+def _mt_session_java_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "mt-heteroplasmy-java")
 
 
 @pytest.fixture(autouse=True)
-def _fast_htslib(monkeypatch: pytest.MonkeyPatch, reuse_tool_versions: None) -> None:
+def _fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+    reuse_tool_versions: None,
+    _mt_session_tool_version_dir: Path,
+) -> None:
     del reuse_tool_versions
     install_fast_htslib_queries(monkeypatch)
-    monkeypatch.setattr(dependency_checks, "get_tool_version", _mt_disk_tool_version)
+    monkeypatch.setattr(
+        dependency_checks,
+        "get_tool_version",
+        _make_mt_disk_tool_version(_mt_session_tool_version_dir),
+    )
 
 
 @functools.cache
@@ -314,11 +333,72 @@ def _match_mt_java_call(
     return extracted
 
 
+def _haplogrep_config_key(cwd: Path | None) -> Any:
+    """Fingerprint ``cwd/haplogrep3.yaml`` and all tree files it references."""
+    if cwd is None:
+        return None
+    config_path = cwd / "haplogrep3.yaml"
+    if not config_path.is_file():
+        return ("haplogrep3.yaml", None)
+    with open(config_path, "rb") as stream:
+        raw = stream.read()
+    try:
+        parsed = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return ("haplogrep3.yaml:raw", hashlib.sha256(raw).hexdigest())
+    if not isinstance(parsed, dict):
+        return ("haplogrep3.yaml:raw", hashlib.sha256(raw).hexdigest())
+    normalized: dict[str, Any] = {}
+    for k, v in parsed.items():
+        if k == "phylotrees" and isinstance(v, list):
+            tree_entries: list[Any] = []
+            for item in v:
+                if isinstance(item, str):
+                    target = Path(item)
+                    if not target.is_absolute():
+                        target = cwd / target
+                    if target.is_file():
+                        tree_dir = target.parent
+                        files = [
+                            (
+                                p.relative_to(tree_dir).as_posix(),
+                                _file_sha256(p),
+                            )
+                            for p in sorted(tree_dir.rglob("*"))
+                            if p.is_file()
+                        ]
+                        tree_entries.append(("file", target.name, files))
+                    elif target.is_dir():
+                        files = [
+                            (
+                                p.relative_to(target).as_posix(),
+                                _file_sha256(p),
+                            )
+                            for p in sorted(target.rglob("*"))
+                            if p.is_file()
+                        ]
+                        tree_entries.append(("dir", files))
+                    else:
+                        tree_entries.append(("missing", item))
+                else:
+                    tree_entries.append(("other", item))
+            normalized[k] = tree_entries
+        else:
+            normalized[k] = v
+    return (
+        "haplogrep3.yaml:parsed",
+        hashlib.sha256(
+            json.dumps(normalized, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest(),
+    )
+
+
 def _java_call_key(
     exe: Path, jar: Path, args: list[str], cwd: Path | None
 ) -> tuple[Any, ...]:
-    """Key a deterministic mt Java call on resolved binaries, args, and input digests."""
-    key_parts: list[Any] = [str(exe), str(jar)]
+    """Key a deterministic mt Java call on resolved binaries, args, config/trees,
+    and input digests."""
+    key_parts: list[Any] = [str(exe), str(jar), _haplogrep_config_key(cwd)]
     skip_next = False
     for idx, tok in enumerate(args):
         if skip_next:
@@ -380,6 +460,7 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
     monkeypatch,
     _mt_sample_inputs,
     _mt_java_cache,
+    _mt_session_java_cache_dir,
     raw_state,
 ):
     folder = tmp_path / "kit"
@@ -459,12 +540,12 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
 
         if cacheable_tool(str(exe)) and cacheable_tool(str(jar)):
             digest = _disk_cache_digest(exe, jar, key)
-            entry_dir = _MT_JAVA_CACHE_DIR / digest
+            entry_dir = _mt_session_java_cache_dir / digest
             disk_entry = _read_disk_java_entry(entry_dir)
             if disk_entry is not None:
                 _mt_java_cache[key] = disk_entry
                 return _replay(disk_entry)
-            _MT_JAVA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            _mt_session_java_cache_dir.mkdir(parents=True, exist_ok=True)
             with build_lock(str(entry_dir) + ".lock"):
                 disk_entry = _read_disk_java_entry(entry_dir)
                 if disk_entry is not None:

@@ -5,10 +5,12 @@ import os
 import shutil
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,22 +109,20 @@ def _run_archive_installer(
 def _posix_bad_archive_results(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[str, tuple[Path, Path, Path, subprocess.CompletedProcess[str]]] | None:
-    """Run all three POSIX malformed-archive bootstrap cases in one PowerShell
-    process per pytest session, each inside a fresh isolated runspace."""
+    """Run all three POSIX malformed-archive cases concurrently via real
+    ``pwsh`` subprocesses once per pytest session, shared across xdist workers."""
     if os.name == "nt" or not SHELLS:
         return None
-    if os.environ.get("PYTEST_XDIST_WORKER"):
-        root = tmp_path_factory.getbasetemp().parent / "wgse-bad-archives-batch"
-    else:
-        root = tmp_path_factory.mktemp("bad-archives")
+    root = shared_basetemp_cache(tmp_path_factory, "windows-bad-archives") / "cases"
     out_file = root / "results.json"
     sentinel_file = root / "complete"
+    script_path = root / "bootstrap.ps1"
     command = [
         SHELLS[0],
         "-NoProfile",
         "-NonInteractive",
         "-File",
-        str(root / "run_batch.ps1"),
+        str(script_path),
     ]
 
     def _case_paths(malformed: str) -> tuple[Path, Path, Path]:
@@ -162,88 +162,31 @@ def _posix_bad_archive_results(
         if root.exists():
             shutil.rmtree(root)
         root.mkdir(parents=True)
-        payload_file = root / "bootstrap.ps1"
-        payload_file.write_text(_bootstrap_command() + "\n", encoding="utf-8")
-        spec: list[dict[str, object]] = []
-        for malformed, _ in _BAD_ARCHIVE_CASES:
+        script_path.write_text(_bootstrap_command() + "\n", encoding="utf-8")
+
+        def _run_case(malformed: str) -> tuple[str, dict[str, object]]:
             app, _sentinel, _existing, temp_dir, archive = _prepare_bad_archive_case(
                 root / malformed, malformed
             )
-            spec.append(
-                {
-                    "name": malformed,
-                    "cwd": str(app),
-                    "env": {
-                        "TEMP": str(temp_dir),
-                        "TMP": str(temp_dir),
-                        "TMPDIR": str(temp_dir),
-                        "WGSEXTRACT_ARCHIVE_URL": str(archive),
-                        "WGSE_BOOTSTRAP_ARCHIVE_URL": str(archive),
-                        "WGSE_BOOTSTRAP_DIR": str(app),
-                        "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
-                        "WGSE_REQUESTED_REF": "unused",
-                        "WGSE_ALLOW_NONEMPTY_BOOTSTRAP_DIR": "1",
-                    },
-                }
+            result = _run_archive_installer(
+                command,
+                cwd=app,
+                env={
+                    **_bootstrap_env(app, archive, temp_dir),
+                    "WGSE_ALLOW_NONEMPTY_BOOTSTRAP_DIR": "1",
+                },
             )
-        spec_file = root / "cases.json"
-        spec_file.write_text(json.dumps(spec), encoding="utf-8")
-        runner = root / "run_batch.ps1"
-        runner.write_text(
-            "$ErrorActionPreference = 'Stop'\n"
-            "$payload = [IO.File]::ReadAllText($env:WGSE_TEST_PAYLOAD)\n"
-            "$cases = Get-Content -LiteralPath $env:WGSE_TEST_CASES -Raw | ConvertFrom-Json\n"
-            "$origCwd = [Environment]::CurrentDirectory\n"
-            "$results = @{}\n"
-            "foreach ($case in $cases) {\n"
-            "    $savedEnv = @{}\n"
-            "    foreach ($prop in $case.env.PSObject.Properties) {\n"
-            "        $savedEnv[$prop.Name] = [Environment]::GetEnvironmentVariable($prop.Name)\n"
-            "        [Environment]::SetEnvironmentVariable($prop.Name, [string]$prop.Value)\n"
-            "    }\n"
-            "    [Environment]::CurrentDirectory = [string]$case.cwd\n"
-            "    $ps = [powershell]::Create()\n"
-            "    $rc = 0\n"
-            "    $stdout = ''\n"
-            "    $stderr = ''\n"
-            "    try {\n"
-            "        $null = $ps.AddScript($payload)\n"
-            "        $out = $ps.Invoke()\n"
-            "        $stdout = ($out | Out-String)\n"
-            "        if ($ps.HadErrors) {\n"
-            "            $rc = 1\n"
-            '            $stderr = (@($ps.Streams.Error | ForEach-Object { $_ | Out-String }) -join "`n")\n'
-            "        }\n"
-            "    } catch {\n"
-            "        $rc = 1\n"
-            "        $stderr = ($_ | Out-String)\n"
-            "    } finally {\n"
-            "        $ps.Dispose()\n"
-            "        [Environment]::CurrentDirectory = $origCwd\n"
-            "        foreach ($key in $savedEnv.Keys) {\n"
-            "            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])\n"
-            "        }\n"
-            "    }\n"
-            "    $results[$case.name] = @{ returncode = $rc; stdout = $stdout; stderr = $stderr }\n"
-            "}\n"
-            "$json = $results | ConvertTo-Json -Depth 4\n"
-            "[IO.File]::WriteAllText($env:WGSE_TEST_RESULTS, $json, [Text.UTF8Encoding]::new($false))\n",
-            encoding="utf-8",
-        )
-        batch = _run_archive_installer(
-            command,
-            env={
-                **os.environ,
-                "POWERSHELL_TELEMETRY_OPTOUT": "1",
-                "POWERSHELL_UPDATECHECK": "Off",
-                "WGSE_TEST_PAYLOAD": str(payload_file),
-                "WGSE_TEST_CASES": str(spec_file),
-                "WGSE_TEST_RESULTS": str(out_file),
-            },
-        )
-        assert batch.returncode == 0, (
-            f"batch runner failed:\n{batch.stdout}\n{batch.stderr}"
-        )
+            return malformed, {
+                "returncode": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            }
+
+        with ThreadPoolExecutor(max_workers=len(_BAD_ARCHIVE_CASES)) as pool:
+            raw_results = dict(
+                pool.map(_run_case, [name for name, _ in _BAD_ARCHIVE_CASES])
+            )
+        out_file.write_text(json.dumps(raw_results), encoding="utf-8")
         sentinel_file.touch()
     return _load_results()
 

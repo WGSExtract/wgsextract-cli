@@ -3,6 +3,7 @@
 import errno
 import gzip
 import json
+import shutil
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -129,7 +130,8 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
 ) -> None:
     sample, ref, tail_table, tail_vcf, _ = _sample_ref_1000
     if is_table:
-        resource = tail_table
+        resource = str(tmp_path / "scores.tsv.gz")
+        shutil.copyfile(tail_table, resource)
         columns = "CHROM,POS,REF,ALT"
         excluded = "other\t100\tC\tT\n"
     else:
@@ -245,11 +247,14 @@ def test_1325_stale_revel_ref_row_is_dropped_not_fatal(
 
         monkeypatch.setattr(matching, "run_command", without_summary)
     # ANNOVAR's REVEL keeps hg19 REF bases: at 200 the FASTA (and sample) has A.
-    # The other rows show the table is for this build.
-    sample, ref, _, _, table = _sample_ref_1000
+    # The other rows show the table is for this build. Copy the unindexed TSV
+    # into this test's tmp_path so any tool-generated .tbi stays test-local.
+    sample, ref, _, _, shared_table = _sample_ref_1000
+    table = tmp_path / "revel_hg38.tsv.gz"
+    shutil.copyfile(shared_table, table)
     outdir = tmp_path / "out"
     result = revel(
-        AnnotateRevelParams(input=Path(sample), revel_file=Path(table), ref=ref,
+        AnnotateRevelParams(input=Path(sample), revel_file=table, ref=ref,
                        outdir=outdir, threads=1),
         check=False,
     )  # fmt: skip

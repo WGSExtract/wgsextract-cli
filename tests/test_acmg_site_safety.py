@@ -1,7 +1,6 @@
 """Site-restricted ACMG regressions from the review of issue 629."""
 
 import gzip
-import hashlib
 import json
 import os
 import shutil
@@ -14,10 +13,8 @@ import pytest
 from tests.acmg_test_helpers import put_fastvep_on_path
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
-from tests.prepared_data import cacheable_tool
 from tests.test_ref_acmg_data import (
     FIXTURES,
-    GENE,
     _acmg,
     _acmg_run,
     _build_library_template,
@@ -33,16 +30,15 @@ from tests.test_ref_acmg_data import library as library
 from tests.test_ref_acmg_data import publishers as publishers
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
-from wgsextract_cli.core import _acmg_data_plan, acmg_data
+from wgsextract_cli.core import acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = needs_htslib
-_REPO_ROOT = Path(__file__).resolve().parents[1]
-_ACMG_TEMPLATE_TOOLS = ("fastvep", "bcftools", "bgzip", "tabix", "samtools")
 
 
 def _clear_path(path: Path) -> None:
@@ -50,32 +46,6 @@ def _clear_path(path: Path) -> None:
         path.unlink(missing_ok=True)
     elif path.exists():
         shutil.rmtree(path)
-
-
-def _acmg_template_cache_key(tool_paths: list[str]) -> str:
-    hasher = hashlib.sha256(b"acmg-site-per-run-v1\0")
-    for source in (
-        _REPO_ROOT / "pixi.lock",
-        Path(__file__),
-        _REPO_ROOT / "tests" / "test_ref_acmg_data.py",
-        _REPO_ROOT / "tests" / "acmg_test_helpers.py",
-        Path(acmg_data.__file__),
-        Path(_acmg_data_plan.__file__),
-    ):
-        hasher.update(str(source.relative_to(_REPO_ROOT)).encode())
-        hasher.update(b"\0")
-        hasher.update(source.read_bytes())
-        hasher.update(b"\0")
-    for folder in (FIXTURES, GENE):
-        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-            hasher.update(str(path.relative_to(_REPO_ROOT)).encode())
-            hasher.update(b"\0")
-            hasher.update(path.read_bytes())
-            hasher.update(b"\0")
-    for tool_path in tool_paths:
-        hasher.update(Path(tool_path).read_bytes())
-        hasher.update(b"\0")
-    return hasher.hexdigest()
 
 
 def _replace_prefix(
@@ -105,19 +75,14 @@ def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="module")
 def _per_run_template(tmp_path_factory: pytest.TempPathFactory):
+    """Build the read-only per-run ACMG template once per pytest session,
+    shared atomically across xdist workers under ``basetemp``."""
     with pytest.MonkeyPatch.context() as mp:
         put_fastvep_on_path(mp)
         install_tool_version_cache(mp)
         install_fast_htslib_queries(mp)
-        tool_paths = [get_tool_path(name) for name in _ACMG_TEMPLATE_TOOLS]
-        if not all(path and cacheable_tool(path) for path in tool_paths):
-            return _build_library_template(
-                tmp_path_factory.mktemp("acmg-site-per-run"), site_data="per-run"
-            )
-        resolved_tools = [str(path) for path in tool_paths]
-        digest = _acmg_template_cache_key(resolved_tools)
-        cache_dir = _REPO_ROOT / "out" / "test-fixtures"
-        root = cache_dir / f"acmg-site-per-run-{digest}"
+        cache_dir = shared_basetemp_cache(tmp_path_factory, "acmg-site-per-run")
+        root = cache_dir / "template"
         sentinel = root / "complete"
         url_file = root / "template_url.txt"
         if sentinel.is_file() and url_file.is_file():
@@ -127,7 +92,7 @@ def _per_run_template(tmp_path_factory: pytest.TempPathFactory):
                 url_file.read_text(encoding="utf-8"),
             )
         cache_dir.mkdir(parents=True, exist_ok=True)
-        staging = cache_dir / f"acmg-site-per-run-{digest}.staging.{os.getpid()}"
+        staging = cache_dir / f"template.staging.{os.getpid()}"
         with build_lock(str(root) + ".lock"):
             if not (sentinel.is_file() and url_file.is_file()):
                 _clear_path(root)

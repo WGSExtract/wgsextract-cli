@@ -5,7 +5,6 @@ import dataclasses
 import functools
 import hashlib
 import json
-import logging
 import os
 import platform
 import random
@@ -19,12 +18,13 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool
 from tests.smoke_utils import ensure_fake_data
 from tests.tool_version_cache import cached_tool_version, install_tool_version_cache
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import (
@@ -55,7 +55,6 @@ PARAMS_CLASSES = [
 ]
 
 
-_TOOL_VERSION_DISK_DIR = CLI_ROOT / "out" / "test-fixtures" / "tool-versions"
 _TOOL_VERSION_MEM: dict[str, str] = {}
 
 
@@ -66,66 +65,76 @@ def _sha256_file(path_str: str, stamp: object) -> str:
         return hashlib.sha256(stream.read()).hexdigest()
 
 
-def _disk_cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
-    if reason := (
-        dependency_checks.unsupported_windows_arm64_tool(tool)
-        or dependency_checks.tool_unsupported_reason(tool)
-    ):
-        return f"Error: {reason}"
-    cmd_base = dependency_checks.get_tool_path(tool)
-    if not cmd_base or not cacheable_tool(cmd_base):
-        return cached_tool_version(tool, full_banner=full_banner)
-    try:
-        dependency_checks.assert_native_windows_command([cmd_base])
-    except (OSError, ValueError) as error:
-        return f"Error: {error}"
-    resolved = Path(cmd_base).resolve()
-    exe_stamp = file_stamp(resolved)
-    lock_path = CLI_ROOT / "pixi.lock"
-    key = hashlib.sha256(
-        json.dumps(
-            [
-                tool,
-                str(resolved),
-                exe_stamp,
-                _sha256_file(str(resolved), exe_stamp),
-                _sha256_file(str(lock_path), file_stamp(lock_path)),
-                dependency_checks.sys.platform,
-                platform.machine(),
-            ],
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
-    version = _TOOL_VERSION_MEM.get(key)
-    if version is None:
-        cache_file = _TOOL_VERSION_DISK_DIR / f"{key}.txt"
-        if cache_file.is_file():
-            with open(cache_file, encoding="utf-8") as stream:
-                version = stream.read()
-            _TOOL_VERSION_MEM[key] = version
-    if version is not None:
-        operation_signals.checkpoint()
+def _make_disk_cached_tool_version(cache_dir: Path):
+    def _disk_cached_tool_version(
+        tool: str, *, full_banner: bool = False
+    ) -> str | None:
+        if reason := (
+            dependency_checks.unsupported_windows_arm64_tool(tool)
+            or dependency_checks.tool_unsupported_reason(tool)
+        ):
+            return f"Error: {reason}"
+        cmd_base = dependency_checks.get_tool_path(tool)
+        if not cmd_base or not cacheable_tool(cmd_base):
+            return cached_tool_version(tool, full_banner=full_banner)
+        try:
+            dependency_checks.assert_native_windows_command([cmd_base])
+        except (OSError, ValueError) as error:
+            return f"Error: {error}"
+        resolved = Path(cmd_base).resolve()
+        exe_stamp = file_stamp(resolved)
+        lock_path = CLI_ROOT / "pixi.lock"
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    tool,
+                    str(resolved),
+                    exe_stamp,
+                    _sha256_file(str(resolved), exe_stamp),
+                    _sha256_file(str(lock_path), file_stamp(lock_path)),
+                    dependency_checks.sys.platform,
+                    platform.machine(),
+                ],
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        version = _TOOL_VERSION_MEM.get(key)
+        if version is None:
+            cache_file = cache_dir / f"{key}.txt"
+            if cache_file.is_file():
+                with open(cache_file, encoding="utf-8") as stream:
+                    version = stream.read()
+                _TOOL_VERSION_MEM[key] = version
+        if version is not None:
+            operation_signals.checkpoint()
+            return version if full_banner else version.partition("\n")[0]
+        version = cached_tool_version(tool, full_banner=True)
+        if version is None or version.startswith("Error:"):
+            return version
+        _TOOL_VERSION_MEM[key] = version
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_file = cache_dir / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as stream:
+                stream.write(version)
+            os.replace(tmp_file, cache_dir / f"{key}.txt")
+        except OSError:
+            tmp_file.unlink(missing_ok=True)
         return version if full_banner else version.partition("\n")[0]
-    version = cached_tool_version(tool, full_banner=True)
-    if version is None or version.startswith("Error:"):
-        return version
-    _TOOL_VERSION_MEM[key] = version
-    _TOOL_VERSION_DISK_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_file = (
-        _TOOL_VERSION_DISK_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        with open(tmp_file, "w", encoding="utf-8") as stream:
-            stream.write(version)
-        os.replace(tmp_file, _TOOL_VERSION_DISK_DIR / f"{key}.txt")
-    except OSError:
-        tmp_file.unlink(missing_ok=True)
-    return version if full_banner else version.partition("\n")[0]
+
+    return _disk_cached_tool_version
+
+
+@pytest.fixture(scope="module")
+def _api_session_tool_version_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "api-tool-versions")
 
 
 @pytest.fixture(autouse=True)
 def _reuse_tool_versions(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _api_session_tool_version_dir: Path,
 ) -> None:
     if (
         request.node.name
@@ -133,11 +142,13 @@ def _reuse_tool_versions(
     ):
         install_tool_version_cache(monkeypatch)
         monkeypatch.setattr(
-            dependency_checks, "get_tool_version", _disk_cached_tool_version
+            dependency_checks,
+            "get_tool_version",
+            _make_disk_cached_tool_version(_api_session_tool_version_dir),
         )
         install_fast_htslib_queries(monkeypatch)
         install_fast_samtools_collate(monkeypatch)
-        install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
+        install_spawn_hooks(monkeypatch, in_process_cli=True)
 
 
 @pytest.fixture
@@ -285,10 +296,20 @@ def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     assert any(e.stage == "tool" and "samtools" in e.message for e in events)
     assert result.metrics["reference_model"]
 
-    rc, stdout, stderr = run_cli_in_process(
-        ["info", "--input", str(bam), "--ref", str(ref)]
-        + ["--outdir", str(tmp_path / "cli"), "--json"]
-    )
+    (rc, stdout, stderr) = _run_cli_batch(
+        [
+            [
+                "info",
+                "--input",
+                str(bam),
+                "--ref",
+                str(ref),
+                "--outdir",
+                str(tmp_path / "cli"),
+                "--json",
+            ]
+        ]
+    )[0]
     assert rc == 0, stderr
     cli = json.loads(stdout)
     assert cli["command"] == result.command
@@ -376,14 +397,16 @@ def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
         (["vcf", "export", "-i", str(vcf), "--outdir", str(tmp_path)], table),
         (["ref", "status", "--ref", str(FAKE_DIR)], status),
     ]
-    for argv, result in cli_runs:
-        rc, stdout, stderr = run_cli_in_process(argv)
+    all_argvs = [
+        *[argv for argv, _ in cli_runs],
+        ["ref", "status", "--ref", str(FAKE_DIR), "--json"],
+    ]
+    captured = _run_cli_batch(all_argvs)
+    for (rc, stdout, stderr), (_, result) in zip(captured[:2], cli_runs, strict=True):
         assert rc == 0, stderr
         assert stdout == result.text
 
-    rc, stdout, stderr = run_cli_in_process(
-        ["ref", "status", "--ref", str(FAKE_DIR), "--json"]
-    )
+    rc, stdout, stderr = captured[2]
     assert rc == 0, stderr
     assert json.loads(stdout)["details"] == json.loads(json.dumps(status.details))
 
@@ -768,79 +791,73 @@ def test_824_interrupted_tool_leaves_other_calls_tools(monkeypatch):
         other.wait()
 
 
+_SWITCH_DURING_FIRST_LOAD = """
+import json, logging, sys, threading
+from wgsextract_cli import api
+from wgsextract_cli.core import config
+
+first, second = sys.argv[1:3]
+config.set_config_path(first)
+loading, switcher_calling, switched = (
+    threading.Event(),
+    threading.Event(),
+    threading.Event(),
+)
+
+
+class HoldFirstLoad(logging.Handler):
+    def emit(self, record):
+        if "zz_first_only" in record.getMessage() and not loading.is_set():
+            loading.set()
+            assert switcher_calling.wait(timeout=60)
+            switched.wait(timeout=0.25)  # use_config waits for this load
+
+
+logging.getLogger().addHandler(HoldFirstLoad())
+reader = threading.Thread(
+    target=api.info.chip, args=(api.ChipParams(list_revisions=True),)
+)
+reader.start()
+assert loading.wait(timeout=60)
+
+
+def run_switcher():
+    switcher_calling.set()
+    api.use_config(second)
+    switched.set()
+
+
+switcher = threading.Thread(target=run_switcher)
+switcher.start()
+reader.join()
+switcher.join()
+print(json.dumps([str(config.get_config_path()), config.settings["output_directory"]]))
+"""
+
+
 def test_use_config_during_a_read_only_calls_first_load(tmp_path):
     """#824 review: a read-only call's first settings load, running without
     the operation lock, finished after a concurrent use_config(B) and left
     B's path selected with the first file's settings."""
-    from wgsextract_cli.core import config
-
     first, second = tmp_path / "first.toml", tmp_path / "second.toml"
     first.write_text(
         f"output_directory = {json.dumps(str(tmp_path / 'one'))}\nzz_first_only = 1\n",
         encoding="utf-8",
     )
     second.write_text(f"output_directory = {json.dumps(str(tmp_path / 'two'))}\n", encoding="utf-8")  # fmt: skip
-
-    loading, switcher_calling, switched = (
-        threading.Event(),
-        threading.Event(),
-        threading.Event(),
+    done = subprocess.run(
+        [sys.executable, "-c", _SWITCH_DURING_FIRST_LOAD, str(first), str(second)],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+        cwd=CLI_ROOT,
     )
-
-    class HoldFirstLoad(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            if "zz_first_only" in record.getMessage() and not loading.is_set():
-                loading.set()
-                assert switcher_calling.wait(timeout=60)
-                switched.wait(timeout=0.25)  # use_config waits for this load
-
-    handler = HoldFirstLoad()
-    root_logger = logging.getLogger()
-    saved_path = config._PROCESS_CONFIG.path
-    saved_loaded = config._PROCESS_CONFIG.loaded
-    saved_settings = dict(settings)
-    errors: list[BaseException] = []
-
-    def run_reader() -> None:
-        try:
-            api.info.chip(api.ChipParams(list_revisions=True))
-        except BaseException as exc:  # pragma: no cover - surfaced below
-            errors.append(exc)
-
-    def run_switcher() -> None:
-        try:
-            switcher_calling.set()
-            api.use_config(second)
-            switched.set()
-        except BaseException as exc:  # pragma: no cover - surfaced below
-            errors.append(exc)
-
-    root_logger.addHandler(handler)
-    try:
-        config.set_config_path(first)
-        config._PROCESS_CONFIG.loaded = False
-        settings.clear()
-        reader = threading.Thread(target=run_reader)
-        reader.start()
-        assert loading.wait(timeout=60)
-        switcher = threading.Thread(target=run_switcher)
-        switcher.start()
-        reader.join(timeout=60)
-        switcher.join(timeout=60)
-        assert not errors, errors
-        assert (
-            config.get_config_path(),
-            Path(config.settings["output_directory"]),
-        ) == (
-            second.resolve(),
-            tmp_path / "two",
-        )
-    finally:
-        root_logger.removeHandler(handler)
-        config._PROCESS_CONFIG.path = saved_path
-        config._PROCESS_CONFIG.loaded = saved_loaded
-        settings.clear()
-        settings.update(saved_settings)
+    assert done.returncode == 0, done.stderr
+    path, output_directory = json.loads(done.stdout.splitlines()[-1])
+    assert (Path(path), Path(output_directory)) == (
+        second.resolve(),
+        tmp_path / "two",
+    )
 
 
 def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
