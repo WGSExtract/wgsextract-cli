@@ -16,6 +16,7 @@ from scripts.ci_scan_cache import digest, shared_entries
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
+    PACKAGED_ASSET_READERS,
     ROOT,
     SCHEMA_SCRIPT_READERS,
     SITE_SOURCE_VALIDATORS,
@@ -1496,6 +1497,252 @@ def _is_verified_in_process_cli(tree: ast.Module) -> bool:
     )
 
 
+_VCF_TRUSTED_HELPERS = frozenset(
+    {
+        "_real_build_parser",
+        "_cached_parser_for",
+        "cached_lazy_parser",
+        "cached_eager_parser",
+        "install_cached_build_parser",
+        "fast_run_wgsextract",
+        "fast_parse_and_dispatch",
+    }
+)
+
+
+def _verified_functools_cache_bindings(
+    tree: ast.Module,
+) -> tuple[set[str], set[str], set[str]]:
+    """Return unshadowed, never-rebound top-level ``(functools_mods, cache_fns, lru_cache_fns)``."""
+    nodes = list(ast.walk(tree))
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    shadowed, _ = _index_name_uses(nodes, parents)
+    rebound, import_counts = _mutated_or_rebound_names(nodes, shadowed)
+    functools_mods: set[str] = set()
+    cache_fns: set[str] = set()
+    lru_cache_fns: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name == "functools":
+                    local = alias.asname or "functools"
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        functools_mods.add(local)
+        elif (
+            isinstance(stmt, ast.ImportFrom)
+            and stmt.level == 0
+            and stmt.module == "functools"
+        ):
+            for alias in stmt.names:
+                if alias.name == "cache":
+                    local = alias.asname or "cache"
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        cache_fns.add(local)
+                elif alias.name == "lru_cache":
+                    local = alias.asname or "lru_cache"
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        lru_cache_fns.add(local)
+    return functools_mods, cache_fns, lru_cache_fns
+
+
+def _is_verified_cache_decorator(
+    decorator: ast.expr,
+    functools_mods: set[str],
+    cache_fns: set[str],
+    lru_cache_fns: set[str],
+) -> bool:
+    """Accept only verified ``@functools.cache`` / ``@cache`` / ``@functools.lru_cache(...)``."""
+    if isinstance(decorator, ast.Name):
+        return decorator.id in cache_fns or decorator.id in lru_cache_fns
+    if (
+        isinstance(decorator, ast.Attribute)
+        and isinstance(decorator.value, ast.Name)
+        and decorator.value.id in functools_mods
+        and decorator.attr in {"cache", "lru_cache"}
+    ):
+        return True
+    if isinstance(decorator, ast.Call):
+        func = decorator.func
+        is_lru = (isinstance(func, ast.Name) and func.id in lru_cache_fns) or (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id in functools_mods
+            and func.attr == "lru_cache"
+        )
+        if not is_lru:
+            return False
+        literal_ok = (int, bool, type(None))
+        return all(
+            isinstance(arg, ast.Constant) and isinstance(arg.value, literal_ok)
+            for arg in decorator.args
+        ) and all(
+            kw.arg in {"maxsize", "typed"}
+            and isinstance(kw.value, ast.Constant)
+            and isinstance(kw.value.value, literal_ok)
+            for kw in decorator.keywords
+        )
+    return False
+
+
+def _has_no_trusted_helper_rebindings(
+    tree: ast.Module, funcs: dict[str, ast.FunctionDef]
+) -> bool:
+    """Reject duplicate definitions, rebindings, deletions, or imports of trusted VCF helpers."""
+    top_defs: dict[str, int] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef) and stmt.name in _VCF_TRUSTED_HELPERS:
+            top_defs[stmt.name] = top_defs.get(stmt.name, 0) + 1
+            if top_defs[stmt.name] > 1:
+                return False
+    seen_defs: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in _VCF_TRUSTED_HELPERS:
+                seen_defs[node.name] = seen_defs.get(node.name, 0) + 1
+                if funcs.get(node.name) is not node:
+                    return False
+        elif isinstance(node, ast.arg):
+            if node.arg in _VCF_TRUSTED_HELPERS:
+                return False
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            if node.id in _VCF_TRUSTED_HELPERS:
+                return False
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            if any(name in _VCF_TRUSTED_HELPERS for name in node.names):
+                return False
+        else:
+            for name in _VCF_TRUSTED_HELPERS:
+                if _is_non_name_rebind(node, name):
+                    return False
+    return all(count == 1 for count in seen_defs.values())
+
+
+def _is_verified_real_build_parser_getter(
+    funcs: dict[str, ast.FunctionDef],
+    functools_mods: set[str],
+    cache_fns: set[str],
+    lru_cache_fns: set[str],
+) -> bool:
+    """Verify ``_real_build_parser()`` is an unshadowed 0-arg getter for ``cli.parser.build_parser``."""
+    rbp = funcs.get("_real_build_parser")
+    if rbp is None:
+        return False
+    if not all(
+        _is_verified_cache_decorator(dec, functools_mods, cache_fns, lru_cache_fns)
+        for dec in rbp.decorator_list
+    ):
+        return False
+    if (
+        rbp.args.posonlyargs
+        or rbp.args.args
+        or rbp.args.kwonlyargs
+        or rbp.args.vararg is not None
+        or rbp.args.kwarg is not None
+    ):
+        return False
+    imports, body = _strip_docstring_and_imports(rbp.body)
+    if (
+        len(imports) != 1
+        or imports[0].level != 0
+        or len(imports[0].names) != 1
+        or len(body) != 1
+        or not isinstance(body[0], ast.Return)
+        or rbp.body[-1] is not body[0]
+    ):
+        return False
+    imp = imports[0]
+    alias = imp.names[0]
+    local = alias.asname or alias.name
+    ret = body[0].value
+    if imp.module == f"{APP_PREFIX}cli" and alias.name == "parser":
+        return (
+            isinstance(ret, ast.Attribute)
+            and ret.attr == "build_parser"
+            and isinstance(ret.value, ast.Name)
+            and ret.value.id == local
+        )
+    if imp.module == CLI_PARSER and alias.name == "build_parser":
+        return isinstance(ret, ast.Name) and ret.id == local
+    return False
+
+
+def _is_real_build_parser_invocation(node: ast.Call) -> bool:
+    """True for ``_real_build_parser()(...)``."""
+    return (
+        isinstance(node.func, ast.Call)
+        and isinstance(node.func.func, ast.Name)
+        and node.func.func.id == "_real_build_parser"
+        and not node.func.args
+        and not node.func.keywords
+    )
+
+
+def _is_verified_direct_build_parser_call(
+    tree: ast.Module,
+    cpf: ast.FunctionDef,
+    cpf_imports: list[ast.ImportFrom],
+    ret_call: ast.Call,
+) -> bool:
+    """Verify ``ret_call`` invokes an unshadowed ``wgsextract_cli.cli.parser.build_parser`` binding."""
+    nodes = list(ast.walk(tree))
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    shadowed, _ = _index_name_uses(nodes, parents)
+    rebound, import_counts = _mutated_or_rebound_names(nodes, shadowed)
+    bp_fns: set[str] = set()
+    parser_mods: set[str] = set()
+    for imp in cpf_imports:
+        if imp.level != 0:
+            return False
+        if imp.module == CLI_PARSER:
+            for alias in imp.names:
+                if alias.name != "build_parser":
+                    return False
+                local = alias.asname or "build_parser"
+                if local not in rebound and import_counts.get(local, 0) == 1:
+                    bp_fns.add(local)
+        elif imp.module == f"{APP_PREFIX}cli":
+            for alias in imp.names:
+                if alias.name != "parser":
+                    return False
+                local = alias.asname or "parser"
+                if local not in rebound and import_counts.get(local, 0) == 1:
+                    parser_mods.add(local)
+        else:
+            return False
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.level == 0:
+            if stmt.module == CLI_PARSER:
+                for alias in stmt.names:
+                    if alias.name == "build_parser":
+                        local = alias.asname or "build_parser"
+                        if local not in rebound and import_counts.get(local, 0) == 1:
+                            bp_fns.add(local)
+            elif stmt.module == f"{APP_PREFIX}cli":
+                for alias in stmt.names:
+                    if alias.name == "parser":
+                        local = alias.asname or "parser"
+                        if local not in rebound and import_counts.get(local, 0) == 1:
+                            parser_mods.add(local)
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name == CLI_PARSER and alias.asname is not None:
+                    local = alias.asname
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        parser_mods.add(local)
+    # Reject any local `import` statement inside _cached_parser_for.
+    if any(isinstance(sub, ast.Import) for sub in ast.walk(cpf)):
+        return False
+    func = ret_call.func
+    if isinstance(func, ast.Name):
+        return func.id in bp_fns
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "build_parser"
+        and isinstance(func.value, ast.Name)
+        and func.value.id in parser_mods
+    )
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1507,43 +1754,127 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         if required not in funcs:
             return False
-    # _cached_parser_for(..., lazy) must call build_parser(lazy=lazy).
-    cpf = funcs["_cached_parser_for"]
-    bp_calls = [
-        n for n in ast.walk(cpf) if isinstance(n, ast.Call) and _is_build_parser_call(n)
-    ]
-    if (
-        len(bp_calls) != 1
-        or bp_calls[0].args
-        or len(bp_calls[0].keywords) != 1
-        or bp_calls[0].keywords[0].arg != "lazy"
-        or not (
-            isinstance(bp_calls[0].keywords[0].value, ast.Name)
-            and bp_calls[0].keywords[0].value.id == "lazy"
-        )
+    if any(
+        isinstance(node, ast.ImportFrom)
+        and any(alias.name == "*" for alias in node.names)
+        for node in ast.walk(tree)
     ):
         return False
-    # cached_lazy_parser() must return _cached_parser_for(..., True).
-    clp_imports, clp_body = _strip_docstring_and_imports(
-        funcs["cached_lazy_parser"].body
-    )
+    if not _has_no_trusted_helper_rebindings(tree, funcs):
+        return False
+    functools_mods, cache_fns, lru_cache_fns = _verified_functools_cache_bindings(tree)
+    # _cached_parser_for must use only verified cache decorators and no *args/**kwargs.
+    cpf = funcs["_cached_parser_for"]
+    if not all(
+        _is_verified_cache_decorator(dec, functools_mods, cache_fns, lru_cache_fns)
+        for dec in cpf.decorator_list
+    ):
+        return False
+    if cpf.args.vararg is not None or cpf.args.kwarg is not None:
+        return False
+    posonly_params = [arg.arg for arg in cpf.args.posonlyargs]
+    regular_params = [arg.arg for arg in cpf.args.args]
+    pos_params = posonly_params + regular_params
+    kwonly_params = [arg.arg for arg in cpf.args.kwonlyargs]
+    if "lazy" not in set(pos_params) | set(kwonly_params) or any(
+        (
+            isinstance(sub, ast.Name)
+            and sub.id == "lazy"
+            and isinstance(sub.ctx, (ast.Store, ast.Del))
+        )
+        or _is_non_name_rebind(sub, "lazy")
+        for sub in ast.walk(cpf)
+    ):
+        return False
+    # Verify the actual return statement directly returns build_parser(lazy=lazy)
+    # or _real_build_parser()(lazy=lazy), with only benign `del ...` before it.
+    cpf_imports, cpf_body = _strip_docstring_and_imports(cpf.body)
+    if (
+        not cpf_body
+        or not all(isinstance(stmt, ast.Delete) for stmt in cpf_body[:-1])
+        or not isinstance(cpf_body[-1], ast.Return)
+        or cpf.body[-1] is not cpf_body[-1]
+        or not isinstance(cpf_body[-1].value, ast.Call)
+    ):
+        return False
+    ret_call = cpf_body[-1].value
+    if not (
+        not ret_call.args
+        and len(ret_call.keywords) == 1
+        and ret_call.keywords[0].arg == "lazy"
+        and isinstance(ret_call.keywords[0].value, ast.Name)
+        and ret_call.keywords[0].value.id == "lazy"
+    ):
+        return False
+    if _is_real_build_parser_invocation(ret_call):
+        if cpf_imports or not _is_verified_real_build_parser_getter(
+            funcs, functools_mods, cache_fns, lru_cache_fns
+        ):
+            return False
+        rbp_names = [
+            sub
+            for sub in ast.walk(cpf)
+            if isinstance(sub, ast.Name) and sub.id == "_real_build_parser"
+        ]
+        if len(rbp_names) != 1:
+            return False
+    elif not _is_verified_direct_build_parser_call(tree, cpf, cpf_imports, ret_call):
+        return False
+    # cached_lazy_parser() must be undecorated, 0-arg, and return _cached_parser_for(...)
+    # with every argument validly bound and `lazy` bound to True.
+    clp = funcs["cached_lazy_parser"]
+    if (
+        clp.decorator_list
+        or clp.args.posonlyargs
+        or clp.args.args
+        or clp.args.kwonlyargs
+        or clp.args.vararg is not None
+        or clp.args.kwarg is not None
+    ):
+        return False
+    clp_imports, clp_body = _strip_docstring_and_imports(clp.body)
     if (
         clp_imports
         or len(clp_body) != 1
         or not isinstance(clp_body[0], ast.Return)
         or not isinstance(clp_body[0].value, ast.Call)
-        or not (
-            isinstance(clp_body[0].value.func, ast.Name)
-            and clp_body[0].value.func.id == "_cached_parser_for"
-            and len(clp_body[0].value.args) == 3
-            and isinstance(clp_body[0].value.args[2], ast.Constant)
-            and clp_body[0].value.args[2].value is True
-        )
     ):
+        return False
+    clp_call = clp_body[0].value
+    if not (
+        isinstance(clp_call.func, ast.Name)
+        and clp_call.func.id == "_cached_parser_for"
+        and not any(isinstance(arg, ast.Starred) for arg in clp_call.args)
+        and len(clp_call.args) <= len(pos_params)
+    ):
+        return False
+    bound_args: dict[str, ast.expr] = dict(zip(pos_params, clp_call.args, strict=False))
+    allowed_kw_params = set(regular_params) | set(kwonly_params)
+    for kw in clp_call.keywords:
+        if kw.arg is None or kw.arg not in allowed_kw_params or kw.arg in bound_args:
+            return False
+        bound_args[kw.arg] = kw.value
+    required_pos = set(pos_params[: len(pos_params) - len(cpf.args.defaults)])
+    required_kwonly = {
+        arg.arg
+        for arg, default in zip(cpf.args.kwonlyargs, cpf.args.kw_defaults, strict=True)
+        if default is None
+    }
+    if not (required_pos | required_kwonly) <= set(bound_args):
+        return False
+    lazy_bound = bound_args.get("lazy")
+    if not (isinstance(lazy_bound, ast.Constant) and lazy_bound.value is True):
         return False
     # fast_run_wgsextract(*argv) -> parse_args(*cached_lazy_parser(), list(argv)); args.func(args).
     frw = funcs["fast_run_wgsextract"]
-    if frw.args.vararg is None or frw.args.args:
+    if (
+        frw.decorator_list
+        or frw.args.posonlyargs
+        or frw.args.args
+        or frw.args.kwonlyargs
+        or frw.args.vararg is None
+        or frw.args.kwarg is not None
+    ):
         return False
     frw_vname = frw.args.vararg.arg
     _, frw_body = _strip_docstring_and_imports(frw.body)
@@ -1570,7 +1901,14 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         return False
     # fast_parse_and_dispatch(argv) -> parse_args(*cached_lazy_parser(), list(argv)); dispatch_command(args, explicit).
     fpd = funcs["fast_parse_and_dispatch"]
-    if len(fpd.args.args) != 1:
+    if (
+        fpd.decorator_list
+        or fpd.args.posonlyargs
+        or len(fpd.args.args) != 1
+        or fpd.args.kwonlyargs
+        or fpd.args.vararg is not None
+        or fpd.args.kwarg is not None
+    ):
         return False
     fpd_pname = fpd.args.args[0].arg
     _, fpd_body = _strip_docstring_and_imports(fpd.body)
@@ -3984,12 +4322,19 @@ def select_tests(
         if is_ci:
             selected.update(policy_tests & tests.keys())
         schema = schema_path(path)
+        packaged_readers = PACKAGED_ASSET_READERS.get(path)
+        known_packaged_asset = bool(
+            packaged_readers
+            and (root / path).is_file()
+            and all(reader in by_path for reader in packaged_readers)
+        )
         if not known_only and (
             path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
             or (
                 path.startswith("src/wgsextract_cli/")
                 and not path.endswith(".py")
                 and not schema
+                and not known_packaged_asset
             )
             # Shared test modules select their importers through the graph;
             # non-Python test scripts/fixtures with declared readers narrow below.
@@ -4026,6 +4371,8 @@ def select_tests(
             )
         if schema:
             readers.update(SCHEMA_SCRIPT_READERS)
+        if packaged_readers:
+            readers.update(packaged_readers)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
         reader_closures = direct_closures if is_ci else closures
@@ -4038,6 +4385,8 @@ def select_tests(
             selected.add(path)
         if path in by_path:
             (ci_modules if is_ci else changed_modules).add(by_path[path])
+        elif known_packaged_asset and packaged_readers:
+            changed_modules.update(by_path[reader] for reader in packaged_readers)
         elif not known_only and not schema and path not in TOOL_CONFIG_READERS:
             if path.startswith("src/wgsextract_cli/") or (
                 not readers
