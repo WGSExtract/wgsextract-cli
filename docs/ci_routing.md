@@ -624,7 +624,7 @@ Use the existing ready router, not a separate path allowlist:
 
 | Routed work | Local candidates beyond generic |
 |---|---|
-| CLI source/tests, shared runtime inputs, assets/native files read by CLI tests, or broad fallback | Non-empty CLI lanes: Ubuntu → Linux x64; macOS → macOS ARM64; Windows → Windows x64; ARM64 → Linux ARM64. Routed optional integrations add Linux x64 for CLI changes. |
+| CLI source/tests, shared runtime inputs, assets/native files read by CLI tests, or broad fallback | Non-empty CLI lanes: Ubuntu → Linux x64; macOS → macOS ARM64; Windows → Windows x64; ARM64 → Linux ARM64 (when Linux ARM64 platform-relevant paths changed; full ARM64 runs nightly). Routed optional integrations add Linux x64 for CLI changes. |
 | Prose, docs, site or CI policy/workflows without CLI inputs | None. Keep routed docs, site, policy, OS smoke and optional-tool checks hosted if not covered. The owner prose fast path still applies. |
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 

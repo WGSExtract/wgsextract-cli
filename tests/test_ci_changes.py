@@ -15,6 +15,8 @@ from typing import Any as Any
 import pytest as pytest
 
 from scripts import pr_checks_ready as pr_checks_ready
+from scripts.ci_certifications import required_layers
+from scripts.ci_changes import gui_ci_routes
 from scripts.ci_changes import queue_test_targets as queue_test_targets
 from scripts.ci_changes import queue_windows_required as queue_windows_required
 from scripts.ci_changes import routes as routes
@@ -915,3 +917,99 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
     assert scans <= marked_test_modules(ROOT, "REPOSITORY_GUARD"), (
         "Mark repository-wide scans with REPOSITORY_GUARD = True"
     )
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected_workflows", "expected_next_browser"),
+    [
+        (
+            [
+                "gui/examples/WGSExtract/scripts/windows/run-wgsextract-env.ps1",
+                "gui/app/tests/wgsextract-missing-pixi-environment.test.mjs",
+            ],
+            False,
+            False,
+        ),
+        (["gui/app/web/packagers/tauri/src/main.rs"], False, False),
+        (["gui/tools/tasks.py", "gui/scripts/dev_setup.sh"], False, False),
+        ([".github/workflows/gui-dev-setup.yml"], True, False),
+        ([".github/workflows/gui-ci.yml"], True, True),
+        ([".github/actions/setup-gui/action.yml"], True, True),
+        (["gui/next/src/routes/library/model.ts"], False, True),
+        (["gui/app/shared/localization.ts"], False, True),
+        (["gui/app/web/src/server/action-runner.ts"], False, True),
+        (["gui/resources/BuiltinStrings/strings.en.toml"], False, True),
+        (["daemon/cmd/wgsextractd/main.go"], False, True),
+        (["policy/defaults/clinical.json"], False, True),
+        (["src/wgsextract_cli/server/openapi.py"], False, True),
+        (["unknown/gui-input.txt"], False, True),
+    ],
+)
+def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
+    paths: list[str], expected_workflows: bool, expected_next_browser: bool
+) -> None:
+    assert gui_ci_routes(paths) == {
+        "workflows": expected_workflows,
+        "next_browser": expected_next_browser,
+    }
+
+
+def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
+    empty_routing_checkout: Path, tmp_path: Path
+) -> None:
+    script = empty_routing_checkout / "gui/examples/WGSExtract/scripts/sample.ps1"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("Write-Output 'ok'\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", script.relative_to(empty_routing_checkout).as_posix()],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Edit GUI example script",
+        ],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    output = tmp_path / "gui-output.txt"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_changes.py"),
+            "--gui",
+            "--base",
+            "HEAD^1",
+            "--head",
+            "HEAD",
+            "--output",
+            str(output),
+        ],
+        cwd=empty_routing_checkout,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    expected = "workflows=false\nnext_browser=false\n"
+    assert result.stdout == expected
+    assert output.read_text(encoding="utf-8") == expected
+
+
+def test_2292_required_layers_follow_arm64_platform_relevance() -> None:
+    pure_python = ["src/wgsextract_cli/core/microarray/formats.py"]
+    pure_lanes = os_selection(pure_python, ["tests/test_table_writer.py"], cli=True)
+    assert "linux-arm64" not in required_layers(pure_lanes, optional_tools=False)
+
+    platform_edit = ["src/wgsextract_cli/core/dependencies.py"]
+    platform_lanes = os_selection(
+        platform_edit, ["tests/test_table_writer.py"], cli=True
+    )
+    assert "linux-arm64" in required_layers(platform_lanes, optional_tools=False)

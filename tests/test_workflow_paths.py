@@ -278,3 +278,44 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
     workflows = triggered_workflows([path], "pull_request", action="ready_for_review")
     assert "gui-ci.yml" in workflows
     assert ("gui-rust.yml" in workflows) is native
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("gui/scripts/dev_setup.sh", True),
+        ("gui/scripts/dev_setup.ps1", True),
+        ("gui/scripts/dev_setup.py", True),
+        ("gui/scripts/smoke-dev.py", True),
+        ("gui/Makefile", True),
+        ("gui/make.ps1", True),
+        ("gui/pyproject.toml", True),
+        ("gui/uv.lock", True),
+        ("gui/app/package-lock.json", True),
+        ("gui/next/package-lock.json", True),
+        ("gui/app/scripts/run-tauri.mjs", True),
+        ("gui/app/web/packagers/tauri/src/main.rs", True),
+        ("daemon/go.mod", True),
+        (".github/workflows/gui-dev-setup.yml", True),
+        (".github/actions/setup-gui/action.yml", True),
+        ("gui/next/src/routes/library/model.ts", False),
+        ("gui/app/web/src/server/action-runner.ts", False),
+        ("gui/app/tests/conformance.test.mjs", False),
+        ("gui/examples/WGSExtract/pages/library.json", False),
+        ("gui/resources/BuiltinStrings/strings.en.toml", False),
+    ],
+)
+def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
+    path: str, expected: bool
+) -> None:
+    selected = triggered_workflows([path], "pull_request", action="ready_for_review")
+    assert ("gui-dev-setup.yml" in selected) is expected
+
+
+def test_2292_gui_ci_gates_workflows_and_next_browser_via_changes_job() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/gui-ci.yml"
+    ).read_text(encoding="utf-8")
+    assert "scripts/ci_changes.py --gui --base HEAD^1 --head HEAD" in workflow
+    assert "needs.changes.outputs.workflows == 'true'" in workflow
+    assert "needs.changes.outputs.next_browser == 'true'" in workflow
