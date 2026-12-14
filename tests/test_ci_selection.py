@@ -2888,6 +2888,23 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
                 "def fast_run_wgsextract(*argv, cached_lazy_parser=cached_eager_parser):\n",
             ),
         ),
+        (
+            "dead_import_after_return",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return make_parser(lazy=lazy)\n"
+                "    from wgsextract_cli.cli.parser import build_parser as make_parser\n",
+            ),
+        ),
+        (
+            "wildcard_module_import_shadows_parser",
+            "from wgsextract_cli.cli.parser import build_parser\n"
+            "from other_mod import *\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return build_parser(lazy=lazy)",
+            ),
+        ),
     ],
 )
 def test_2292_vcf_cli_helpers_real_build_parser_fails_closed(

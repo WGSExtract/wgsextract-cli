@@ -1647,6 +1647,7 @@ def _is_verified_real_build_parser_getter(
         or len(imports[0].names) != 1
         or len(body) != 1
         or not isinstance(body[0], ast.Return)
+        or rbp.body[-1] is not body[0]
     ):
         return False
     imp = imports[0]
@@ -1753,6 +1754,12 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         if required not in funcs:
             return False
+    if any(
+        isinstance(node, ast.ImportFrom)
+        and any(alias.name == "*" for alias in node.names)
+        for node in ast.walk(tree)
+    ):
+        return False
     if not _has_no_trusted_helper_rebindings(tree, funcs):
         return False
     functools_mods, cache_fns, lru_cache_fns = _verified_functools_cache_bindings(tree)
@@ -1786,6 +1793,7 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         not cpf_body
         or not all(isinstance(stmt, ast.Delete) for stmt in cpf_body[:-1])
         or not isinstance(cpf_body[-1], ast.Return)
+        or cpf.body[-1] is not cpf_body[-1]
         or not isinstance(cpf_body[-1].value, ast.Call)
     ):
         return False
