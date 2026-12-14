@@ -32,13 +32,30 @@ _REAL_SAMTOOLS = (
 )
 
 
-def _is_real_samtools(exe: str, expected: Path, env: Mapping[str, str] | None) -> bool:
-    path_env = env.get("PATH") if env is not None else None
-    resolved = (
-        shutil.which(exe, path=path_env)
-        if os.sep not in exe and "/" not in exe
-        else exe
-    )
+def _env_path(env: Mapping[str, str]) -> str | None:
+    if os.name == "nt":
+        for key, value in env.items():
+            if key.upper() == "PATH":
+                return value if isinstance(value, str) and value else None
+        return None
+    value = env.get("PATH")
+    return value if isinstance(value, str) and value else None
+
+
+def _is_real_samtools(exe: str, expected: Path, env: Any) -> bool:
+    if os.sep in exe or "/" in exe:
+        resolved: str | None = exe
+    elif env is not None:
+        # `utils.popen` always supplies `restricted_hts_env` (which copies PATH);
+        # never fall back to parent PATH when a custom env omits/empties PATH.
+        if not isinstance(env, Mapping):
+            return False
+        env_path = _env_path(env)
+        if env_path is None:
+            return False
+        resolved = shutil.which(exe, path=env_path)
+    else:
+        resolved = shutil.which(exe)
     if not resolved:
         return False
     try:
@@ -48,19 +65,14 @@ def _is_real_samtools(exe: str, expected: Path, env: Mapping[str, str] | None) -
 
 
 def _rewrite_collate_threads(
-    command: Sequence[str], expected: Path, env: Mapping[str, str] | None
+    command: Sequence[str], expected: Path, env: Any
 ) -> list[str] | None:
     cmd = [str(part) for part in command]
-    if len(cmd) < 5 or cmd[1] != "collate" or "-u" not in cmd or "-O" not in cmd:
+    if len(cmd) != 8 or cmd[1:7] != ["collate", "-u", "-O", "-@", "1", "-"]:
         return None
     if not _is_real_samtools(cmd[0], expected, env):
         return None
-    for idx in range(2, len(cmd) - 1):
-        if cmd[idx] == "-@" and cmd[idx + 1] != "0":
-            rewritten = list(cmd)
-            rewritten[idx + 1] = "0"
-            return rewritten
-    return None
+    return [*cmd[:5], "0", *cmd[6:]]
 
 
 @pytest.fixture(autouse=True)
@@ -91,9 +103,8 @@ def _fast_temp_publication_ops(
             **kwargs: Any,
         ) -> Any:
             if not kwargs.get("shell") and isinstance(command, (list, tuple)):
-                env = kwargs.get("env")
                 rewritten = _rewrite_collate_threads(
-                    command, expected, env if isinstance(env, Mapping) else None
+                    command, expected, kwargs.get("env")
                 )
                 if rewritten is not None:
                     return current_spawn(self, key, rewritten, **kwargs)

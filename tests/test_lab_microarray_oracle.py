@@ -6,8 +6,9 @@ import gzip
 import hashlib
 import shutil
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -29,9 +30,22 @@ _TEMPLATE_FILES: tuple[tuple[str, str], ...] = (
     ("workload/microarray", f"{STEM}_CombinedKit_reasons.tsv"),
     ("workload/microarray", f"{STEM}_23andMe_V5.zip"),
 )
-_REAL_KIT_LINES: Any = None
-_KIT_LINES_CACHE: dict[bytes, tuple[str, ...]] = {}
-_BCFTOOLS_QUERY_CACHE: dict[tuple[str, str, tuple[str, ...], bytes], str] = {}
+
+
+@pytest.fixture(scope="session")
+def _oracle_caches() -> Iterator[
+    tuple[
+        dict[bytes, tuple[str, ...]],
+        dict[tuple[str, str, tuple[str, ...], bytes], str],
+    ]
+]:
+    kit_lines_cache: dict[bytes, tuple[str, ...]] = {}
+    bcftools_query_cache: dict[tuple[str, str, tuple[str, ...], bytes], str] = {}
+    try:
+        yield kit_lines_cache, bcftools_query_cache
+    finally:
+        kit_lines_cache.clear()
+        bcftools_query_cache.clear()
 
 
 def _build_template(root: Path) -> None:
@@ -109,14 +123,17 @@ def export(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
+    _oracle_caches: tuple[
+        dict[bytes, tuple[str, ...]],
+        dict[tuple[str, str, tuple[str, ...], bytes], str],
+    ],
 ) -> tuple[Oracle, Path, Path]:
-    global _REAL_KIT_LINES
     monkeypatch.syspath_prepend(str(LAB_SCRIPTS))
     import scripts.installlab.oracle as oracle_mod
     from scripts.installlab.oracle import Oracle
 
-    if _REAL_KIT_LINES is None:
-        _REAL_KIT_LINES = oracle_mod.kit_lines
+    kit_lines_cache, bcftools_query_cache = _oracle_caches
+    real_kit_lines = oracle_mod.kit_lines
 
     tool = get_tool_path("bcftools")
     assert tool is not None
@@ -142,19 +159,19 @@ def export(
                     tuple(args[:-1]),
                     hashlib.sha256(target.read_bytes()).digest(),
                 )
-                cached = _BCFTOOLS_QUERY_CACHE.get(key)
+                cached = bcftools_query_cache.get(key)
                 if cached is None:
                     cached = real_run_tool(current, tool_name, *args)
-                    _BCFTOOLS_QUERY_CACHE[key] = cached
+                    bcftools_query_cache[key] = cached
                 return cached
         return real_run_tool(current, tool_name, *args)
 
     def _cached_kit_lines(path: Path) -> tuple[str, ...]:
         digest = hashlib.sha256(path.read_bytes()).digest()
-        cached = _KIT_LINES_CACHE.get(digest)
+        cached = kit_lines_cache.get(digest)
         if cached is None:
-            cached = tuple(_REAL_KIT_LINES(path))
-            _KIT_LINES_CACHE[digest] = cached
+            cached = tuple(real_kit_lines(path))
+            kit_lines_cache[digest] = cached
         return cached
 
     monkeypatch.setattr(current, "run_tool", _cached_run_tool)

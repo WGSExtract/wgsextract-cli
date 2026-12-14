@@ -9,7 +9,7 @@ import shlex
 import shutil
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,19 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 _PYSAM_LOCK = threading.Lock()
 
 
-def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+def _env_path(env: Mapping[str, str]) -> str | None:
+    if os.name == "nt":
+        for key, value in env.items():
+            if key.upper() == "PATH":
+                return value if isinstance(value, str) and value else None
+        return None
+    value = env.get("PATH")
+    return value if isinstance(value, str) and value else None
+
+
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any | None, Any, Any]:
     """Install fast_htslib_queries with pid <= 0 terminate_trees filtering and
     strict executable/flag guards."""
     from wgsextract_cli.core import utils as core_utils
@@ -69,7 +81,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Any | None:
             with suppress(OSError):
                 allowed_exes.add(Path(configured).resolve())
     if not allowed_exes:
-        return None
+        return None, real_terminate, _safe_terminate
 
     real_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
@@ -92,10 +104,19 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Any | None:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         exe = str(cmd[0])
         env = kwargs.get("env")
-        path_env = env.get("PATH") if isinstance(env, Mapping) else None
-        candidate = (
-            exe if os.sep in exe or "/" in exe else shutil.which(exe, path=path_env)
-        )
+        if os.sep in exe or "/" in exe:
+            candidate: str | None = exe
+        elif env is not None:
+            # `utils.run_command` supplies `restricted_hts_env` (which copies PATH);
+            # never fall back to parent PATH when a custom env omits/empties PATH.
+            if not isinstance(env, Mapping):
+                return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            env_path = _env_path(env)
+            if env_path is None:
+                return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            candidate = shutil.which(exe, path=env_path)
+        else:
+            candidate = shutil.which(exe)
         if not candidate:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         try:
@@ -107,19 +128,31 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Any | None:
         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
-    return _guarded_spawn
+    return _guarded_spawn, real_terminate, _safe_terminate
 
 
 @pytest.fixture(autouse=True)
 def _fast_contamination_runtime(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
-) -> None:
+) -> Iterator[None]:
     xdg_cache = shared_basetemp_cache(tmp_path_factory, "contamination-xdg")
     xdg_cache.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_cache))
-    guarded_spawn = _install_guarded_fast_htslib(monkeypatch)
+    guarded_spawn, real_terminate, safe_terminate = _install_guarded_fast_htslib(
+        monkeypatch
+    )
     trusted = (guarded_spawn,) if guarded_spawn is not None else ()
     install_session_probe_cache(monkeypatch, tmp_path_factory, trusted_spawns=trusted)
+    try:
+        yield
+    finally:
+        for name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (name == "wgsextract_cli" or name.startswith("wgsextract_cli."))
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate
 
 
 def _fast_sam_to_bam(lines: list[str], bam_path: Path) -> str:
