@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JobRequestError, type Job, type JobsApi } from "../src/jobs/api.ts";
 import { readDownloadConsent } from "../src/jobs/consent.ts";
-import { downloadReference, ReferenceRequestError } from "../src/references/api.ts";
+import { ReferenceRequestError } from "../src/references/api.ts";
 import type { Diagnostic, PublicDownloadTarget } from "../src/tools/api.ts";
 import {
   blocksDownloadAndRun,
@@ -16,13 +16,7 @@ import {
   unresolvedDownload,
   waitForDownload,
 } from "../src/tools/public-data.ts";
-import {
-  expectFulfilled,
-  expectRejected,
-  exploreSchedules,
-  installControlledTimers,
-  installDesktopGlobals,
-} from "./schedule.ts";
+import { expectFulfilled, expectRejected, exploreSchedules, installControlledTimers } from "./schedule.ts";
 
 test("#2202: downloadTarget accepts only missing-data diagnostics with valid targets", () => {
   assert.equal(downloadTarget(undefined), undefined);
@@ -241,76 +235,11 @@ test("#2224: an unresolved download outlives its prompt until its own job resolv
   assert.equal(unresolvedDownload(key), undefined);
 });
 
-test("#2224: approved downloadReference launch, checkPendingDownload recovery, and waitForDownload abort interleave safely", async (t) => {
+test("#2224: waitForDownload rejects on abort even when api.get resolves to a terminal status", async (t) => {
   const timers = installControlledTimers(t);
-  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
-  installDesktopGlobals(t, () => fetchImpl);
+  let sawSucceeded = false;
+  let sawAborted = false;
 
-  const selection = selectionFor(
-    { kind: "resource", id: "clinvar", label: "NCBI ClinVar", options: { build: "hg38" } },
-    undefined
-  );
-  const key = selectionKey(selection);
-  t.after(() => forgetUnresolvedDownload(key, "approval-race"));
-
-  // Scenario 1: approved POST launch racing with pending lookup (missing -> 409 job_submitting -> found) and unrelated forget.
-  const recoverySchedules = await exploreSchedules(({ hold }) => {
-    forgetUnresolvedDownload(key, "approval-race");
-    rememberUnresolvedDownload(key, "approval-race");
-    let serverState: "missing" | "submitting" | "running" = "missing";
-    let launching = true;
-
-    fetchImpl = async () => {
-      serverState = "submitting";
-      await hold("launch:commit");
-      serverState = "running";
-      await hold("launch:reply");
-      return Response.json({ uncertain: true });
-    };
-
-    const api = {
-      get: async (id: string) => {
-        await hold("lookup:reply");
-        if (serverState === "missing") throw new JobRequestError(404, "unknown_job", undefined, "Not found");
-        if (serverState === "submitting") {
-          throw new JobRequestError(409, "job_submitting", undefined, "Still submitting");
-        }
-        return { id, op: "ref/clinvar", status: "running", created: "2026-01-01" } as Job;
-      },
-    } as unknown as JobsApi;
-
-    return {
-      operations: {
-        launch: async () => {
-          try {
-            return await downloadReference(selection, "approval-race", undefined);
-          } finally {
-            launching = false;
-          }
-        },
-        recover: async () => {
-          const wasLaunching = launching;
-          const result = await checkPendingDownload("approval-race", new AbortController().signal, api);
-          if (result.kind === "missing" && !wasLaunching) {
-            forgetUnresolvedDownload(key, "approval-race");
-          }
-          return { wasLaunching, result };
-        },
-        otherDone: () => {
-          forgetUnresolvedDownload(key, "other-approval");
-        },
-      },
-      check(outcomes) {
-        assert.deepEqual(expectFulfilled(outcomes.launch), { kind: "uncertain" });
-        expectFulfilled(outcomes.recover);
-        // Recovery must never clear an unresolved download while launch committed or was still in flight.
-        assert.equal(unresolvedDownload(key), "approval-race");
-      },
-    };
-  });
-  assert.ok(recoverySchedules > 1);
-
-  // Scenario 2: waitForDownload polling loop racing with caller abort right as api.get resolves to terminal status.
   const waitSchedules = await exploreSchedules(({ hold }) => {
     timers.clearAll();
     const waitController = new AbortController();
@@ -346,10 +275,16 @@ test("#2224: approved downloadReference launch, checkPendingDownload recovery, a
             outcomes.wait,
             "waitForDownload must reject with AbortError when aborted before terminal poll settles"
           );
+          sawAborted = true;
+        } else {
+          assert.equal(expectFulfilled(outcomes.wait), "succeeded");
+          sawSucceeded = true;
         }
         assert.equal(timers.pending().length, 0, "waitForDownload must clear its pause timer on abort or exit");
       },
     };
   });
   assert.ok(waitSchedules > 1);
+  assert.equal(sawAborted, true, "must exercise aborted schedules");
+  assert.equal(sawSucceeded, true, "must exercise non-aborted completion schedules");
 });

@@ -580,7 +580,60 @@ test("#2224: racing readReferences snapshots, clearReferencesCache, and token sw
   });
   assert.ok(schedules > 1);
 
-  // Scenario 2: session token switches while readReferences is in flight -> never tag tok-1 data under tok-2.
+  // Scenario 2: a newer read B that fails (503) or aborts must not block an earlier valid read A from caching.
+  for (const failureMode of ["http-503", "abort"] as const) {
+    const failedNewerSchedules = await exploreSchedules(({ hold }) => {
+      globals.setToken("tok-1");
+      clearReferencesCache();
+      const cA = new AbortController();
+      const cB = new AbortController();
+
+      fetchImpl = async (_input, init) => {
+        const parsed = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { force?: boolean };
+        if (parsed.force) {
+          await hold("b:reply");
+          if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          return new Response(JSON.stringify({ error: "busy" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        await hold("a:reply");
+        return Response.json(makeInventory(true));
+      };
+
+      const readA = readReferences(cA.signal);
+      const readB = readReferences(cB.signal, { force: true });
+      const both = Promise.allSettled([readA, readB]);
+      return {
+        operations: {
+          settle: () => both,
+          ...(failureMode === "abort"
+            ? {
+                abortB: () => {
+                  cB.abort();
+                },
+              }
+            : {}),
+        },
+        check(outcomes) {
+          const [outcomeA, outcomeB] = expectFulfilled<
+            [PromiseSettledResult<Inventory>, PromiseSettledResult<Inventory>]
+          >(outcomes.settle);
+          assert.equal(outcomeA.status, "fulfilled");
+          assert.equal(outcomeB.status, "rejected");
+          assert.equal(
+            cachedReferences()?.status.annotations.clinvar?.hg38?.installed,
+            true,
+            `failed/aborted newer read (${failureMode}) must not block valid in-flight read A from caching`
+          );
+        },
+      };
+    });
+    assert.ok(failedNewerSchedules > 1);
+  }
+
+  // Scenario 3: session token switches while readReferences is in flight -> never tag tok-1 data under tok-2.
   const tokenSchedules = await exploreSchedules(({ hold }) => {
     globals.setToken("tok-1");
     clearReferencesCache();

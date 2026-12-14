@@ -665,8 +665,7 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
 
         return {
           operations: {
-            wait64: () => p64,
-            wait256: () => p256,
+            settle: () => Promise.all([p64, p256]),
             invalidate: () => {
               invalidated = true;
               if (mode === "invalidate-200") invalidatePersonPhoto(personId);
@@ -674,8 +673,9 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
             },
           },
           check(outcomes) {
-            expectFulfilled<PhotoLease | null>(outcomes.wait64)?.release();
-            expectFulfilled<PhotoLease | null>(outcomes.wait256)?.release();
+            const [lease64, lease256] = expectFulfilled<[PhotoLease | null, PhotoLease | null]>(outcomes.settle);
+            lease64?.release();
+            lease256?.release();
             expectFulfilled(outcomes.invalidate);
             assert.deepEqual(
               staleFetchesAfterInvalidate,
@@ -696,6 +696,72 @@ test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait 
     );
     assert.ok(schedules > 1);
   }
+
+  // Two-avatar-version schedule: syncing avatar B while avatar A's sibling waiter is still exiting
+  // must cancel A's waiter without canceling B's valid sibling waiter.
+  const twoVersionSchedules = await exploreSchedules(({ hold }) => {
+    invalidatePersonPhoto(personId);
+    env.createdUrls.length = 0;
+    env.revokedUrls.length = 0;
+    const scope = new AbortController();
+    const staleAFetchesAfterSync: string[] = [];
+    let syncedB = false;
+
+    fetchImpl = async (input, init) => {
+      const url = requestUrl(input);
+      const isA = url.includes("etag-1");
+      const size = url.includes("size=256") ? 256 : 64;
+      if (isA && syncedB) staleAFetchesAfterSync.push(url);
+      if (isA) {
+        await hold(`a${size}:reply`);
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return new Response(null, { status: 404 });
+      }
+      if (size === 64) {
+        await hold("b64:reply");
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return new Response(new Uint8Array([1, 2]), {
+          status: 200,
+          headers: { etag: `"${"b".repeat(32)}-t64"` },
+        });
+      }
+      return new Response(new Uint8Array([3, 4]), {
+        status: 200,
+        headers: { etag: `"${"b".repeat(32)}-t256"` },
+      });
+    };
+
+    const a64 = acquirePersonPhoto(personId, sampleAvatar, false, scope.signal, 64);
+    const a256 = acquirePersonPhoto(personId, sampleAvatar, false, scope.signal, 256);
+    const b64 = acquirePersonPhoto(personId, updatedAvatar, false, scope.signal, 64);
+    const b256 = acquirePersonPhoto(personId, updatedAvatar, false, scope.signal, 256);
+
+    return {
+      operations: {
+        settle: () => Promise.all([a64, a256, b64, b256]),
+        syncB: () => {
+          syncedB = true;
+          syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+        },
+      },
+      check(outcomes) {
+        const [la64, la256, lb64, lb256] = expectFulfilled<
+          [PhotoLease | null, PhotoLease | null, PhotoLease | null, PhotoLease | null]
+        >(outcomes.settle);
+        assert.ok(lb64, "syncing avatar B must keep B's 64px load alive");
+        assert.ok(lb256, "syncing avatar B while A's waiter exits must not cancel B's valid 256px sibling waiter");
+        assert.equal(cachedPersonPhoto(personId, updatedAvatar, 256), lb256.url);
+        assert.deepEqual(staleAFetchesAfterSync, [], "stale avatar A waiter must not start a fetch after sync B");
+        la64?.release();
+        la256?.release();
+        lb64.release();
+        lb256.release();
+        invalidatePersonPhoto(personId);
+        assert.deepEqual([...env.revokedUrls].sort(), [...env.createdUrls].sort());
+      },
+    };
+  });
+  assert.ok(twoVersionSchedules > 1);
 
   // Focused microtask race: real readLibrary (remote) finishes on the same turn as a 404 64px fetch
   // while 256px is waiting on the 64px sibling.
@@ -851,13 +917,14 @@ test("#2191: racing readLibrary snapshots never let a slower stale snapshot over
       if (url.endsWith("/v1/library")) {
         const readNo = ++libReads;
         await hold(`lib${readNo}:reply`);
+        // Stale read 1 omits Grace; fresh read 2 retains Grace (so a missing latestLibraryRead guard evicts Grace!).
         const people =
           readNo === 1
-            ? [
+            ? [{ id: adaId, name: "Ada", avatar: sampleAvatar, files: [] }]
+            : [
                 { id: adaId, name: "Ada", avatar: sampleAvatar, files: [] },
                 { id: graceId, name: "Grace", avatar: graceAvatar, files: [] },
-              ]
-            : [{ id: adaId, name: "Ada", avatar: sampleAvatar, files: [] }];
+              ];
         return new Response(JSON.stringify({ version: `v${readNo}`, people, unassigned: [], unlisted: [] }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -877,24 +944,19 @@ test("#2191: racing readLibrary snapshots never let a slower stale snapshot over
     const readNew = readLibrary(scope.signal, false, false);
     return {
       operations: {
-        oldSnapshot: () => readOld,
-        newSnapshot: () => readNew,
+        snapshots: () => Promise.all([readOld, readNew]),
         loadGrace: async () => {
           const lease = await acquirePersonPhoto(graceId, graceAvatar, false, scope.signal);
           lease?.release();
         },
       },
-      check(outcomes, trace) {
-        expectFulfilled(outcomes.oldSnapshot);
-        expectFulfilled(outcomes.newSnapshot);
+      check(outcomes) {
+        expectFulfilled(outcomes.snapshots);
         expectFulfilled(outcomes.loadGrace);
-        if (trace.indexOf("grace-photo:reply") < trace.indexOf("lib2:reply")) {
-          assert.equal(
-            cachedPersonPhoto(graceId, graceAvatar),
-            undefined,
-            "slower readOld must never prevent readNew from evicting Grace's photo"
-          );
-        }
+        assert.ok(
+          cachedPersonPhoto(graceId, graceAvatar),
+          "slower stale readOld (without Grace) must never evict Grace's photo retained by newer readNew"
+        );
         scope.abort();
         assert.deepEqual([...env.revokedUrls].sort(), [...env.createdUrls].sort());
       },

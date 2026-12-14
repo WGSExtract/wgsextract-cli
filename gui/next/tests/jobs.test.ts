@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { exploreSchedules, installControlledTimers } from "./schedule.ts";
+import { expectFulfilled, expectRejected, exploreSchedules, installControlledTimers } from "./schedule.ts";
 import {
   backgroundJobs,
   createJobsApi,
@@ -595,16 +595,23 @@ test("#2644: createJobsApi().follow stops delivering events immediately upon cal
     globalThis.fetch = originalFetch;
   });
 
+  let sawDeliveredTerminal = false;
+  let sawStallRejection = false;
+
   const schedules = await exploreSchedules(({ hold }) => {
     timers.clearAll();
     const controller = new AbortController();
     const eventsAfterAbort: string[] = [];
     const seen: string[] = [];
+    let stallFired = false;
     const encoder = new TextEncoder();
 
     fetchImpl = async (_input, init) => {
       await hold("headers:reply");
-      if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (init?.signal?.aborted) {
+        const reason: unknown = init.signal.reason;
+        throw reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
+      }
       let sent = false;
       return new Response(
         new ReadableStream<Uint8Array>({
@@ -640,10 +647,10 @@ test("#2644: createJobsApi().follow stops delivering events immediately upon cal
           controller.abort();
         },
         stallTimer: () => {
-          timers.fireNext();
+          stallFired = timers.fireNext();
         },
       },
-      check() {
+      check(outcomes, trace) {
         assert.deepEqual(
           eventsAfterAbort,
           [],
@@ -654,8 +661,28 @@ test("#2644: createJobsApi().follow stops delivering events immediately upon cal
           "trailing block after aborting on terminal status must not fire"
         );
         assert.equal(timers.pending().length, 0, "follow must clear header and heartbeat timers on exit");
+
+        const abortIdx = trace.indexOf("abort:start");
+        const stallIdx = trace.indexOf("stallTimer:start");
+        const chunkIdx = trace.indexOf("chunk:1");
+        if (chunkIdx !== -1 && chunkIdx < abortIdx && (!stallFired || chunkIdx < stallIdx)) {
+          // Chunk arrived before external abort or stall: terminal status must be delivered, trailing progress skipped.
+          expectFulfilled(outcomes.follow);
+          assert.deepEqual(seen, ["status"], "terminal status event must be delivered when chunk wins");
+          sawDeliveredTerminal = true;
+        } else if (stallFired && stallIdx < abortIdx) {
+          // Header or heartbeat timeout fired before external abort: follow must reject with timeout/stall error.
+          const reason = expectRejected(outcomes.follow);
+          assert.match(
+            reason instanceof Error ? reason.message : String(reason),
+            /timed out waiting for headers|stalled/
+          );
+          sawStallRejection = true;
+        }
       },
     };
   });
   assert.ok(schedules > 1);
+  assert.equal(sawDeliveredTerminal, true, "must verify terminal event delivery when chunk wins");
+  assert.equal(sawStallRejection, true, "must verify rejection when header/heartbeat stall timer wins");
 });

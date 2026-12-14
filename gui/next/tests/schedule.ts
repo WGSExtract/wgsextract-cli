@@ -87,6 +87,8 @@ export function createControlledTimers(): ControlledTimers {
     },
     clearAll() {
       for (const task of tasks) task.cleared = true;
+      tasks.length = 0;
+      delays.length = 0;
     },
   };
 }

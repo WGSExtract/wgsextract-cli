@@ -56,12 +56,7 @@ interface SiblingWaiter {
 
 const photoCache = new Map<string, CachedPhoto>();
 const inflight = new Map<string, InflightPhoto>();
-const photoGeneration = new Map<string, number>();
 const siblingWaiters = new Set<SiblingWaiter>();
-
-function bumpGeneration(personId: string): void {
-  photoGeneration.set(personId, (photoGeneration.get(personId) ?? 0) + 1);
-}
 
 function slotKey(personId: string, size?: PhotoThumbSize): string {
   return `${personId}:${size ?? "full"}`;
@@ -234,7 +229,6 @@ export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): P
 }
 
 export function invalidatePersonPhoto(personId: string): void {
-  bumpGeneration(personId);
   for (const waiter of siblingWaiters) {
     if (waiter.personId === personId) waiter.invalidated = true;
   }
@@ -256,28 +250,21 @@ export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avata
   for (const person of people) {
     activeKeys.set(person.id, person.avatar ? basePhotoKey(person.id, person.avatar) : null);
   }
-  const invalidated = new Set<string>();
   for (const waiter of siblingWaiters) {
     if (!activeKeys.has(waiter.personId) || activeKeys.get(waiter.personId) !== waiter.baseKey) {
       waiter.invalidated = true;
-      invalidated.add(waiter.personId);
     }
   }
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
-      invalidated.add(entry.personId);
       evictEntry(slot, entry);
     }
   }
   for (const [requestKey, entry] of [...inflight.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
-      invalidated.add(entry.personId);
       inflight.delete(requestKey);
       entry.controller.abort();
     }
-  }
-  for (const personId of invalidated) {
-    bumpGeneration(personId);
   }
 }
 
@@ -411,7 +398,6 @@ async function loadPersonPhotoEntry(
     // Another size may already be downloading an original that fills this slot too.
     const sibling = siblingInflight(remote, baseKey, size);
     if (sibling) {
-      const generation = photoGeneration.get(personId) ?? 0;
       const waiter: SiblingWaiter = { personId, baseKey, invalidated: false };
       siblingWaiters.add(waiter);
       try {
@@ -419,12 +405,7 @@ async function loadPersonPhotoEntry(
       } finally {
         siblingWaiters.delete(waiter);
       }
-      if (
-        signal.aborted ||
-        waiter.invalidated ||
-        sibling.entry.controller.signal.aborted ||
-        (photoGeneration.get(personId) ?? 0) !== generation
-      ) {
+      if (signal.aborted || waiter.invalidated || sibling.entry.controller.signal.aborted) {
         return null;
       }
       const derived = liveEntry(personId, avatar, size);

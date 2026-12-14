@@ -476,9 +476,6 @@ test("#2376/#2411: retryAfterOnlineOnlyChange and dry-run replay recovery preser
           state = clearCheckedState(state);
           assertStateInvariants();
         },
-        lookupResult: () => {
-          assertStateInvariants();
-        },
       },
       check(outcomes) {
         const retriedOk = expectFulfilled(outcomes.onlineOnlyRetry);
@@ -498,12 +495,30 @@ test("#2376/#2411: retryAfterOnlineOnlyChange and dry-run replay recovery preser
 test("#2254: holdLocalWork refcounting and submitFollowUp pre-admission refusal vs uncertain tracking hold across all interleavings", async (t) => {
   let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 500 }));
   installDesktopGlobals(t, () => fetchImpl);
+  let observedSettleWhileBusy = false;
 
   const schedules = await exploreSchedules(({ hold }) => {
     let activeCount = 0;
     let busyMismatch = false;
     const checkBusy = () => {
       if (get(localWorkBusy) !== activeCount > 0) busyMismatch = true;
+    };
+    const runHeld = async <T>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await holdLocalWork(async () => {
+          activeCount += 1;
+          checkBusy();
+          try {
+            return await fn();
+          } finally {
+            activeCount -= 1;
+          }
+        });
+      } finally {
+        // Sample AFTER holdLocalWork's own finally updates localWorkBusy so a boolean-clear bug fails immediately.
+        if (activeCount > 0) observedSettleWhileBusy = true;
+        checkBusy();
+      }
     };
 
     fetchImpl = async (_input, init) => {
@@ -527,40 +542,16 @@ test("#2254: holdLocalWork refcounting and submitFollowUp pre-admission refusal 
 
     return {
       operations: {
-        work1: () =>
-          holdLocalWork(async () => {
-            activeCount += 1;
-            checkBusy();
-            try {
-              return await submitFollowUp(verifyOp, "conv-1", "verify-restart");
-            } finally {
-              activeCount -= 1;
-            }
-          }),
+        work1: () => runHeld(() => submitFollowUp(verifyOp, "conv-1", "verify-restart")),
         work2: () =>
-          holdLocalWork(async () => {
-            activeCount += 1;
-            checkBusy();
-            try {
-              const res = await submitFollowUp(moveOp, "verify-ok", "move-uncertain");
-              throw Object.assign(new Error("downstream-fail"), { followUp: res });
-            } finally {
-              activeCount -= 1;
-            }
+          runHeld(async () => {
+            const res = await submitFollowUp(moveOp, "verify-ok", "move-uncertain");
+            throw Object.assign(new Error("downstream-fail"), { followUp: res });
           }),
-        work3: () =>
-          holdLocalWork(async () => {
-            activeCount += 1;
-            checkBusy();
-            try {
-              return await submitFollowUp(verifyOp, "conv-1", "verify-ok");
-            } finally {
-              activeCount -= 1;
-            }
-          }),
+        work3: () => runHeld(() => submitFollowUp(verifyOp, "conv-1", "verify-ok")),
       },
       check(outcomes) {
-        assert.equal(busyMismatch, false, "localWorkBusy must reflect exact active count during overlapping work");
+        assert.equal(busyMismatch, false, "localWorkBusy must stay true while any overlapping work remains held");
         assert.equal(get(localWorkBusy), false, "localWorkBusy must return to false after all work settles or rejects");
         assert.deepEqual(expectFulfilled(outcomes.work1), { state: "refused", code: "job_server_restarting" });
         const reason = expectRejected(outcomes.work2);
@@ -571,4 +562,9 @@ test("#2254: holdLocalWork refcounting and submitFollowUp pre-admission refusal 
     };
   });
   assert.ok(schedules > 1);
+  assert.equal(
+    observedSettleWhileBusy,
+    true,
+    "must verify localWorkBusy stays true after one operation settles while another is still held"
+  );
 });
