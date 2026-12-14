@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib
+from tests.htslib_helpers import write_fasta as _build_fasta
 from tests.test_lineage_haplogroups import _vcf
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.reference_evidence import (
@@ -24,6 +25,23 @@ from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
 
 pytestmark = needs_htslib
 
+_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
+
+
+def write_fasta(path: Path, seqs: dict[str, str]) -> Path:
+    key = tuple(sorted(seqs.items()))
+    cached = _FASTA_CACHE.get(key)
+    if cached is None:
+        built = _build_fasta(path, seqs)
+        cached = (built.read_bytes(), Path(f"{built}.fai").read_bytes())
+        _FASTA_CACHE[key] = cached
+        return built
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(cached[0])
+    Path(f"{path}.fai").write_bytes(cached[1])
+    return path
+
+
 META = (
     '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">\n'
     '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
@@ -31,6 +49,73 @@ META = (
     '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
     '##FORMAT=<ID=FT,Number=1,Type=String,Description="Sample filter">\n'
 )
+
+
+def _predict(path, output, tree, reference, *, assume=False):
+    result = CommandResult(command="lineage y")
+    with collecting(result):
+        file = analyze(
+            Path(path),
+            output,
+            build="hg38",
+            tree=tree,
+            reference=reference,
+            assume_reference=assume,
+        )
+    with file.open(encoding="utf-8") as stream:
+        hg = next(csv.DictReader(stream, delimiter="\t"))["Hg"]
+    return hg, result, output
+
+
+@pytest.fixture(scope="module")
+def _r1b_shared(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("r1b-reference")
+    tree_path = root / "tree.json"
+    tree_path.write_text(
+        json.dumps(
+            {
+                'ROOT (Y-Chromosome "Adam")': ["AB"],
+                "AB": ["E", "R1b"],
+                "E": [],
+                "R1b": ["R1b1"],
+                "R1b1": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    panel = root / "positions.txt"
+    panel.write_text(
+        "Y\tAB\tAB\t100\tA>G\tA\tG\n"
+        "Y\tE\tE\t110\tA>G\tA\tG\n"
+        + "".join(
+            f"Y\tR{pos}\t{'R1b1' if pos == 202 else 'R1b'}\t{pos}\tA>G\tA\tG\n"
+            for pos in range(200, 203)
+        ),
+        encoding="utf-8",
+    )
+    tree = file_tree(tree_path, panel, "hg38")
+    sequence = list("A" * 1000)
+    for pos in (110, 200, 201, 202):
+        sequence[pos - 1] = "G"
+    reference = write_fasta(root / "reference.fa", {"chrY": "".join(sequence)})
+    variant = "chrY\t100\t.\tA\tG\t60\tPASS\t.\tGT:DP:GQ\t1:20:60\n"
+    variants = _vcf(root / "variants.vcf.gz", {"chrY": 1000}, variant, META)
+    all_sites = _vcf(
+        root / "all-sites.vcf.gz",
+        {"chrY": 1000},
+        variant + "chrY\t110\t.\tG\t.\t60\tPASS\t.\tGT:DP:GQ\t0:20:60\n",
+        META,
+    )
+    return {
+        "tree": tree,
+        "reference": reference,
+        "variant": variant,
+        "variants_run": _predict(variants, root / "variants", tree, reference),
+        "all_sites_run": _predict(all_sites, root / "all-sites", tree, reference),
+        "upstream_run": _predict(
+            variants, root / "upstream", tree, reference, assume=True
+        ),
+    }
 
 
 def test_1729_gvcf_block_depth_does_not_trigger_low_pass_hint(tmp_path, native_tables):
@@ -49,38 +134,11 @@ def test_1729_gvcf_block_depth_does_not_trigger_low_pass_hint(tmp_path, native_t
 @pytest.mark.parametrize("reference_alt", ["<NON_REF>", "<*>", "."])
 @pytest.mark.parametrize("quality_model", ["gq", "bcftools", "provenance"])
 def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
-    tmp_path, reference_alt, quality_model
+    tmp_path, _r1b_shared, reference_alt, quality_model
 ):
-    tree_path = tmp_path / "tree.json"
-    tree_path.write_text(
-        json.dumps(
-            {
-                'ROOT (Y-Chromosome "Adam")': ["AB"],
-                "AB": ["E", "R1b"],
-                "E": [],
-                "R1b": ["R1b1"],
-                "R1b1": [],
-            }
-        ),
-        encoding="utf-8",
-    )
-    panel = tmp_path / "positions.txt"
-    panel.write_text(
-        "Y\tAB\tAB\t100\tA>G\tA\tG\n"
-        "Y\tE\tE\t110\tA>G\tA\tG\n"
-        + "".join(
-            f"Y\tR{pos}\t{'R1b1' if pos == 202 else 'R1b'}\t{pos}\tA>G\tA\tG\n"
-            for pos in range(200, 203)
-        ),
-        encoding="utf-8",
-    )
-    tree = file_tree(tree_path, panel, "hg38")
-    sequence = list("A" * 1000)
-    for pos in (110, 200, 201, 202):
-        sequence[pos - 1] = "G"
-    reference = write_fasta(tmp_path / "reference.fa", {"chrY": "".join(sequence)})
-    variant = "chrY\t100\t.\tA\tG\t60\tPASS\t.\tGT:DP:GQ\t1:20:60\n"
-    variants = _vcf(tmp_path / "variants.vcf.gz", {"chrY": 1000}, variant, META)
+    tree = _r1b_shared["tree"]
+    reference = _r1b_shared["reference"]
+    variant = _r1b_shared["variant"]
     gvcf = _vcf(
         tmp_path / "reference-blocks.vcf.gz",
         {"chrY": 1000},
@@ -95,30 +153,8 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
             else ""
         ),
     )
-    all_sites = _vcf(
-        tmp_path / "all-sites.vcf.gz",
-        {"chrY": 1000},
-        variant + "chrY\t110\t.\tG\t.\t60\tPASS\t.\tGT:DP:GQ\t0:20:60\n",
-        META,
-    )
 
-    def prediction(path, mode, assume=False):
-        output = tmp_path / mode
-        result = CommandResult(command="lineage y")
-        with collecting(result):
-            file = analyze(
-                Path(path),
-                output,
-                build="hg38",
-                tree=tree,
-                reference=reference,
-                assume_reference=assume,
-            )
-        with file.open(encoding="utf-8") as stream:
-            hg = next(csv.DictReader(stream, delimiter="\t"))["Hg"]
-        return hg, result, output
-
-    hg, result, output = prediction(variants, "variants")
+    hg, result, output = _r1b_shared["variants_run"]
     assert not hg.startswith("R1b") and hg != "E"
     warning = next(
         w for w in result.warnings if w.code == "y_reference_evidence_missing"
@@ -127,13 +163,15 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
     with (output / "variants" / "variants.fmf").open(encoding="utf-8") as stream:
         failed = list(csv.DictReader(stream, delimiter="\t"))
     assert {r["pos"] for r in failed} == {"110", "200", "201", "202"}
-    for path, mode in ((gvcf, "gvcf"), (all_sites, "all-sites")):
-        hg, result, _ = prediction(path, mode)
+    for hg, result, _ in (
+        _predict(gvcf, tmp_path / "gvcf", tree, reference),
+        _r1b_shared["all_sites_run"],
+    ):
         assert hg == "E"
         assert not any(
             w.code == "y_reference_evidence_missing" for w in result.warnings
         )
-    hg, result, output = prediction(variants, "upstream", assume=True)
+    hg, result, output = _r1b_shared["upstream_run"]
     assert hg == "R1b1"
     assert any(w.code == "y_reference_assumed" for w in result.warnings)
     assert json.loads((output / "run.json").read_text(encoding="utf-8"))[
