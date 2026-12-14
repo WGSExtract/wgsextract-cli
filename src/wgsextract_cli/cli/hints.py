@@ -15,7 +15,7 @@ from wgsextract_cli.commands._next_steps import NEXT_STEPS
 from wgsextract_cli.commands._next_steps import quote as quote
 from wgsextract_cli.core.results import CommandResult, FileRecord
 
-from .help import _heading, use_color
+from ._style import _heading, use_color
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 

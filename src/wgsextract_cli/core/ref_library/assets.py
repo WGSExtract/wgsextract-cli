@@ -546,6 +546,16 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
+def resolve_status_library(ref: Path | None) -> str:
+    """``ref``, else config reference_library, else reference_fasta's library,
+    else the default library."""
+    from wgsextract_cli.core.config import settings
+
+    if ref:
+        return reference_library_of(ref)
+    return configured_reference_library(settings)
+
+
 def read_fai_lengths(
     fasta: PathInput,
     *,

@@ -13,6 +13,7 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
+from wgsextract_cli.cli import _style as cli_style
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import hints, parser
 from wgsextract_cli.commands._advanced_options import ADVANCED_OPTIONS, COMMON_ADVANCED
@@ -248,7 +249,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
 command_metadata = {{
     "_advanced_options", "_certification", "_command_needs", "_help_catalog",
-    "_help_topics", "_messages", "registry",
+    "_help_topics", "_messages", "_registry_metadata", "registry",
 }}
 implementations = {{
     "wgsextract_cli.core.ancestry",
@@ -441,7 +442,7 @@ class _Tty(io.StringIO):
 def test_colour_only_on_a_terminal_without_no_color(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.setattr(cli_help, "_WINDOWS", False)
+    monkeypatch.setattr(cli_style, "_WINDOWS", False)
     assert cli_help.use_color(_Tty()) and not cli_help.use_color(io.StringIO())
     monkeypatch.setenv("NO_COLOR", "1")
     assert not cli_help.use_color(_Tty())
@@ -450,10 +451,10 @@ def test_colour_only_on_a_terminal_without_no_color(monkeypatch):
 def test_no_colour_when_a_windows_console_refuses_ansi(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.setattr(cli_help, "_WINDOWS", True)
-    monkeypatch.setattr(cli_help, "_enable_windows_vt", lambda fd: False)
+    monkeypatch.setattr(cli_style, "_WINDOWS", True)
+    monkeypatch.setattr(cli_style, "_enable_windows_vt", lambda fd: False)
     assert not cli_help.use_color(_Tty())
-    monkeypatch.setattr(cli_help, "_enable_windows_vt", lambda fd: True)
+    monkeypatch.setattr(cli_style, "_enable_windows_vt", lambda fd: True)
     assert cli_help.use_color(_Tty())
 
 
@@ -833,7 +834,7 @@ def _finished(command: str, *outputs: tuple[str, str]) -> CommandResult:
 def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatch):
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setattr(cli_help, "_WINDOWS", False)
+    monkeypatch.setattr(cli_style, "_WINDOWS", False)
     args = parser.argparse.Namespace(input="my genome.cram", genome=None)
     result = _finished("call small", ("/data/snps.vcf.gz", "vcf"))
 
@@ -855,8 +856,8 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
     hints.print_next_steps(args, result, tty := _Tty())
     assert tty.getvalue() == ""
 
-    monkeypatch.setattr(cli_help, "_WINDOWS", True)
-    monkeypatch.setattr(cli_help, "_enable_windows_vt", lambda fd: False)
+    monkeypatch.setattr(cli_style, "_WINDOWS", True)
+    monkeypatch.setattr(cli_style, "_enable_windows_vt", lambda fd: False)
     hints.print_next_steps(args, _finished("info"), tty := _Tty())
     assert (
         "--input 'my genome.cram'" in tty.getvalue()

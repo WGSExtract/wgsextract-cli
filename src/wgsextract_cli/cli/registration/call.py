@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_typed_subcommand
+from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.extract import CallMtParams, CallYParams
 from wgsextract_cli.api.vcf_specs.calling import (
     CallAllParams,
@@ -14,41 +14,8 @@ from wgsextract_cli.api.vcf_specs.calling import (
 from wgsextract_cli.api.vcf_specs.files import CallImputeParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._command_needs import (
-    _CALL,
-    HOURS,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-NEEDS = {
-    "call phase": _n(
-        HOURS, "bcftools", "samtools", "tabix", optional="longphase whatshap"
-    ),
-    "call impute": _n(
-        HOURS,
-        "bcftools",
-        "bgzip",
-        "samtools",
-        "tabix",
-        optional="GLIMPSE2_ligate GLIMPSE2_phase",
-    ),  # fmt: skip
-    "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sambamba sniffles"),
-    "call cnv": _n(HOURS, "bcftools", "bgzip", "delly", "samtools", "tabix"),
-    "call small": _n(
-        HOURS,
-        "samtools",
-        "tabix",
-        optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
-    ),
-    "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
-    "call y": _n(
-        MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
-    ),
-    "call mt": _n(MINUTES, *_CALL, optional="sambamba"),
-}
 
 cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
 cmd_ydna_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_vcf")

@@ -67,7 +67,7 @@ def _t2t_reference_files(
     """The files ``reads extract --region ymt --t2t``'s realignment reads: the T2T
     CHM13 v2.0 FASTA ``find_t2t_reference`` finds (fixed names, no listing)
     with its indexes and aligner indexes."""
-    from wgsextract_cli.commands._extract_yfull import find_t2t_reference
+    from wgsextract_cli.core.yfull_realign import find_t2t_reference
 
     fasta = find_t2t_reference(
         specified, allowed=guard.allows if guard is not None else None
@@ -428,11 +428,16 @@ def online_only_input_entries(
                 if references_only:
                     path = Path(expand_path(path))
                 if field.name == "ref" and isinstance(params, RefDenseSaParams):
-                    from wgsextract_cli.commands.ref.dense_sa import (
-                        reference_read_paths,
+                    from wgsextract_cli.core.dense_suffix_array import (
+                        dense_sa_read_paths,
                     )
 
-                    for candidate in reference_read_paths(params, path):
+                    for candidate in dense_sa_read_paths(
+                        path,
+                        delete=params.delete,
+                        list_files=params.list_files,
+                        interval=params.interval,
+                    ):
                         record(field.name, candidate)
                     continue
                 reference_argument = field.name in {"ref", "input_ref"}

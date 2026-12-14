@@ -25,7 +25,7 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
 )
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .preflight_analysis_data import Asset
 from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
 from .transport import Diagnostic
@@ -181,12 +181,12 @@ def t2t_diagnostics(
     prerequisites: set[Asset],
 ) -> list[Diagnostic]:
     """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
-    from wgsextract_cli.commands._extract_yfull import (
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+    from wgsextract_cli.core.yfull_realign import (
         T2T_CODE,
         T2T_FASTA,
         find_t2t_reference,
     )
-    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 
     fasta = find_t2t_reference(specified, allowed=guard.allows)
     if fasta is None:

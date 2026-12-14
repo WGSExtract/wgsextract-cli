@@ -54,14 +54,14 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 from wgsextract_cli.policy import load_default_policy
 
-from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
+from .disk_volumes import DiskAmount, VolumeKey, VolumeLookup
 from .library_people import (
     display_name,
     is_people_container,
     person_folder,
     unowned_processing_folder,
 )
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
 _LIBRARY_LIMITS = load_default_policy().limits.library

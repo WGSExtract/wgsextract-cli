@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.ancestry import (
     AncestryAdmixtureParams,
@@ -11,16 +11,7 @@ from wgsextract_cli.api._specs.ancestry import (
     AncestryRohParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import MINUTES, _n
 from wgsextract_cli.commands._messages.ancestry import CLI_HELP
-
-NEEDS = {
-    "ancestry admixture": _n(MINUTES, "samtools", optional="bcftools"),
-    "ancestry relate": _n(
-        MINUTES, "bcftools", "samtools", "somalier", optional="bgzip tabix"
-    ),
-    "ancestry roh": _n(MINUTES, "bcftools", "bgzip", "tabix"),
-}
 
 cmd_admixture = command_handler(
     "wgsextract_cli.commands.ancestry.admixture", "cmd_ancestry"

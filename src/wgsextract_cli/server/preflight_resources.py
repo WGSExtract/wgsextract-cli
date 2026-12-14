@@ -57,7 +57,7 @@ from wgsextract_cli.core.vcf_repair import (
 )
 from wgsextract_cli.core.warnings import expected_seconds
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .transport import DiskEstimate, Estimate
 
 _STEPS = {
