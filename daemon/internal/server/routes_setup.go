@@ -949,11 +949,20 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		writeHTTPError(w, herr, false)
 		return
 	}
-	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+	if s.mcpHandler != nil {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusConflict,
 			Code:    "workspace_move_unsupported",
-			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+			Message: "Workspace moves are not available while MCP mode is active.",
+		}, false)
+		return
+	}
+	prevWS := s.snapshotWorkspace()
+	if prevWS.nativeJobs != nil && prevWS.nativeJobs.HasActiveJobs() {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_move_busy",
+			Message: "Wait for running or queued jobs to finish before moving the workspace.",
 		}, false)
 		return
 	}
@@ -988,6 +997,58 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	}()
 
 	oldWS := s.activeWorkspaceDir()
+	// Snapshot native service options and stop idle nativeJobs BEFORE moving files
+	// so owner.guard and open handles never block directory relocation.
+	var (
+		hadNativeJobs bool
+		origJobsOpts  jobs.ManagerOptions
+		hadNativeLib  bool
+		origLibOpts   library.Options
+	)
+	if prevWS.nativeJobs != nil {
+		hadNativeJobs = true
+		origJobsOpts = prevWS.nativeJobs.RelocateOptions("", "")
+	}
+	if prevWS.nativeLibrary != nil {
+		hadNativeLib = true
+		origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
+	}
+	rebindNative := func(fromRoot, toRoot string) error {
+		var newMgr *jobs.Manager
+		if hadNativeJobs {
+			opts := origJobsOpts
+			if fromRoot != "" && toRoot != "" {
+				opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
+				opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
+			}
+			var merr error
+			newMgr, merr = jobs.NewManager(opts)
+			if merr != nil {
+				return merr
+			}
+		}
+		var newLib *library.Service
+		if hadNativeLib {
+			lopts := origLibOpts
+			if fromRoot != "" && toRoot != "" {
+				lopts = prevWS.nativeLibrary.RelocateOptions(fromRoot, toRoot)
+			}
+			newLib = library.NewService(lopts)
+		}
+		if hadNativeJobs || hadNativeLib {
+			s.rebindNativeServices(newMgr, newLib)
+		}
+		return nil
+	}
+	if hadNativeJobs || hadNativeLib {
+		s.detachWorkspaceForMove()
+		if prevWS.nativeJobs != nil {
+			stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
+			_ = prevWS.nativeJobs.Close(stopCtx)
+			stopCancel()
+		}
+	}
+
 	var (
 		newWorkspaceDir string
 		remaining       string
@@ -1006,6 +1067,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		})
 	}
 	if err != nil {
+		_ = rebindNative("", "")
 		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
 		return
 	}
@@ -1025,7 +1087,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	s.detachWorkspaceForMove()
 
 	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
-	// BEFORE emitting completion.
+	// BEFORE rebinding native services and emitting completion.
 	s.bundleMu.Lock()
 	if newWorkspaceDir != "" {
 		s.workspaceDir = newWorkspaceDir
@@ -1033,6 +1095,12 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, newWorkspaceDir)
 		}
 	}
+	s.bundleMu.Unlock()
+	if rerr := rebindNative(oldWS, newWorkspaceDir); rerr != nil {
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": "Moved workspace, but could not restart job manager: " + rerr.Error()})
+		return
+	}
+	s.bundleMu.Lock()
 	s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
 	s.bundleGeneration++
 	rev := s.workspaceMoveRevision

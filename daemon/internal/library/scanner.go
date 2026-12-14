@@ -199,6 +199,48 @@ func (s *Service) MyGenomesRoot() string {
 	return s.opts.MyGenomesRoot
 }
 
+func relocateLibraryPrefix(p, oldRoot, newRoot string) string {
+	if p == "" || oldRoot == "" || newRoot == "" {
+		return p
+	}
+	cleanP := filepath.Clean(p)
+	cleanOld := filepath.Clean(oldRoot)
+	cleanNew := filepath.Clean(newRoot)
+	if cleanP == cleanOld {
+		return cleanNew
+	}
+	rel, err := filepath.Rel(cleanOld, cleanP)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p
+	}
+	return filepath.Join(cleanNew, rel)
+}
+
+// RelocateOptions returns a copy of this Service's Options with paths inside
+// oldRoot rewritten to newRoot.
+func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	opts := s.opts
+	opts.RegistryPath = relocateLibraryPrefix(opts.RegistryPath, oldRoot, newRoot)
+	opts.MyGenomesRoot = relocateLibraryPrefix(opts.MyGenomesRoot, oldRoot, newRoot)
+	if opts.AllowedRoots != nil {
+		relocated := make([]string, len(opts.AllowedRoots))
+		for i, r := range opts.AllowedRoots {
+			relocated[i] = relocateLibraryPrefix(r, oldRoot, newRoot)
+		}
+		opts.AllowedRoots = relocated
+	}
+	if opts.BrowseRoots != nil {
+		relocated := make([]string, len(opts.BrowseRoots))
+		for i, r := range opts.BrowseRoots {
+			relocated[i] = relocateLibraryPrefix(r, oldRoot, newRoot)
+		}
+		opts.BrowseRoots = relocated
+	}
+	return opts
+}
+
 // StateDirInAllowedRoots reports whether the library.json parent directory falls inside
 // any configured allowed root, browse root, or authorized My Genomes root (matching
 // library_browse.py:state_dir_in_library_roots).

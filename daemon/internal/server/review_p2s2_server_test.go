@@ -509,55 +509,93 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	for _, tc := range []struct {
-		name string
-		cfg  Config
-	}{
-		{
-			name: "native_jobs_active",
-			cfg: Config{
-				APIToken:         testDesktopToken,
-				WorkspaceDir:     wsDir,
-				ConfigFilePath:   filepath.Join(wsDir, "config.toml"),
-				NativeJobManager: mgr,
-			},
-		},
-		{
-			name: "mcp_active",
-			cfg: Config{
-				APIToken:       testDesktopToken,
-				WorkspaceDir:   wsDir,
-				ConfigFilePath: filepath.Join(wsDir, "config.toml"),
-				MCPEnabled:     true,
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, err := New(tc.cfg)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			defer srv.Close()
-
-			ts := httptest.NewServer(srv.Handler())
-			defer ts.Close()
-			parsed, _ := url.Parse(ts.URL)
-			srv.SetListenPort(mustParsePort(t, parsed.Port()))
-			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-
-			resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
-				map[string]any{"folder": destDir},
-				map[string]string{auth.APITokenHeader: testDesktopToken},
-			)
-			if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"workspace_move_unsupported"`) {
-				t.Fatalf("expected 409 workspace_move_unsupported, got %d: %s", resp.StatusCode, body)
-			}
-			// Workspace directory must remain untouched at original path.
-			if _, err := os.Stat(filepath.Join(wsDir, "config.toml")); err != nil {
-				t.Fatalf("expected original workspace untouched: %v", err)
-			}
+	t.Run("mcp_active_refused", func(t *testing.T) {
+		srv, err := New(Config{
+			APIToken:       testDesktopToken,
+			WorkspaceDir:   wsDir,
+			ConfigFilePath: filepath.Join(wsDir, "config.toml"),
+			MCPEnabled:     true,
 		})
-	}
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer srv.Close()
+
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		parsed, _ := url.Parse(ts.URL)
+		srv.SetListenPort(mustParsePort(t, parsed.Port()))
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+		resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
+			map[string]any{"folder": destDir},
+			map[string]string{auth.APITokenHeader: testDesktopToken},
+		)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"workspace_move_unsupported"`) {
+			t.Fatalf("expected 409 workspace_move_unsupported, got %d: %s", resp.StatusCode, body)
+		}
+		if _, err := os.Stat(filepath.Join(wsDir, "config.toml")); err != nil {
+			t.Fatalf("expected original workspace untouched: %v", err)
+		}
+	})
+
+	t.Run("native_jobs_idle_relocates_and_rebinds", func(t *testing.T) {
+		moveWS := filepath.Join(t.TempDir(), "ws-src")
+		moveDest := filepath.Join(t.TempDir(), "ws-dest")
+		jobsInWS := filepath.Join(moveWS, "server", "jobs")
+		if err := os.MkdirAll(jobsInWS, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(moveWS, "config.toml"), []byte("output_directory = '"+filepath.Join(moveWS, "output")+"'\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		relocMgr, err := jobs.NewManager(jobs.ManagerOptions{
+			JobsDir:        jobsInWS,
+			ConfigPath:     filepath.Join(moveWS, "config.toml"),
+			Allowed:        []string{moveWS},
+			DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer relocMgr.Close(context.Background())
+
+		srv, err := New(Config{
+			APIToken:         testDesktopToken,
+			WorkspaceDir:     moveWS,
+			ConfigFilePath:   filepath.Join(moveWS, "config.toml"),
+			NativeJobManager: relocMgr,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer srv.Close()
+
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		parsed, _ := url.Parse(ts.URL)
+		srv.SetListenPort(mustParsePort(t, parsed.Port()))
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+		resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
+			map[string]any{"folder": moveDest},
+			map[string]string{auth.APITokenHeader: testDesktopToken},
+		)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"type":"complete"`) {
+			t.Fatalf("expected 200 SSE complete for idle native workspace move, got %d: %s", resp.StatusCode, body)
+		}
+		if _, err := os.Stat(filepath.Join(moveDest, "config.toml")); err != nil {
+			t.Fatalf("expected relocated config.toml at %s: %v", moveDest, err)
+		}
+		// Rebound native job manager must serve /v1/jobs cleanly from the new location.
+		jResp, jBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/jobs", nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+		if jResp.StatusCode != http.StatusOK || !strings.Contains(jBody, `"jobs"`) {
+			t.Fatalf("expected rebound /v1/jobs 200 after move, got %d: %s", jResp.StatusCode, jBody)
+		}
+		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
+			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
+		}
+	})
 }
 
 // P1-6: Shared preflight semaphore bounds BOTH HTTP /v1/estimate and MCP tools/list.

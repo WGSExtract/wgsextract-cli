@@ -1026,7 +1026,7 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 		upstream:      nil,
 		upstreamToken: "",
 		managed:       false,
-		nativeJobs:    s.workspace.nativeJobs,
+		nativeJobs:    nil,
 		nativeLibrary: nil,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
@@ -1045,6 +1045,19 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 	s.invalidateReferencesCache()
 	s.invalidateToolsCache()
 	return gen
+}
+
+func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
+	s.workspaceMu.Lock()
+	s.workspace.nativeJobs = mgr
+	s.workspace.nativeLibrary = lib
+	s.workspace.generation++
+	s.workspaceMu.Unlock()
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
+	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 }
 
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary

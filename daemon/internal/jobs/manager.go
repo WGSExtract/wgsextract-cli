@@ -291,6 +291,48 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 // JobsDir returns the directory storing durable job records and logs.
 func (m *Manager) JobsDir() string { return m.jobsDir }
 
+// HasActiveJobs reports whether any job is currently running, queued, or being admitted.
+func (m *Manager) HasActiveJobs() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.active) > 0 || len(m.queue) > 0 || len(m.submitting) > 0
+}
+
+func relocatePrefixPath(p, oldRoot, newRoot string) string {
+	if p == "" || oldRoot == "" || newRoot == "" {
+		return p
+	}
+	cleanP := filepath.Clean(p)
+	cleanOld := filepath.Clean(oldRoot)
+	cleanNew := filepath.Clean(newRoot)
+	if cleanP == cleanOld {
+		return cleanNew
+	}
+	rel, err := filepath.Rel(cleanOld, cleanP)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p
+	}
+	return filepath.Join(cleanNew, rel)
+}
+
+// RelocateOptions returns a copy of this Manager's ManagerOptions with paths
+// inside oldRoot rewritten to newRoot (or unchanged if oldRoot/newRoot are empty).
+func (m *Manager) RelocateOptions(oldRoot, newRoot string) ManagerOptions {
+	opts := m.opts
+	opts.JobsDir = relocatePrefixPath(m.jobsDir, oldRoot, newRoot)
+	opts.StateDir = relocatePrefixPath(opts.StateDir, oldRoot, newRoot)
+	opts.ConfigPath = relocatePrefixPath(opts.ConfigPath, oldRoot, newRoot)
+	opts.DefaultOutdir = relocatePrefixPath(opts.DefaultOutdir, oldRoot, newRoot)
+	if allowed := m.Allowed(); allowed != nil {
+		relocated := make([]string, len(allowed))
+		for i, root := range allowed {
+			relocated[i] = relocatePrefixPath(root, oldRoot, newRoot)
+		}
+		opts.Allowed = relocated
+	}
+	return opts
+}
+
 // Events returns the underlying SSE EventHub.
 func (m *Manager) Events() *EventHub { return m.hub }
 
