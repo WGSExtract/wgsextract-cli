@@ -38,13 +38,13 @@ NEEDS = {
     "reads align": _n(
         HOURS,
         *_SAM,
-        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 sambamba samblaster",
+        optional="bcftools bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 rgatk sambamba samblaster",
     ),
     "reads realign": _n(
         HOURS,
         *_SAM,
         optional=(
-            "bcftools bgzip bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 sambamba samblaster"
+            "bcftools bgzip bonefish bwa bwa-mem2 bwa-mem3 gatk minimap2 pbmm2 rgatk sambamba samblaster"
         ),
     ),
     "reads basecall": _n(

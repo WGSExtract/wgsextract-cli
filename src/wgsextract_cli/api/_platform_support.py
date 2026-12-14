@@ -199,16 +199,16 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:
-            if getattr(args, "gpu", False) and small_caller == "deepvariant":
-                require_gpu_host()
-            elif getattr(args, "gpu", False):
-                _require_for_option("parabricks")
-            elif small_caller == "gatk":
+            if small_caller == "gatk":
                 require_native_tool(
                     "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
                 )
             else:
                 require_native_tool("run_deepvariant")
+            if getattr(args, "gpu", False) and small_caller == "deepvariant":
+                require_gpu_host()
+            elif getattr(args, "gpu", False):
+                _require_for_option("parabricks")
         elif small_caller == "clair3":
             require_clair3_platform()
     if command == "call":

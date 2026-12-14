@@ -317,11 +317,28 @@ def _direct_regional_cram_index(
     return usable_htsjdk_crai(alignment)
 
 
+def _require_gatk_platform(*, require_java: bool = False) -> None:
+    """Enforce native host support for GATK before GPU/input setup without running gatk --version."""
+    if not require_java:
+        from wgsextract_cli.core.dependencies import get_tool_path
+        from wgsextract_cli.core.gatk_engines import configured_engine
+
+        engine = configured_engine()
+        if engine == "rgatk" or (
+            engine == "auto" and get_tool_path("rgatk") is not None
+        ):
+            require_native_tool("rgatk")
+            return
+    require_native_tool("gatk")
+
+
 def run_gatk(params: VcfGatkParams) -> None:
     from wgsextract_cli.core import reference_evidence as evidence
 
     from .caller_ploidy import GvcfEngine, call_partitioned
 
+    require_java = params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
+    _require_gatk_platform(require_java=require_java)
     if params.gpu and params.scatter:
         raise UsageError("GATK --scatter cannot be combined with --gpu.")
     if params.gpu:
@@ -433,6 +450,7 @@ def _run_gatk(
     ``read_index`` replaces the CRAM's own index when GATK reads it as is."""
     scatter = params.scatter
     if params.gpu:
+        _require_gatk_platform()
         if scatter:
             raise UsageError("GATK --scatter cannot be combined with --gpu.")
         _gatk_gpu(params, setup)
