@@ -275,9 +275,10 @@ def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
     class _SignalingHeartbeat(Heartbeat):
         def report(self) -> None:
             nonlocal ticks_in_state
+            before = len(caplog.records)
             super().report()
             if (
-                expected_log in caplog.text
+                any(expected_log in rec.getMessage() for rec in caplog.records[before:])
                 and self.worker is not None
                 and self.worker.running()
             ):
