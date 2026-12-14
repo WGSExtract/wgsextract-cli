@@ -1,15 +1,28 @@
 """PharmCAT reference evidence and manifest details."""
 
+import hashlib
 import json
+import os
 import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.test_pharmcat import (
     REF_SEQS,
     SNPS,
@@ -23,10 +36,14 @@ from tests.test_pharmcat import (
 )
 from tests.test_pharmcat_resources import update_positions
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, ROLE, Provenance
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -37,11 +54,425 @@ pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 _POSITIONS_CACHE: dict[str | None, tuple[bytes, bytes]] = {}
 _BAM_ALIGNMENT_CACHE: dict[tuple[str, str | None], tuple[bytes, bytes]] = {}
+_SESSION_FIXTURE_CACHE: Path | None = None
+
+
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _faidx_line_width(fasta_path: str, chrom: str) -> int:
+    fai = Path(f"{fasta_path}.fai")
+    try:
+        for line in fai.read_text(encoding="utf-8").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 4 and parts[0] == chrom:
+                width = int(parts[3])
+                return width if width > 0 else 60
+    except (OSError, ValueError):
+        pass
+    return 60
+
+
+def _run_local_pysam_query(
+    cmd: list[str],
+    *,
+    bcftools_path: Path | None,
+    samtools_path: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 2:
+        return None
+    exe = cmd[0]
+    args = cmd[1:]
+    if _matches_resolved_tool(exe, bcftools_path, env):
+        # bcftools view -H <vcf>
+        if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+            target = args[2]
+            if target == "-" or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.VariantFile(target) as vf:
+                        return (0, "".join(str(rec) for rec in vf), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        # bcftools view <vcf> (plain read-only dump)
+        if len(args) == 2 and args[0] == "view" and not args[1].startswith("-"):
+            target = args[1]
+            if not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header) + "".join(str(rec) for rec in vf), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if _matches_resolved_tool(exe, samtools_path, env):
+        # samtools view -H <bam|cram>
+        if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+            target = args[2]
+            if target == "-" or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, check_sq=False) as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        # samtools faidx <fasta> <chrom:start-end>
+        if (
+            len(args) == 3
+            and args[0] == "faidx"
+            and not args[1].startswith("-")
+            and ":" in args[2]
+            and "-" in args[2]
+        ):
+            target, region = args[1], args[2]
+            if not Path(target).is_file() or not Path(f"{target}.fai").is_file():
+                return None
+            chrom = region.split(":", 1)[0]
+            width = _faidx_line_width(target, chrom)
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.FastaFile(target) as ff:
+                        seq = ff.fetch(region=region)
+                except (OSError, ValueError, KeyError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+            wrapped = "\n".join(seq[i : i + width] for i in range(0, len(seq), width))
+            out = f">{region}\n{wrapped}\n" if wrapped else f">{region}\n"
+            return (0, out, "")
+    return None
+
+
+def _mpileup_cache_key(args: list[str], bcftools_path: Path) -> str | None:
+    """Content-addressed key for read-only ``bcftools mpileup ... -Ov <bam>``."""
+    if (
+        _pysam is None
+        or len(args) < 6
+        or args[0] != "mpileup"
+        or "-Ov" not in args
+        or "-o" in args
+        or "--output" in args
+    ):
+        return None
+    ref_path: str | None = None
+    bed_path: str | None = None
+    bam_path = args[-1]
+    if bam_path.startswith("-") or not Path(bam_path).is_file():
+        return None
+    norm_flags: list[str] = []
+    i = 1
+    while i < len(args) - 1:
+        token = args[i]
+        if token == "-f" and i + 1 < len(args) - 1:
+            ref_path = args[i + 1]
+            norm_flags.extend(("-f", "<REF>"))
+            i += 2
+        elif token == "-T" and i + 1 < len(args) - 1:
+            bed_path = args[i + 1]
+            norm_flags.extend(("-T", "<BED>"))
+            i += 2
+        else:
+            norm_flags.append(token)
+            i += 1
+    if not ref_path or not bed_path:
+        return None
+    if not Path(ref_path).is_file() or not Path(bed_path).is_file():
+        return None
+    try:
+        bed_bytes = Path(bed_path).read_bytes()
+        stat = bcftools_path.stat()
+    except OSError:
+        return None
+    contigs = sorted(
+        {
+            line.split("\t", 1)[0]
+            for line in bed_bytes.decode("utf-8").splitlines()
+            if line and not line.startswith("#")
+        }
+    )
+    hasher = hashlib.sha256()
+    hasher.update(f"{bcftools_path}\0{stat.st_mtime_ns}\0{stat.st_size}\0".encode())
+    hasher.update("\0".join(norm_flags).encode("utf-8"))
+    hasher.update(b"\0BED\0")
+    hasher.update(bed_bytes)
+    with _PYSAM_LOCK:
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.FastaFile(ref_path) as ff:
+                for chrom in contigs:
+                    hasher.update(b"\0SEQ\0")
+                    hasher.update(chrom.encode("utf-8"))
+                    hasher.update(b"\0")
+                    if chrom in ff.references:
+                        hasher.update(ff.fetch(chrom).encode("ascii"))
+            with _pysam.AlignmentFile(bam_path, "rb") as af:
+                contig_set = set(contigs)
+                sq_entries = [
+                    (sq["SN"], sq["LN"])
+                    for sq in af.header.to_dict().get("SQ", ())
+                    if sq.get("SN") in contig_set
+                ]
+                hasher.update(b"\0SQ\0")
+                hasher.update(json.dumps(sq_entries).encode("utf-8"))
+                ignore_rg = "--ignore-RG" in norm_flags
+                if not ignore_rg:
+                    hasher.update(b"\0RG\0")
+                    hasher.update(
+                        json.dumps(af.header.to_dict().get("RG", ())).encode("utf-8")
+                    )
+                hasher.update(b"\0REC\0")
+                for read in af.fetch(until_eof=True):
+                    fields = read.to_string().split("\t")
+                    tags = [
+                        tag
+                        for tag in fields[11:]
+                        if not tag.startswith(("MD:", "NM:"))
+                        and (not ignore_rg or not tag.startswith("RG:"))
+                    ]
+                    hasher.update("\t".join((*fields[:11], *tags)).encode("utf-8"))
+                    hasher.update(b"\n")
+        except (OSError, ValueError, KeyError):
+            return None
+        finally:
+            _pysam.set_verbosity(prev)
+    return hasher.hexdigest()
+
+
+def _read_mpileup_cache(cache_dir: Path, digest: str) -> tuple[str, str] | None:
+    path = cache_dir / f"{digest}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        isinstance(payload, dict)
+        and isinstance(payload.get("stdout"), str)
+        and isinstance(payload.get("stderr"), str)
+    ):
+        return payload["stdout"], payload["stderr"]
+    return None
+
+
+def _write_mpileup_cache(
+    cache_dir: Path, digest: str, stdout_text: str, stderr_text: str
+) -> None:
+    target = cache_dir / f"{digest}.json"
+    if target.is_file():
+        return
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(target) + ".lock"):
+        if target.is_file():
+            return
+        tmp = target.with_name(f".{digest}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(
+                json.dumps({"stdout": stdout_text, "stderr": stderr_text}),
+                encoding="utf-8",
+            )
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def _install_local_htslib_accel(
+    monkeypatch: pytest.MonkeyPatch, mpileup_cache_dir: Path
+) -> None:
+    if _pysam is None:
+        return
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    samtools_path = _resolve_cacheable_tool("samtools")
+    if bcftools_path is None and samtools_path is None:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        env = kwargs.get("env")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        env_map = env if isinstance(env, Mapping) else None
+        if same_cwd and compatible_stdin:
+            result = _run_local_pysam_query(
+                cmd_list,
+                bcftools_path=bcftools_path,
+                samtools_path=samtools_path,
+                env=env_map,
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target,
+                    stdout_text,
+                    text=text,
+                    fallback_stream=None,
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target,
+                    stderr_text,
+                    text=text,
+                    fallback_stream=None,
+                )
+                return _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+            if (
+                bcftools_path is not None
+                and kwargs.get("stdout") == subprocess.PIPE
+                and kwargs.get("stderr") in (None, subprocess.PIPE, subprocess.DEVNULL)
+                and _matches_resolved_tool(cmd_list[0], bcftools_path, env_map)
+            ):
+                digest = _mpileup_cache_key(cmd_list[1:], bcftools_path)
+                if digest is not None:
+                    cached = _read_mpileup_cache(mpileup_cache_dir, digest)
+                    if cached is not None:
+                        stdout_text, stderr_text = cached
+                        text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        out_stream, out_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            stdout_text,
+                            text=text,
+                            fallback_stream=None,
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            stderr_text,
+                            text=text,
+                            fallback_stream=None,
+                        )
+                        return _CompletedProcess(
+                            cmd_list,
+                            0,
+                            out_stream,
+                            err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+                    proc = prev_spawn(self, name, cmd, factory=factory, **kwargs)
+                    orig_communicate = proc.communicate
+
+                    def _caching_communicate(*c_args: Any, **c_kwargs: Any) -> Any:
+                        out, err = orig_communicate(*c_args, **c_kwargs)
+                        if proc.returncode == 0 and out is not None:
+                            out_str = (
+                                out
+                                if isinstance(out, str)
+                                else out.decode("utf-8", errors="replace")
+                            )
+                            err_str = (
+                                ""
+                                if err is None
+                                else err
+                                if isinstance(err, str)
+                                else err.decode("utf-8", errors="replace")
+                            )
+                            _write_mpileup_cache(
+                                mpileup_cache_dir, digest, out_str, err_str
+                            )
+                        return out, err
+
+                    proc.communicate = _caching_communicate  # type: ignore[method-assign]
+                    return proc
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(autouse=True)
-def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_caller_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_SESSION_FIXTURE_CACHE",
+        shared_basetemp_cache(tmp_path_factory, "pharmcat-alignment-fixtures"),
+    )
+    _install_safe_terminate(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    _install_local_htslib_accel(
+        monkeypatch,
+        shared_basetemp_cache(tmp_path_factory, "pharmcat-alignment-mpileup"),
+    )
 
 
 @cache
@@ -54,21 +485,72 @@ def run_wgsextract(*argv: str) -> None:
     args.func(args)
 
 
+def _cached_files(
+    cache_dir: Path | None,
+    key_bytes: bytes,
+    names: tuple[str, ...],
+    build: Any,
+    destinations: tuple[Path, ...],
+) -> None:
+    if cache_dir is None:
+        build(destinations)
+        return
+    digest = hashlib.sha256(key_bytes).hexdigest()
+    entry = cache_dir / digest
+    complete = entry / "complete"
+    if not (complete.is_file() and all((entry / n).is_file() for n in names)):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (complete.is_file() and all((entry / n).is_file() for n in names)):
+                staging = cache_dir / f".{digest}.{os.getpid()}.staging"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    build(tuple(staging / n for n in names))
+                    (staging / "complete").touch()
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    for name, dest in zip(names, destinations, strict=True):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(entry / name, dest)
+
+
 @pytest.fixture
 def inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     release = _release(tmp_path / "pharmcat")
     bgzip = get_tool_path("bgzip")
     cached_pos = _POSITIONS_CACHE.get(bgzip)
     if cached_pos is None:
-        targets = [
-            (p, _base(p))
-            for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
-        ] + [(165, _base(165) + _base(166))]
-        update_positions(
-            release,
-            "".join(
-                f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
-                for pos, ref in targets
+        base_positions = (release / "pharmcat_positions.vcf").read_bytes()
+
+        def _build_positions(dests: tuple[Path, Path]) -> None:
+            stage = dests[0].parent
+            dests[0].write_bytes(base_positions)
+            targets = [
+                (p, _base(p))
+                for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
+            ] + [(165, _base(165) + _base(166))]
+            update_positions(
+                stage,
+                "".join(
+                    f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
+                    for pos, ref in targets
+                ),
+            )
+
+        _cached_files(
+            _SESSION_FIXTURE_CACHE,
+            b"positions\0" + (bgzip or "").encode("utf-8") + b"\0" + base_positions,
+            ("pharmcat_positions.vcf", "pharmcat_positions.vcf.bgz"),
+            _build_positions,
+            (
+                release / "pharmcat_positions.vcf",
+                release / "pharmcat_positions.vcf.bgz",
             ),
         )
         _POSITIONS_CACHE[bgzip] = (
@@ -144,25 +626,70 @@ def _alignment(
                 f"indel{i}\t0\t{contig}\t{start}\t60\t{cigar}\t*\t0\t0\t"
                 f"{seq}\t{'I' * len(seq)}{rg}\n"
             )
+    samtools = get_tool_path("samtools")
+    sam_text = sam.read_text(encoding="utf-8")
     if reference is None:
-        sam_text = sam.read_text(encoding="utf-8")
-        key = (sam_text, get_tool_path("samtools"))
+        key = (sam_text, samtools)
         cached_bam = _BAM_ALIGNMENT_CACHE.get(key)
         if cached_bam is not None:
             path.write_bytes(cached_bam[0])
             Path(f"{path}.bai").write_bytes(cached_bam[1])
             return path
-        run_command(["samtools", "view", "-b", "-o", str(path), str(sam)])
-        run_command(["samtools", "index", str(path)])
+
+        def _build_bam(dests: tuple[Path, Path]) -> None:
+            run_command(["samtools", "view", "-b", "-o", str(dests[0]), str(sam)])
+            run_command(["samtools", "index", str(dests[0])])
+
+        _cached_files(
+            _SESSION_FIXTURE_CACHE,
+            f"bam\0{samtools or ''}\0{sam_text}".encode(),
+            ("reads.bam", "reads.bam.bai"),
+            _build_bam,
+            (path, Path(f"{path}.bai")),
+        )
         _BAM_ALIGNMENT_CACHE[key] = (
             path.read_bytes(),
             Path(f"{path}.bai").read_bytes(),
         )
         return path
-    run_command(
-        ["samtools", "view", "-C", "-T", str(reference), "-o", str(path), str(sam)]
+    ref_bytes = reference.read_bytes()
+
+    def _build_cram(dests: tuple[Path, Path]) -> None:
+        # Encode against an ephemeral copy inside staging so the CRAM's UR
+        # never points to another test's live FASTA after staging is cleaned.
+        stage_ref = dests[0].parent / "encode_ref.fa"
+        shutil.copy2(reference, stage_ref)
+        shutil.copy2(f"{reference}.fai", f"{stage_ref}.fai")
+        try:
+            run_command(
+                [
+                    "samtools",
+                    "view",
+                    "-C",
+                    "-T",
+                    str(stage_ref),
+                    "-o",
+                    str(dests[0]),
+                    str(sam),
+                ]
+            )
+            run_command(["samtools", "index", str(dests[0])])
+        finally:
+            stage_ref.unlink(missing_ok=True)
+            Path(f"{stage_ref}.fai").unlink(missing_ok=True)
+
+    _cached_files(
+        _SESSION_FIXTURE_CACHE,
+        b"cram\0"
+        + (samtools or "").encode("utf-8")
+        + b"\0"
+        + sam_text.encode("utf-8")
+        + b"\0"
+        + ref_bytes,
+        ("reads.cram", "reads.cram.crai"),
+        _build_cram,
+        (path, Path(f"{path}.crai")),
     )
-    run_command(["samtools", "index", str(path)])
     return path
 
 
@@ -192,9 +719,24 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         moved = (
             library / "genomes" if kind == "cram-auto" else tmp_path
         ) / "original.fa.bgz"
-        with moved.open("wb") as stream:
-            run_command(["bgzip", "-c", str(original)], stdout=stream)
-        run_command(["samtools", "faidx", str(moved)])
+
+        def _build_bgz_fasta(dests: tuple[Path, Path, Path]) -> None:
+            with dests[0].open("wb") as stream:
+                run_command(["bgzip", "-c", str(original)], stdout=stream)
+            run_command(["samtools", "faidx", str(dests[0])])
+
+        _cached_files(
+            _SESSION_FIXTURE_CACHE,
+            b"bgz-fasta\0"
+            + (get_tool_path("bgzip") or "").encode("utf-8")
+            + b"\0"
+            + (get_tool_path("samtools") or "").encode("utf-8")
+            + b"\0"
+            + original.read_bytes(),
+            ("original.fa.bgz", "original.fa.bgz.fai", "original.fa.bgz.gzi"),
+            _build_bgz_fasta,
+            (moved, Path(f"{moved}.fai"), Path(f"{moved}.gzi")),
+        )
         incomplete = moved.with_name("incomplete.fa.bgz")
         shutil.copyfile(moved, incomplete)
         shutil.copyfile(f"{moved}.fai", f"{incomplete}.fai")

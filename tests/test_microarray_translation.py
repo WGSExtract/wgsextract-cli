@@ -1,4 +1,6 @@
+import gzip
 import os
+import re
 import unittest
 from pathlib import Path
 
@@ -7,12 +9,90 @@ import pytest
 from tests.smoke_utils import REPO_ROOT
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray.templates import (
+    DELTA_SUFFIX,
     convert_to_vendor_format,
     liftover_hg38_to_hg19,
     template_resource_paths,
     template_rows,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+
+
+def _subset_chain_for_interval(
+    chain_file: Path,
+    chrom: str,
+    min_pos_0based: int,
+    max_pos_0based: int,
+    dest: Path,
+) -> Path:
+    """Extract every real UCSC chain block on ``chrom`` overlapping
+    ``[min_pos_0based, max_pos_0based]`` so pyliftover builds trees only for
+    chains that can affect the queried positions."""
+    raw = chain_file.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    header_pat = re.compile(
+        rb"(?m)^chain[ \t]+\S+[ \t]+"
+        + re.escape(chrom.encode("ascii"))
+        + rb"[ \t]+(\d+)[ \t]+([+-])[ \t]+(\d+)[ \t]+(\d+)\b"
+    )
+    next_chain_pat = re.compile(rb"\nchain[ \t]")
+    kept: list[bytes] = []
+    for match in header_pat.finditer(raw):
+        tsize = int(match.group(1))
+        strand = match.group(2)
+        tstart = int(match.group(3))
+        tend = int(match.group(4))
+        if strand == b"-":
+            tstart, tend = tsize - tend, tsize - tstart
+        if tstart <= max_pos_0based and tend > min_pos_0based:
+            nxt = next_chain_pat.search(raw, match.end())
+            block = (
+                raw[match.start() :]
+                if nxt is None
+                else raw[match.start() : nxt.start() + 1]
+            )
+            kept.append(block)
+    dest.write_bytes(b"".join(kept))
+    return dest
+
+
+def _matching_template_rows(
+    format_name: str,
+    body: Path,
+    ids: set[str],
+    scratch: Path,
+) -> dict[str, tuple[str, str, str]]:
+    """Pre-filter raw non-delta template bytes before parsing via template_rows."""
+    if str(body).endswith(DELTA_SUFFIX):
+        return {
+            row[0]: row
+            for row in template_rows(format_name, str(body))
+            if row[0] in ids
+        }
+    raw = body.read_bytes()
+    if raw[:2] == b"\x1f\x8b" or str(body).endswith(".gz"):
+        raw = gzip.decompress(raw)
+    matched: dict[int, bytes] = {}
+    for snp_id in ids:
+        needle = snp_id.encode("utf-8")
+        pos = 0
+        while (idx := raw.find(needle, pos)) != -1:
+            line_start = raw.rfind(b"\n", 0, idx) + 1
+            line_end = raw.find(b"\n", idx)
+            if line_end == -1:
+                line_end = len(raw)
+            matched.setdefault(line_start, raw[line_start:line_end])
+            pos = line_end + 1
+    filtered = scratch / "filtered_body.txt"
+    filtered.write_bytes(
+        b"".join(matched[offset] + b"\n" for offset in sorted(matched))
+    )
+    return {
+        row[0]: row
+        for row in template_rows(format_name, str(filtered))
+        if row[0] in ids
+    }
 
 
 @pytest.mark.real_config
@@ -63,9 +143,16 @@ class TestMicroarrayTranslation(unittest.TestCase):
             f.write("mt_test\tMT\t100\tCC\n")
 
         output_txt = os.path.join(self.test_dir, "output_hg19.txt")
+        subset_chain = _subset_chain_for_interval(
+            Path(self.chain_file),
+            "chr1",
+            817186 - 1,
+            841166 - 1,
+            Path(self.test_dir) / "chr1_subset.chain",
+        )
 
         # Run liftover
-        liftover_hg38_to_hg19(input_txt, output_txt, self.chain_file)
+        liftover_hg38_to_hg19(input_txt, output_txt, str(subset_chain))
 
         # Verify results
         with open(output_txt, encoding="utf-8") as f:
@@ -118,11 +205,9 @@ class TestMicroarrayTranslation(unittest.TestCase):
         _, body, *_ = template_resource_paths(templates_root, "23andMe_V3")
         ids = {"rs3094315", "rs3131972"}
         # Match the assertion's last-row-wins behaviour for repeated IDs.
-        rows = {
-            row[0]: row
-            for row in template_rows("23andMe_V3", str(body))
-            if row[0] in ids
-        }
+        rows = _matching_template_rows(
+            "23andMe_V3", Path(body), ids, Path(self.test_dir)
+        )
         sample_templates = Path(self.test_dir) / "raw_file_templates"
         sample_body = sample_templates / "body" / "23andMe_V3.txt"
         sample_body.parent.mkdir(parents=True)

@@ -2,15 +2,83 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
-from test_mockup_review_server import SCRIPT, git, read, request, running
+from test_mockup_review_server import SCRIPT, git, read, request
 from test_mockup_review_server import bare_repo as bare_repo
+
+# Narrow only ReviewRepo.run_local()'s idle 1s trigger poll in the child server
+# process so real git post-receive -> refresh.trigger detection stays exercised
+# without waiting two full 1-second sleeps per test run.
+_SERVE_FAST_LOCAL_POLL = """\
+import runpy, sys, threading
+from pathlib import Path
+
+script = sys.argv[1]
+sys.argv = [script, *sys.argv[2:]]
+sys.path[0] = str(Path(script).resolve().parent)
+_orig_wait = threading.Event.wait
+
+
+def _fast_local_wait(self, timeout=None):
+    if timeout == 1 and threading.current_thread().name == "local-preview-refresh":
+        timeout = 0.02
+    return _orig_wait(self, timeout)
+
+
+threading.Event.wait = _fast_local_wait
+runpy.run_path(script, run_name="__main__")
+"""
+
+
+@contextmanager
+def _running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator[str]:
+    log = tmp_path / "server.log"
+    with log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                _SERVE_FAST_LOCAL_POLL,
+                str(SCRIPT),
+                "--port",
+                "0",
+                *args,
+            ],
+            stdout=output,
+            stderr=output,
+        )
+        try:
+            for _ in range(1000):
+                match = re.search(
+                    r"on (http://127\.0\.0\.1:\d+/)", log.read_text(encoding="utf-8")
+                )
+                if match:
+                    base = match.group(1).rstrip("/")
+                    assert request(base, "/api/health")["ok"]
+                    if wait_for_pages and "--repo" in args:
+                        try:
+                            read(base, "/")
+                        except HTTPError:
+                            time.sleep(0.01)
+                            continue
+                    yield base
+                    return
+                if process.poll() is not None:
+                    pytest.fail(log.read_text(encoding="utf-8"))
+                time.sleep(0.01)
+            pytest.fail("server never became ready: " + log.read_text(encoding="utf-8"))
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
 
 
 def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
@@ -39,7 +107,7 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
     )
     git(source, "config", "user.email", "test@example.org")
     git(source, "config", "user.name", "Reviewer")
-    with running(
+    with _running(
         tmp_path,
         "--db",
         str(tmp_path / "notes.db"),
@@ -68,13 +136,13 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
             check=True,
             capture_output=True,
         )
-        for _ in range(100):
+        for _ in range(500):
             try:
                 if "Local-only unpushed change" in read(base, "/local/x/"):
                     break
             except HTTPError:
                 pass
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert "Local-only unpushed change" in read(base, "/local/x/")
         assert "Idea X" in read(base, "/preview/x/")
         assert '"local_push": true' in read(base, "/local/x/shared/version.js")
@@ -107,10 +175,10 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
             str(remote),
         )
         assert request(base, "/api/refresh", {})["queued"]
-        for _ in range(100):
+        for _ in range(500):
             if "Refreshed GitHub main" in read(base, "/"):
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert "Refreshed GitHub main" in read(base, "/")
         assert "Local-only unpushed change" in read(base, "/local/x/")
         assert "Idea X" in read(base, "/preview/x/")
@@ -119,13 +187,13 @@ def test_776_local_push_refreshes_without_github_and_retains_deleted_idea_notes(
             check=True,
             capture_output=True,
         )
-        for _ in range(100):
+        for _ in range(500):
             try:
                 read(base, "/local/x/")
             except HTTPError as error:
                 if error.code == 404:
                     break
-            time.sleep(0.05)
+            time.sleep(0.01)
         with pytest.raises(HTTPError) as missing:
             read(base, "/local/x/")
         assert missing.value.code == 404
