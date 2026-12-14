@@ -3884,6 +3884,8 @@
 "next.policy.unavailableCommercial" = "Unavailable for commercial use."
 "next.policy.unavailablePersonal" = "Unavailable for personal use."
 "next.policy.unavailableTag" = "Unavailable"
+"next.policy.useTypeLoadFailed" = "Couldn’t load your intended use. Check Settings before continuing."
+"next.policy.useTypeLoading" = "Checking intended use…"
 "next.recipe.ancestryEvidence" = "Recorded Ancestral Roots mixture"
 "next.recipe.ancientMarkers" = "Ancient DNA"
 "next.recipe.ancientMarkersHelp" = "Use the ancient-DNA marker tables for low-pass Y-tree placement."

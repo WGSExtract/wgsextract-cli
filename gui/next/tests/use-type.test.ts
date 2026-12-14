@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resourceLicense, toolLicensesPolicy, useTypesPolicy } from "../../app/shared/policy.ts";
+import {
+  clair3ModelPolicyId,
+  licenseTermsUrl,
+  resourceLicense,
+  toolLicensesPolicy,
+  useTypesPolicy,
+} from "../../app/shared/policy.ts";
 import { buildDataRows, dataRowPolicyId } from "../src/references/data-rows.ts";
 import type { Inventory } from "../src/references/api.ts";
 import {
@@ -11,6 +17,8 @@ import {
   disallowedForOperation,
   disallowedUse,
   distinctLicenseName,
+  effectiveToolDrafts,
+  resolveUseTypeState,
 } from "../src/use-type.ts";
 
 test("activeUseType defaults to central policy default and normalizes valid inputs", () => {
@@ -21,7 +29,39 @@ test("activeUseType defaults to central policy default and normalizes valid inpu
   assert.equal(activeUseType("enterprise"), "personal");
 });
 
-test("disallowedUse blocks only policy-disallowed items and never blocks unrestricted or unverified items", () => {
+test("resolveUseTypeState distinguishes loading, error, invalid value, and loaded unset default", () => {
+  assert.deepEqual(resolveUseTypeState({ installed: false }), { status: "ready", useType: "personal" });
+  assert.deepEqual(resolveUseTypeState({ installed: true, settings: undefined, settingsError: false }), {
+    status: "loading",
+  });
+  assert.deepEqual(resolveUseTypeState({ installed: true, settings: undefined, settingsError: true }), {
+    status: "error",
+  });
+  assert.deepEqual(resolveUseTypeState({ installed: true, settings: { values: { keep_awake: false } } }), {
+    status: "ready",
+    useType: "personal",
+  });
+  assert.deepEqual(
+    resolveUseTypeState({ installed: true, settings: { values: { keep_awake: false, use_type: "commercial" } } }),
+    { status: "ready", useType: "commercial" }
+  );
+  assert.deepEqual(
+    resolveUseTypeState({
+      installed: true,
+      settings: { values: { keep_awake: false, use_type: "enterprise" as never } },
+    }),
+    { status: "error" }
+  );
+
+  // Pending and failed settings fail closed ONLY for use-type-gated items, never unrestricted items.
+  assert.equal(disallowedUse("cadd", { status: "loading" })?.status, "loading");
+  assert.equal(disallowedUse("gene_iobio", { status: "error" })?.status, "error");
+  assert.equal(disallowedUse("clinvar", { status: "loading" }), undefined);
+  assert.equal(disallowedUse("clinvar", { status: "error" }), undefined);
+  assert.equal(disallowedUse("bootstrap", { status: "loading" }), undefined);
+});
+
+test("disallowedUse blocks only policy-disallowed items and localizes resource and feature summaries", () => {
   const commercialBlocked = [
     "cadd",
     "revel",
@@ -39,10 +79,14 @@ test("disallowedUse blocks only policy-disallowed items and never blocks unrestr
   for (const id of commercialBlocked) {
     const info = disallowedUse(id, "commercial", "en");
     assert.ok(info, `expected ${id} to be disallowed under commercial`);
+    assert.equal(info.status, "disallowed");
     assert.equal(info.useType, "commercial");
     assert.ok(info.summary.length > 0, `expected non-empty summary for ${id}`);
     assert.ok(info.licenseUrl.startsWith("http"), `expected licence URL for ${id}`);
+    assert.ok(licenseTermsUrl(info.licenseUrl), `expected ${info.licenseUrl} to be allowlisted by licenseTermsUrl`);
   }
+
+  assert.equal(licenseTermsUrl("https://evil.example/license"), undefined);
 
   const caddCommercial = disallowedUse("cadd", "commercial", "en");
   assert.equal(caddCommercial?.licenseName, resourceLicense("cadd")?.license);
@@ -54,14 +98,20 @@ test("disallowedUse blocks only policy-disallowed items and never blocks unrestr
   const doradoCommercial = disallowedUse("dorado", "commercial", "en");
   assert.equal(doradoCommercial?.licenseName, toolLicensesPolicy().dorado.name);
   assert.equal(doradoCommercial?.licenseUrl, toolLicensesPolicy().dorado.url);
+  assert.ok(disallowedUse("dorado", "commercial", "de")?.summary.includes("Forschungszwecken"));
 
   const cyriusCommercial = disallowedUse("cyrius", "commercial", "en");
   assert.equal(cyriusCommercial?.licenseName, toolLicensesPolicy().cyrius.license_name);
   assert.equal(cyriusCommercial?.licenseUrl, toolLicensesPolicy().cyrius.license_url);
+  assert.ok(disallowedUse("cyrius", "commercial", "fr")?.summary.includes("non commercial"));
 
   const iobioCommercial = disallowedUse("gene_iobio", "commercial", "en");
   assert.equal(iobioCommercial?.summary, toolLicensesPolicy().gene_iobio.license_summary);
   assert.equal(iobioCommercial?.licenseUrl, toolLicensesPolicy().gene_iobio.license_url);
+  assert.ok(disallowedUse("gene_iobio", "commercial", "de")?.summary.includes("kostenlos"));
+  assert.ok(disallowedUse("gene_iobio", "commercial", "fr")?.summary.includes("gratuit"));
+  assert.ok(disallowedUse("gene_iobio", "commercial", "pt-BR")?.summary.includes("gratuito"));
+  assert.ok(disallowedUse("PGS000027", "commercial", "de")?.summary.includes("akademische Forschung"));
 
   // Unrestricted and unverified resources must never be blocked under commercial.
   const commercialNotBlocked = [
@@ -122,12 +172,57 @@ test("disallowedForOperation and allOperationsDisallowed follow central policy",
   );
   assert.deepEqual(disallowedForOperation("annotate/clinvar", "commercial", "en"), []);
   assert.deepEqual(disallowedForOperation("health/hla", "commercial", "en"), []);
+  assert.deepEqual(disallowedForOperation("call/small", "commercial", "en"), []);
   assert.deepEqual(disallowedForOperation("health/acmg", "personal", "en"), []);
   assert.deepEqual(disallowedForOperation("health/acmg", "academic", "en"), []);
 
   assert.equal(allOperationsDisallowed(["annotate/pharmgkb"], "commercial"), true);
   assert.equal(allOperationsDisallowed(["health/hla", "health/cyp2d6"], "commercial"), false);
   assert.equal(allOperationsDisallowed(["annotate/pharmgkb"], "personal"), false);
+  assert.equal(allOperationsDisallowed(["annotate/pharmgkb"], { status: "loading" }), false);
+});
+
+test("effectiveToolDrafts overlays untouched schema defaults while respecting explicit edits", () => {
+  const schema = {
+    properties: {
+      annotations: { type: "string", default: "clinvar,gnomad,revel,alphamissense" },
+      tree: { type: "string", default: "phylotree-fu-rcrs" },
+    },
+  };
+  const untouched = effectiveToolDrafts(schema, {});
+  assert.equal(untouched.annotations, "clinvar,gnomad,revel,alphamissense");
+  assert.equal(disallowedForDrafts("annotate/chain", untouched, "commercial").annotations?.id, "revel");
+
+  const cleared = effectiveToolDrafts(schema, { annotations: "" });
+  assert.equal(cleared.annotations, "");
+  assert.deepEqual(disallowedForDrafts("annotate/chain", cleared, "commercial"), {});
+
+  const removedRevel = effectiveToolDrafts(schema, { annotations: "clinvar,gnomad,alphamissense" });
+  assert.deepEqual(disallowedForDrafts("annotate/chain", removedRevel, "commercial"), {});
+});
+
+test("Clair3 Rerio pinned models are gated under commercial without blocking non-Rerio models", () => {
+  assert.equal(clair3ModelPolicyId("r1041_e82_400bps_sup_v500"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("r104_e81_hac_g5015"), "clair3_models_rerio");
+  assert.equal(clair3ModelPolicyId("ont"), undefined);
+  assert.equal(clair3ModelPolicyId("ont_guppy5"), undefined);
+  assert.equal(clair3ModelPolicyId("r941_prom_sup_g5014"), undefined);
+
+  const rerioCommercial = disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "commercial", "en");
+  assert.equal(rerioCommercial?.id, "clair3_models_rerio");
+  assert.equal(rerioCommercial?.licenseUrl, resourceLicense("clair3_models_rerio")?.license_url);
+
+  assert.equal(disallowedForChoice("call/small", "model", "ont", "commercial", "en"), undefined);
+  assert.equal(disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "personal", "en"), undefined);
+  assert.equal(disallowedForChoice("call/small", "model", "r1041_e82_400bps_sup_v500", "academic", "en"), undefined);
+
+  const draftBlocked = disallowedForDrafts(
+    "call/small",
+    { caller: "clair3", model: "r1041_e82_400bps_sup_v500" },
+    "commercial"
+  );
+  assert.equal(draftBlocked.model?.id, "clair3_models_rerio");
+  assert.deepEqual(disallowedForDrafts("call/small", { caller: "clair3", model: "ont" }, "commercial"), {});
 });
 
 test("disallowedForChoice and disallowedForDrafts gate restricted options per use_type", () => {
@@ -147,7 +242,7 @@ test("disallowedForChoice and disallowedForDrafts gate restricted options per us
   );
   assert.equal(chainDraft.annotations?.id, "revel");
 
-  const mtDraft = disallowedForDrafts("lineage/mt", { tree: "phylotree-rcrs,mitotree-rcrs" }, "commercial");
+  const mtDraft = disallowedForDrafts("lineage/mt", { tree: "phylotree-fu-rcrs, mitotree-rcrs" }, "commercial");
   assert.equal(mtDraft.tree?.id, "mitotree_rcrs");
 
   const pgsDraft = disallowedForDrafts("health/pgs", { pgs_ids: "PGS000018\nPGS000027" }, "personal");

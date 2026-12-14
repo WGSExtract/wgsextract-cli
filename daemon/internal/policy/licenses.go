@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -558,4 +559,42 @@ func (p *ResolvedPolicy) RequireAllowedUse(resourceOrFeatureID string, useType U
 		restriction.Summary,
 		termsPart,
 	)
+}
+
+// LicenseTermsURL validates that raw is an exact licence terms URL listed in
+// policy/defaults/licenses.json (resource licences, tool licences, or restricted PGS scores).
+func (p *ResolvedPolicy) LicenseTermsURL(raw string) (*url.URL, bool) {
+	if p == nil || strings.TrimSpace(raw) == "" {
+		return nil, false
+	}
+	matched := false
+	for _, entry := range p.Licenses.ResourceLicenses {
+		if entry.LicenseURL != "" && entry.LicenseURL == raw {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		tools := p.Licenses.ToolLicenses
+		switch raw {
+		case tools.Cyrius.LicenseURL, tools.Dorado.URL, tools.GeneIobio.LicenseURL, tools.Paraphase.LicenseURL:
+			matched = true
+		}
+	}
+	if !matched {
+		for _, score := range p.Licenses.PgsCatalog.RestrictedScores {
+			if score.LicenseURL != "" && score.LicenseURL == raw {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		return nil, false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return nil, false
+	}
+	return parsed, true
 }

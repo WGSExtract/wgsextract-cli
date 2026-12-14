@@ -1,6 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { distinctLicenseName, unavailableForUseTypeLabel, type UseTypeRestrictionInfo } from "../use-type.ts";
+  import ExternalLink from "../routes/learn/ExternalLink.svelte";
+  import { distinctLicenseName, restrictionHeadline, type UseTypeRestrictionInfo } from "../use-type.ts";
 
   let {
     restrictions,
@@ -12,14 +13,16 @@
     showSettingsLink?: boolean;
   } = $props();
 
-  const headline = $derived(restrictions[0] ? unavailableForUseTypeLabel(restrictions[0].useType) : "");
+  const first = $derived(restrictions[0]);
+  const headline = $derived(first ? restrictionHeadline(first) : "");
+  const disallowed = $derived(restrictions.filter((item) => item.status === "disallowed"));
 </script>
 
-{#if restrictions.length}
+{#if first}
   {#if compact}
-    <div class="use-type-compact" role="note">
+    <div class="use-type-compact" role={first.status === "error" ? "alert" : "note"}>
       <strong class="use-type-headline">{headline}</strong>
-      {#each restrictions as item (item.id)}
+      {#each disallowed as item (item.id)}
         {@const name = distinctLicenseName(item)}
         <span class="use-type-detail">
           {#if name}<strong>{name}:</strong>
@@ -27,17 +30,17 @@
           {#if item.licenseUrl}
             <span class="use-type-terms">
               {message("next.policy.licenseTerms")}
-              <code dir="ltr">{item.licenseUrl}</code>
+              <ExternalLink href={item.licenseUrl}>{item.licenseUrl}</ExternalLink>
             </span>
           {/if}
         </span>
       {/each}
     </div>
   {:else}
-    <aside class="notice use-type-banner" role="status">
+    <aside class="notice use-type-banner" role={first.status === "error" ? "alert" : "status"}>
       <div class="use-type-banner-body">
         <strong>{headline}</strong>
-        {#each restrictions as item (item.id)}
+        {#each disallowed as item (item.id)}
           {@const name = distinctLicenseName(item)}
           <p>
             {#if name}<strong>{name}:</strong>
@@ -45,13 +48,13 @@
             {#if item.licenseUrl}
               <span class="use-type-terms">
                 {message("next.policy.licenseTerms")}
-                <code dir="ltr">{item.licenseUrl}</code>
+                <ExternalLink href={item.licenseUrl}>{item.licenseUrl}</ExternalLink>
               </span>
             {/if}
           </p>
         {/each}
       </div>
-      {#if showSettingsLink}
+      {#if showSettingsLink && first.status !== "loading"}
         <a class="ui-button" data-size="small" href="/next/settings">{message("next.policy.changeUseType")}</a>
       {/if}
     </aside>
@@ -73,11 +76,6 @@
   }
   .use-type-terms {
     display: inline;
-  }
-  .use-type-compact code,
-  .use-type-banner code {
-    font-size: 0.92em;
-    overflow-wrap: anywhere;
   }
   .use-type-banner {
     display: flex;

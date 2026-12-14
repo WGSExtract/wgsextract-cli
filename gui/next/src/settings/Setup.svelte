@@ -1,7 +1,7 @@
 <script lang="ts">
   import { toolTaskHref } from "../tasks/routes.ts";
   import { File } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Logo from "../logo.svg";
   import type { DesktopSettings, Network as NetworkChoice } from "./api.ts";
   import Network from "./Network.svelte";
@@ -26,6 +26,8 @@
   let coreSetup = $state<{ retryPlan: () => void }>();
   let toolCheck: { check: () => Promise<void> } | undefined;
   let continueLink = $state<HTMLAnchorElement>();
+  const startedFirstRun = untrack(() => settings.network.consent === "pending");
+  const showUseType = $derived(startedFirstRun || settings.network.consent === "pending");
   async function applyNetwork(network: NetworkChoice) {
     changed({ network });
     await tick();
@@ -49,6 +51,8 @@
   </div>
   {#if settings.network.consent === "pending"}
     <Network network={settings.network} changed={applyNetwork} firstRun />
+  {/if}
+  {#if showUseType}
     <UseTypeControl {settings} {changed} firstRun />
   {/if}
   <ol class="sheet sheet-rows setup-steps" role="list">

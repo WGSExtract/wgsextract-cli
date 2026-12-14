@@ -3,6 +3,7 @@
   import { diagnosticDocUrl } from "../../../../app/shared/docs-links.ts";
   import { learnDocUrl } from "../../../../app/shared/learn-doc-links.ts";
   import { lineageLinkUrl } from "../../../../app/shared/lineage-links.ts";
+  import { licenseTermsUrl } from "../../../../app/shared/policy.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
@@ -32,7 +33,7 @@
 
   function validatedUrl(): URL | undefined {
     if (sampleDerived) return lineageLinkUrl(href);
-    return diagnosticDocUrl(href) ?? learnDocUrl(href);
+    return diagnosticDocUrl(href) ?? learnDocUrl(href) ?? licenseTermsUrl(href);
   }
 
   async function open(event: MouseEvent) {

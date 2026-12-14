@@ -36,7 +36,7 @@
         undefined,
         settings.workspaceRevision
       );
-      changed({ values: persisted });
+      changed({ values: { ...settings.values, use_type: persisted.use_type ?? next } });
       saved = true;
     } catch {
       error = true;

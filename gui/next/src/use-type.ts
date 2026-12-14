@@ -1,20 +1,30 @@
 import {
+  clair3ModelPolicyId,
   parseUseType,
   pgsCatalogPolicy,
   resourceLicense,
-  resourceLicenseSummary,
   toolLicensesPolicy,
   usePolicyDecision,
   useRestriction,
+  useRestrictionSummary,
   useTypesPolicy,
   type PolicyUseType,
 } from "../../app/shared/policy.ts";
 import { activeLocale, message } from "./locale.ts";
-import type { Draft } from "./tools/schema.ts";
+import type { DesktopSettings } from "./settings/api.ts";
+import type { Draft, InputSchema } from "./tools/schema.ts";
+
+export type UseTypeState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "ready"; readonly useType: PolicyUseType };
+
+export type UseTypeInput = PolicyUseType | UseTypeState;
 
 export interface UseTypeRestrictionInfo {
+  readonly status: "disallowed" | "loading" | "error";
   readonly id: string;
-  readonly useType: PolicyUseType;
+  readonly useType?: PolicyUseType;
   readonly allowedUse: readonly PolicyUseType[];
   readonly licenseName: string;
   readonly summary: string;
@@ -43,9 +53,59 @@ export function activeUseType(raw?: string | null): PolicyUseType {
   return parseUseType(raw) ?? useTypesPolicy().default_use_type;
 }
 
+/**
+ * Resolve desktop settings into a tri-state UseTypeState.
+ * Defaults to `personal` ONLY once settings have loaded with an unset `use_type`
+ * (or in offline demo mode without a desktop host). Never defaults to `personal`
+ * while settings are still loading, failed to load, or hold an invalid value.
+ */
+export function resolveUseTypeState({
+  installed,
+  settings,
+  settingsError = false,
+}: {
+  installed: boolean;
+  settings?: Pick<DesktopSettings, "values">;
+  settingsError?: boolean;
+}): UseTypeState {
+  if (!installed) {
+    return { status: "ready", useType: useTypesPolicy().default_use_type };
+  }
+  if (!settings) {
+    return { status: settingsError ? "error" : "loading" };
+  }
+  const raw = settings.values.use_type;
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
+    return { status: "ready", useType: useTypesPolicy().default_use_type };
+  }
+  const parsed = typeof raw === "string" ? parseUseType(raw) : undefined;
+  if (!parsed) {
+    return { status: "error" };
+  }
+  return { status: "ready", useType: parsed };
+}
+
+function normalizeState(input: UseTypeInput): UseTypeState {
+  return typeof input === "string" ? { status: "ready", useType: input } : input;
+}
+
 /** Localized headline explaining that an item is unavailable for the active use_type. */
 export function unavailableForUseTypeLabel(useType: PolicyUseType): string {
   return message(UNAVAILABLE_KEYS[useType]);
+}
+
+/** Localized headline for a disallowed, loading, or failed use_type restriction notice. */
+export function restrictionHeadline(info: Pick<UseTypeRestrictionInfo, "status" | "useType">): string {
+  if (info.status === "loading") return message("next.policy.useTypeLoading");
+  if (info.status === "error") return message("next.policy.useTypeLoadFailed");
+  return unavailableForUseTypeLabel(info.useType ?? useTypesPolicy().default_use_type);
+}
+
+/** True when central policy disallows `resourceOrFeatureId` for at least one use_type. */
+export function isUseTypeGated(resourceOrFeatureId: string): boolean {
+  const trimmed = resourceOrFeatureId.trim();
+  if (!trimmed || !useRestriction(trimmed)) return false;
+  return useTypesPolicy().ordered_use_types.some((candidate) => usePolicyDecision(trimmed, candidate) === "disallowed");
 }
 
 function licenseNameForId(id: string): string {
@@ -58,56 +118,76 @@ function licenseNameForId(id: string): string {
   return "";
 }
 
-function localizedSummaryForId(id: string, fallback: string, locale: string): string {
-  if (resourceLicense(id)) {
-    return resourceLicenseSummary(id, { locale });
-  }
-  return fallback;
-}
-
 /**
- * Return licence restriction metadata ONLY when central policy marks
- * `resourceOrFeatureId` as `"disallowed"` for `useType`.
- * Unrestricted and unverified entries return `undefined`.
+ * Return restriction metadata when central policy disallows `resourceOrFeatureId`
+ * for the active `use_type`, OR when settings are pending/failed on a use-type-gated
+ * resource/feature (fail closed). Unrestricted and unverified items return `undefined`.
  */
 export function disallowedUse(
   resourceOrFeatureId: string,
-  useType: PolicyUseType,
+  input: UseTypeInput,
   locale = activeLocale()
 ): UseTypeRestrictionInfo | undefined {
   const trimmed = resourceOrFeatureId.trim();
   if (!trimmed) return undefined;
   const restriction = useRestriction(trimmed);
   if (!restriction) return undefined;
-  if (usePolicyDecision(trimmed, useType) !== "disallowed") return undefined;
+  const state = normalizeState(input);
+  if (state.status !== "ready") {
+    if (!isUseTypeGated(trimmed)) return undefined;
+    return {
+      status: state.status,
+      id: restriction.id,
+      allowedUse: restriction.allowed_use,
+      licenseName: "",
+      summary: "",
+      licenseUrl: "",
+    };
+  }
+  if (usePolicyDecision(trimmed, state.useType) !== "disallowed") return undefined;
   return {
+    status: "disallowed",
     id: restriction.id,
-    useType,
+    useType: state.useType,
     allowedUse: restriction.allowed_use,
     licenseName: licenseNameForId(restriction.id),
-    summary: localizedSummaryForId(restriction.id, restriction.summary, locale),
+    summary: useRestrictionSummary(restriction.id, { locale }),
     licenseUrl: restriction.license_url,
   };
 }
 
-/** Return all central-policy restrictions blocking `op` under `useType`. */
+/** Return all central-policy restrictions blocking `op` under `input`. */
 export function disallowedForOperation(
   op: string,
-  useType: PolicyUseType,
+  input: UseTypeInput,
   locale = activeLocale()
 ): readonly UseTypeRestrictionInfo[] {
   const ids = OPERATION_POLICY_IDS[op];
   if (!ids) return [];
-  const seen = new Set<string>();
-  const blocked: UseTypeRestrictionInfo[] = [];
-  for (const id of ids) {
-    const info = disallowedUse(id, useType, locale);
-    if (info && !seen.has(info.id)) {
-      seen.add(info.id);
-      blocked.push(info);
+  return uniqueRestrictions(ids.map((id) => disallowedUse(id, input, locale)));
+}
+
+/**
+ * Overlay schema defaults onto untouched draft fields so central policy evaluates
+ * the effective values that will actually be submitted when a field is left untouched.
+ */
+export function effectiveToolDrafts(
+  schema: InputSchema | undefined,
+  activeDrafts: Readonly<Record<string, Draft | undefined>>
+): Record<string, Draft | undefined> {
+  const effective: Record<string, Draft | undefined> = { ...activeDrafts };
+  if (!schema) return effective;
+  for (const [name, fieldSchema] of Object.entries(schema.properties)) {
+    if (Object.hasOwn(effective, name) && effective[name] !== undefined) continue;
+    const def = fieldSchema.default;
+    if (typeof def === "string" || typeof def === "boolean") {
+      effective[name] = def;
+    } else if (Array.isArray(def)) {
+      const items = def.filter((item): item is string => typeof item === "string");
+      if (items.length) effective[name] = items.join("\n");
     }
   }
-  return blocked;
+  return effective;
 }
 
 /** Return the central-policy restriction blocking one option choice, if any. */
@@ -115,39 +195,43 @@ export function disallowedForChoice(
   op: string | undefined,
   fieldName: string,
   value: string,
-  useType: PolicyUseType,
+  input: UseTypeInput,
   locale = activeLocale()
 ): UseTypeRestrictionInfo | undefined {
   const trimmed = value.trim();
   if (!op || !trimmed) return undefined;
   if (op === "annotate/chain" && fieldName === "annotations") {
-    return disallowedUse(trimmed, useType, locale);
+    return disallowedUse(trimmed, input, locale);
   }
   if (op === "lineage/mt" && fieldName === "tree") {
-    return disallowedUse(trimmed, useType, locale);
+    return disallowedUse(trimmed, input, locale);
   }
   if (op === "health/pgs" && fieldName === "trait") {
     const curated = pgsCatalogPolicy().curated_scores;
     const pgsId = Object.hasOwn(curated, trimmed) ? curated[trimmed] : undefined;
-    return pgsId ? disallowedUse(pgsId, useType, locale) : undefined;
+    return pgsId ? disallowedUse(pgsId, input, locale) : undefined;
   }
   if (op === "health/pgs" && (fieldName === "pgs_id" || fieldName === "pgs_ids")) {
-    return disallowedUse(trimmed.toUpperCase(), useType, locale);
+    return disallowedUse(trimmed.toUpperCase(), input, locale);
+  }
+  if ((op === "call/small" || op === "call/all") && (fieldName === "model" || fieldName === "clair3_model")) {
+    const policyId = clair3ModelPolicyId(trimmed);
+    return policyId ? disallowedUse(policyId, input, locale) : undefined;
   }
   return undefined;
 }
 
-/** Check active form drafts for any option values disallowed under `useType`. */
+/** Check effective form drafts for any option values disallowed under `input`. */
 export function disallowedForDrafts(
   op: string,
   drafts: Readonly<Record<string, Draft | undefined>>,
-  useType: PolicyUseType,
+  input: UseTypeInput,
   locale = activeLocale()
 ): Readonly<Record<string, UseTypeRestrictionInfo>> {
   const blocked: Record<string, UseTypeRestrictionInfo> = {};
   if (op === "annotate/chain" && typeof drafts.annotations === "string") {
     for (const step of drafts.annotations.split(/[,\r\n]+/)) {
-      const info = disallowedForChoice(op, "annotations", step, useType, locale);
+      const info = disallowedForChoice(op, "annotations", step, input, locale);
       if (info) {
         blocked.annotations = info;
         break;
@@ -156,7 +240,7 @@ export function disallowedForDrafts(
   }
   if (op === "lineage/mt" && typeof drafts.tree === "string") {
     for (const treeId of drafts.tree.split(/[,;\s]+/)) {
-      const info = disallowedForChoice(op, "tree", treeId, useType, locale);
+      const info = disallowedForChoice(op, "tree", treeId, input, locale);
       if (info) {
         blocked.tree = info;
         break;
@@ -165,16 +249,16 @@ export function disallowedForDrafts(
   }
   if (op === "health/pgs") {
     if (typeof drafts.trait === "string") {
-      const info = disallowedForChoice(op, "trait", drafts.trait, useType, locale);
+      const info = disallowedForChoice(op, "trait", drafts.trait, input, locale);
       if (info) blocked.trait = info;
     }
     if (typeof drafts.pgs_id === "string") {
-      const info = disallowedForChoice(op, "pgs_id", drafts.pgs_id, useType, locale);
+      const info = disallowedForChoice(op, "pgs_id", drafts.pgs_id, input, locale);
       if (info) blocked.pgs_id = info;
     }
     if (typeof drafts.pgs_ids === "string") {
       for (const line of drafts.pgs_ids.split(/[,\r\n]+/)) {
-        const info = disallowedForChoice(op, "pgs_ids", line, useType, locale);
+        const info = disallowedForChoice(op, "pgs_ids", line, input, locale);
         if (info) {
           blocked.pgs_ids = info;
           break;
@@ -182,12 +266,25 @@ export function disallowedForDrafts(
       }
     }
   }
+  if (op === "call/small" || op === "call/all") {
+    const caller = typeof drafts.caller === "string" ? drafts.caller.trim() : "";
+    if (typeof drafts.model === "string" && (!caller || caller === "clair3")) {
+      const info = disallowedForChoice(op, "model", drafts.model, input, locale);
+      if (info) blocked.model = info;
+    }
+    if (typeof drafts.clair3_model === "string") {
+      const info = disallowedForChoice(op, "clair3_model", drafts.clair3_model, input, locale);
+      if (info) blocked.clair3_model = info;
+    }
+  }
   return blocked;
 }
 
-/** True when every operation in `ops` is disallowed for `useType`. */
-export function allOperationsDisallowed(ops: readonly string[], useType: PolicyUseType): boolean {
-  return ops.length > 0 && ops.every((op) => disallowedForOperation(op, useType).length > 0);
+/** True when every operation in `ops` is disallowed (not merely pending) for `input`. */
+export function allOperationsDisallowed(ops: readonly string[], input: UseTypeInput): boolean {
+  const state = normalizeState(input);
+  if (state.status !== "ready") return false;
+  return ops.length > 0 && ops.every((op) => disallowedForOperation(op, state).length > 0);
 }
 
 /** Deduplicate restriction notices by canonical policy ID while preserving order. */

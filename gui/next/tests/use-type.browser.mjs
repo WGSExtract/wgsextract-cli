@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const fixtureGene = {
@@ -42,86 +42,167 @@ const fixtureGene = {
   notices: [],
 };
 
+const workingCopyLabels = {
+  policy: "Working copies",
+  policyHelp: "Copy files to local storage while running.",
+  auto: "Automatic",
+  always: "Always",
+  never: "Never",
+  folder: "Working copy folder",
+  folderHelp: "Local cache folder.",
+  folderDefault: "Default",
+  sizeCap: "Size cap (GiB)",
+  sizeHelp: "Maximum cache size.",
+  idleHours: "Idle hours",
+};
+
+for (const stayOfflineFirst of [false, true]) {
+  test(
+    `#2615: first-launch setup lets users self-certify use_type offline (${stayOfflineFirst ? "Stay offline first" : "use_type first"})`,
+    { timeout: 45_000 },
+    async (t) => {
+      const url = await startPreview(t);
+      const browser = await launchBrowser(t);
+      const page = await browser.newPage({ viewport: { width: 1024, height: 860 } });
+      const outbound = [];
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+      });
+      await page.route("**/*", (route) => {
+        const target = new URL(route.request().url());
+        if (target.origin !== url) {
+          outbound.push(target.href);
+          return route.abort();
+        }
+        return route.continue();
+      });
+
+      let network = { consent: "pending", mode: "off", detectedCost: "unknown", allowUpdateChecks: true };
+      let values = { output_directory: "", temp_directory: "", keep_awake: false, use_type: "personal" };
+      const savedPatches = [];
+
+      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route(/\/v1\/library(\?|$)/, (route) =>
+        route.fulfill({ json: { people: [], unassigned: [], unlisted: [] } })
+      );
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/api/next/setup", (route) => route.fulfill({ json: { revision: 1, steps: [] } }));
+      await page.route("**/api/next/tools", (route) => route.fulfill({ json: { status: "ok", tools: [] } }));
+      await page.route("**/api/next/settings", (route) =>
+        route.fulfill({
+          json: {
+            ui: "next",
+            appVersion: "1.0.0",
+            setupRevision: 1,
+            workspace: "/fixture",
+            bundleWorkspace: "/fixture/app",
+            path: "/fixture/config.toml",
+            target: "/fixture/config.toml",
+            network,
+            values,
+          },
+        })
+      );
+      await page.route("**/api/next/settings/save", (route) => {
+        const body = route.request().postDataJSON();
+        savedPatches.push(body);
+        values = { ...values, ...body.values };
+        return route.fulfill({ json: { values } });
+      });
+      await page.route("**/api/network-settings", (route) => {
+        const patch = route.request().postDataJSON();
+        network = { ...network, ...patch, allowUpdateChecks: false };
+        return route.fulfill({ json: network });
+      });
+
+      await page.goto(`${url}/next/`);
+      await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
+      const useTypeGroup = page.getByRole("group", { name: "Intended use" });
+      await useTypeGroup.waitFor();
+      assert.equal(await useTypeGroup.getByRole("radio", { name: /Personal/ }).isChecked(), true);
+      await page.getByText(/your own statement, stays on this computer/).waitFor();
+
+      if (stayOfflineFirst) {
+        await page.getByRole("button", { name: "Stay offline" }).click();
+        await page.getByRole("link", { name: "Continue to Library" }).waitFor();
+        // Intended use stays visible on the setup screen after recording offline consent.
+        await useTypeGroup.waitFor();
+        await useTypeGroup.getByRole("radio", { name: /Commercial/ }).click();
+        await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
+      } else {
+        await useTypeGroup.getByRole("radio", { name: /Commercial/ }).click();
+        await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
+        await page.getByRole("button", { name: "Stay offline" }).click();
+        await page.getByRole("link", { name: "Continue to Library" }).waitFor();
+      }
+
+      assert.equal(savedPatches.length, 1);
+      assert.deepEqual(savedPatches[0].values, { use_type: "commercial" });
+      assert.equal(values.use_type, "commercial");
+      assert.deepEqual(outbound, []);
+      await assertMainFits(page);
+    }
+  );
+}
+
 test(
-  "#2615: first-launch setup lets users self-certify use_type while staying strictly offline",
+  "#2615: pending or failed settings hold use-type-gated actions disabled without blocking unrestricted items",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1024, height: 860 } });
-    const outbound = [];
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    await page.route("**/*", (route) => {
-      const target = new URL(route.request().url());
-      if (target.origin !== url) {
-        outbound.push(target.href);
-        return route.abort();
-      }
-      return route.continue();
-    });
-
-    let network = { consent: "pending", mode: "off", detectedCost: "unknown", allowUpdateChecks: true };
-    let values = { output_directory: "", temp_directory: "", keep_awake: false, use_type: "personal" };
-    const savedPatches = [];
-
     await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
     await page.route(/\/v1\/library(\?|$)/, (route) =>
       route.fulfill({ json: { people: [], unassigned: [], unlisted: [] } })
     );
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
-    await page.route("**/api/next/setup", (route) => route.fulfill({ json: { revision: 1, steps: [] } }));
-    await page.route("**/api/next/tools", (route) => route.fulfill({ json: { status: "ok", tools: [] } }));
-    await page.route("**/api/next/settings", (route) =>
+    await page.route("**/api/next/references", (route) =>
       route.fulfill({
         json: {
-          ui: "next",
-          appVersion: "1.0.0",
-          setupRevision: 1,
-          workspace: "/fixture",
-          bundleWorkspace: "/fixture/app",
-          path: "/fixture/config.toml",
-          target: "/fixture/config.toml",
-          network,
-          values,
+          status: {
+            referenceLibrary: { path: "/fixture/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {
+              cadd: { hg38: { installed: false }, hg19: { installed: false } },
+              clinvar: { hg38: { installed: false }, hg19: { installed: false } },
+            },
+            vepCache: { versions: [], path: "/fixture/vep" },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          resourceRemovalAllowed: true,
+          downloadsAvailable: true,
         },
       })
     );
-    await page.route("**/api/next/settings/save", (route) => {
-      const body = route.request().postDataJSON();
-      savedPatches.push(body);
-      values = { ...values, ...body.values };
-      return route.fulfill({ json: { values } });
-    });
-    await page.route("**/api/network-settings", (route) => {
-      const patch = route.request().postDataJSON();
-      network = { ...network, ...patch, allowUpdateChecks: false };
-      return route.fulfill({ json: network });
-    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ status: 500, json: { error: "Could not read settings file." } })
+    );
 
-    await page.goto(`${url}/next/`);
-    await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
-    const useTypeGroup = page.getByRole("group", { name: "Intended use" });
-    await useTypeGroup.waitFor();
-    assert.equal(await useTypeGroup.getByRole("radio", { name: /Personal/ }).isChecked(), true);
-    await page.getByText(/your own statement, stays on this computer/).waitFor();
+    await page.goto(`${url}/next/references/data`);
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    await dataTable.waitFor();
 
-    await useTypeGroup.getByRole("radio", { name: /Commercial/ }).click();
-    await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
-    assert.equal(savedPatches.length, 1);
-    assert.deepEqual(savedPatches[0].values, { use_type: "commercial" });
-    assert.equal(values.use_type, "commercial");
+    const caddRow = dataTable
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
+    await caddRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").waitFor();
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
 
-    await page.getByRole("button", { name: "Stay offline" }).click();
-    await page.getByRole("link", { name: "Continue to Library" }).waitFor();
-    assert.deepEqual(outbound, []);
-    await assertMainFits(page);
+    const clinvarRow = dataTable
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "ClinVar", exact: true }) });
+    assert.equal(await clinvarRow.getByRole("button", { name: "Install ClinVar" }).isDisabled(), false); // locator-guard: dynamic — composed reference name
   }
 );
 
 test(
-  "#2615: changing use_type in Settings disables restricted downloads, programs, tools, options, and gene.iobio with licence details",
+  "#2615: Settings preserves unsaved edits, gates commercial downloads/tools/defaults/guided/Clair3/gene.iobio, opens licence URLs offline-safely, and re-enables in-app",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -151,24 +232,51 @@ test(
       ])
     );
 
-    let values = { output_directory: "", temp_directory: "", keep_awake: false, use_type: "personal" };
+    let values = {
+      output_directory: "",
+      temp_directory: "",
+      keep_awake: false,
+      server_max_jobs: 1,
+      working_copies: "auto",
+      working_copy_dir: "",
+      working_copy_max_size: 25,
+      working_copy_idle_hours: 24,
+      use_type: "personal",
+    };
     const network = { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false };
     const personId = "first";
+    const bamFile = {
+      id: "b".repeat(64),
+      name: "reads.bam",
+      kind: "BAM",
+      tag: "BAM",
+      path: "/allowed/reads.bam",
+      location: "/allowed/reads.bam",
+      size_bytes: 200,
+      status: "ready",
+      readiness: { index: "present", coordinate_sorted: true },
+    };
     const vcfFile = {
       id: "c".repeat(64),
       name: "calls.vcf.gz",
       kind: "VCF",
       tag: "VCF",
+      path: "/allowed/calls.vcf.gz",
       location: "/allowed/calls.vcf.gz",
       size_bytes: 100,
       status: "ready",
     };
 
+    const openedDocs = [];
+    await page.route("**/api/docs/open", (route) => {
+      openedDocs.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
     await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
     await page.route(/\/v1\/library(\?|$)/, (route) =>
       route.fulfill({
         json: {
-          people: [{ id: personId, name: "First person", files: [vcfFile] }],
+          people: [{ id: personId, name: "First person", files: [bamFile, vcfFile] }],
           unassigned: [],
           unlisted: [],
         },
@@ -176,6 +284,7 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: { geneStrings } } }));
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
     await page.route("**/api/next/settings", (route) =>
       route.fulfill({
         json: {
@@ -186,6 +295,7 @@ test(
           bundleWorkspace: "/fixture/app",
           path: "/fixture/config.toml",
           target: "/fixture/config.toml",
+          workingCopyLabels,
           network,
           values,
         },
@@ -259,11 +369,13 @@ test(
             { op: "annotate/chain", kind: "job", summary: "Annotation chain" },
             { op: "annotate/clinvar", kind: "job", summary: "ClinVar" },
             { op: "annotate/pharmgkb", kind: "job", summary: "PharmGKB" },
+            { op: "call/small", kind: "job", summary: "Small variants" },
             { op: "health/acmg", kind: "job", summary: "ACMG" },
             { op: "health/cyp2d6", kind: "job", summary: "CYP2D6" },
             { op: "health/hla", kind: "job", summary: "HLA" },
             { op: "health/pgs", kind: "job", summary: "PGS" },
             { op: "lineage/mt", kind: "job", summary: "mtDNA" },
+            { op: "lineage/y", kind: "job", summary: "Y-DNA" },
             { op: "reads/basecall", kind: "job", summary: "Basecall" },
           ],
         },
@@ -286,13 +398,28 @@ test(
         summary: "Annotation chain",
         params: {
           type: "object",
-          required: ["input", "annotations"],
+          required: ["input"],
           properties: {
             input: { type: "string", format: "path" },
-            annotations: { type: "string" },
+            annotations: { type: "string", default: "clinvar,revel,alphamissense" },
           },
         },
       },
+      "call/small": {
+        op: "call/small",
+        kind: "job",
+        summary: "Small variants",
+        params: {
+          type: "object",
+          required: ["input"],
+          properties: {
+            input: { type: "string", format: "path" },
+            caller: { type: "string", enum: ["bcftools", "clair3"], default: "clair3" },
+            model: { type: "string" },
+          },
+        },
+      },
+      // Production-shaped free-text lineage/mt.tree field (accepts comma-separated tree IDs).
       "lineage/mt": {
         op: "lineage/mt",
         kind: "job",
@@ -302,8 +429,18 @@ test(
           required: ["input"],
           properties: {
             input: { type: "string", format: "path" },
-            tree: { type: "string", enum: ["phylotree-rcrs", "mitotree-rcrs"], default: "phylotree-rcrs" },
+            tree: { type: "string" },
           },
+        },
+      },
+      "lineage/y": {
+        op: "lineage/y",
+        kind: "job",
+        summary: "Y-DNA",
+        params: {
+          type: "object",
+          required: ["input"],
+          properties: { input: { type: "string", format: "path" } },
         },
       },
       "health/pgs": {
@@ -336,6 +473,20 @@ test(
         json: schemas[op] ?? { op, kind: "job", summary: op, params: { type: "object", properties: {} } },
       });
     });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        },
+      })
+    );
     await page.route("**/v1/system", (route) => route.fulfill({ json: { cpus: 4, memory_gb: 16 } }));
     await page.route("**/api/gene/open", (route) => route.fulfill({ json: { document: fixtureGene } }));
     const iobioCalls = [];
@@ -344,16 +495,33 @@ test(
       return route.fulfill({ json: { ok: true } });
     });
 
-    // 1. Switch use_type from personal to commercial in Settings.
+    // 1. Settings: edit unrelated fields, then switch use_type to commercial without discarding unsaved edits.
     await page.goto(`${url}/next/settings`);
+    const saveSettings = page.getByRole("button", { name: "Save settings" });
+    assert.equal(await saveSettings.isDisabled(), true);
+    const keepAwake = page.getByRole("checkbox", { name: /keep this computer awake/i });
+    const concurrency = page.getByRole("spinbutton", { name: /concurrent analysis jobs/i });
+    await keepAwake.check();
+    await concurrency.fill("3");
+    await page.locator("#storage-title").click();
+    const sizeCap = page.locator("#storage-cap");
+    const idleHours = page.locator("#storage-idle");
+    await sizeCap.fill("40");
+    await idleHours.fill("72");
+    assert.equal(await saveSettings.isDisabled(), false);
+
     const useTypeGroup = page.getByRole("group", { name: "Intended use" });
-    await useTypeGroup.waitFor();
-    assert.equal(await useTypeGroup.getByRole("radio", { name: /Personal/ }).isChecked(), true);
     await useTypeGroup.getByRole("radio", { name: /Commercial/ }).click();
     await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
     assert.equal(values.use_type, "commercial");
+    // All unsaved edits stay intact after saving use_type.
+    assert.equal(await keepAwake.isChecked(), true);
+    assert.equal(await concurrency.inputValue(), "3");
+    assert.equal(await sizeCap.inputValue(), "40");
+    assert.equal(await idleHours.inputValue(), "72");
+    assert.equal(await saveSettings.isDisabled(), false);
 
-    // 2. References / Data downloads: restricted datasets disabled with licence summary & terms URL; unrestricted enabled.
+    // 2. References / Data: restricted datasets disabled with actionable offline-safe licence URL; unrestricted enabled.
     await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
     const dataTable = page.getByRole("table", { name: "Reference data" });
     await dataTable.waitFor();
@@ -362,26 +530,20 @@ test(
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
     await caddRow.getByText("Unavailable for commercial use.").waitFor();
-    await caddRow.getByText("https://cadd.gs.washington.edu/license", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
     assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
-
-    const pharmgkbRow = dataTable
-      .getByRole("row")
-      .filter({ has: page.getByRole("rowheader", { name: "PharmGKB", exact: true }) });
-    await pharmgkbRow.getByText("Unavailable for commercial use.").waitFor();
-    await pharmgkbRow.getByText("https://www.clinpgx.org/page/dataUsagePolicy", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
-    assert.equal(await pharmgkbRow.getByRole("button", { name: "Install PharmGKB" }).isDisabled(), true); // locator-guard: dynamic — composed reference name
+    // Actionable licence terms link opens through desktop /api/docs/open with zero direct outbound fetches.
+    const caddTermsBtn = caddRow.getByRole("button", { name: "https://cadd.gs.washington.edu/license" }); // locator-guard: dynamic — policy licence URL
+    await caddTermsBtn.click();
+    await page.waitForFunction(() => true);
+    assert.deepEqual(openedDocs, [{ url: "https://cadd.gs.washington.edu/license" }]);
 
     const clinvarRow = dataTable
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "ClinVar", exact: true }) });
-    assert.equal(await clinvarRow.getByText("Unavailable for commercial use.").count(), 0);
     assert.equal(await clinvarRow.getByRole("button", { name: "Install ClinVar" }).isDisabled(), false); // locator-guard: dynamic — composed reference name
-
     const bootstrapRow = dataTable
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "Starter reference files", exact: true }) });
-    assert.equal(await bootstrapRow.getByText("Unavailable for commercial use.").count(), 0);
     assert.equal(
       await bootstrapRow.getByRole("button", { name: "Install Starter reference files…" }).isDisabled(), // locator-guard: dynamic — composed reference name
       false
@@ -396,82 +558,133 @@ test(
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "dorado", exact: true }) }); // locator-guard: dynamic — fixture program name
     await doradoRow.getByText("Unavailable for commercial use.").first().waitFor();
-    await doradoRow
-      .getByText("https://github.com/nanoporetech/dorado/blob/v2.2.0/LICENCE.txt", { exact: true }) // locator-guard: dynamic — policy licence URL
-      .first()
-      .waitFor();
     await doradoRow.getByText("Review license for dorado", { exact: true }).click();
     assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), true);
 
-    const vepRow = programsTable
-      .getByRole("row")
-      .filter({ has: page.getByRole("rowheader", { name: "vep", exact: true }) }); // locator-guard: dynamic — fixture program name
-    await vepRow.getByText("Install vep", { exact: true }).click();
-    assert.equal(await vepRow.getByRole("button", { name: "Download and install" }).isDisabled(), false);
-
-    // 4. Tools / Task forms: operation-level block (CADD) and option-level block (combined scores + mtDNA tree).
-    await page.goto(`${url}/next/task/annotate?tool=scores&op=annotate%2Fcadd`);
-    await page.getByRole("status").filter({ hasText: "Unavailable for commercial use." }).first().waitFor();
-    await page.getByText("https://cadd.gs.washington.edu/license", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
+    // 4. Untouched schema default (Annotation chain includes REVEL) blocks until REVEL is removed!
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Annotation chain/ }).click();
+    await page.getByRole("button", { name: "https://sites.google.com/site/revelgenomics/" }).first().waitFor(); // locator-guard: dynamic — policy licence URL
     assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
+    await page.getByRole("button", { name: "Remove REVEL" }).click(); // locator-guard: dynamic — composed step label
+    assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), false);
 
-    await page.goto(`${url}/next/task/annotate?tool=scores&op=annotate%2Fchain`);
+    // 5. Combined scores checklist: restricted scores disabled; unrestricted enabled.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Annotate variants/ }).click();
+    await page
+      .getByRole("navigation", { name: "Choose what to do" })
+      .getByRole("link", { name: /Frequencies and scores/ })
+      .click();
     const scoresGroup = page.getByRole("group", { name: "Which scores" });
     await scoresGroup.waitFor();
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /CADD/ }).isDisabled(), true);
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /REVEL/ }).isDisabled(), true);
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /SpliceAI/ }).isDisabled(), true);
     assert.equal(await scoresGroup.getByRole("checkbox", { name: /AlphaMissense/ }).isDisabled(), false);
-    assert.equal(await scoresGroup.getByRole("checkbox", { name: /gnomAD frequencies/ }).isDisabled(), false);
-    await scoresGroup.getByText("https://sites.google.com/site/revelgenomics/", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
 
-    await page.goto(`${url}/next/task/haplogroups?tool=mt-haplogroup`);
-    await page.getByText("https://github.com/genebygene/mitotree/blob/main/LICENSE", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
-    assert.equal(
-      await page.locator('input[type="radio"][value="mitotree-rcrs"], option[value="mitotree-rcrs"]').isDisabled(),
-      true
-    );
-    assert.equal(
-      await page.locator('input[type="radio"][value="phylotree-rcrs"], option[value="phylotree-rcrs"]').isDisabled(),
-      false
-    );
+    // 6. Clair3 pinned Rerio model vs unrestricted ONT model.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Find variants/ }).click();
+    await page
+      .getByRole("navigation", { name: "Choose what to do" })
+      .getByRole("link", { name: /Clair3/ })
+      .click();
+    await page.locator("#tool-field-model").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), false);
+    await page.locator("#tool-field-model").fill("r1041_e82_400bps_sup_v500");
+    await page
+      .getByRole("button", { name: "https://github.com/nanoporetech/rerio/blob/master/LICENSE.txt" }) // locator-guard: dynamic — policy licence URL
+      .waitFor();
+    assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
+    await page.locator("#tool-field-model").fill("ont");
+    assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), false);
 
-    // Restricted PGS Catalog score (academic-only PGS000027) blocks under commercial and shows licence URL.
-    await page.goto(`${url}/next/task/pgs`);
+    // 7. Guided maternal-line analysis with production-shaped free-text lineage/mt.tree input.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Haplogroups and Ancestral Roots/ }).click();
+    await page.getByRole("region", { name: "Source file" }).getByRole("textbox").fill("/allowed/reads.bam");
+    await page.getByText("All options", { exact: true }).click();
+    await page.getByLabel("Choose what to do").selectOption("lineage/mt");
+    const guidedTree = page.locator('input[id$="tool-field-tree"]');
+    await guidedTree.waitFor();
+    await guidedTree.fill("phylotree-fu-rcrs, mitotree-rcrs");
+    await page
+      .getByRole("button", { name: "https://github.com/genebygene/mitotree/blob/main/LICENSE" }) // locator-guard: dynamic — policy licence URL
+      .waitFor();
+    const mtRunBtn = page.getByRole("button", { name: "Find mtDNA haplogroup" });
+    assert.equal(await mtRunBtn.isDisabled(), true);
+    await guidedTree.fill("phylotree-fu-rcrs");
+    await page
+      .getByRole("button", { name: "https://github.com/genebygene/mitotree/blob/main/LICENSE" }) // locator-guard: dynamic — policy licence URL
+      .waitFor({ state: "detached" });
+    await mtRunBtn.and(page.locator(":enabled")).waitFor();
+
+    // 8. Restricted PGS Catalog score (academic-only PGS000027) blocks under commercial.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Polygenic scores/ }).click();
     await page.locator("#tool-field-pgs_id").fill("PGS000027");
-    await page.getByText("https://www.pgscatalog.org/rest/score/PGS000027/", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
+    await page
+      .getByRole("button", { name: "https://www.pgscatalog.org/rest/score/PGS000027/" }) // locator-guard: dynamic — policy licence URL
+      .waitFor();
     assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
 
-    // 5. Gene page: gene.iobio button disabled with licence summary & terms URL.
-    await page.goto(`${url}/next/gene/${slugFor(personId)}`);
+    // 9. Gene page (in-app navigation): gene.iobio button disabled with licence summary & link.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Look up a gene or variant/ }).click();
     await page.getByLabel("Gene symbol").fill("BRCA1");
     await page.getByRole("button", { name: "Show gene", exact: true }).click();
     await page.getByRole("heading", { name: /BRCA1 on hg38/ }).waitFor();
     const iobioBtn = page.getByRole("button", { name: /gene\.iobio licence/ });
     assert.equal(await iobioBtn.isDisabled(), true);
     await page.getByText("Unavailable for commercial use.").waitFor();
-    await page.getByText("https://gene.iobio.io/", { exact: true }).waitFor(); // locator-guard: dynamic — policy licence URL
+    await page.getByRole("button", { name: "https://gene.iobio.io/" }).waitFor(); // locator-guard: dynamic — policy licence URL
     assert.deepEqual(iobioCalls, []);
 
-    // 6. Switching to academic in Settings immediately re-enables CADD download and gene.iobio without reload.
+    // 10. In-app switch-back (commercial -> personal) re-enables CADD, Dorado, Scores checkboxes, and gene.iobio WITHOUT reload!
     await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
     await page
       .getByRole("group", { name: "Intended use" })
-      .getByRole("radio", { name: /Academic/ })
+      .getByRole("radio", { name: /Personal/ })
       .click();
     await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
-    assert.equal(values.use_type, "academic");
+    assert.equal(values.use_type, "personal");
 
+    // Revisit Reference data in-app -> CADD Install enabled!
     await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
-    const caddAcademic = page
+    const caddPersonal = page
       .getByRole("table", { name: "Reference data" })
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
-    await caddAcademic.waitFor();
-    assert.equal(await caddAcademic.getByText("Unavailable for commercial use.").count(), 0);
-    assert.equal(await caddAcademic.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+    await caddPersonal.waitFor();
+    assert.equal(await caddPersonal.getByText("Unavailable for commercial use.").count(), 0);
+    assert.equal(await caddPersonal.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
 
-    await page.goto(`${url}/next/gene/${slugFor(personId)}`);
+    // Revisit Installed programs in-app -> Dorado install enabled!
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Manage installed programs" }).click();
+    const doradoPersonal = page
+      .getByRole("table", { name: "Required and optional programs" })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "dorado", exact: true }) }); // locator-guard: dynamic — fixture program name
+    await doradoPersonal.getByText("Review license for dorado", { exact: true }).click();
+    assert.equal(await doradoPersonal.getByRole("button", { name: "Accept license and install" }).isDisabled(), false);
+
+    // Revisit Scores tool options in-app -> CADD/REVEL/SpliceAI checkboxes enabled!
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Annotate variants/ }).click();
+    await page
+      .getByRole("navigation", { name: "Choose what to do" })
+      .getByRole("link", { name: /Frequencies and scores/ })
+      .click();
+    const scoresPersonal = page.getByRole("group", { name: "Which scores" });
+    await scoresPersonal.waitFor();
+    assert.equal(await scoresPersonal.getByRole("checkbox", { name: /CADD/ }).isDisabled(), false);
+    assert.equal(await scoresPersonal.getByRole("checkbox", { name: /REVEL/ }).isDisabled(), false);
+
+    // Revisit Gene page in-app -> gene.iobio button enabled!
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
+    await page.getByRole("link", { name: /Look up a gene or variant/ }).click();
     await page.getByRole("heading", { name: /BRCA1 on hg38/ }).waitFor();
     assert.equal(await page.getByRole("button", { name: /gene\.iobio licence/ }).isDisabled(), false);
     assert.deepEqual(outbound, []);

@@ -142,9 +142,9 @@
                     <span class="tag">{r.requiredTag}</span>
                   {/if}
                   {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
-                  {#if restriction}<span class="tag" data-kind="plain">
-                      {message("next.policy.unavailableTag")}
-                    </span>{/if}
+                  {#if restriction?.status === "disallowed"}
+                    <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+                  {/if}
                 </div>
                 {#if row.kind === "bootstrap"}
                   <small class="row-meta">{row.detail}</small>

@@ -1,8 +1,8 @@
 import { getContext, setContext } from "svelte";
-import { useTypesPolicy, type PolicyUseType } from "../../app/shared/policy.ts";
+import { useTypesPolicy } from "../../app/shared/policy.ts";
 import { isTauriRuntime } from "../../app/web/src/client/platform.ts";
 import type { DesktopSettings, Network } from "./settings/api.ts";
-import { activeUseType } from "./use-type.ts";
+import { resolveUseTypeState, type UseTypeState } from "./use-type.ts";
 
 export const desktopWebview = () => isTauriRuntime();
 
@@ -10,7 +10,7 @@ const locationKey = Symbol("desktop location");
 type DesktopLocation = {
   remote: () => boolean;
   installed: boolean;
-  useType: () => PolicyUseType;
+  useType: () => UseTypeState;
   network?: () => Network | undefined;
   patchSettings?: (patch: Partial<DesktopSettings>) => void;
   hasJobs?: () => boolean;
@@ -19,15 +19,21 @@ type DesktopLocation = {
 type DesktopLocationInput = {
   installed: boolean;
   settings: () => DesktopSettings | undefined;
+  settingsError?: () => boolean;
   patchSettings?: (patch: Partial<DesktopSettings>) => void;
   jobs?: { readonly hasActive: boolean };
 };
 
-export function setDesktopLocation({ installed, settings, patchSettings, jobs }: DesktopLocationInput) {
+export function setDesktopLocation({ installed, settings, settingsError, patchSettings, jobs }: DesktopLocationInput) {
   setContext<DesktopLocation>(locationKey, {
     installed,
     remote: () => settings()?.remote === true,
-    useType: () => activeUseType(settings()?.values.use_type),
+    useType: () =>
+      resolveUseTypeState({
+        installed,
+        settings: settings(),
+        settingsError: settingsError?.() ?? false,
+      }),
     network: () => settings()?.network,
     patchSettings,
     hasJobs: jobs ? () => jobs.hasActive : undefined,
@@ -39,7 +45,7 @@ export function desktopLocation() {
     getContext<DesktopLocation>(locationKey) ?? {
       remote: () => false,
       installed: false,
-      useType: () => useTypesPolicy().default_use_type,
+      useType: () => ({ status: "ready" as const, useType: useTypesPolicy().default_use_type }),
     }
   );
 }

@@ -222,6 +222,9 @@ func (s *Server) resolveExternalDocURL(href string) (string, *auth.HTTPError) {
 	if u, ok := defaultDesktopExtraPolicy.LearnDocURL(href); ok {
 		return u.String(), nil
 	}
+	if u, ok := defaultDesktopExtraPolicy.LicenseTermsURL(href); ok {
+		return u.String(), nil
+	}
 	return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}
 }
 

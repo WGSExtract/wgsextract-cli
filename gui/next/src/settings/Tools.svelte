@@ -11,7 +11,7 @@
   import { activeLocale, formatNumber, message } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
-  import { activeUseType, disallowedUse } from "../use-type.ts";
+  import { disallowedUse, resolveUseTypeState } from "../use-type.ts";
   import {
     cachedToolsInventory,
     checkToolInventory,
@@ -66,7 +66,9 @@
   const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
   const { useType } = desktopLocation();
-  const currentUseType = $derived(settings ? activeUseType(settings.values.use_type) : useType());
+  const currentUseType = $derived(
+    settings ? resolveUseTypeState({ installed: true, settings, settingsError: false }) : useType()
+  );
   const canDownload = $derived(installAllowed(settings?.network));
   let filter = $state<ToolFilter>("all");
   let query = $state("");
@@ -271,7 +273,9 @@
         <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
-            {#if restriction}<span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>{/if}
+            {#if restriction?.status === "disallowed"}
+              <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+            {/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
           {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}

@@ -58,18 +58,19 @@
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
   const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
+  const savedCopyPolicy = $derived(settings.values.working_copies);
   const savedCopyFolder = $derived(resolveWorkspaceDisplayPath(settings.values.working_copy_dir ?? "", roots));
-  let copyPolicy = $derived(settings.values.working_copies);
+  const savedCopyCap = $derived(settings.values.working_copy_max_size);
+  const savedCopyIdle = $derived(settings.values.working_copy_idle_hours);
+  let copyPolicy = $derived(savedCopyPolicy);
   let copyFolder = $derived(savedCopyFolder);
-  let copyCap = $derived(settings.values.working_copy_max_size);
-  let copyIdle = $derived(settings.values.working_copy_idle_hours);
+  let copyCap = $derived(savedCopyCap);
+  let copyIdle = $derived(savedCopyIdle);
   const storagePatch = $derived({
-    ...(copyPolicy !== undefined && copyPolicy !== settings.values.working_copies && { working_copies: copyPolicy }),
+    ...(copyPolicy !== undefined && copyPolicy !== savedCopyPolicy && { working_copies: copyPolicy }),
     ...(copyFolder !== savedCopyFolder && { working_copy_dir: copyFolder }),
-    ...(copyCap !== undefined &&
-      copyCap !== settings.values.working_copy_max_size && { working_copy_max_size: copyCap }),
-    ...(copyIdle !== undefined &&
-      copyIdle !== settings.values.working_copy_idle_hours && { working_copy_idle_hours: copyIdle }),
+    ...(copyCap !== undefined && copyCap !== savedCopyCap && { working_copy_max_size: copyCap }),
+    ...(copyIdle !== undefined && copyIdle !== savedCopyIdle && { working_copy_idle_hours: copyIdle }),
   });
   let atomic = $derived(savedAtomic);
   let awake = $derived(savedAwake);

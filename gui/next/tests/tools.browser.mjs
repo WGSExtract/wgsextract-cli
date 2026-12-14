@@ -1732,6 +1732,19 @@ test(
     const jobList = [];
     const estimates = [];
     const attempts = [];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          network: { consent: "accepted", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+          values: { keep_awake: false },
+        },
+      })
+    );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
@@ -1826,6 +1839,19 @@ test(
     const shown = "a".repeat(64);
     const current = "b".repeat(64);
     let files = ["/fixture/calls.vcf.gz"];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          network: { consent: "accepted", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+          values: { keep_awake: false },
+        },
+      })
+    );
     const offline = (path) => ({
       code: "input_online_only",
       field: "vcf_input",

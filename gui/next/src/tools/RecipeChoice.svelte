@@ -157,25 +157,29 @@
     {#each choices as item, index (item.value)}
       {@const itemRestriction = choiceRestriction(item.value)}
       {@const isChecked = list.values.includes(item.value)}
-      <label class:checked={isChecked} class:choice-unavailable={Boolean(itemRestriction)}>
-        <input
-          id={index === 0 ? id : undefined}
-          type="checkbox"
-          disabled={disabled || (Boolean(itemRestriction) && !isChecked)}
-          aria-invalid={invalid}
-          checked={isChecked}
-          onchange={(event) =>
-            setList(
-              event.currentTarget.checked
-                ? [...list.values, item.value]
-                : list.values.filter((value) => value !== item.value)
-            )}
-        />
-        <span>
-          <strong>{item.label}</strong>{#if item.help}<small>{item.help}</small>{/if}
-          {#if itemRestriction}<UseTypeNotice restrictions={[itemRestriction]} compact />{/if}
-        </span>
-      </label>
+      <div class="choice-item" class:checked={isChecked} class:choice-unavailable={Boolean(itemRestriction)}>
+        <label>
+          <input
+            id={index === 0 ? id : undefined}
+            type="checkbox"
+            disabled={disabled || (Boolean(itemRestriction) && !isChecked)}
+            aria-invalid={invalid}
+            checked={isChecked}
+            onchange={(event) =>
+              setList(
+                event.currentTarget.checked
+                  ? [...list.values, item.value]
+                  : list.values.filter((value) => value !== item.value)
+              )}
+          />
+          <span>
+            <strong>{item.label}</strong>{#if item.help}<small>{item.help}</small>{/if}
+          </span>
+        </label>
+        {#if itemRestriction}
+          <div class="choice-item-notice"><UseTypeNotice restrictions={[itemRestriction]} compact /></div>
+        {/if}
+      </div>
     {/each}
     {#if presentation.editList}
       <details class="other-choices">
@@ -329,9 +333,12 @@
   .choice-restriction {
     width: 100%;
   }
-  .recipe-checklist label + label,
+  .recipe-checklist .choice-item + .choice-item,
   li + li {
     border-top: 1px solid var(--c-border);
+  }
+  .recipe-checklist .choice-item-notice {
+    padding: 0 12px 10px 36px;
   }
   .recipe-checklist input[type="checkbox"] {
     flex: none;

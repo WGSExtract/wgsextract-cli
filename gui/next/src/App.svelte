@@ -221,6 +221,7 @@
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
     settings: () => desktopSettings,
+    settingsError: () => desktopError,
     patchSettings: patchDesktop,
     jobs,
   });

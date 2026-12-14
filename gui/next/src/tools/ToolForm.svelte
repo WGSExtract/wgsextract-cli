@@ -3,7 +3,12 @@
   import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { activeLocale, message as uiText } from "../locale.ts";
-  import { disallowedForDrafts, disallowedForOperation, unavailableForUseTypeLabel } from "../use-type.ts";
+  import {
+    disallowedForDrafts,
+    disallowedForOperation,
+    effectiveToolDrafts,
+    restrictionHeadline,
+  } from "../use-type.ts";
   import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
@@ -264,13 +269,15 @@
   const currentUseType = $derived(useType());
   const opRestrictions = $derived(disallowedForOperation(op, currentUseType, activeLocale()));
   const draftRestrictions = $derived(
-    disallowedForDrafts(op, checkContext ? activeToolDrafts(checkContext) : drafts, currentUseType, activeLocale())
+    disallowedForDrafts(
+      op,
+      effectiveToolDrafts(operation?.params, checkContext ? activeToolDrafts(checkContext) : drafts),
+      currentUseType,
+      activeLocale()
+    )
   );
-  const useTypeBlocked = $derived(
-    opRestrictions.length > 0 || Object.keys(draftRestrictions).length > 0
-      ? unavailableForUseTypeLabel(currentUseType)
-      : undefined
-  );
+  const firstRestriction = $derived(opRestrictions[0] ?? Object.values(draftRestrictions)[0]);
+  const useTypeBlocked = $derived(firstRestriction ? restrictionHeadline(firstRestriction) : undefined);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );

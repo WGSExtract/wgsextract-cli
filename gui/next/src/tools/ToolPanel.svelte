@@ -217,7 +217,7 @@
             tool.slug === "scores" && op === scoresOp
               ? message("next.recipe.combineScores")
               : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? operationLabel(op));
-          const restricted = disallowedForOperation(op, useType()).length > 0;
+          const restricted = disallowedForOperation(op, useType()).some((item) => item.status === "disallowed");
           return {
             value: op,
             label: restricted ? `${baseLabel} · ${message("next.policy.unavailableTag")}` : baseLabel,

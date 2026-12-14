@@ -3884,6 +3884,8 @@
 "next.policy.unavailableCommercial" = "Für kommerzielle Nutzung nicht verfügbar."  # i18n-source-hash:7ea55efc
 "next.policy.unavailablePersonal" = "Für private Nutzung nicht verfügbar."  # i18n-source-hash:3e0134fa
 "next.policy.unavailableTag" = "Nicht verfügbar"  # i18n-source-hash:2c9c1f79
+"next.policy.useTypeLoadFailed" = "Die Nutzungsart konnte nicht geladen werden. Prüfen Sie die Einstellungen, bevor Sie fortfahren."  # i18n-source-hash:2f48b665
+"next.policy.useTypeLoading" = "Nutzungsart wird geprüft…"  # i18n-source-hash:9144c4c5
 "next.recipe.ancestryEvidence" = "Gespeicherte Ancestral-Roots-Mischung"  # i18n-source-hash:0dad4683
 "next.recipe.ancientMarkers" = "Alte DNA"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Verwenden Sie Markertabellen für alte DNA zur Einordnung im Y-Stammbaum bei geringer Abdeckung."  # i18n-source-hash:a8ba37d7
