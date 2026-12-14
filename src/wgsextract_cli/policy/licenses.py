@@ -143,6 +143,12 @@ def pgs_noncommercial_license_pattern() -> re.Pattern[str]:
 
 
 @lru_cache(maxsize=1)
+def pgs_noncommercial_negation_pattern() -> re.Pattern[str]:
+    """Compiled regex identifying negated commercial permission clauses (e.g. 'requires no ...')."""
+    return re.compile(pgs_catalog_policy().noncommercial_negation_regex)
+
+
+@lru_cache(maxsize=1)
 def pgs_academic_only_license_pattern() -> re.Pattern[str]:
     """Compiled regex matching unambiguous academic-only PGS author licence clauses."""
     return re.compile(pgs_catalog_policy().academic_only_license_regex)
@@ -154,8 +160,8 @@ def pgs_license_text_allowed_use(
     """Infer an explicit ``allowed_use`` restriction from unambiguous PGS licence text.
 
     Checks explicit academic-only and non-commercial restriction clauses before
-    exempting PGS Catalog boilerplate, so boilerplate with appended restrictions
-    is still caught while permissive or unknown custom licences stay unblocked.
+    exempting PGS Catalog boilerplate, while ignoring negated clauses such as
+    'commercial use requires no additional permission'.
     """
     text = " ".join(str(license_text or "").split())
     if not text:
@@ -165,8 +171,10 @@ def pgs_license_text_allowed_use(
         return None
     if pgs_academic_only_license_pattern().search(normalized) is not None:
         return ("academic",)
-    if pgs_noncommercial_license_pattern().search(normalized) is not None:
-        return ("personal", "academic")
+    negation = pgs_noncommercial_negation_pattern()
+    for match in pgs_noncommercial_license_pattern().finditer(normalized):
+        if negation.search(match.group(0)) is None:
+            return ("personal", "academic")
     if text.startswith(pgs_catalog_policy().default_license):
         return None
     return None

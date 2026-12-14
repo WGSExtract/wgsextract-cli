@@ -226,6 +226,7 @@
             "curated_scores",
             "default_license",
             "noncommercial_license_regex",
+            "noncommercial_negation_regex",
             "restricted_scores",
             "weights_root"
           ],
@@ -243,6 +244,7 @@
             },
             "default_license": { "$ref": "#/$defs/nonEmptyString" },
             "noncommercial_license_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "noncommercial_negation_regex": { "$ref": "#/$defs/nonEmptyString" },
             "restricted_scores": {
               "type": "object",
               "additionalProperties": {

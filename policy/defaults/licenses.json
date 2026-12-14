@@ -20,7 +20,8 @@
       "triglycerides": "PGS000063"
     },
     "default_license": "PGS obtained from the Catalog should be cited appropriately",
-    "noncommercial_license_regex": "(?:\\bcc[ -]?by(?:[ -]?(?:sa|nd))?[ -]?nc(?:[ -]?(?:sa|nd))?\\b|attribution[- ]non[- ]?commercial|\\bnon[- ]?commercial\\s+(?:use|research|purposes?|applications?)\\s+only\\b|\\bfor\\s+(?:academic\\s+and\\s+)?non[- ]?commercial\\b|\\bfreely\\s+available\\s+to\\s+the\\s+academic\\s+community\\s+for\\s+research\\s+use\\b|\\bcommercial\\s+use\\s+(?:(?:requires?|needs?)\\s+(?:(?:a|an|the|separate|prior|written|explicit|express|paid|commercial|additional|special|specific|formal|direct|individual|valid|signed|authors['’]?|author['’]?s?)\\s+){0,4}(?:licen[cs]e|permission|agreement|approval|consent|authorization|authorisation)|is\\s+(?:not\\s+(?:permitted|allowed)|prohibited|restricted|forbidden)))",
+    "noncommercial_license_regex": "(?:\\bcc[ -]?by(?:[ -]?(?:sa|nd))?[ -]?nc(?:[ -]?(?:sa|nd))?\\b|attribution[- ]non[- ]?commercial|\\bnon[- ]?commercial\\s+(?:use|research|purposes?|applications?)\\s+only\\b|\\bfor\\s+(?:academic\\s+and\\s+)?non[- ]?commercial\\b|\\bfreely\\s+available\\s+to\\s+the\\s+academic\\s+community\\s+for\\s+research\\s+use\\b|\\bcommercial\\s+use\\s+(?:(?:requires?|needs?)\\s+(?:[a-z0-9'’-]+\\s+){0,4}(?:licen[cs]e|permission|agreement|approval|consent|authorization|authorisation)|is\\s+(?:not\\s+(?:permitted|allowed)|prohibited|restricted|forbidden)))",
+    "noncommercial_negation_regex": "\\b(?:requires?|needs?)\\s+(?:no|neither|zero)\\b",
     "restricted_scores": {
       "PGS000027": {
         "allowed_use": ["academic"],

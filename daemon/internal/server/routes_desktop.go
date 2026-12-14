@@ -1591,28 +1591,48 @@ func cliRootForPython(pyPath string) string {
 	return filepath.Dir(filepath.Clean(pyPath))
 }
 
+// cliRootForActivePython resolves the owning CLI root for pyPath, matching it
+// against the installed runtime (including detached Pixi environments) before
+// falling back to cliRootForPython for unrelated interpreters.
+func (s *Server) cliRootForActivePython(pyPath string) string {
+	pyPath = strings.TrimSpace(pyPath)
+	if pyPath == "" {
+		return ""
+	}
+	resolvedPy := pyPath
+	if r := resolveExecutableFile(pyPath); r != "" {
+		resolvedPy = r
+	}
+	supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
+	if supportDir == "" {
+		supportDir = runner.AppSupportDirectory()
+	}
+	if rtExec, rtAppDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" {
+		resolvedRT := rtExec
+		if r := resolveExecutableFile(rtExec); r != "" {
+			resolvedRT = r
+		}
+		if filepath.Clean(resolvedRT) == filepath.Clean(resolvedPy) || sameCanonicalPath(resolvedRT, resolvedPy) {
+			return rtAppDir
+		}
+	}
+	return cliRootForPython(resolvedPy)
+}
+
 // activeCLIInstallRoot resolves the SINGLE active CLI installation root once,
 // matching daemon/cmd/wgsextractd/main.go and core/install_record.py so a per-user
 // CLI never falls through to an unrelated machine-wide installation.
 func (s *Server) activeCLIInstallRoot() string {
 	if pyPath := strings.TrimSpace(s.cfg.PythonExecutable); pyPath != "" {
-		return cliRootForPython(pyPath)
+		return s.cliRootForActivePython(pyPath)
 	}
 	if pyPF, ok := s.cfg.PreflightEvaluator.(*jobs.PythonPreflightEvaluator); ok && pyPF != nil {
 		if pyPath := strings.TrimSpace(pyPF.Executable); pyPath != "" {
-			return cliRootForPython(pyPath)
+			return s.cliRootForActivePython(pyPath)
 		}
 		if pyPF.ResolvePython != nil {
 			if pyPath, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
-				supportDir := strings.TrimSpace(s.cfg.AppSupportDir)
-				if supportDir == "" {
-					supportDir = runner.AppSupportDirectory()
-				}
-				if rtExec, rtAppDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" &&
-					filepath.Clean(rtExec) == filepath.Clean(pyPath) {
-					return rtAppDir
-				}
-				return cliRootForPython(pyPath)
+				return s.cliRootForActivePython(pyPath)
 			}
 		}
 	}

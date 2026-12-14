@@ -131,14 +131,15 @@ type PgsRestrictedScoreEntry struct {
 
 // PgsCatalogPolicy governs PGS Catalog licence checks and curated non-NC scores.
 type PgsCatalogPolicy struct {
-	AcademicOnlyLicenseRegex  string                             `json:"academic_only_license_regex"`
-	AttributionLicenseRegex   string                             `json:"attribution_license_regex"`
-	CatalogOrigin             string                             `json:"catalog_origin"`
-	CuratedScores             map[string]string                  `json:"curated_scores"`
-	DefaultLicense            string                             `json:"default_license"`
-	NoncommercialLicenseRegex string                             `json:"noncommercial_license_regex"`
-	RestrictedScores          map[string]PgsRestrictedScoreEntry `json:"restricted_scores"`
-	WeightsRoot               string                             `json:"weights_root"`
+	AcademicOnlyLicenseRegex   string                             `json:"academic_only_license_regex"`
+	AttributionLicenseRegex    string                             `json:"attribution_license_regex"`
+	CatalogOrigin              string                             `json:"catalog_origin"`
+	CuratedScores              map[string]string                  `json:"curated_scores"`
+	DefaultLicense             string                             `json:"default_license"`
+	NoncommercialLicenseRegex  string                             `json:"noncommercial_license_regex"`
+	NoncommercialNegationRegex string                             `json:"noncommercial_negation_regex"`
+	RestrictedScores           map[string]PgsRestrictedScoreEntry `json:"restricted_scores"`
+	WeightsRoot                string                             `json:"weights_root"`
 }
 
 // ResourceLicenseEntry describes audited rights metadata for one reference resource.

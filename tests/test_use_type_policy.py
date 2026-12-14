@@ -716,6 +716,13 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         "Commercial use requires prior written permission."
     ) == ("personal", "academic")
     assert pgs_license_text_allowed_use(
+        "Commercial use requires an Illumina licence."
+    ) == ("personal", "academic")
+    assert pgs_license_text_allowed_use("Commercial use is not permitted.") == (
+        "personal",
+        "academic",
+    )
+    assert pgs_license_text_allowed_use(
         "Academic research only; commercial use requires permission."
     ) == ("academic",)
     assert pgs_license_text_allowed_use(
@@ -731,6 +738,7 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         "Commercial use requires attribution.",
         "Commercial use requires citation.",
         "Commercial use requires no additional permission.",
+        "Commercial use needs no separate licence.",
         "MIT License",
         "Custom laboratory terms",
         None,
@@ -760,6 +768,11 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         (
             "PGS999995",
             "Commercial use requires prior written permission.",
+            True,
+        ),
+        (
+            "PGS999994",
+            "Commercial use requires an Illumina licence.",
             True,
         ),
         (

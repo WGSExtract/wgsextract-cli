@@ -567,6 +567,29 @@ func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
 		if resp.StatusCode != http.StatusForbidden || iobioErr["code"] != "use_type_disallowed" {
 			t.Fatalf("detached Pixi machine discovery = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, iobioErr)
 		}
+
+		// 1c. Explicit --python pointing at the same detached Pixi interpreter ALSO resolves appDir/install.toml!
+		detachedPy := filepath.Join(detachedPyDir, pyName)
+		srvExplicit, err := New(Config{
+			APIToken:            testDesktopToken,
+			ConfigFilePath:      userCfg,
+			PythonExecutable:    detachedPy,
+			AppSettingsFilePath: appSettingsFile,
+			DetectNetworkCost:   func() string { return "unconstrained" },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tsExplicit := httptest.NewServer(srvExplicit.Handler())
+		defer tsExplicit.Close()
+		resp2, iobioErr2 := doJSON(t, tsExplicit.Client(), http.MethodPost, tsExplicit.URL+"/api/gene/iobio/open", map[string]any{
+			"consentVersion": geneIobioConsentVer,
+			"gene":           "BRCA1",
+			"build":          "hg38",
+		}, desktopHdr)
+		if resp2.StatusCode != http.StatusForbidden || iobioErr2["code"] != "use_type_disallowed" {
+			t.Fatalf("explicit --python detached Pixi discovery = (%d, %v), want (403, use_type_disallowed)", resp2.StatusCode, iobioErr2)
+		}
 	})
 
 	// 2. Per-user CLI MUST NOT fall through to an unrelated machine-wide install.

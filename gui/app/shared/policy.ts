@@ -127,6 +127,7 @@ export interface PgsCatalogPolicy {
     readonly curated_scores: Readonly<Record<string, string>>;
     readonly default_license: string;
     readonly noncommercial_license_regex: string;
+    readonly noncommercial_negation_regex: string;
     readonly restricted_scores: Readonly<Record<string, PgsRestrictedScoreEntry>>;
     readonly weights_root: string;
 }

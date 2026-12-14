@@ -75,6 +75,7 @@ class PgsCatalogPolicy:
     curated_scores: Mapping[str, str]
     default_license: str
     noncommercial_license_regex: str
+    noncommercial_negation_regex: str
     restricted_scores: Mapping[str, PgsRestrictedScoreEntry]
     weights_root: str
 

@@ -496,6 +496,7 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
         curated_scores=_req_str_map(pgs, "curated_scores"),
         default_license=_req_str(pgs, "default_license"),
         noncommercial_license_regex=_req_str(pgs, "noncommercial_license_regex"),
+        noncommercial_negation_regex=_req_str(pgs, "noncommercial_negation_regex"),
         restricted_scores=MappingProxyType(restricted_scores),
         weights_root=_req_str(pgs, "weights_root"),
     )
