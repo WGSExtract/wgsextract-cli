@@ -20,20 +20,31 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
+from contextlib import suppress
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests import fast_htslib_queries
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index as bgzip_index
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.call import imputation as imputation_cmd
 from wgsextract_cli.commands.call.imputation import beagle_command
-from wgsextract_cli.core import dependencies, imputation_panel
+from wgsextract_cli.core import (
+    _managed_popen,
+    dependencies,
+    imputation_panel,
+    process_registry,
+    utils,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -111,9 +122,91 @@ def _cached_glimpse_version() -> str:
     return version
 
 
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def safe_terminate(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(proc, _CompletedProcess) or not (
+                isinstance(pid, int) and pid > 0
+            ):
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            real_terminate(real)
+
+    for module in (process_registry, utils, _managed_popen):
+        monkeypatch.setattr(module, "terminate_trees", safe_terminate)
+    for mod_name in (
+        "wgsextract_cli.core.containers",
+        "wgsextract_cli.core._tabix_sweep",
+        "wgsextract_cli.commands.vcf.export",
+    ):
+        loaded = sys.modules.get(mod_name)
+        if loaded is not None and hasattr(loaded, "terminate_trees"):
+            monkeypatch.setattr(loaded, "terminate_trees", safe_terminate)
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve tool paths before hooking ProcessRegistry.spawn so spawn
+    # never calls get_tool_path() (or triggers pixi info) under locks.
+    pre_resolved: dict[str, str] = {}
+    allowed_paths: set[Path] = set()
+    for tool_name in ("bcftools", "samtools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and cacheable_tool(configured):
+            pre_resolved[tool_name] = configured
+            if tool_name in ("bcftools", "tabix"):
+                with suppress(OSError):
+                    allowed_paths.add(Path(configured).resolve())
+    if not allowed_paths:
+        return
+    monkeypatch.setattr(fast_htslib_queries, "get_tool_path", pre_resolved.get)
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    fast_htslib_queries.install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [os.fspath(part) for part in cmd]
+        if len(cmd_list) >= 2 and cmd_list[1:] != ["--version"]:
+            exe = cmd_list[0]
+            env = kwargs.get("env")
+            path_env = env.get("PATH") if isinstance(env, dict) else None
+            if os.sep not in exe and "/" not in exe:
+                try:
+                    candidate = (
+                        shutil.which(exe)
+                        if path_env is None
+                        else shutil.which(exe, path=path_env)
+                    )
+                except TypeError:
+                    candidate = shutil.which(exe)
+            else:
+                candidate = exe
+            if candidate:
+                with suppress(OSError):
+                    if Path(candidate).resolve() in allowed_paths:
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", guarded_spawn)
+
+
 @pytest.fixture(autouse=True)
 def _fast_imputation_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_fast_htslib_queries(monkeypatch)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
     monkeypatch.setattr(imputation_panel, "glimpse_version", _cached_glimpse_version)
     monkeypatch.setattr(imputation_cmd, "pixi_env_prefix", _cached_pixi_env_prefix)
     bindir = _direct_imputation_bin()
@@ -311,8 +404,13 @@ def _concordance(vcf: Path) -> tuple[float, int]:
     return agree / len(calls), len(calls)
 
 
+@pytest.fixture(scope="module")
+def _imputation_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "imputation-reflib")
+
+
 @cache
-def _prepared_reflib() -> Path:
+def _prepared_reflib(cache_dir: Path) -> Path:
     """Build the fixture chr20 imputation panel once across xdist workers."""
     repo_root = Path(__file__).resolve().parents[1]
     parts = [
@@ -328,7 +426,6 @@ def _prepared_reflib() -> Path:
         resolved = get_tool_path(tool) or ""
         parts.append(resolved.encode())
     digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
-    cache_dir = repo_root / "out" / "test-fixtures"
     root = cache_dir / f"imputation-reflib-{digest}"
     marker_rel = (
         Path("imputation") / imputation_panel.PANEL_ID / "chr20" / ".installed.json"
@@ -392,9 +489,11 @@ def panel_downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
-def reflib(tmp_path: Path, panel_downloads: list[str]) -> Path:
+def reflib(
+    tmp_path: Path, panel_downloads: list[str], _imputation_cache_dir: Path
+) -> Path:
     del panel_downloads
-    template = _prepared_reflib()
+    template = _prepared_reflib(_imputation_cache_dir)
     library = tmp_path / "reference"
     shutil.copytree(template, library, ignore=shutil.ignore_patterns("complete"))
     return library
@@ -665,7 +764,7 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
                 filt_list = list(rec.filter)
                 filt_str = ";".join(filt_list) if filt_list else "."
                 filters.append(
-                    (imp, "0" if dr2 is None else str(dr2), gp_str, gt_str, filt_str)
+                    (imp, "." if dr2 is None else str(dr2), gp_str, gt_str, filt_str)
                 )
     else:
         rows = {int(pos): imp for pos, imp in _query(output, "%POS\t%INFO/IMP\n")}

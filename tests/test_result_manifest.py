@@ -9,23 +9,27 @@ import subprocess
 import sys
 import textwrap
 import threading
+from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.fakes.in_process_cli import install_in_process_cli_children
-from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests import fast_htslib_queries
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import run_cli_in_process
+from tests.prepared_data import cacheable_tool
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import cached_eager_parser, fast_bgzip_index_text
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.cli.parser import parse_args
-from wgsextract_cli.core import results
+from wgsextract_cli.core import _managed_popen, process_registry, results, utils
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -44,10 +48,91 @@ SCHEMA = results.load_schema()
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def safe_terminate(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(proc, _CompletedProcess) or not (
+                isinstance(pid, int) and pid > 0
+            ):
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            real_terminate(real)
+
+    for module in (process_registry, utils, _managed_popen):
+        monkeypatch.setattr(module, "terminate_trees", safe_terminate)
+    for mod_name in (
+        "wgsextract_cli.core.containers",
+        "wgsextract_cli.core._tabix_sweep",
+        "wgsextract_cli.commands.vcf.export",
+    ):
+        loaded = sys.modules.get(mod_name)
+        if loaded is not None and hasattr(loaded, "terminate_trees"):
+            monkeypatch.setattr(loaded, "terminate_trees", safe_terminate)
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve tool paths before hooking ProcessRegistry.spawn so spawn
+    # never calls get_tool_path() (or triggers pixi info) under locks.
+    pre_resolved: dict[str, str] = {}
+    allowed_paths: set[Path] = set()
+    for tool_name in ("bcftools", "samtools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and cacheable_tool(configured):
+            pre_resolved[tool_name] = configured
+            if tool_name in ("bcftools", "tabix"):
+                with suppress(OSError):
+                    allowed_paths.add(Path(configured).resolve())
+    if not allowed_paths:
+        return
+    monkeypatch.setattr(fast_htslib_queries, "get_tool_path", pre_resolved.get)
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    fast_htslib_queries.install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [os.fspath(part) for part in cmd]
+        if len(cmd_list) >= 2 and cmd_list[1:] != ["--version"]:
+            exe = cmd_list[0]
+            env = kwargs.get("env")
+            path_env = env.get("PATH") if isinstance(env, dict) else None
+            if os.sep not in exe and "/" not in exe:
+                try:
+                    candidate = (
+                        shutil.which(exe)
+                        if path_env is None
+                        else shutil.which(exe, path=path_env)
+                    )
+                except TypeError:
+                    candidate = shutil.which(exe)
+            else:
+                candidate = exe
+            if candidate:
+                with suppress(OSError):
+                    if Path(candidate).resolve() in allowed_paths:
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", guarded_spawn)
+
+
 @pytest.fixture(autouse=True)
 def _fast_manifest_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_fast_htslib_queries(monkeypatch)
-    install_in_process_cli_children(monkeypatch)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
 
 
 @pytest.fixture(scope="module")
@@ -382,13 +467,11 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
 
 
 def test_every_subcommand_gets_its_full_command_name():
-    parser, subparsers = cached_lazy_parser()
-    args, _ = parse_args(parser, subparsers, ["call", "small", "--json"])
+    parser, _ = cached_eager_parser()
+    args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
-    assert parse_args(parser, subparsers, ["info", "chip", "--list"])[0]._command == (
-        "info chip"
-    )
-    assert parse_args(parser, subparsers, ["info"])[0]._command == "info"
+    assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
+    assert parser.parse_args(["info"])._command == "info"
 
 
 def test_cli_usage_error_exits_2_with_a_manifest_on_stdout():

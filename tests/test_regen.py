@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -165,24 +166,32 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
     assert "export interface Job {" in (
         regen_repo / "gui/app/shared/generated/server-transport.ts"
     ).read_text(encoding="utf-8")
-    checkers = [
-        subprocess.Popen(
-            [sys.executable, f"scripts/{generator}", "--check"],
-            cwd=regen_repo,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+    checkers: list[subprocess.Popen[str]] = []
+    try:
         for generator in (
             "gen_output_schemas.py",
             "gen_report_schema.py",
             "gen_server_contracts.py",
-        )
-    ]
-    for proc in checkers:
-        _stdout, stderr = proc.communicate(timeout=60)
-        assert proc.returncode == 0, stderr
+        ):
+            checkers.append(
+                subprocess.Popen(
+                    [sys.executable, f"scripts/{generator}", "--check"],
+                    cwd=regen_repo,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                )
+            )
+        for proc in checkers:
+            _stdout, stderr = proc.communicate(timeout=60)
+            assert proc.returncode == 0, stderr
+    finally:
+        for proc in checkers:
+            if proc.poll() is None:
+                proc.kill()
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
 
 
 @pytest.mark.parametrize(
@@ -215,6 +224,7 @@ def test_1531_regen_resolve_deletes_retired_reference_from_older_branch(
         if cmd and cmd[0] == sys.executable:
             invoked.append(tuple(cmd[1:]))
             return subprocess.CompletedProcess(cmd, 0)
+        kwargs.setdefault("timeout", 60)
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(regen, "ROOT", regen_repo)
@@ -239,6 +249,7 @@ def test_989_stale_server_response_schema_reports_readable_field_diff(
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=60,
     )
     assert generated.returncode == 0, generated.stderr
     path = (
@@ -257,6 +268,7 @@ def test_989_stale_server_response_schema_reports_readable_field_diff(
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=60,
     )
 
     assert checked.returncode == 1
