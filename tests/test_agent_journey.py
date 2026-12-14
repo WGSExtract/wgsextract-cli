@@ -14,24 +14,55 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import install_all_sites, kit_text
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
+
+
+def _cached_lazy_parser() -> tuple[Any, Any]:
+    key = tuple(
+        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+    )
+    cached = _LAZY_PARSER_CACHE.get(key)
+    if cached is None:
+        cached = _REAL_BUILD_PARSER(lazy=True)
+        _LAZY_PARSER_CACHE[key] = cached
+    return cached
+
+
+@pytest.fixture(autouse=True)
+def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=lazy)
+        return _cached_lazy_parser()
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
 
 
 def _cli(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=check,
-    )
+    cmd = [sys.executable, "-m", "wgsextract_cli.main", *args]
+    returncode, stdout, stderr = run_cli_in_process(list(args))
+    if check and returncode != 0:
+        raise subprocess.CalledProcessError(
+            returncode, cmd, output=stdout, stderr=stderr
+        )
+    return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
 
 
 def _quoted_commands(text: str) -> list[str]:
@@ -107,7 +138,15 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     assert not mistake.stdout
 
     # 5. The run's JSON result (stdout carries nothing else) lists the kit.
-    run = _cli(*words, check=False)
+    # Run the final discovered command as a real module subprocess so the real
+    # `python -m wgsextract_cli.main` entry point stays covered end to end.
+    run = subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.main", *words],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
     assert run.returncode == 0, run.stderr[-3000:]
     result = json.loads(run.stdout)
     assert result["status"] == "ok"
