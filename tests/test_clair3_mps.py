@@ -3,7 +3,8 @@ import os
 import platform
 import shutil
 import sys
-from functools import cache
+from collections.abc import Sequence
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,35 +13,203 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, snp_sample, vcf_calls
+from tests.prepared_data import cacheable_tool
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_caller_ploidy_review import _sample
 from tests.test_clair3 import DORADO_RG, make_model
 from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import clair3
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+_THIS_FILE = Path(__file__).resolve()
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_pr_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _safe_pr_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_pr_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        real = [p for p in processes if (getattr(p, "pid", 0) or 0) > 0]
+        if real:
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_pr_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+    resolved_tools: dict[str, Path] = {}
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and cacheable_tool(configured):
+            try:
+                resolved_tools[tool_name] = Path(configured).resolve()
+            except OSError:
+                pass
     install_in_process_caller_fakes(monkeypatch)
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    if resolved_tools:
+        install_fast_htslib_queries(monkeypatch)
+        htslib_spawn = process_registry.ProcessRegistry.spawn
+    else:
+        htslib_spawn = prev_spawn
 
+    def _matches_preresolved(exe: str) -> bool:
+        try:
+            has_sep = (
+                os.sep in exe
+                or "/" in exe
+                or (os.altsep is not None and os.altsep in exe)
+            )
+            candidate = exe if has_sep else shutil.which(exe)
+            if not candidate:
+                return False
+            resolved = Path(candidate).resolve()
+        except OSError:
+            return False
+        return resolved in resolved_tools.values()
 
-@cache
-def _cli_parser() -> tuple[Any, Any]:
-    return build_parser(lazy=True)
+    if htslib_spawn is not prev_spawn:
+
+        def _safe_spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            cmd_list = [str(part) for part in cmd]
+            if len(cmd_list) < 2 or cmd_list[1:] == ["--version"]:
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if kwargs.get("env") is not None and not os.path.isabs(cmd_list[0]):
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if not _matches_preresolved(cmd_list[0]):
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            if len(cmd_list) == 5 and cmd_list[1:4] == ["view", "-h", "--no-version"]:
+                cmd = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
+            return htslib_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
 
 
 def run_wgsextract(*argv: str) -> None:
-    args, _ = parse_args(*_cli_parser(), list(argv))
-    args.func(args)
+    fast_run_wgsextract(*argv)
+
+
+def _fast_vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
+    if _pysam is None:
+        return vcf_calls(vcf)
+    rows: list[tuple[str, ...]] = []
+    with _pysam.VariantFile(str(vcf)) as vf:
+        assert len(vf.header.samples) == 1
+        for rec in vf:
+            alt_str = ",".join(rec.alts) if rec.alts else "."
+            sample = rec.samples[0]
+            alleles = sample.get("GT")
+            sep = "|" if sample.phased else "/"
+            gt = (
+                sep.join("." if a is None else str(a) for a in alleles)
+                if alleles
+                else "."
+            )
+            rows.append((rec.chrom, str(rec.pos), rec.ref, alt_str, gt))
+    return rows
+
+
+def _cached_dorado_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> SimpleNamespace:
+    names = (
+        "ref.fa",
+        "ref.fa.fai",
+        "s.bam",
+        "s.bam.bai",
+        "s.cram",
+        "s.cram.crai",
+        "calls.json",
+    )
+
+    def build(root: Path) -> None:
+        built = snp_sample(root, DORADO_RG)
+        (root / "calls.json").write_text(
+            json.dumps([list(row) for row in built.calls]), encoding="utf-8"
+        )
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "clair3-mps"),
+        b"dorado-snp-sample-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=names,
+        build=build,
+    )
+    for name in ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai", "s.cram", "s.cram.crai"):
+        shutil.copyfile(cached / name, tmp_path / name)
+    calls = [
+        tuple(row)
+        for row in json.loads((cached / "calls.json").read_text(encoding="utf-8"))
+    ]
+    return SimpleNamespace(
+        ref=str(tmp_path / "ref.fa"),
+        bam=str(tmp_path / "s.bam"),
+        cram=str(tmp_path / "s.cram"),
+        calls=calls,
+    )
+
+
+def _cached_sex_sample(
+    folder: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    names: tuple[str, ...],
+    build_name: str,
+) -> SimpleNamespace:
+    expected = (
+        f"{build_name}.fa",
+        f"{build_name}.fa.fai",
+        f"{build_name}.dict",
+        "s.bam",
+        "s.bam.bai",
+    )
+
+    def build(root: Path) -> None:
+        _sample(root / "sample", names, build_name)
+        for name in expected:
+            shutil.move(str(root / "sample" / name), str(root / name))
+        shutil.rmtree(root / "sample")
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "clair3-mps"),
+        f"sex-sample-{build_name}-{'-'.join(names)}-v1".encode(),
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=expected,
+        build=build,
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in expected:
+        shutil.copyfile(cached / name, folder / name)
+    return SimpleNamespace(ref=folder / f"{build_name}.fa", bam=folder / "s.bam")
 
 
 @pytest.mark.parametrize(
@@ -127,9 +296,17 @@ else:
 )
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
-    tmp_path, mps_clair3, state, message, code, kind, request, monkeypatch
+    tmp_path,
+    tmp_path_factory,
+    mps_clair3,
+    state,
+    message,
+    code,
+    kind,
+    request,
+    monkeypatch,
 ):
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_dorado_sample(tmp_path, tmp_path_factory)
     if state is None:
         mps_clair3.tool.unlink()
         # Also hide a developer's real optional Pixi installation.
@@ -165,7 +342,7 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
 )
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1877_mps_uses_bundled_model_from_its_own_environment(
-    tmp_path, mps_clair3, request, monkeypatch
+    tmp_path, tmp_path_factory, mps_clair3, request, monkeypatch
 ):
     """CPU need not be installed to use a model bundled with MPS."""
     path = os.environ["PATH"]
@@ -175,7 +352,7 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
     shutil.move(mps_clair3.tool, prefix / "bin" / mps_clair3.tool.name)
     model = make_model(prefix / "bin" / "models", "my_r1041_model")
     clear_tool_caches()
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_dorado_sample(tmp_path, tmp_path_factory)
     out = tmp_path / "mps-calls"
     result = api.call.small(
         api.CallSmallParams(
@@ -189,13 +366,15 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
         check=False,
     )
     assert result.status == "ok", result.error
-    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls
+    assert _fast_vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls
 
 
 @needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("evidence", ["none", "gvcf"])
-def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evidence):
-    reads = snp_sample(tmp_path, DORADO_RG)
+def test_1101_mps_calls_use_streaming_not_cuda_tensors(
+    tmp_path, tmp_path_factory, mps_clair3, evidence
+):
+    reads = _cached_dorado_sample(tmp_path, tmp_path_factory)
     model = make_model(tmp_path, "my_r1041_model")
     out = tmp_path / "mps calls"
     run_wgsextract(
@@ -219,7 +398,7 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evi
         "--reference-evidence",
         evidence,
     )
-    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
+    assert _fast_vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     if evidence == "gvcf":
         assert (out / "s_snp.indel.clair3.g.vcf.gz").is_file()
         assert (out / "s_snp.indel.clair3.g.vcf.gz.tbi").is_file()
@@ -232,15 +411,19 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evi
 @needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("evidence", ["none", "gvcf"])
 @pytest.mark.parametrize("sex", ["Male", "Female"])
+@pytest.mark.parametrize("build", ["hg38", "hg19"])
 def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
-    sex_par, mps_clair3, evidence, sex
+    tmp_path, tmp_path_factory, mps_clair3, build, evidence, sex
 ):
-    sample = _sample(
-        sex_par.root / "mps-sex", ("chr20", "chrX", "chrY"), sex_par.ref.stem
+    sample = _cached_sex_sample(
+        tmp_path / "mps-sex",
+        tmp_path_factory,
+        ("chr20", "chrX", "chrY"),
+        build,
     )
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
-    model = make_model(sex_par.root, "custom")
-    out = sex_par.root / "mps-sex-calls"
+    model = make_model(tmp_path, "custom")
+    out = tmp_path / "mps-sex-calls"
     result = api.call.small(
         api.CallSmallParams(
             caller="clair3",
@@ -254,7 +437,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
         )
     )
     assert result.status == "ok", result.error
-    observed = {row[0]: row[-1] for row in vcf_calls(out / "s_snp.indel.clair3.vcf.gz")}
+    observed = {
+        row[0]: row[-1] for row in _fast_vcf_calls(out / "s_snp.indel.clair3.vcf.gz")
+    }
     assert observed == (
         {"chr20": "1/1", "chrX": "1", "chrY": "1"}
         if sex == "Male"
@@ -294,9 +479,9 @@ def test_1106_cuda_still_rejects_haploid_sex_partitions(sex_par, clair3_gpu):
 @needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("choice", [None, "custom"])
 def test_1106_mps_models_and_cram_version_ignore_cpu_launcher(
-    tmp_path, mps_clair3, monkeypatch, choice
+    tmp_path, tmp_path_factory, mps_clair3, monkeypatch, choice
 ):
-    reads = snp_sample(tmp_path, DORADO_RG)
+    reads = _cached_dorado_sample(tmp_path, tmp_path_factory)
     selected_bin = tmp_path / "selected" / "bin"
     selected_bin.mkdir(parents=True)
     moved = selected_bin / "wgse-clair3"
