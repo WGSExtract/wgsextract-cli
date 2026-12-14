@@ -614,6 +614,17 @@ class _LockFile:
             return os.lstat(self.path)
         return os.stat(self.path.name, dir_fd=self.dir_fd, follow_symlinks=False)
 
+    def exists(self) -> bool:
+        try:
+            self.lstat()
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            if _windows_busy(error):
+                return True
+            raise
+        return True
+
     def mtime(self) -> float:
         return self.lstat().st_mtime
 
@@ -624,20 +635,34 @@ class _LockFile:
             os.unlink(self.path.name, dir_fd=self.dir_fd)
 
 
-def _create_shared_lock(lock: _LockFile, record: bytes) -> bool:
+def _create_shared_lock(
+    lock: _LockFile,
+    record: bytes,
+    *,
+    reclaim_guard: _LockFile | None = None,
+    deadline: float | None = None,
+) -> bool:
     """Create ``lock`` holding ``record``; False if another holds it. One this
     leaves behind on failing, this process reclaims."""
     _HELD.add(record)
     created = False
     try:
-        created = _publish_shared_lock(lock, record)
+        created = _publish_shared_lock(
+            lock, record, reclaim_guard=reclaim_guard, deadline=deadline
+        )
     finally:
         if not created:
             _HELD.discard(record)
     return created
 
 
-def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
+def _publish_shared_lock(
+    lock: _LockFile,
+    record: bytes,
+    *,
+    reclaim_guard: _LockFile | None = None,
+    deadline: float | None = None,
+) -> bool:
     try:
         fd = lock.create()
     except FileExistsError:
@@ -657,7 +682,17 @@ def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
             os.close(fd)
         raise
     os.close(fd)
-    # A maker that stalled before writing may have lost its empty lock.
+    # A maker that stalled before writing may have lost its empty lock, or a
+    # reclaimer holding the reclaim guard may have read the empty file and be
+    # about to unlink it. Wait for any active reclaimer to release its guard
+    # before verifying that our record survived on disk.
+    if reclaim_guard is not None:
+        while reclaim_guard.exists():
+            if _read_abandoned_record(reclaim_guard) is not None or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
+                return False
+            time.sleep(0.02)
     try:
         return lock.read() == record
     except FileNotFoundError:
@@ -795,12 +830,15 @@ def _hold_shared_lock(
     busy_with: str | None,
 ) -> Iterator[Callable[[], None]]:
     deadline = time.monotonic() + timeout
+    reclaim_guard = lock.sibling(f"{lock.path.name}.reclaim")
     busy_since: float | None = None
     while True:
         # A new record each try: one left by a failed try is reclaimable.
         record = _shared_lock_record()
         try:
-            if _create_shared_lock(lock, record):
+            if _create_shared_lock(
+                lock, record, reclaim_guard=reclaim_guard, deadline=deadline
+            ):
                 break
             busy_since = None
             _reclaim_abandoned_shared_lock(lock)

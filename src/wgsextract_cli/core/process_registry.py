@@ -93,8 +93,6 @@ class ProcessRegistry:
 
         scope = current().process_scope
         with self._lock:
-            self.processes.setdefault(key, set()).add(process)
-            self._scopes[process] = scope
             if uses_windows_processes():
                 # Popen closes the primary thread handle before returning. Assign
                 # immediately, but the launcher may have already spawned a child.
@@ -113,6 +111,9 @@ class ProcessRegistry:
             refusing = self._refusing_all or (
                 scope is not None and scope in self._refusing
             )
+            if not refusing:
+                self.processes.setdefault(key, set()).add(process)
+                self._scopes[process] = scope
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
             terminate_trees([process])

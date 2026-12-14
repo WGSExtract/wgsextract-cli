@@ -230,3 +230,483 @@ def test_1415_cancelling_as_last_job_finishes_still_stops_its_tool():
             if tool.stdin is not None:
                 tool.stdin.close()
             tool.wait(timeout=5)
+
+
+class _FakeProcess:
+    """In-memory Popen stand-in with safe high PID; never invokes real os.kill."""
+
+    def __init__(self, pid: int, command: object) -> None:
+        assert pid > 1, "mock PIDs must never be <= 1"
+        self.pid = pid
+        self.args = command
+        self.returncode: int | None = None
+        self.stdin = None
+        self.stdout = None
+        self.stderr = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+    def terminate(self) -> None:
+        if self.returncode is None:
+            self.returncode = -15
+
+    def kill(self) -> None:
+        if self.returncode is None:
+            self.returncode = -9
+
+
+def _install_fake_pool_seams(
+    patch: pytest.MonkeyPatch,
+    scheduler: object,
+) -> list[_FakeProcess]:
+    """Hook public job_pool / process_registry seams with zero sleeps and zero os.kill."""
+    from concurrent.futures import Future
+    from typing import Any
+
+    from tests.interleaving_harness import Scheduler
+    from wgsextract_cli.core import job_pool, process_registry
+
+    assert isinstance(scheduler, Scheduler)
+    terminated: list[_FakeProcess] = []
+    real_submit = execution_context.ContextThreadPoolExecutor.submit
+    real_shutdown = execution_context.ContextThreadPoolExecutor.shutdown
+    submit_index = 0
+    in_flight_workers = 0
+    worker_lock = threading.Lock()
+
+    def fake_terminate_trees(processes: list[Any]) -> None:
+        for proc in processes:
+            if isinstance(proc, _FakeProcess):
+                proc.terminate()
+                terminated.append(proc)
+
+    def fake_wait(
+        fs: Any,
+        timeout: float | None = None,
+        return_when: str = "FIRST_COMPLETED",
+    ) -> tuple[set[Future[Any]], set[Future[Any]]]:
+        futures = set(fs)
+        done = {f for f in futures if f.done()}
+        if done:
+            return done, futures - done
+        if scheduler.is_tracked():
+            scheduler.yield_blocked("runner:wait")
+        done = {f for f in futures if f.done()}
+        return done, futures - done
+
+    def tracked_submit(
+        self: Any,
+        fn: Any,
+        /,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Future[Any]:
+        nonlocal submit_index, in_flight_workers
+        submit_index += 1
+        worker_name = f"worker_{submit_index}"
+        entered = False
+
+        def wrapped() -> Any:
+            nonlocal entered, in_flight_workers
+            entered = True
+            with scheduler.worker(worker_name, pre_accounted=True):
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    with worker_lock:
+                        in_flight_workers -= 1
+                    scheduler.unblock()
+
+        with worker_lock:
+            in_flight_workers += 1
+        scheduler.spawn_expected()
+        future = real_submit(self, wrapped)
+
+        def on_done(fut: Future[Any]) -> None:
+            nonlocal in_flight_workers
+            if fut.cancelled() and not entered:
+                with worker_lock:
+                    in_flight_workers -= 1
+                scheduler.cancel_expected()
+            scheduler.unblock()
+
+        future.add_done_callback(on_done)
+        return future
+
+    def tracked_shutdown(
+        self: Any, wait: bool = True, *, cancel_futures: bool = False
+    ) -> None:
+        if cancel_futures:
+            real_shutdown(self, wait=False, cancel_futures=True)
+        if wait and scheduler.is_tracked():
+            while True:
+                with worker_lock:
+                    remaining = in_flight_workers
+                if remaining == 0:
+                    break
+                scheduler.yield_blocked("runner:shutdown")
+        real_shutdown(self, wait=wait, cancel_futures=False)
+
+    patch.setattr(process_registry, "terminate_trees", fake_terminate_trees)
+    patch.setattr(process_registry, "remember_process_group", lambda _proc: None)
+    patch.setattr(job_pool, "wait", fake_wait)
+    patch.setattr(execution_context.ContextThreadPoolExecutor, "submit", tracked_submit)
+    patch.setattr(
+        execution_context.ContextThreadPoolExecutor, "shutdown", tracked_shutdown
+    )
+    return terminated
+
+
+def test_2294_process_registry_cancel_racing_spawn_and_unregister() -> None:
+    """Exhaustively interleave ProcessRegistry.spawn(), cancel(scope_a), and
+    an unrelated scope_b spawn: cancelled scope's tool is always terminated
+    and never leaked in registry.processes, while unrelated scope_b survives."""
+    from typing import Any
+
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
+    from wgsextract_cli.core import process_registry
+
+    saw_refused_spawn = False
+    saw_cleanup_kill = False
+
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        registry = process_registry.ProcessRegistry()
+        scope_a = object()
+        scope_b = object()
+        terminated: list[_FakeProcess] = []
+        leaked_after_refusal = False
+        next_pid = 900_000
+
+        def fake_terminate_trees(processes: list[Any]) -> None:
+            for proc in processes:
+                if isinstance(proc, _FakeProcess):
+                    proc.terminate()
+                    terminated.append(proc)
+
+        patch = pytest.MonkeyPatch()
+        patch.setattr(process_registry, "terminate_trees", fake_terminate_trees)
+        patch.setattr(process_registry, "remember_process_group", lambda _proc: None)
+        patch.setattr(process_registry, "uses_windows_processes", lambda: False)
+
+        spawned: dict[str, _FakeProcess] = {}
+        cancelled_before_register = False
+
+        def make_factory(label: str) -> Any:
+            def factory(command: Any, **_kwargs: Any) -> Any:
+                nonlocal next_pid
+                next_pid += 1
+                proc = _FakeProcess(next_pid, command)
+                spawned[label] = proc
+                scheduler.hold(f"{label}:before_register")
+                return proc
+
+            return factory
+
+        cancel_ran = False
+
+        def run_spawner_a() -> None:
+            nonlocal leaked_after_refusal, cancelled_before_register
+            with execution_context.bound(process_scope=scope_a):
+                proc = registry.spawn(
+                    "tool-a",
+                    ["tool-a"],
+                    new_group=False,
+                    factory=make_factory("spawner_a"),
+                )
+                cancelled_before_register = cancel_ran
+                if cancel_ran and proc in registry.processes.get("tool-a", set()):
+                    leaked_after_refusal = True
+                scheduler.hold("spawner_a:before_unregister")
+                registry.unregister_process("tool-a", proc, wait_for_tree=False)
+
+        def run_canceller() -> None:
+            nonlocal cancel_ran
+            registry.cancel(scope_a)
+            cancel_ran = True
+
+        def run_spawner_b() -> None:
+            with execution_context.bound(process_scope=scope_b):
+                proc = registry.spawn(
+                    "tool-b",
+                    ["tool-b"],
+                    new_group=False,
+                    factory=make_factory("spawner_b"),
+                )
+                registry.unregister_process("tool-b", proc, wait_for_tree=False)
+
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            nonlocal saw_refused_spawn, saw_cleanup_kill
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            proc_a = spawned["spawner_a"]
+            proc_b = spawned["spawner_b"]
+            assert proc_b not in terminated
+            assert proc_b.returncode is None
+            if cancelled_before_register:
+                assert proc_a in terminated
+                assert proc_a.returncode == -15
+                assert not leaked_after_refusal, (
+                    "refused process leaked into registry.processes"
+                )
+                saw_refused_spawn = True
+            elif proc_a in terminated:
+                assert proc_a.returncode == -15
+                saw_cleanup_kill = True
+            assert registry.processes == {}
+
+        return ScenarioSpec(
+            operations={
+                "spawner_a": run_spawner_a,
+                "canceller": run_canceller,
+                "spawner_b": run_spawner_b,
+            },
+            check=check,
+            cleanup=patch.undo,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=150)
+    assert explored >= 12
+    assert saw_refused_spawn
+    assert saw_cleanup_kill
+
+
+def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_followup() -> (
+    None
+):
+    """Exhaustively interleave CancelToken.cancel() with job_pool.run_jobs()
+    submission, worker tool spawning, and group follow-up scheduling: zero
+    sleeps, zero leaked tools, and follow-up never runs before its group."""
+    from typing import Any
+
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
+    from wgsextract_cli.core import process_registry
+
+    saw_prevented_j2 = False
+    saw_cancelled_mid_run = False
+    saw_completed_group = False
+
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        token = api.CancelToken()
+        patch = pytest.MonkeyPatch()
+        terminated = _install_fake_pool_seams(patch, scheduler)
+
+        events: list[str] = []
+        spawned: list[_FakeProcess] = []
+        next_pid = 910_000
+        j2_admit_held = False
+
+        class _AdmitMemory(int):
+            def __radd__(self, used: int) -> int:
+                nonlocal j2_admit_held
+                if not j2_admit_held and scheduler.current_op() == "runner":
+                    j2_admit_held = True
+                    scheduler.hold("runner:admitting_j2")
+                return used + int(self)
+
+        def fake_factory(command: Any, **_kwargs: Any) -> Any:
+            nonlocal next_pid
+            next_pid += 1
+            proc = _FakeProcess(next_pid, command)
+            spawned.append(proc)
+            return proc
+
+        def run_j1() -> None:
+            events.append("start:j1")
+            proc = process_registry.proc_registry.spawn(
+                "j1-tool", ["j1-tool"], new_group=False, factory=fake_factory
+            )
+            try:
+                scheduler.hold("j1:running")
+            finally:
+                process_registry.proc_registry.unregister_process(
+                    "j1-tool", proc, wait_for_tree=False
+                )
+            events.append("end:j1")
+
+        def run_j2() -> None:
+            events.append("start:j2")
+            scheduler.hold("j2:running")
+            events.append("end:j2")
+
+        def run_join() -> None:
+            events.append("start:join")
+
+        def run_pool() -> None:
+            with execution_context.bound(cancel=token):
+                run_jobs(
+                    [
+                        Job("j1", run_j1, 1, group="g"),
+                        Job("j2", run_j2, _AdmitMemory(1), group="g"),
+                    ],
+                    workers=2,
+                    memory=2,
+                    then={"g": Job("join", run_join)},
+                )
+
+        def run_cancel() -> None:
+            token.cancel()
+            scheduler.unblock()
+
+        def check(outcomes: dict[str, Outcome], trace: list[str]) -> None:
+            nonlocal saw_prevented_j2, saw_cancelled_mid_run, saw_completed_group
+            assert outcomes["canceller"].status == "returned"
+            runner_out = outcomes["runner"]
+            if runner_out.status == "raised":
+                assert isinstance(runner_out.error, api.Cancelled)
+                if "start:j2" not in events:
+                    saw_prevented_j2 = True
+                if "start:j1" in events and "start:join" not in events:
+                    saw_cancelled_mid_run = True
+            else:
+                assert "start:join" in events
+                saw_completed_group = True
+
+            if "start:join" in events:
+                assert events.index("end:j1") < events.index("start:join")
+                assert events.index("end:j2") < events.index("start:join")
+
+            # If cancel ran before j2 admission completed, j2 must never start.
+            if "runner:admitting_j2" in trace and trace.index(
+                "canceller:start"
+            ) < trace.index("runner:admitting_j2"):
+                assert "start:j2" not in events
+
+            assert "j1-tool" not in process_registry.proc_registry.processes
+            # Every terminated tool has a non-zero exit code.
+            for proc in terminated:
+                assert proc.returncode == -15
+
+        return ScenarioSpec(
+            operations={"runner": run_pool, "canceller": run_cancel},
+            check=check,
+            cleanup=patch.undo,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 12
+    assert saw_prevented_j2
+    assert saw_cancelled_mid_run
+    assert saw_completed_group
+
+
+def test_2294_run_jobs_failure_racing_sibling_spawn_and_cancel_preserves_failure() -> (
+    None
+):
+    """Exhaustively interleave a failing job, a sibling spawning a tool, and
+    concurrent cancellation: queued jobs never start, sibling tools are stopped
+    or cleaned up with zero registry leaks, and completed failures are preserved
+    over late cancellation."""
+    from typing import Any
+
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
+    from wgsextract_cli.core import process_registry
+
+    saw_failure_preserved = False
+    saw_cancel_first = False
+
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        token = api.CancelToken()
+        patch = pytest.MonkeyPatch()
+        _install_fake_pool_seams(patch, scheduler)
+
+        queued_ran = False
+        queued_started_after_stop = False
+        fail_completed = False
+        cancel_ran = False
+        fail_before_cancel = False
+        next_pid = 920_000
+
+        def fake_factory(command: Any, **_kwargs: Any) -> Any:
+            nonlocal next_pid
+            next_pid += 1
+            proc = _FakeProcess(next_pid, command)
+            scheduler.hold("sibling:before_register")
+            return proc
+
+        def run_fail() -> None:
+            nonlocal fail_completed, fail_before_cancel
+            scheduler.hold("fail:before_raise")
+            fail_completed = True
+            if not cancel_ran:
+                fail_before_cancel = True
+            raise ValueError("chunk boom")
+
+        def run_sibling() -> None:
+            proc = process_registry.proc_registry.spawn(
+                "sib-tool", ["sib-tool"], new_group=False, factory=fake_factory
+            )
+            process_registry.proc_registry.unregister_process(
+                "sib-tool", proc, wait_for_tree=False
+            )
+
+        def run_queued() -> None:
+            nonlocal queued_ran, queued_started_after_stop
+            queued_ran = True
+            if fail_completed or cancel_ran:
+                queued_started_after_stop = True
+
+        def run_pool() -> None:
+            with execution_context.bound(cancel=token):
+                run_jobs(
+                    [
+                        Job("fails", run_fail, 1),
+                        Job("sibling", run_sibling, 1),
+                        Job("queued", run_queued, 1),
+                    ],
+                    workers=2,
+                    memory=2,
+                )
+
+        def run_cancel() -> None:
+            nonlocal cancel_ran
+            token.cancel()
+            cancel_ran = True
+            scheduler.unblock()
+
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            nonlocal saw_failure_preserved, saw_cancel_first
+            assert outcomes["canceller"].status == "returned"
+            assert not queued_started_after_stop
+            runner_out = outcomes["runner"]
+            assert runner_out.status == "raised"
+            if fail_before_cancel:
+                assert isinstance(runner_out.error, ValueError)
+                assert "chunk boom" in str(runner_out.error)
+                saw_failure_preserved = True
+            else:
+                assert isinstance(runner_out.error, (ValueError, api.Cancelled))
+                if isinstance(runner_out.error, api.Cancelled):
+                    saw_cancel_first = True
+            assert "sib-tool" not in process_registry.proc_registry.processes
+
+        return ScenarioSpec(
+            operations={"runner": run_pool, "canceller": run_cancel},
+            check=check,
+            cleanup=patch.undo,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 12
+    assert saw_failure_preserved
+    assert saw_cancel_first

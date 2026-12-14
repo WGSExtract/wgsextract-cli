@@ -922,300 +922,264 @@ def test_2646_malformed_non_object_build_lock_uses_age_recovery(
     sys.platform == "win32", reason="POSIX unlinked-fd write after stall"
 )
 def test_2294_stalled_lock_maker_writing_after_reclaim_never_overlaps_or_evicts_replacement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """If maker A stalls between O_EXCL creation and os.write until waiter B
-    reclaims the aged empty lock, A's subsequent write to the unlinked fd fails
-    the read-back check, never overlaps B, and never unlinks B's live lock."""
-    import threading
+    """Exhaustively interleave a stalled lock maker (pausing before os.write
+    and before read-back) with a reclaimer (pausing before unlinking the aged
+    empty lock): across every schedule, mutual exclusion holds, neither loses
+    an acquired lock, and no lock or reclaim guard leaks."""
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
 
-    target = tmp_path / "config.toml"
-    lock_path = target.with_name(f".{target.name}.lock")
-    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+    run_index = 0
 
-    a_tid: list[int] = []
-    a_stalled = threading.Event()
-    release_a = threading.Event()
-    b_in_cs = threading.Event()
-    a_retried = threading.Event()
-    release_b = threading.Event()
-    stalled_once = False
-    real_write = os.write
-    real_open = os.open
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"stall-{run_index}"
+        run_dir.mkdir()
+        target = run_dir / "config.toml"
+        lock_path = target.with_name(f".{target.name}.lock")
+        guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
 
-    def stall_a_before_write(fd: int, data: bytes) -> int:
-        nonlocal stalled_once
-        if a_tid and threading.get_ident() == a_tid[0] and not stalled_once:
-            stalled_once = True
-            a_stalled.set()
-            assert release_a.wait(5)
-        return real_write(fd, data)
+        real_write = os.write
+        real_read_bytes = Path.read_bytes
+        real_unlink = Path.unlink
+        real_sleep = time.sleep
+        maker_stalled_write = False
+        maker_stalled_readback = False
+        reclaimer_stalled_unlink = False
 
-    def watch_a_retry(
-        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
-    ) -> int:
-        try:
-            return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
-        except FileExistsError:
+        def hooked_write(fd: int, data: bytes) -> int:
+            nonlocal maker_stalled_write
+            if scheduler.current_op() == "maker" and not maker_stalled_write:
+                maker_stalled_write = True
+                # Age the empty lock past the unwritten-lock threshold.
+                minute_ago = time.time() - 60
+                os.utime(lock_path, (minute_ago, minute_ago))
+                scheduler.hold("maker:before_write")
+            return real_write(fd, data)
+
+        def hooked_read_bytes(self: Path) -> bytes:
+            nonlocal maker_stalled_readback
             if (
-                a_tid
-                and threading.get_ident() == a_tid[0]
-                and Path(path) == lock_path
-                and b_in_cs.is_set()
-                and not a_retried.is_set()
+                scheduler.current_op() == "maker"
+                and self == lock_path
+                and maker_stalled_write
+                and not maker_stalled_readback
             ):
-                a_retried.set()
-            raise
+                maker_stalled_readback = True
+                scheduler.hold("maker:before_readback")
+            return real_read_bytes(self)
 
-    monkeypatch.setattr(os, "write", stall_a_before_write)
-    monkeypatch.setattr(os, "open", watch_a_retry)
+        def hooked_unlink(self: Path, missing_ok: bool = False) -> None:
+            nonlocal reclaimer_stalled_unlink
+            op = scheduler.current_op()
+            if op == "reclaimer" and self == lock_path and not reclaimer_stalled_unlink:
+                reclaimer_stalled_unlink = True
+                scheduler.hold("reclaimer:before_unlink")
+            real_unlink(self, missing_ok=missing_ok)
+            if op is not None and self in (lock_path, guard_path):
+                scheduler.unblock()
 
-    active = 0
-    max_active = 0
-    completed = 0
-    state_lock = threading.Lock()
-    errors: list[BaseException] = []
+        def hooked_sleep(seconds: float) -> None:
+            op = scheduler.current_op()
+            if op is not None:
+                scheduler.yield_blocked(f"{op}:wait_lock")
+                return
+            real_sleep(seconds)
 
-    def run_a() -> None:
-        nonlocal active, max_active, completed
-        a_tid.append(threading.get_ident())
-        try:
+        patch = pytest.MonkeyPatch()
+        patch.setattr(os, "write", hooked_write)
+        patch.setattr(Path, "read_bytes", hooked_read_bytes)
+        patch.setattr(Path, "unlink", hooked_unlink)
+        patch.setattr(time, "sleep", hooked_sleep)
+
+        active = 0
+        max_active = 0
+        completed = 0
+
+        def acquire_and_hold(op: str) -> None:
+            nonlocal active, max_active, completed
             with shared_file_lock_at(target, timeout=5.0) as confirm_held:
-                with state_lock:
-                    active += 1
-                    max_active = max(max_active, active)
+                active += 1
+                max_active = max(max_active, active)
+                scheduler.hold(f"{op}:in_cs")
                 confirm_held()
-                with state_lock:
-                    active -= 1
-                    completed += 1
-        except BaseException as error:  # noqa: BLE001 - reported below
-            errors.append(error)
+                active -= 1
+                completed += 1
 
-    def run_b() -> None:
-        nonlocal active, max_active, completed
-        try:
-            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
-                with state_lock:
-                    active += 1
-                    max_active = max(max_active, active)
-                b_in_cs.set()
-                assert release_b.wait(5)
-                confirm_held()
-                with state_lock:
-                    active -= 1
-                    completed += 1
-        except BaseException as error:  # noqa: BLE001 - reported below
-            errors.append(error)
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            assert completed == 2
+            assert max_active == 1, (
+                f"mutual exclusion violated: max_active={max_active}"
+            )
+            assert not lock_path.exists()
+            assert not guard_path.exists()
 
-    thread_a = threading.Thread(target=run_a)
-    thread_b = threading.Thread(target=run_b)
-    try:
-        thread_a.start()
-        assert a_stalled.wait(5)
-        # Age the empty lock past the unwritten-lock threshold so B reclaims it.
-        minute_ago = time.time() - 60
-        os.utime(lock_path, (minute_ago, minute_ago))
+        return ScenarioSpec(
+            operations={
+                "maker": lambda: acquire_and_hold("maker"),
+                "reclaimer": lambda: acquire_and_hold("reclaimer"),
+            },
+            check=check,
+            cleanup=patch.undo,
+        )
 
-        thread_b.start()
-        assert b_in_cs.wait(5)
-
-        # Resume A while B holds the replacement lock: A's write into the old
-        # unlinked inode must fail read-back and loop to retry without overlapping B.
-        release_a.set()
-        assert a_retried.wait(5)
-        assert max_active == 1
-
-        release_b.set()
-        thread_b.join(5)
-        thread_a.join(5)
-    finally:
-        release_a.set()
-        release_b.set()
-        if thread_a.is_alive():
-            thread_a.join(5)
-        if thread_b.is_alive():
-            thread_b.join(5)
-
-    assert not errors
-    assert completed == 2
-    assert max_active == 1
-    assert not lock_path.exists()
-    assert not guard_path.exists()
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 8
 
 
 def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """When two waiters both pass the unguarded abandoned-lock precheck and
-    waiter A reclaims and becomes the new live owner before waiter B acquires
-    the reclaim guard, B's re-check under the guard preserves A's live lock."""
-    import threading
-
-    target = tmp_path / "config.toml"
-    lock_path = target.with_name(f".{target.name}.lock")
-    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
-    lock_path.write_text(
-        json.dumps(
-            file_lock._with_process_identity(
-                {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale"}
-            )
-        ),
-        encoding="utf-8",
+    """Exhaustively interleave two waiters passing the unguarded abandoned-lock
+    precheck and racing to acquire the reclaim guard and live lock: across
+    every schedule, the late reclaimer preserves the new live owner."""
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
     )
 
-    b_tid: list[int] = []
-    precheck_barrier = threading.Barrier(2, timeout=5)
-    prechecked: set[int] = set()
-    precheck_lock = threading.Lock()
-    a_holding = threading.Event()
-    b_guard_released = threading.Event()
-    release_a = threading.Event()
+    run_index = 0
 
-    real_lstat = os.lstat
-    real_open = os.open
-    real_unlink = Path.unlink
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"reclaim-{run_index}"
+        run_dir.mkdir()
+        target = run_dir / "config.toml"
+        lock_path = target.with_name(f".{target.name}.lock")
+        guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+        lock_path.write_text(
+            json.dumps(
+                file_lock._with_process_identity(
+                    {
+                        "pid": _NO_SUCH_PID,
+                        "host": socket.gethostname(),
+                        "token": "stale",
+                    }
+                )
+            ),
+            encoding="utf-8",
+        )
 
-    def sync_precheck(
-        path: os.PathLike[str] | str, *, dir_fd: int | None = None
-    ) -> os.stat_result:
-        info = real_lstat(path, dir_fd=dir_fd)
-        if dir_fd is None and Path(path) == lock_path:
-            tid = threading.get_ident()
-            wait_now = False
-            with precheck_lock:
-                if tid not in prechecked:
-                    prechecked.add(tid)
-                    wait_now = True
-            if wait_now:
-                precheck_barrier.wait()
-        return info
+        real_lstat = os.lstat
+        real_open = os.open
+        real_unlink = Path.unlink
+        real_sleep = time.sleep
+        prechecked: set[str] = set()
+        guarded: set[str] = set()
 
-    def delay_b_guard_open(
-        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
-    ) -> int:
-        if (
-            b_tid
-            and threading.get_ident() == b_tid[0]
-            and Path(path) == guard_path
-            and (flags & os.O_EXCL)
-        ):
-            assert a_holding.wait(5)
-        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+        def hooked_lstat(
+            path: os.PathLike[str] | str, *, dir_fd: int | None = None
+        ) -> os.stat_result:
+            info = real_lstat(path, dir_fd=dir_fd)
+            op = scheduler.current_op()
+            if (
+                op is not None
+                and dir_fd is None
+                and Path(path) == lock_path
+                and op not in prechecked
+            ):
+                prechecked.add(op)
+                scheduler.hold(f"{op}:after_precheck")
+            return info
 
-    def notice_b_guard_release(self: Path, missing_ok: bool = False) -> None:
-        real_unlink(self, missing_ok=missing_ok)
-        if (
-            b_tid
-            and threading.get_ident() == b_tid[0]
-            and self == guard_path
-            and a_holding.is_set()
-        ):
-            b_guard_released.set()
+        def hooked_open(
+            path: os.PathLike[str] | str,
+            flags: int,
+            mode: int = 0o777,
+            **kwargs: object,
+        ) -> int:
+            op = scheduler.current_op()
+            if (
+                op is not None
+                and Path(path) == guard_path
+                and (flags & os.O_EXCL)
+                and op not in guarded
+            ):
+                guarded.add(op)
+                scheduler.hold(f"{op}:before_guard")
+            return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(os, "lstat", sync_precheck)
-    monkeypatch.setattr(os, "open", delay_b_guard_open)
-    monkeypatch.setattr(Path, "unlink", notice_b_guard_release)
+        def hooked_unlink(self: Path, missing_ok: bool = False) -> None:
+            real_unlink(self, missing_ok=missing_ok)
+            if scheduler.is_tracked() and self in (lock_path, guard_path):
+                scheduler.unblock()
 
-    active = 0
-    max_active = 0
-    completed = 0
-    state_lock = threading.Lock()
-    errors: list[BaseException] = []
+        def hooked_sleep(seconds: float) -> None:
+            op = scheduler.current_op()
+            if op is not None:
+                scheduler.yield_blocked(f"{op}:wait_lock")
+                return
+            real_sleep(seconds)
 
-    def run_a() -> None:
-        nonlocal active, max_active, completed
-        try:
+        patch = pytest.MonkeyPatch()
+        patch.setattr(os, "lstat", hooked_lstat)
+        patch.setattr(os, "open", hooked_open)
+        patch.setattr(Path, "unlink", hooked_unlink)
+        patch.setattr(time, "sleep", hooked_sleep)
+
+        active = 0
+        max_active = 0
+        completed = 0
+
+        def acquire_and_hold(op: str) -> None:
+            nonlocal active, max_active, completed
             with shared_file_lock_at(target, timeout=5.0) as confirm_held:
-                with state_lock:
-                    active += 1
-                    max_active = max(max_active, active)
-                a_holding.set()
-                assert release_a.wait(5)
+                active += 1
+                max_active = max(max_active, active)
+                scheduler.hold(f"{op}:in_cs")
                 confirm_held()
-                with state_lock:
-                    active -= 1
-                    completed += 1
-        except BaseException as error:  # noqa: BLE001 - reported below
-            errors.append(error)
+                active -= 1
+                completed += 1
 
-    def run_b() -> None:
-        nonlocal active, max_active, completed
-        b_tid.append(threading.get_ident())
-        try:
-            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
-                with state_lock:
-                    active += 1
-                    max_active = max(max_active, active)
-                confirm_held()
-                with state_lock:
-                    active -= 1
-                    completed += 1
-        except BaseException as error:  # noqa: BLE001 - reported below
-            errors.append(error)
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            assert completed == 2
+            assert max_active == 1
+            assert not lock_path.exists()
+            assert not guard_path.exists()
 
-    thread_a = threading.Thread(target=run_a)
-    thread_b = threading.Thread(target=run_b)
-    try:
-        thread_a.start()
-        thread_b.start()
-        assert a_holding.wait(5)
-        # Wait until B has actually acquired and released the reclaim guard while
-        # A still holds the live lock.
-        assert b_guard_released.wait(5)
-        assert max_active == 1
-        assert lock_path.exists()
+        return ScenarioSpec(
+            operations={
+                "a": lambda: acquire_and_hold("a"),
+                "b": lambda: acquire_and_hold("b"),
+            },
+            check=check,
+            cleanup=patch.undo,
+        )
 
-        release_a.set()
-        thread_a.join(5)
-        thread_b.join(5)
-    finally:
-        a_holding.set()
-        release_a.set()
-        if thread_a.is_alive():
-            thread_a.join(5)
-        if thread_b.is_alive():
-            thread_b.join(5)
-
-    assert not errors
-    assert completed == 2
-    assert max_active == 1
-    assert not lock_path.exists()
-    assert not guard_path.exists()
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 12
 
 
 def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """A builder's heartbeat thread that wakes up just as the lock is replaced
-    by a new owner checks ownership under the guard and never refreshes the
-    replacement lock's mtime."""
+    """Exhaustively interleave builder exit, heartbeat wakeup, and lock
+    replacement by a peer: across every schedule, a replaced lock keeps both
+    its record and its backdated mtime untouched."""
     import threading
 
-    lock = tmp_path / "shared.index.lock"
-    hb_woke = threading.Event()
-    replacement_ready = threading.Event()
-    hb_threads: list[threading.Thread] = []
-    real_wait = threading.Event.wait
-    woke_once = False
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
 
-    def pause_first_heartbeat(
-        self: threading.Event, timeout: float | None = None
-    ) -> bool:
-        nonlocal woke_once
-        current = threading.current_thread()
-        if current.name == "builder-lock-heartbeat" and not woke_once:
-            woke_once = True
-            hb_threads.append(current)
-            hb_woke.set()
-            assert real_wait(replacement_ready, 5)
-            # Return False so _heartbeat enters _reclaim_guard even if stop is unset
-            # and must rely on its record-ownership check inside the guard.
-            return False
-        return real_wait(self, timeout)
-
-    monkeypatch.setattr(threading.Event, "wait", pause_first_heartbeat)
-
-    old_mtime = time.time() - 3600
+    run_index = 0
     replacement = json.dumps(
         file_lock._with_process_identity(
             {
@@ -1225,24 +1189,74 @@ def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
             }
         )
     )
-    try:
-        with build_lock(str(lock), timeout=5):
-            assert hb_woke.wait(5)
-            # Replace the lock record with another owner's backdated lock while
-            # Builder 1's heartbeat is paused right before acquiring the guard.
-            lock.write_text(replacement, encoding="utf-8")
-            os.utime(lock, (old_mtime, old_mtime))
-            replacement_ready.set()
-            assert len(hb_threads) == 1
-            hb_threads[0].join(5)
-            assert not hb_threads[0].is_alive()
-            assert abs(lock.stat().st_mtime - old_mtime) < 1.0
-            assert lock.read_text(encoding="utf-8") == replacement
-        # Builder 1's finally must also leave the replacement lock intact.
-        assert lock.read_text(encoding="utf-8") == replacement
-        assert abs(lock.stat().st_mtime - old_mtime) < 1.0
-    finally:
-        replacement_ready.set()
-        for thread in hb_threads:
-            if thread.is_alive():
-                thread.join(5)
+
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"hb-{run_index}"
+        run_dir.mkdir()
+        lock = run_dir / "shared.index.lock"
+        old_mtime = time.time() - 3600
+
+        real_wait = threading.Event.wait
+        real_start = threading.Thread.start
+        hb_threads: list[threading.Thread] = []
+        hb_woke = False
+        peer_replaced = False
+
+        def hooked_start(self: threading.Thread) -> None:
+            if self.name == "builder-lock-heartbeat" and scheduler.is_tracked():
+                hb_threads.append(self)
+                scheduler.spawn_expected()
+            real_start(self)
+
+        def hooked_wait(self: threading.Event, timeout: float | None = None) -> bool:
+            nonlocal hb_woke
+            current = threading.current_thread()
+            if current.name == "builder-lock-heartbeat" and not hb_woke:
+                hb_woke = True
+                with scheduler.worker("hb", pre_accounted=True):
+                    scheduler.hold("hb:before_refresh")
+                    # Return False so _heartbeat enters _reclaim_guard and must
+                    # rely on its ownership check under the guard.
+                    return False
+            if current.name == "builder-lock-heartbeat":
+                # Second wait after one refresh: exit cleanly once builder stops.
+                return True
+            return real_wait(self, timeout)
+
+        patch = pytest.MonkeyPatch()
+        patch.setattr(threading.Thread, "start", hooked_start)
+        patch.setattr(threading.Event, "wait", hooked_wait)
+
+        def run_builder() -> None:
+            with build_lock(str(lock), timeout=5):
+                scheduler.hold("builder:in_cs")
+
+        def run_peer() -> None:
+            nonlocal peer_replaced
+            if lock.exists():
+                lock.write_text(replacement, encoding="utf-8")
+                os.utime(lock, (old_mtime, old_mtime))
+                peer_replaced = True
+
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            for hb in hb_threads:
+                hb.join(timeout=5)
+                assert not hb.is_alive()
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            if peer_replaced:
+                assert lock.read_text(encoding="utf-8") == replacement
+                assert abs(lock.stat().st_mtime - old_mtime) < 1.0
+            else:
+                assert not lock.exists()
+
+        return ScenarioSpec(
+            operations={"builder": run_builder, "peer": run_peer},
+            check=check,
+            cleanup=patch.undo,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=100)
+    assert explored >= 6
