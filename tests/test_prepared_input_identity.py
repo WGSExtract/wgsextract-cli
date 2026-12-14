@@ -7,12 +7,12 @@ import json
 import os
 import shutil
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_tools, write_fasta
@@ -31,6 +31,8 @@ from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -44,12 +46,35 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_prepared_input_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
     install_tool_version_cache(monkeypatch)
     install_cached_build_parser(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    install_in_process_caller_fakes(monkeypatch)
 
 
 @pytest.fixture(scope="session")
@@ -128,12 +153,18 @@ def _query_id_and_gts(vcf_path: Path) -> list[str]:
 def _query_gnomad_af(vcf_path: Path, chrom: str, pos: int) -> str:
     if _pysam is not None:
         with _pysam.VariantFile(str(vcf_path)) as vf:
-            values = []
+            values: list[str] = []
             for rec in vf.fetch(chrom, pos - 1, pos):
                 af = rec.info.get("GNOMAD_AF")
                 if isinstance(af, tuple):
-                    values.append(",".join(f"{v:g}" for v in af))
-                elif af is not None:
+                    values.append(
+                        ",".join("." if v is None else f"{v:g}" for v in af)
+                        if af
+                        else "."
+                    )
+                elif af is None:
+                    values.append(".")
+                else:
                     values.append(f"{af:g}")
             return "\n".join(values)
     return run_command(

@@ -5,7 +5,8 @@ import json
 import os
 import random
 import shutil
-import threading
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -83,14 +84,16 @@ def _copy_ref(template: Path, dest: Path, *, with_bwa_index: bool = False) -> Pa
     return dest / "ref.fa"
 
 
-def _bam_header_and_primary(bam: Path) -> tuple[str, list[tuple[str, str]]]:
+def _bam_header_and_primary(
+    bam: Path, *, exclude_flag: int = 0x904
+) -> tuple[str, list[tuple[str, str]]]:
     if _pysam is not None:
         with _pysam.AlignmentFile(str(bam), "rb") as handle:
             header = str(handle.header)
             primary = [
-                (aln.reference_name, str(aln.reference_start + 1))
+                (aln.reference_name or "*", str(aln.reference_start + 1))
                 for aln in handle.fetch(until_eof=True)
-                if not (aln.flag & 0x904)
+                if not (aln.flag & exclude_flag)
             ]
         return header, primary
     header = run_command(["samtools", "view", "-H", bam], capture_output=True).stdout
@@ -98,7 +101,7 @@ def _bam_header_and_primary(bam: Path) -> tuple[str, list[tuple[str, str]]]:
     primary = [
         (fields[2], fields[3])
         for fields in (r.split("\t") for r in records.splitlines())
-        if not int(fields[1]) & 0x904
+        if not int(fields[1]) & exclude_flag
     ]
     return header, primary
 
@@ -241,28 +244,19 @@ def test_1070_platform_probes_leave_both_named_pipe_inputs_untouched(tmp_path):
     pipe = tmp_path / "reads.fq"
     os.mkfifo(pipe)
     first = _fastq(tmp_path / "first.fq", ["r0", "r1", "r2"], lengths=(100,) * 3)
-    error: list[BaseException] = []
-
-    def probe() -> None:
-        try:
-            assert resolve_platform("ont", str(pipe)) == "ont"
-            assert resolve_platform(None, str(pipe)) == "illumina"
-            assert resolve_platform(None, str(first), r2=str(pipe)) == "illumina"
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
-            error.append(exc)
-
-    worker = threading.Thread(target=probe, daemon=True)
-    worker.start()
-    worker.join(timeout=10)
-    if worker.is_alive():  # pragma: no cover - regression guard
-        try:
-            fd = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
-            os.close(fd)
-        except OSError:
-            pass
-        pytest.fail("platform probe blocked on named pipe")
-    if error:
-        raise error[0]
+    script = (
+        "import sys; from wgsextract_cli.commands.alignment.reads import resolve_platform;"
+        "p, r = sys.argv[1:];"
+        "assert resolve_platform('ont', p) == 'ont';"
+        "assert resolve_platform(None, p) == 'illumina';"
+        "assert resolve_platform(None, r, r2=p) == 'illumina'"
+    )
+    subprocess.run(
+        [sys.executable, "-c", script, str(pipe), str(first)],
+        check=True,
+        timeout=10,
+        capture_output=True,
+    )
 
 
 def test_1070_sample_prefix_edits_invalidate_workspace_platform_evidence(tmp_path):
@@ -556,7 +550,7 @@ def test_1070_long_fastq_maps_with_detected_preset_and_manifest(
         ]
     )
     [aligned] = out.glob("*_aligned.bam")
-    header, primary = _bam_header_and_primary(aligned)
+    header, primary = _bam_header_and_primary(aligned, exclude_flag=0x900)
     # contract: ONT and HiFi require their matching minimap2 scoring preset.
     assert f"-ax {preset}" in header
     assert f"\tPL:{platform}" in header

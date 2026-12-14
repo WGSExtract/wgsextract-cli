@@ -4,7 +4,9 @@ import json
 import os
 import shutil
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +20,8 @@ from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
 from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.csq_alleles import vep_allele
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
@@ -25,8 +29,32 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows
 
 
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_vcf_table_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
 

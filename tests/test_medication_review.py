@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -20,7 +21,6 @@ from typing import Any
 import jsonschema
 import pytest
 
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.test_personal_report import _cli, _manifest, _touch
@@ -30,8 +30,9 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import cpic_data
+from wgsextract_cli.core import cpic_data, process_registry
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -42,12 +43,35 @@ _CPIC_MINI_SHA256 = hashlib.sha256(_CPIC_MINI_BYTES).hexdigest()
 NOT_PRESCRIPTION = "Not a prescription; review with a clinician."
 
 
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
 @pytest.fixture(autouse=True)
 def _fast_medication_review_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
     install_tool_version_cache(monkeypatch)
     install_cached_build_parser(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    install_in_process_caller_fakes(monkeypatch)
 
 
 @cache
