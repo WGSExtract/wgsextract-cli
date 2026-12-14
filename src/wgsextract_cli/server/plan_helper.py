@@ -1147,12 +1147,12 @@ def _set_public_download_library_ref(
     selection["ref"] = configured_reference_library(settings)
 
 
-def _enforce_analysis_download_use_type(params: Params) -> None:
+def _enforce_analysis_download_use_type(params: Params, guard: PathGuard) -> None:
     """Enforce central use_type policy on selected analysis resources/scores/trees."""
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api._specs.health import HealthPgsParams
     from wgsextract_cli.api._specs.lineage import LineageMtParams
-    from wgsextract_cli.core import haplogrep_trees, online_only, pgs, read_scope
+    from wgsextract_cli.core import haplogrep_trees, online_only, pgs
     from wgsextract_cli.policy import (
         require_allowed_haplogrep_tree,
         require_allowed_pgs_license_text,
@@ -1171,7 +1171,7 @@ def _enforce_analysis_download_use_type(params: Params) -> None:
 
         if filled.scoring_file:
             if (
-                read_scope.may_follow(filled.scoring_file)
+                guard.refusal(filled.scoring_file) is None
                 and filled.scoring_file.is_file()
                 and online_only.may_read(filled.scoring_file)
             ):
@@ -1191,7 +1191,7 @@ def _enforce_analysis_download_use_type(params: Params) -> None:
             require_allowed_pgs_score(pgs_id)
             metadata = catalog_dir / f"{pgs_id}.json"
             if (
-                read_scope.may_follow(metadata)
+                guard.refusal(metadata) is None
                 and metadata.is_file()
                 and online_only.may_read(metadata)
             ):
@@ -1303,7 +1303,7 @@ def _handle_prepare_public_download(
                 from wgsextract_cli.core.utils import UsageError
 
                 try:
-                    _enforce_analysis_download_use_type(sub.params)
+                    _enforce_analysis_download_use_type(sub.params, dl_guard)
                 except UsageError as error:
                     raise RequestError(403, "use_type_disallowed", str(error)) from None
         if kind == "analysis" and not analysis_downloads.can_review(

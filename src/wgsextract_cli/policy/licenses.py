@@ -153,15 +153,12 @@ def pgs_license_text_allowed_use(
 ) -> tuple[UseType, ...] | None:
     """Infer an explicit ``allowed_use`` restriction from unambiguous PGS licence text.
 
-    Returns ``None`` when the licence text imposes no unambiguous non-commercial
-    or academic-only restriction (keeping permissive or unknown custom licences
-    unblocked).
+    Checks explicit academic-only and non-commercial restriction clauses before
+    exempting PGS Catalog boilerplate, so boilerplate with appended restrictions
+    is still caught while permissive or unknown custom licences stay unblocked.
     """
     text = " ".join(str(license_text or "").split())
     if not text:
-        return None
-    catalog = pgs_catalog_policy()
-    if text.startswith(catalog.default_license):
         return None
     normalized = text.casefold().rstrip(".")
     if pgs_attribution_license_pattern().fullmatch(normalized) is not None:
@@ -170,6 +167,8 @@ def pgs_license_text_allowed_use(
         return ("academic",)
     if pgs_noncommercial_license_pattern().search(normalized) is not None:
         return ("personal", "academic")
+    if text.startswith(pgs_catalog_policy().default_license):
+        return None
     return None
 
 

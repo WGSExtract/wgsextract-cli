@@ -169,15 +169,34 @@ const CATALOG: Record<string, StaticMeta> = {
   },
 };
 
-export function datasetMetadata(id: string): DatasetMetadata {
+export type DatasetPolicyOptions = {
+  release?: string;
+  build?: string;
+};
+
+/** Resolve the central policy resource_licenses key for a desktop dataset and optional release/build. */
+export function datasetPolicyLicenseId(id: string, options?: DatasetPolicyOptions): string {
+  if (id === "gnomad") {
+    if (options?.release === "4.1") return "gnomad_v4";
+    if (options?.release === "2.1.1") return "gnomad_v2";
+  }
+  if (id === "gerp") {
+    if (options?.build === "hg38") return "gerp_hg38";
+    if (options?.build === "hg19") return "gerp_hg19";
+  }
+  return CATALOG[id]?.policyLicenseId ?? id;
+}
+
+export function datasetMetadata(id: string, options?: DatasetPolicyOptions): DatasetMetadata {
   const entry = CATALOG[id];
   if (!entry) {
     return { purpose: "", source: "", license: "", version: "", estimatedSize: "" };
   }
+  const policyId = datasetPolicyLicenseId(id, options);
   return {
     purpose: message(entry.purposeKey),
     source: entry.source,
-    license: resourceLicenseSummary(entry.policyLicenseId, { locale: activeLocale() }),
+    license: resourceLicenseSummary(policyId, { locale: activeLocale() }),
     version: entry.version,
     estimatedSize: entry.estimatedSize,
     estimatedBytes: entry.estimatedBytes,

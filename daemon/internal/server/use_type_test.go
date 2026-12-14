@@ -287,3 +287,145 @@ func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
 		t.Fatalf("expected 1 browser open after academic override, got %v", opened)
 	}
 }
+
+func TestUseTypeDiscoversMachineInstallFromActiveCLIRoot(t *testing.T) {
+	tmp := t.TempDir()
+	guiResources := filepath.Join(tmp, "gui-app", "gui", "resources")
+	if err := os.MkdirAll(guiResources, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cliRoot := filepath.Join(tmp, "cli-install")
+	pyDir := filepath.Join(cliRoot, ".pixi", "envs", "default", "bin")
+	if err := os.MkdirAll(pyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pyBin := filepath.Join(pyDir, "python")
+	if err := os.WriteFile(pyBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	machineData := filepath.Join(tmp, "machine-data")
+	if err := os.MkdirAll(machineData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installRecord := "scope = \"machine\"\ndata_root = " + "\"" + filepath.ToSlash(machineData) + "\"\n"
+	if err := os.WriteFile(filepath.Join(cliRoot, "install.toml"), []byte(installRecord), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(machineData, "config.toml"), []byte("use_type = \"commercial\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userCfg := filepath.Join(tmp, "user-config.toml")
+	appSettingsFile := filepath.Join(tmp, "settings.json")
+	if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Do NOT set MachineConfigFilePath: verify discovery finds cliRoot/install.toml
+	// from PythonExecutable even when RepoResourcesDir points to a separate GUI root!
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		ConfigFilePath:      userCfg,
+		RepoResourcesDir:    guiResources,
+		PythonExecutable:    pyBin,
+		AppSettingsFilePath: appSettingsFile,
+		DetectNetworkCost:   func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	resp, settingsBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	values, _ := settingsBody["values"].(map[string]any)
+	if values["use_type"] != "commercial" {
+		t.Fatalf("discovered effective use_type = %v, want commercial", values["use_type"])
+	}
+	resp, iobioErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+		"consentVersion": geneIobioConsentVer,
+		"gene":           "BRCA1",
+		"build":          "hg38",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden || iobioErr["code"] != "use_type_disallowed" {
+		t.Fatalf("gene.iobio via CLI install.toml discovery = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, iobioErr)
+	}
+}
+
+func TestSettingsSavePreservesMachineDefaultsAndChecksMergedExpected(t *testing.T) {
+	tmp := t.TempDir()
+	machineCfg := filepath.Join(tmp, "machine-config.toml")
+	userCfg := filepath.Join(tmp, "user-config.toml")
+	machineOut := filepath.Join(tmp, "machine-out")
+	userOut := filepath.Join(tmp, "user-out")
+	machineContent := "use_type = \"commercial\"\noutput_directory = \"" + filepath.ToSlash(machineOut) + "\"\n"
+	if err := os.WriteFile(machineCfg, []byte(machineContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userCfg, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{
+		APIToken:              testDesktopToken,
+		ConfigFilePath:        userCfg,
+		MachineConfigFilePath: machineCfg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	resp, settingsBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	pathStr, _ := settingsBody["path"].(string)
+	targetStr, _ := settingsBody["target"].(string)
+
+	// 1. Stale expected value against machine-inherited use_type returns 409 workspaceMoveStale.
+	resp, staleErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":     pathStr,
+		"target":   targetStr,
+		"expected": map[string]any{"use_type": "personal"},
+		"values":   map[string]any{"use_type": "academic"},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusConflict || staleErr["code"] != "workspaceMoveStale" {
+		t.Fatalf("stale expected against machine default = (%d, %v), want (409, workspaceMoveStale)", resp.StatusCode, staleErr)
+	}
+
+	// 2. Saving output_directory with machine-inherited expected succeeds, returns effective merged
+	//    values (keeping use_type=commercial), and writes ONLY output_directory to user config.toml.
+	resp, saveBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":     pathStr,
+		"target":   targetStr,
+		"expected": map[string]any{"output_directory": filepath.ToSlash(machineOut)},
+		"values":   map[string]any{"output_directory": filepath.ToSlash(userOut)},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save with machine-inherited expected = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+	savedValues, _ := saveBody["values"].(map[string]any)
+	if savedValues["output_directory"] != filepath.ToSlash(userOut) {
+		t.Fatalf("saved output_directory = %v, want %s", savedValues["output_directory"], filepath.ToSlash(userOut))
+	}
+	if savedValues["use_type"] != "commercial" {
+		t.Fatalf("merged response lost machine-inherited use_type: got %v, want commercial", savedValues["use_type"])
+	}
+	rawUserCfg, err := os.ReadFile(userCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawUserCfg), "use_type") {
+		t.Fatalf("user config.toml must not persist untouched machine default use_type: %q", string(rawUserCfg))
+	}
+	if !strings.Contains(string(rawUserCfg), "output_directory") {
+		t.Fatalf("user config.toml missing saved output_directory override: %q", string(rawUserCfg))
+	}
+}

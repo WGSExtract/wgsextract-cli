@@ -47,7 +47,7 @@ def run_acmg_data(params: RefAcmgDataParams) -> None:
         site_data=params.site_data,
         probe=False,
     )
-    if not params.dry_run:
+    if not params.dry_run or params.download:
         needed_sources = {step.source for step in plan.steps}
         for source in acmg_data.SOURCES:
             if source.key in needed_sources:

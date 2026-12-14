@@ -230,7 +230,7 @@ func TestUseTypePolicyEnforcement(t *testing.T) {
 	// Unverified entries without verified commercial restriction:
 	// IsUseAllowed returns false (never false-affirmative), UsePolicyDecision returns "unverified",
 	// and RequireAllowedUse does NOT blanket-block them.
-	for _, id := range []string{"gerp-hg19", "gnomad-v2.1.1", "ancestry-ref", "bootstrap", "microarray-targets"} {
+	for _, id := range []string{"gerp", "gerp-hg19", "gnomad", "gnomad-v2.1.1", "ancestry-ref", "bootstrap", "microarray-targets"} {
 		allowed, err := resolved.IsUseAllowed(id, policy.UseTypeCommercial)
 		if err != nil || allowed {
 			t.Fatalf("IsUseAllowed(%q, commercial) = (%v, %v), want (false, nil)", id, allowed, err)
@@ -267,7 +267,7 @@ func TestUseTypePolicyEnforcement(t *testing.T) {
 	}
 
 	// Verified unrestricted resources (including build/release-specific gerp-hg38 and gnomad-v4.1) are never blocked.
-	for _, id := range []string{"clinvar", "alphamissense", "gnomad", "gnomad-v4.1", "gerp-hg38", "dbsnp", "gene-map", "phylop", "vep", "paraphase"} {
+	for _, id := range []string{"clinvar", "alphamissense", "gnomad-v4.1", "gerp-hg38", "dbsnp", "gene-map", "phylop", "vep", "paraphase"} {
 		if allowed, err := resolved.IsUseAllowed(id, policy.UseTypeCommercial); err != nil || !allowed {
 			t.Fatalf("IsUseAllowed(%q, commercial) = (%v, %v), want (true, nil)", id, allowed, err)
 		}

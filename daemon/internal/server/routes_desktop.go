@@ -25,6 +25,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -788,11 +789,15 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
 		}
+		machineDoc, merr := s.readMachineConfigTOMLDoc()
+		if merr != nil {
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read machine settings file.", Code: "config_read_failed"}
+		}
 		doc, rerr := readConfigTOMLDoc(lockedTarget)
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml.", Code: "config_read_failed"}
 		}
-		current := extractEditableSettings(doc)
+		current := extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
 		if len(body.Expected) > 0 {
 			for k, expVal := range body.Expected {
 				if _, updating := body.Values[k]; !updating || !settingValuesEqual(current[k], expVal) {
@@ -823,7 +828,7 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 				return werr
 			}
 		}
-		updatedValues = extractEditableSettings(doc)
+		updatedValues = extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
 		return nil
 	})
 	if err != nil {
@@ -1519,22 +1524,95 @@ func extractAllowedRoots(doc map[string]any) []string {
 	}
 }
 
+func appendAncestorDirs(candidates *[]string, seen map[string]struct{}, start string, maxDepth int) {
+	if strings.TrimSpace(start) == "" {
+		return
+	}
+	cur := filepath.Clean(start)
+	if info, err := os.Stat(cur); err == nil && !info.IsDir() {
+		cur = filepath.Dir(cur)
+	}
+	for depth := 0; depth < maxDepth && cur != ""; depth++ {
+		if _, dup := seen[cur]; !dup {
+			seen[cur] = struct{}{}
+			*candidates = append(*candidates, cur)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+}
+
 func (s *Server) machineConfigFilePath() string {
 	if s.cfg.MachineConfigFilePath != "" {
 		return s.cfg.MachineConfigFilePath
 	}
-	candidates := make([]string, 0, 3)
-	if root := strings.TrimSpace(os.Getenv("WGSEXTRACT_CLI_ROOT")); root != "" {
-		candidates = append(candidates, root)
+	candidates := make([]string, 0, 16)
+	seen := make(map[string]struct{}, 16)
+	addDir := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		candidates = append(candidates, clean)
+	}
+
+	// Active CLI installation roots first (matching core/install_record.py):
+	// explicit CLI root/app dir, configured Python / PreflightEvaluator executable,
+	// and installed desktop CLI runtime.
+	addDir(os.Getenv("WGSEXTRACT_CLI_ROOT"))
+	addDir(os.Getenv("WGSEXTRACT_APP_DIR"))
+	if pyPath := strings.TrimSpace(s.cfg.PythonExecutable); pyPath != "" {
+		if resolved := resolveExecutableFile(pyPath); resolved != "" {
+			pyPath = resolved
+		}
+		if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+			addDir(appDir)
+		}
+		appendAncestorDirs(&candidates, seen, pyPath, 8)
+	}
+	if pyPF, ok := s.cfg.PreflightEvaluator.(*jobs.PythonPreflightEvaluator); ok && pyPF != nil {
+		if pyPath := strings.TrimSpace(pyPF.Executable); pyPath != "" {
+			if resolved := resolveExecutableFile(pyPath); resolved != "" {
+				pyPath = resolved
+			}
+			if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+				addDir(appDir)
+			}
+			appendAncestorDirs(&candidates, seen, pyPath, 8)
+		}
+	}
+	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
+		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+			if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+				addDir(appDir)
+			}
+			appendAncestorDirs(&candidates, seen, pyPath, 8)
+		}
+		if strings.TrimSpace(s.cfg.AppSupportDir) != "" {
+			addDir(filepath.Join(s.cfg.AppSupportDir, "runtime", "wgsextract-cli", "app"))
+		}
 	}
 	if s.cfg.RepoResourcesDir != "" {
 		// RepoResourcesDir is typically <repo>/gui/resources.
-		candidates = append(candidates, filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
+		addDir(filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates, dir, filepath.Dir(dir))
+		appendAncestorDirs(&candidates, seen, exe, 4)
 	}
+	if runtime.GOOS == "windows" {
+		if progFiles := strings.TrimSpace(os.Getenv("ProgramFiles")); progFiles != "" && filepath.IsAbs(progFiles) {
+			addDir(filepath.Join(progFiles, "WGSExtract", "CLI"))
+		}
+	}
+
 	for _, root := range candidates {
 		recordPath := filepath.Join(root, "install.toml")
 		raw, err := os.ReadFile(recordPath)
@@ -1569,6 +1647,22 @@ func (s *Server) machineConfigFilePath() string {
 	return ""
 }
 
+func (s *Server) readMachineConfigTOMLDoc() (map[string]any, error) {
+	machinePath := s.machineConfigFilePath()
+	if machinePath == "" {
+		return nil, nil
+	}
+	resolved := machinePath
+	if r, err := auth.RealPathAllowingMissing(machinePath); err == nil {
+		resolved = r
+	}
+	defaults, err := readConfigTOMLDoc(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("machine config %s: %w", machinePath, err)
+	}
+	return defaults, nil
+}
+
 func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
 	if len(defaults) == 0 {
 		out := make(map[string]any, len(overlay))
@@ -1601,17 +1695,9 @@ func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
 }
 
 func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
-	var defaults map[string]any
-	if machinePath := s.machineConfigFilePath(); machinePath != "" {
-		resolved := machinePath
-		if r, err := auth.RealPathAllowingMissing(machinePath); err == nil {
-			resolved = r
-		}
-		var err error
-		defaults, err = readConfigTOMLDoc(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("machine config %s: %w", machinePath, err)
-		}
+	defaults, err := s.readMachineConfigTOMLDoc()
+	if err != nil {
+		return nil, err
 	}
 	userDoc, err := readConfigTOMLDoc(userTarget)
 	if err != nil {

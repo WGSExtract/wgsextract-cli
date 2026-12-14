@@ -20,7 +20,7 @@
       "triglycerides": "PGS000063"
     },
     "default_license": "PGS obtained from the Catalog should be cited appropriately",
-    "noncommercial_license_regex": "(?:\\bcc[ -]?by(?:[ -]?(?:sa|nd))?[ -]?nc(?:[ -]?(?:sa|nd))?\\b|attribution[- ]non[- ]?commercial|\\bnon[- ]?commercial\\s+(?:use|research|purposes?|applications?)\\s+only\\b|\\bfor\\s+(?:academic\\s+and\\s+)?non[- ]?commercial\\b|\\bfreely\\s+available\\s+to\\s+the\\s+academic\\s+community\\s+for\\s+research\\s+use\\b|\\bcommercial\\s+use\\s+(?:requires?|needs?|is\\s+(?:not\\s+(?:permitted|allowed)|prohibited|restricted)))",
+    "noncommercial_license_regex": "(?:\\bcc[ -]?by(?:[ -]?(?:sa|nd))?[ -]?nc(?:[ -]?(?:sa|nd))?\\b|attribution[- ]non[- ]?commercial|\\bnon[- ]?commercial\\s+(?:use|research|purposes?|applications?)\\s+only\\b|\\bfor\\s+(?:academic\\s+and\\s+)?non[- ]?commercial\\b|\\bfreely\\s+available\\s+to\\s+the\\s+academic\\s+community\\s+for\\s+research\\s+use\\b|\\bcommercial\\s+use\\s+(?:(?:requires?|needs?)\\s+(?:a\\s+|an\\s+|separate\\s+|written\\s+|prior\\s+|explicit\\s+|the\\s+authors['’]?\\s+)?(?:licen[cs]e|permission|agreement|approval|consent|authorization|authorisation)|is\\s+(?:not\\s+(?:permitted|allowed)|prohibited|restricted|forbidden)))",
     "restricted_scores": {
       "PGS000027": {
         "allowed_use": ["academic"],
@@ -187,15 +187,15 @@
       "use_status": "verified"
     },
     "gnomad": {
-      "allowed_use": ["personal", "academic", "commercial"],
+      "allowed_use": [],
       "attribution": "Genome Aggregation Database (gnomAD)",
-      "commercial_status": "allowed",
+      "commercial_status": "unverified",
       "license": "CC0-1.0 (primary allele frequency data)",
       "license_url": "https://gnomad.broadinstitute.org/terms",
       "redistributable": true,
       "restrictions": "Acknowledge gnomAD and do not attempt re-identification.",
       "summary": "CC0-1.0 (primary allele frequency data); acknowledge gnomAD and do not attempt re-identification.",
-      "use_status": "verified"
+      "use_status": "unverified"
     },
     "gnomad_v2": {
       "allowed_use": [],

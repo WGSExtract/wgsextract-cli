@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { resourceLicenseSummary } from "../../app/shared/policy.ts";
+import { isUseAllowed, resourceLicenseSummary, usePolicyDecision } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import type { Inventory } from "../src/references/api.ts";
-import { datasetMetadata } from "../src/references/data-metadata.ts";
+import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
 import { buildDataRows, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage } from "../src/references/model.ts";
@@ -438,6 +438,39 @@ test("#2679: datasetMetadata drives all GUI reference licence summaries from cen
       const stale = source.match(/^"next\.references\.meta\.[^"]+\.license"\s*=/gm) ?? [];
       assert.deepEqual(stale, [], `strings.${locale}.toml still carries parallel licence keys: ${stale.join(", ")}`);
     }
+  } finally {
+    setLocale(originalLocale);
+  }
+});
+
+test("#2615: desktop datasetPolicyLicenseId resolves gnomAD v4.1 vs v2.1.1 without granting commercial on aggregate or v2", () => {
+  assert.equal(datasetPolicyLicenseId("gnomad"), "gnomad");
+  assert.equal(datasetPolicyLicenseId("gnomad", { release: "4.1" }), "gnomad_v4");
+  assert.equal(datasetPolicyLicenseId("gnomad", { release: "2.1.1" }), "gnomad_v2");
+
+  // Aggregate gnomad and v2.1.1 stay unverified; only v4.1 has a verified commercial grant.
+  assert.equal(isUseAllowed("gnomad", "commercial"), false);
+  assert.equal(usePolicyDecision("gnomad", "commercial"), "unverified");
+  assert.equal(isUseAllowed(datasetPolicyLicenseId("gnomad", { release: "2.1.1" }), "commercial"), false);
+  assert.equal(usePolicyDecision(datasetPolicyLicenseId("gnomad", { release: "2.1.1" }), "commercial"), "unverified");
+  assert.equal(isUseAllowed(datasetPolicyLicenseId("gnomad", { release: "4.1" }), "commercial"), true);
+  assert.equal(usePolicyDecision(datasetPolicyLicenseId("gnomad", { release: "4.1" }), "commercial"), "allowed");
+
+  const originalLocale = activeLocale();
+  try {
+    setLocale("en");
+    assert.equal(
+      datasetMetadata("gnomad", { release: "4.1" }).license,
+      resourceLicenseSummary("gnomad_v4", { locale: "en" })
+    );
+    assert.equal(
+      datasetMetadata("gnomad", { release: "2.1.1" }).license,
+      resourceLicenseSummary("gnomad_v2", { locale: "en" })
+    );
+    assert.equal(datasetPolicyLicenseId("gerp", { build: "hg38" }), "gerp_hg38");
+    assert.equal(datasetPolicyLicenseId("gerp", { build: "hg19" }), "gerp_hg19");
+    assert.equal(isUseAllowed(datasetPolicyLicenseId("gerp", { build: "hg38" }), "commercial"), true);
+    assert.equal(isUseAllowed(datasetPolicyLicenseId("gerp", { build: "hg19" }), "commercial"), false);
   } finally {
     setLocale(originalLocale);
   }

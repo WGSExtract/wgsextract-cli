@@ -24,6 +24,7 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.api._specs.reads import ReadsBasecallParams
+from wgsextract_cli.api._specs.ref import RefHaplogrepParams
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateCaddParams,
     AnnotateChainParams,
@@ -41,6 +42,7 @@ from wgsextract_cli.commands.annotate import (
 from wgsextract_cli.commands.health import acmg, cyp2d6
 from wgsextract_cli.commands.health import pgs as health_pgs
 from wgsextract_cli.commands.ref import acmg_data as ref_acmg_data
+from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.core import (
     _acmg_data_build,
@@ -92,7 +94,8 @@ UNRESTRICTED_RESOURCES = (
     "cytobands",
     "dbsnp",
     "gene_map",
-    "gnomad",
+    "gerp_hg38",
+    "gnomad_v4",
     "phylop",
     "vep",
     "ybrowse",
@@ -566,10 +569,14 @@ def test_policy_unverified_entries_match_resource_licences_register() -> None:
                 expected_allowed = ut in reg_allowed_use
                 assert is_use_allowed(policy_id, use_type=ut) is expected_allowed
 
-    # Build/release-specific verified entries stay allowed while unverified variants stay unverified.
+    # Build/release-specific verified entries stay allowed while aggregate/unverified variants stay unverified.
+    assert is_use_allowed("gerp", use_type="commercial") is False
+    assert use_policy_decision("gerp", use_type="commercial") == "unverified"
     assert is_use_allowed("gerp-hg38", use_type="commercial") is True
     assert is_use_allowed("gerp-hg19", use_type="commercial") is False
     assert use_policy_decision("gerp-hg19", use_type="commercial") == "unverified"
+    assert is_use_allowed("gnomad", use_type="commercial") is False
+    assert use_policy_decision("gnomad", use_type="commercial") == "unverified"
     assert is_use_allowed("gnomad-v4.1", use_type="commercial") is True
     assert is_use_allowed("gnomad-v2.1.1", use_type="commercial") is False
     assert use_policy_decision("gnomad-v2.1.1", use_type="commercial") == "unverified"
@@ -606,6 +613,24 @@ def test_ont_hg002_reads_blocked_for_commercial_but_giab_truth_allowed(
         )
         assert len(downloads) == 1
         assert "ftp-trace.ncbi.nlm.nih.gov" in downloads[0]
+
+        # fixture and phasing-fixture commands are gated before creating outputs or reading CRAM.
+        missing_out = tmp_path / "should_not_be_created"
+        monkeypatch.setattr(ont_hg002_data, "FIXTURE", missing_out)
+        monkeypatch.setattr(ont_hg002_data, "PHASING_FIXTURE", missing_out)
+        with pytest.raises(UsageError) as exc_info:
+            ont_hg002_data.fixture(ont_hg002_data.CRAM_URL, str(tmp_path / "ref.fa"))
+        assert resource_license("benchmark_ont_hg002").license_url in str(
+            exc_info.value
+        )
+        with pytest.raises(UsageError) as exc_info:
+            ont_hg002_data.phasing_fixture(
+                ont_hg002_data.CRAM_URL, str(tmp_path / "ref.fa")
+            )
+        assert resource_license("benchmark_ont_hg002").license_url in str(
+            exc_info.value
+        )
+        assert not missing_out.exists()
 
 
 def test_clair3_rerio_checkpoint_blocked_for_commercial_non_rerio_allowed(
@@ -688,12 +713,17 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         "Academic research only; commercial use requires permission."
     ) == ("academic",)
     assert pgs_license_text_allowed_use(
+        "PGS obtained from the Catalog should be cited appropriately. Academic use only."
+    ) == ("academic",)
+    assert pgs_license_text_allowed_use(
         "Freely available to the academic community for research use."
     ) == ("personal", "academic")
-    # Permissive / non-NC / unknown custom licences stay unblocked.
+    # Permissive / attribution-only / non-NC / unknown custom licences stay unblocked.
     for unblocked in (
         "Creative Commons Attribution 4.0 International (CC BY 4.0).",
         "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+        "Commercial use requires attribution.",
+        "Commercial use requires citation.",
         "MIT License",
         "Custom laboratory terms",
         None,
@@ -701,49 +731,98 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         assert pgs_license_text_allowed_use(unblocked) is None
         require_allowed_pgs_license_text(unblocked, use_type="commercial")
 
-    # 1. Catalog metadata check happens BEFORE downloading the weights URL.
-    pgs_id = "PGS999999"
-    weights_url = (
-        f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/h.txt.gz"
-    )
-    meta_url = f"https://www.pgscatalog.org/rest/score/{pgs_id}/"
-    fetched: list[str] = []
+    # 1. Catalog metadata check happens BEFORE downloading the weights URL,
+    #    including boilerplate + appended restriction, while "Commercial use
+    #    requires attribution." stays allowed.
+    for pgs_id, meta_license, should_block in (
+        (
+            "PGS999999",
+            "Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0).",
+            True,
+        ),
+        (
+            "PGS999998",
+            "PGS obtained from the Catalog should be cited appropriately. Academic use only.",
+            True,
+        ),
+        (
+            "PGS999997",
+            "Commercial use requires attribution.",
+            False,
+        ),
+    ):
+        weights_url = (
+            f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/h.txt.gz"
+        )
+        meta_url = f"https://www.pgscatalog.org/rest/score/{pgs_id}/"
+        fetched: list[str] = []
 
-    def fake_response(address: str, **_kwargs: object) -> addinfourl:
-        fetched.append(address)
-        if address == meta_url:
-            payload = json.dumps(
-                {
-                    "ftp_harmonized_scoring_files": {
-                        "GRCh38": {"positions": weights_url}
-                    },
-                    "license": "Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0).",
-                }
-            ).encode()
-        else:
-            payload = gzip.compress(b"#pgs_id=PGS999999\n")
-        headers = Message()
-        headers["Content-Length"] = str(len(payload))
-        return addinfourl(io.BytesIO(payload), headers, address)
+        def fake_response(
+            address: str,
+            *,
+            _fetched: list[str] = fetched,
+            _meta_url: str = meta_url,
+            _weights_url: str = weights_url,
+            _meta_license: str = meta_license,
+            _pgs_id: str = pgs_id,
+            **_kwargs: object,
+        ) -> addinfourl:
+            _fetched.append(address)
+            if address == _meta_url:
+                payload = json.dumps(
+                    {
+                        "ftp_harmonized_scoring_files": {
+                            "GRCh38": {"positions": _weights_url}
+                        },
+                        "license": _meta_license,
+                    }
+                ).encode()
+            else:
+                payload = gzip.compress(f"#pgs_id={_pgs_id}\n".encode())
+            headers = Message()
+            headers["Content-Length"] = str(len(payload))
+            return addinfourl(io.BytesIO(payload), headers, address)
 
-    monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", fake_response)
-    cfg = _write_config(
-        tmp_path, 'use_type = "commercial"\nallow_reference_downloads = true\n'
-    )
-    with config.scoped_config(cfg):
-        with pytest.raises(UsageError, match="CC BY-NC"):
-            pgs.catalog_file(pgs_id, "GRCh38", tmp_path / "pgs_cache")
-    assert fetched == [meta_url], (
-        "weights URL must not be downloaded when metadata restricts commercial use"
-    )
+        monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", fake_response)
+        cfg = _write_config(
+            tmp_path, 'use_type = "commercial"\nallow_reference_downloads = true\n'
+        )
+        with config.scoped_config(cfg):
+            if should_block:
+                with pytest.raises(UsageError):
+                    pgs.catalog_file(pgs_id, "GRCh38", tmp_path / "pgs_cache")
+                assert fetched == [meta_url], (
+                    "weights URL must not be downloaded when metadata restricts use"
+                )
+            else:
+                out_path = pgs.catalog_file(pgs_id, "GRCh38", tmp_path / "pgs_cache")
+                assert out_path.is_file()
+                assert fetched == [meta_url, weights_url]
 
-    # 2. Local --scoring-file without #pgs_id checks #license header before scoring.
+    # 2. Local --scoring-file without #pgs_id checks #license header before scoring
+    #    (boilerplate + appended academic-only refused; attribution-only allowed).
     sample_vcf = tmp_path / "sample.vcf.gz"
     sample_vcf.write_bytes(b"fake")
     nc_file = tmp_path / "custom_nc.txt"
     nc_file.write_text(
         "#genome_build=GRCh38\n"
         "#license=Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)\n"
+        "chr_name\tchr_position\teffect_allele\teffect_weight\n"
+        "1\t100\tA\t0.1\n",
+        encoding="utf-8",
+    )
+    boilerplate_restricted = tmp_path / "custom_boilerplate_academic.txt"
+    boilerplate_restricted.write_text(
+        "#genome_build=GRCh38\n"
+        "#license=PGS obtained from the Catalog should be cited appropriately. Academic use only.\n"
+        "chr_name\tchr_position\teffect_allele\teffect_weight\n"
+        "1\t100\tA\t0.1\n",
+        encoding="utf-8",
+    )
+    attr_file = tmp_path / "custom_attr.txt"
+    attr_file.write_text(
+        "#genome_build=GRCh38\n"
+        "#license=Commercial use requires attribution.\n"
         "chr_name\tchr_position\teffect_allele\teffect_weight\n"
         "1\t100\tA\t0.1\n",
         encoding="utf-8",
@@ -762,6 +841,20 @@ def test_pgs_metadata_and_local_license_header_enforcement(
                 HealthPgsParams(input=sample_vcf, build="GRCh38", scoring_file=nc_file),
                 tmp_path,
             )
+        with pytest.raises(UsageError, match="Academic use only"):
+            health_pgs._scoring_files(
+                HealthPgsParams(
+                    input=sample_vcf,
+                    build="GRCh38",
+                    scoring_file=boilerplate_restricted,
+                ),
+                tmp_path,
+            )
+        loaded_attr = health_pgs._scoring_files(
+            HealthPgsParams(input=sample_vcf, build="GRCh38", scoring_file=attr_file),
+            tmp_path,
+        )
+        assert len(loaded_attr) == 1
         loaded = health_pgs._scoring_files(
             HealthPgsParams(input=sample_vcf, build="GRCh38", scoring_file=ok_file),
             tmp_path,
@@ -879,12 +972,57 @@ def test_configured_use_type_lazy_loads_and_plan_helper_handle_request_enforces_
     if ok_mt["ok"] is False:
         assert _error_payload(ok_mt)["code"] != "use_type_disallowed"
 
+    # 6. Out-of-scope cached PGS metadata symlink is refused by dl_guard and NEVER read.
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    scoped_vcf = allowed_dir / "sample.vcf.gz"
+    scoped_vcf.write_bytes(b"fake")
+    outside_secret = outside_dir / "secret.json"
+    outside_secret.write_text(
+        json.dumps(
+            {
+                "license": "Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)."
+            }
+        ),
+        encoding="utf-8",
+    )
+    pgs_cache = allowed_dir / "pgs_catalog"
+    pgs_cache.mkdir()
+    escaped_link = pgs_cache / "PGS999991.json"
+    escaped_link.symlink_to(outside_secret)
+
+    # Guard must ignore out-of-scope symlink (so it does NOT read outside_secret).
+    escaped_res = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "analysis",
+                "id": "health/pgs",
+                "options": {
+                    "input": str(scoped_vcf),
+                    "build": "GRCh38",
+                    "pgs_id": "PGS999991",
+                    "outdir": str(allowed_dir),
+                },
+            },
+            "context": {
+                "allowed": [str(allowed_dir)],
+                "default_outdir": str(allowed_dir),
+            },
+        }
+    )
+    if escaped_res["ok"] is False:
+        assert _error_payload(escaped_res)["code"] != "use_type_disallowed"
+
 
 def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """P2 (#7): ref acmg-data checks only the actual needed work set BEFORE
-    probing remote hosts, and does not block an unrestricted repair step."""
+    probing remote hosts (including --dry-run --download), keeps offline --dry-run
+    unblocked, and does not block an unrestricted repair step."""
     cfg = _write_config(tmp_path, 'use_type = "commercial"\n')
     probed: list[str] = []
 
@@ -902,6 +1040,24 @@ def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
         assert probed == [], (
             "must refuse restricted ACMG work before probing remote hosts"
         )
+
+        # --dry-run --download (probe=True) also refuses restricted work before probing!
+        with pytest.raises(UsageError) as exc_info:
+            ref_acmg_data.run_acmg_data(
+                RefAcmgDataParams(
+                    ref=tmp_path, chromosomes="chr22", download=True, dry_run=True
+                )
+            )
+        assert resource_license("revel").license_url in str(exc_info.value)
+        assert probed == []
+
+        # Offline --dry-run (download=False) remains unblocked.
+        ref_acmg_data.run_acmg_data(
+            RefAcmgDataParams(
+                ref=tmp_path, chromosomes="chr22", download=False, dry_run=True
+            )
+        )
+        assert probed == []
 
         # When only unrestricted steps (e.g. gff3) are needed, commercial use is NOT blocked.
         unrestricted_plan = _acmg_data_plan.Plan(
@@ -924,7 +1080,8 @@ def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
 def test_haplogrep_ensure_trees_preflights_atomically_before_any_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P2 (#7): ensure_trees refuses atomically before downloading earlier trees."""
+    """P2 (#7 & #8): ensure_trees and run_haplogrep_reference refuse atomically
+    before downloading earlier trees."""
     cfg = _write_config(tmp_path, 'use_type = "commercial"\n')
     downloads: list[str] = []
 
@@ -939,6 +1096,15 @@ def test_haplogrep_ensure_trees_preflights_atomically_before_any_download(
         with pytest.raises(UsageError) as exc_info:
             haplogrep_trees.ensure_trees(
                 ("phylotree-fu-rcrs", "mitotree-rcrs"), tmp_path / "reflib"
+            )
+        assert resource_license("mitotree_rcrs").license_url in str(exc_info.value)
+        assert downloads == []
+        assert not (tmp_path / "reflib" / "haplogrep3").exists()
+
+        # Command entry point run_haplogrep_reference refuses atomically with zero downloads.
+        with pytest.raises(UsageError) as exc_info:
+            library_commands.run_haplogrep_reference(
+                RefHaplogrepParams(ref=tmp_path / "reflib")
             )
         assert resource_license("mitotree_rcrs").license_url in str(exc_info.value)
         assert downloads == []

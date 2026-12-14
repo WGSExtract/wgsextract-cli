@@ -222,6 +222,9 @@ def _read_provenance(selection: str) -> dict[str, object]:
 
 
 def fixture(cram: str, ref: str) -> None:
+    from wgsextract_cli.policy import require_allowed_use
+
+    require_allowed_use("benchmark_ont_hg002", label="ONT HG002 reads")
     lo, hi = WINDOW
     _window_files(cram, ref, FIXTURE, WINDOW, modifications=True)
 
@@ -256,6 +259,9 @@ def fixture(cram: str, ref: str) -> None:
 
 
 def phasing_fixture(cram: str, ref: str) -> None:
+    from wgsextract_cli.policy import require_allowed_use
+
+    require_allowed_use("benchmark_ont_hg002", label="ONT HG002 reads")
     lo, hi = PHASING_WINDOW
     _window_files(cram, ref, PHASING_FIXTURE, PHASING_WINDOW, modifications=False)
     header = [
