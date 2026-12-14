@@ -827,12 +827,12 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(
             check=False,
         )
         gff3_was_active = gff3_started.is_set()
+        assert gff3_was_active
+        assert gff3_disconnected.wait(timeout=5)
     finally:
         gff3_started.set()
         gff3_release.set()
 
-    assert gff3_was_active
-    assert gff3_disconnected.wait(timeout=5)
     assert result.status != "ok"
     assert "phenotype_feature.txt.gz failed its checksum" in str(result.error)
     assert "gff3" not in str(result.error)
