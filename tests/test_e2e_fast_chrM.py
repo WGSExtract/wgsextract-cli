@@ -4,7 +4,6 @@ from typing import Any
 import pytest
 
 from tests.e2e_base import E2EBase
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
 from wgsextract_cli.cli import parser as cli_parser
@@ -25,10 +24,8 @@ class TestE2EFocused(E2EBase):
         monkeypatch: pytest.MonkeyPatch,
         reuse_tool_versions: None,
     ) -> None:
-        """Reuse fingerprinted tool versions, lazy CLI parser, and read-only
-        pysam htslib queries across chrM E2E invocations."""
+        """Reuse fingerprinted tool versions and lazy CLI parser across chrM E2E invocations."""
         del reuse_tool_versions
-        install_fast_htslib_queries(monkeypatch)
 
         real_build_parser = cli_parser.build_parser
         building = False

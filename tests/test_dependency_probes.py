@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -768,12 +769,24 @@ OPTIONAL_TOOLS = ("fastqc", "fastp", "curl")
 
 
 @pytest.fixture(scope="module")
-def _shared_mandatory_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def _shared_mandatory_bin(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Path]:
     bindir = tmp_path_factory.mktemp("mandatory-tools")
+    created: list[Path] = []
     for tool in required_dependency_tools():
         if tool not in OPTIONAL_TOOLS:
-            _echo_tool(bindir, tool, out=(f"{tool} 1.21",))
-    return bindir
+            path = Path(_echo_tool(bindir, tool, out=(f"{tool} 1.21",)))
+            if sys.platform != "win32":
+                path.chmod(0o555)
+            created.append(path)
+    try:
+        yield bindir
+    finally:
+        if sys.platform != "win32":
+            for path in created:
+                if path.exists():
+                    path.chmod(0o755)
 
 
 def _mandatory_tools(

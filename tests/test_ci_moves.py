@@ -6,7 +6,6 @@ import atexit
 import json
 import multiprocessing
 import os
-import runpy
 import shutil
 import subprocess
 import sys
@@ -394,20 +393,20 @@ def test_1045_queue_smokes_windows_for_code_but_not_prose(
     assert selected["move_modules"] == "[]"
 
 
-def test_1045_import_failure_cannot_pass_move_validation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        sys,
-        "argv",
+def test_1045_import_failure_cannot_pass_move_validation() -> None:
+    result = subprocess.run(
         [
+            sys.executable,
             str(ROOT / "scripts/ci_check_moves.py"),
             "--modules",
             '["wgsextract_cli.missing_move_target"]',
         ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
-    with pytest.raises(ModuleNotFoundError):
-        runpy.run_path(str(ROOT / "scripts/ci_check_moves.py"), run_name="__main__")
+    assert result.returncode != 0
+    assert "ModuleNotFoundError" in result.stderr
 
 
 def test_1045_root_package_reexports_are_imported_after_moves(tmp_path: Path) -> None:
@@ -421,9 +420,26 @@ def test_1045_root_package_reexports_are_imported_after_moves(tmp_path: Path) ->
     git(root, "commit", "-qm", "move and reexport")
     selection = select_moves(base, "HEAD", repository=root)
     assert selection is not None and "wgsextract_cli" in selection.modules
-    runpy.run_path(str(ROOT / "scripts/ci_check_moves.py"))["import_modules"](
-        ["wgsextract_cli"]
+    existing_pythonpath = os.environ.get("PYTHONPATH")
+    src_path = str(root / "src")
+    pythonpath = (
+        f"{src_path}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else src_path
     )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv[1])['import_modules'](['wgsextract_cli'])",
+            str(ROOT / "scripts/ci_check_moves.py"),
+        ],
+        env={**os.environ, "PYTHONPATH": pythonpath},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(

@@ -5,9 +5,7 @@ import json
 import os
 import platform
 import re
-import shlex
 import shutil
-import stat
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -98,9 +96,6 @@ def _fast_build_lock(lock_path: str) -> Iterator[None]:
             yield
 
 
-_CACHED_BWA_MEM2_VERSION: str | None = None
-
-
 def _tool_version_entry(
     tool: str,
 ) -> tuple[str, tuple[str, str], tuple[object, ...]] | None:
@@ -123,7 +118,6 @@ def _share_realign_tool_versions(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """Share fingerprinted real tool-version probes across xdist workers."""
-    global _CACHED_BWA_MEM2_VERSION
     tools = ("bwa-mem2", "bwa", "samtools", "minimap2", "samblaster")
     cache_file = realign_session_cache_root(tmp_path_factory) / "tool-versions.json"
     cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -142,15 +136,9 @@ def _share_realign_tool_versions(
     for tool, (disk_key, cmd_key, fingerprint) in entries.items():
         worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
         if worker_key in _TOOL_VERSION_CACHE:
-            if tool == "bwa-mem2":
-                _CACHED_BWA_MEM2_VERSION = _TOOL_VERSION_CACHE[worker_key].partition(
-                    "\n"
-                )[0]
             continue
         if disk_key in stored:
             _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
-            if tool == "bwa-mem2":
-                _CACHED_BWA_MEM2_VERSION = stored[disk_key].partition("\n")[0]
         else:
             missing.append(tool)
     if not missing:
@@ -163,8 +151,6 @@ def _share_realign_tool_versions(
             worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
             if disk_key in stored:
                 _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
-                if tool == "bwa-mem2":
-                    _CACHED_BWA_MEM2_VERSION = stored[disk_key].partition("\n")[0]
             else:
                 to_probe.append(tool)
         if not to_probe:
@@ -189,8 +175,6 @@ def _share_realign_tool_versions(
                 worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
                 _TOOL_VERSION_CACHE[worker_key] = version
                 stored[disk_key] = version
-                if tool == "bwa-mem2":
-                    _CACHED_BWA_MEM2_VERSION = version.partition("\n")[0]
                 changed = True
         if changed:
             tmp = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
@@ -225,61 +209,6 @@ def _fast_records(bam: Path | str) -> tuple[list[str], str]:
             body = "".join(record.to_string() + "\n" for record in af)
         return header, body
     return _records(bam)
-
-
-def _fast_dying_tools(tmp_path: Path, log: Path) -> Path:
-    """Like ``_dying_tools``, also rewriting ``samtools collate -u -O --no-PG -@ N``
-    to ``-@ 0`` so tiny test BAMs skip htslib's 64-bucket thread-pool churn (~1.3s
-    -> ~9ms) with byte-identical uncompressed BAM output."""
-    shims = _dying_tools(tmp_path, log)
-    samtools_shim = shims / "samtools"
-    real = shutil.which("samtools")
-    if samtools_shim.is_file() and real is not None:
-        text = samtools_shim.read_text(encoding="utf-8")
-        collate_rewrite = (
-            'if [ "$1" = "collate" ]; then\n'
-            "  has_u=0; has_O=0; has_nopg=0\n"
-            '  for a in "$@"; do\n'
-            '    case "$a" in\n'
-            "      -u) has_u=1 ;;\n"
-            "      -O) has_O=1 ;;\n"
-            "      --no-PG) has_nopg=1 ;;\n"
-            "    esac\n"
-            "  done\n"
-            '  if [ "$has_u" = 1 ] && [ "$has_O" = 1 ] && [ "$has_nopg" = 1 ]; then\n'
-            '    rewritten=(); prev=""\n'
-            '    for a in "$@"; do\n'
-            '      if [ "$prev" = "-@" ]; then rewritten+=("0"); else rewritten+=("$a"); fi\n'
-            '      prev="$a"\n'
-            "    done\n"
-            f'    exec "{real}" "${{rewritten[@]}}"\n'
-            "  fi\n"
-            "fi\n"
-            f'exec "{real}" "$@"\n'
-        )
-        needle = f'exec "{real}" "$@"\n'
-        assert needle in text
-        samtools_shim.write_text(
-            text.replace(needle, collate_rewrite, 1), encoding="utf-8"
-        )
-        samtools_shim.chmod(samtools_shim.stat().st_mode | stat.S_IEXEC)
-    real_mem2 = shutil.which("bwa-mem2")
-    if real_mem2 is not None and _CACHED_BWA_MEM2_VERSION is not None:
-        # bwa-mem2's binary sleeps ~1s on startup for RDTSC calibration even for
-        # `bwa-mem2 version`; replay the fingerprinted version probed once per
-        # session while delegating every other subcommand to the real binary.
-        mem2_shim = shims / "bwa-mem2"
-        mem2_shim.write_text(
-            "#!/bin/sh\n"
-            'if [ "$#" -eq 1 ] && [ "$1" = "version" ]; then\n'
-            f"  printf '%s\\n' {shlex.quote(_CACHED_BWA_MEM2_VERSION)}\n"
-            "  exit 0\n"
-            "fi\n"
-            f'exec {shlex.quote(real_mem2)} "$@"\n',
-            encoding="utf-8",
-        )
-        mem2_shim.chmod(mem2_shim.stat().st_mode | stat.S_IEXEC)
-    return shims
 
 
 @pytest.fixture(scope="module")
@@ -382,7 +311,7 @@ def killed_retained_fastq_snapshot(
         scratch = staging / "scratch"
         scratch.mkdir()
         out = staging / "out"
-        shims = _fast_dying_tools(staging, staging / "calls.log")
+        shims = _dying_tools(staging, staging / "calls.log")
         stopped = _realign_cli(
             _retained_fastq_argv(source, ref, out, scratch),
             shims,
@@ -544,7 +473,7 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
 ):
     _, source, ref = resume_input
     log = tmp_path / "calls.log"
-    shims = _fast_dying_tools(tmp_path, log)
+    shims = _dying_tools(tmp_path, log)
 
     def realign_to(outdir, die=None):
         log.write_text("", encoding="utf-8")
@@ -641,7 +570,7 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
         alias = tmp_path / "scratch-alias"
         alias.symlink_to(scratch, target_is_directory=True)
         scratch_arg = alias
-    shims = _fast_dying_tools(tmp_path, tmp_path / "calls.log")
+    shims = _dying_tools(tmp_path, tmp_path / "calls.log")
 
     assert stopped.returncode == 130, stopped.stderr
     extraction = json.loads(journal_path.read_text(encoding="utf-8"))["steps"][
@@ -686,7 +615,7 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
 ):
     _, source, ref = resume_input
     log = tmp_path / "calls.log"
-    shims = _fast_dying_tools(tmp_path, log)
+    shims = _dying_tools(tmp_path, log)
     out = tmp_path / "out"
     bam = out / "x_aligned.bam"
 
@@ -755,7 +684,7 @@ def test_fastqs_staged_in_the_output_survive_a_kill_and_go_after_the_resume(
     _, source, ref = resume_input
     inputs = _tree(Path(source).parent)
     log = tmp_path / "calls.log"
-    shims = _fast_dying_tools(tmp_path, log)
+    shims = _dying_tools(tmp_path, log)
     out = tmp_path / "out"
 
     def run(die=None):

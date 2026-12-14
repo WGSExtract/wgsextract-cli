@@ -372,6 +372,7 @@ def filtered_alignments(
             tools,
             tuple(names),
             build,
+            cache_root=realign_session_cache_root(tmp_path_factory),
         )
     if cached is not None:
         copy_prepared_tree(cached, root)
@@ -391,7 +392,7 @@ def paired_files_baselines(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[
     Path,
-    dict[tuple[str, bool], tuple[str, str]],
+    dict[tuple[str, bool, bool], tuple[str, str]],
     Path,
 ]:
     session_root = (
@@ -399,6 +400,22 @@ def paired_files_baselines(
     )
     session_root.mkdir(parents=True, exist_ok=True)
     return tmp_path_factory.mktemp("paired-files-baselines"), {}, session_root
+
+
+def _publish_extracted_fastqs(files_dir: Path, fastq_target: Path) -> None:
+    if (fastq_target / "complete").is_file():
+        return
+    with _fast_build_lock(str(fastq_target) + ".lock"):
+        if (fastq_target / "complete").is_file():
+            return
+        fq_stage = fastq_target.with_name(f".{fastq_target.name}.{os.getpid()}.staging")
+        shutil.rmtree(fq_stage, ignore_errors=True)
+        fq_stage.mkdir(parents=True)
+        for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
+            shutil.copy2(files_dir / name, fq_stage / name)
+        (fq_stage / "complete").write_text("ok\n", encoding="utf-8")
+        shutil.rmtree(fastq_target, ignore_errors=True)
+        os.replace(fq_stage, fastq_target)
 
 
 def _shared_paired_baseline(
@@ -413,16 +430,15 @@ def _shared_paired_baseline(
     ref: str,
     input_ref: str,
 ) -> tuple[str, str]:
-    """Compute or load one session-shared file-mode baseline across xdist workers."""
+    """Compute or load one session-shared file-mode baseline across xdist workers,
+    guaranteeing real file-mode extraction runs for both BAM and CRAM formats."""
     entry = session_root / f"{aligner}-{int(markdup)}"
     body_file = entry / "body.sam"
     header_file = entry / "header.sam"
-    if (entry / "complete").is_file() and body_file.is_file() and header_file.is_file():
-        return (
-            body_file.read_text(encoding="utf-8"),
-            header_file.read_text(encoding="utf-8"),
-        )
-    with _fast_build_lock(str(entry) + ".lock"):
+    fastq_own = session_root / ("fastq-cram" if cram else "fastq-bam")
+    fastq_other = session_root / ("fastq-bam" if cram else "fastq-cram")
+
+    def _load_entry() -> tuple[str, str] | None:
         if (
             (entry / "complete").is_file()
             and body_file.is_file()
@@ -432,60 +448,88 @@ def _shared_paired_baseline(
                 body_file.read_text(encoding="utf-8"),
                 header_file.read_text(encoding="utf-8"),
             )
-        files_dir = baselines_root / f"{aligner}-{int(markdup)}"
+        return None
+
+    def _run_file_baseline(
+        files_dir: Path, *, extract_from_cram: bool, reuse_from: Path | None
+    ) -> tuple[str, str]:
         shutil.rmtree(files_dir, ignore_errors=True)
         files_dir.mkdir(parents=True, exist_ok=True)
-        fastq_bam = session_root / "fastq-bam"
-        fastq_cram = session_root / "fastq-cram"
-        bam_ready = (fastq_bam / "complete").is_file()
-        cram_ready = (fastq_cram / "complete").is_file()
-        # Exercise real file extraction on both BAM and CRAM inputs once per
-        # session, then reuse the identical extracted FASTQs for other aligners.
-        if bam_ready and cram_ready:
+        if reuse_from is not None:
             for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
-                shutil.copy2(fastq_bam / name, files_dir / name)
-            baseline_cram = False
-        else:
-            baseline_cram = (
-                cram if not (cram_ready if cram else bam_ready) else (not cram_ready)
-            )
+                shutil.copy2(reuse_from / name, files_dir / name)
         realign.run(
             _args(
-                encoded if baseline_cram else bam,
+                encoded if extract_from_cram else bam,
                 ref=ref,
-                input_ref=input_ref if baseline_cram else None,
+                input_ref=input_ref if extract_from_cram else None,
                 aligner=aligner,
                 outdir=str(files_dir),
                 keep_fastq=True,
                 **({"native_aligners": "off"} if aligner == "minimap2" else {}),
             )
         )
-        fastq_target = fastq_cram if baseline_cram else fastq_bam
-        if not (fastq_target / "complete").is_file():
-            with _fast_build_lock(str(fastq_target) + ".lock"):
-                if not (fastq_target / "complete").is_file():
-                    fq_stage = fastq_target.with_name(
-                        f".{fastq_target.name}.{os.getpid()}.staging"
-                    )
-                    shutil.rmtree(fq_stage, ignore_errors=True)
-                    fq_stage.mkdir(parents=True)
-                    for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
-                        shutil.copy2(files_dir / name, fq_stage / name)
-                    (fq_stage / "complete").write_text("ok\n", encoding="utf-8")
-                    shutil.rmtree(fastq_target, ignore_errors=True)
-                    os.replace(fq_stage, fastq_target)
         files = files_dir / "filtered_aligned.bam"
-        files_body = _read_sam(files)
-        files_header = _read_sam(files, header=True)
-        staging = entry.with_name(f".{entry.name}.{os.getpid()}.staging")
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
-        (staging / "body.sam").write_text(files_body, encoding="utf-8")
-        (staging / "header.sam").write_text(files_header, encoding="utf-8")
-        (staging / "complete").write_text("ok\n", encoding="utf-8")
-        shutil.rmtree(entry, ignore_errors=True)
-        os.replace(staging, entry)
-        return files_body, files_header
+        return _read_sam(files), _read_sam(files, header=True)
+
+    cached = _load_entry()
+    if cached is not None and (fastq_own / "complete").is_file():
+        return cached
+
+    if cached is None:
+        with _fast_build_lock(str(entry) + ".lock"):
+            cached = _load_entry()
+            if cached is None:
+                files_dir = baselines_root / f"{aligner}-{int(markdup)}-{int(cram)}"
+                own_ready = (fastq_own / "complete").is_file()
+                other_ready = (fastq_other / "complete").is_file()
+                if own_ready and other_ready:
+                    files_body, files_header = _run_file_baseline(
+                        files_dir, extract_from_cram=False, reuse_from=fastq_own
+                    )
+                else:
+                    # Extract from this test's format first if not yet exercised;
+                    # otherwise exercise the still-untested format.
+                    extract_cram = cram if not own_ready else (not cram)
+                    files_body, files_header = _run_file_baseline(
+                        files_dir, extract_from_cram=extract_cram, reuse_from=None
+                    )
+                    _publish_extracted_fastqs(
+                        files_dir,
+                        session_root / ("fastq-cram" if extract_cram else "fastq-bam"),
+                    )
+                staging = entry.with_name(f".{entry.name}.{os.getpid()}.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                (staging / "body.sam").write_text(files_body, encoding="utf-8")
+                (staging / "header.sam").write_text(files_header, encoding="utf-8")
+                (staging / "complete").write_text("ok\n", encoding="utf-8")
+                shutil.rmtree(entry, ignore_errors=True)
+                os.replace(staging, entry)
+                cached = (files_body, files_header)
+
+    # Guarantee this format's real file-mode extraction ran even if another xdist
+    # worker already built every (aligner, markdup) baseline from the other format.
+    if not (fastq_own / "complete").is_file():
+        with _fast_build_lock(str(fastq_own) + ".lock"):
+            if not (fastq_own / "complete").is_file():
+                fmt_dir = baselines_root / f"extract-{'cram' if cram else 'bam'}"
+                fmt_body, _ = _run_file_baseline(
+                    fmt_dir, extract_from_cram=cram, reuse_from=None
+                )
+                assert fmt_body == cached[0]
+                fq_stage = fastq_own.with_name(
+                    f".{fastq_own.name}.{os.getpid()}.staging"
+                )
+                shutil.rmtree(fq_stage, ignore_errors=True)
+                fq_stage.mkdir(parents=True)
+                for name in ("filtered_R1.fastq.gz", "filtered_R2.fastq.gz"):
+                    shutil.copy2(fmt_dir / name, fq_stage / name)
+                (fq_stage / "complete").write_text("ok\n", encoding="utf-8")
+                shutil.rmtree(fastq_own, ignore_errors=True)
+                os.replace(fq_stage, fastq_own)
+
+    return cached
 
 
 @needs_tools("samtools")
@@ -517,7 +561,7 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
                 lambda tool: None if tool == "samblaster" else original(tool),
             )
     baselines_root, baselines, session_root = paired_files_baselines
-    key = (aligner, markdup)
+    key = (aligner, markdup, cram)
     if key not in baselines:
         baselines[key] = _shared_paired_baseline(
             baselines_root,
