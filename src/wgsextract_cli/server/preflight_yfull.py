@@ -106,16 +106,20 @@ def _realign_diagnostics(
         ]
 
     rows: list[Diagnostic] = []
-    if plan.platform == "ultima" and (reason := tool_unsupported_reason("gatk")):
-        rows.append(
-            {
-                "code": "platform_unsupported",
-                "field": field,
-                "severity": "error",
-                "message": reason,
-                "path": str(path),
-            }
-        )
+    if plan.platform == "ultima":
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        gatk_tool, _ = resolve_gatk_tool()
+        if reason := tool_unsupported_reason(gatk_tool):
+            rows.append(
+                {
+                    "code": "platform_unsupported",
+                    "field": field,
+                    "severity": "error",
+                    "message": reason,
+                    "path": str(path),
+                }
+            )
 
     if plan.platform == "illumina" and plan.unpaired_count:
         example = f" (e.g. {plan.unpaired_example})" if plan.unpaired_example else ""

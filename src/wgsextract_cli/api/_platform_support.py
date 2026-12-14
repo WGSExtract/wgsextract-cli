@@ -168,13 +168,26 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     if is_align_cmd and getattr(args, "gpu", False):
         _require_for_option("parabricks")
     if is_align_cmd and getattr(args, "platform", None) == "ultima":
-        require_native_tool("gatk")
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        gatk_tool, _ = resolve_gatk_tool()
+        require_native_tool(gatk_tool)
     if command == "deps" and (deps_tool := getattr(args, "tool", None)):
         require_native_tool(str(deps_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:
-            require_native_tool("gatk" if small_caller == "gatk" else "run_deepvariant")
+            if small_caller == "gatk":
+                from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+                require_java = (
+                    getattr(args, "pair_hmm_neon", None) is not None
+                    or getattr(args, "pair_hmm_cuda", None) is not None
+                )
+                gatk_tool, _ = resolve_gatk_tool(require_java_gatk=require_java)
+                require_native_tool(gatk_tool)
+            else:
+                require_native_tool("run_deepvariant")
             if getattr(args, "gpu", False) and small_caller == "deepvariant":
                 require_gpu_host()
             elif getattr(args, "gpu", False):

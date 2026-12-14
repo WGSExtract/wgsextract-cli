@@ -48,10 +48,15 @@ def unsupported_windows_arm64_tool(tool: str) -> str | None:
     if windows_native_machine() != IMAGE_FILE_MACHINE_ARM64:
         return None
     if tool == "gatk":
-        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+        from wgsextract_cli.core.dependencies import get_tool_path
+        from wgsextract_cli.core.gatk_engines import configured_engine
 
-        resolved_tool, is_rgatk = resolve_gatk_tool()
-        if is_rgatk and resolved_tool == "rgatk":
+        # Avoid calling get_tool_version("gatk") here (which recurses back into
+        # platform validation). Check rgatk availability directly.
+        engine = configured_engine()
+        if engine == "rgatk" or (
+            engine == "auto" and get_tool_path("rgatk") is not None
+        ):
             return None
         return (
             "Java GATK is not supported on native Windows ARM64 (win-arm64): "

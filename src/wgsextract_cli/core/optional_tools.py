@@ -706,11 +706,7 @@ def command_tools(
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
     wanted = [*tools, *_chosen(args, optional)]
-    if (
-        command == "call small"
-        and getattr(args, "gpu", False)
-        and getattr(args, "caller", None) == "gatk"
-    ):
+    if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]

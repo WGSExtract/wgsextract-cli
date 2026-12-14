@@ -387,6 +387,7 @@ def run_gatk(params: VcfGatkParams) -> None:
                 is_rgatk=is_rgatk,
             ),
             gvcf,
+            allows_cram31=is_rgatk,
         )
 
 
