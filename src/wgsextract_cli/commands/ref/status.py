@@ -34,7 +34,6 @@ from wgsextract_cli.core.mini_genome import status as test_genome_status
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
-    configured_reference_library,
     find_annotation_resource,
     find_annotation_vcf,
     first_existing_file,
@@ -44,7 +43,9 @@ from wgsextract_cli.core.ref_library.assets import (
     is_fasta_path,
     reference_dict_path,
     reference_genomes_dir,
-    reference_library_of,
+)
+from wgsextract_cli.core.ref_library.assets import (
+    resolve_status_library as resolve_status_library,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.processing import bootstrap_installed_version
@@ -708,14 +709,6 @@ def _index_build_active(lock: Path) -> bool:
         return False
     except OSError:
         return True
-
-
-def resolve_status_library(ref: Path | None) -> str:
-    """``ref``, else config reference_library, else reference_fasta's library,
-    else the default library."""
-    if ref:
-        return reference_library_of(ref)
-    return configured_reference_library(settings)
 
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:

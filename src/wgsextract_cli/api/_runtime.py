@@ -47,6 +47,12 @@ from wgsextract_cli.core.results import (
     redact_params,
 )
 
+from ._command_kinds import (
+    CLI_READ_ONLY_COMMANDS as CLI_READ_ONLY_COMMANDS,
+)
+from ._command_kinds import (
+    READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
+)
 from ._params import Params, param_fields, with_config_defaults
 
 P = TypeVar("P", bound=Params)
@@ -65,41 +71,8 @@ class CommandFailed(Exception):
         return self.result.exit_code
 
 
-# Quick reads that describe a sample, the reference library or the tools and
-# change nothing, so library calls of them run concurrently unless a ``writes``
-# field asks them to save files (see ``_runs_concurrently``); other operations
-# run one at a time per process (see ``_LOCK``). The server offers these
-# without --allow-jobs.
-READ_ONLY_COMMANDS = frozenset(
-    {
-        "info",
-        "info chip",
-        "fastq info",
-        "lookup",
-        "sample show",
-        "mygenomes list",
-        "mygenomes show",
-        "mygenomes scan",
-        "ref status",
-        "ref recheck",
-        "ref library-list",
-        "report-delta",
-        "example-genome list",
-        "deps check",
-        "deps list",
-    }
-)
-
 # Serializes the operations that write files or run long, and config changes.
 _LOCK = threading.RLock()
-
-# Commands that only report: they mustn't create the configured output folder
-# (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file; `mygenomes` only
-# its library's catalogs.
-CLI_READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
-)
 
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,

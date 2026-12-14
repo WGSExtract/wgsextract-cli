@@ -14,7 +14,7 @@ from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._readiness_tools import command_tools
-from wgsextract_cli.core import dependencies, read_scope
+from wgsextract_cli.core import dependencies, read_scope, yfull_realign
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.utils import UsageError, run_command
 
@@ -51,7 +51,7 @@ def _install_t2t_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )
@@ -245,7 +245,7 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
     empty_lib = tmp_path / "empty_refs"
     (empty_lib / "genomes").mkdir(parents=True)
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(empty_lib),
     )
@@ -524,7 +524,7 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )
@@ -621,7 +621,7 @@ def test_2188_yfull_t2t_execution_respects_read_scope_for_symlinked_fasta(
         pytest.skip("symlinks are unavailable")
 
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )

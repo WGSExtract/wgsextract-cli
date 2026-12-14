@@ -76,6 +76,9 @@ export const formText = {
   get toolActions() {
     return message("next.ui.tools.toolForm.tool-actions");
   },
+  get start() {
+    return message("next.ui.tools.toolForm.start");
+  },
   get starting() {
     return message("next.ui.tools.toolForm.starting");
   },

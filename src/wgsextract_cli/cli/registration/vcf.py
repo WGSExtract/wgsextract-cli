@@ -19,31 +19,7 @@ from wgsextract_cli.api.vcf_specs.files import (
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._command_needs import (
-    _CALL,
-    _VCF,
-    MINUTES,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-NEEDS = {
-    "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),
-    "vcf index": _n(SECONDS, "bcftools"),
-    "vcf unindex": _n(SECONDS),
-    "vcf compress": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
-    "vcf sort": _n(MINUTES, "bcftools", "tabix"),
-    "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
-    "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
-    "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
-    "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
-    "vcf repair": _n(MINUTES, *_VCF),
-    "vcf trio": _n(MINUTES, *_CALL, optional="bgzip"),
-    "vcf clair3-onnx": _n(MINUTES, scale=" per tensor file"),
-}
-
 
 cmd_clair3_onnx = command_handler(
     "wgsextract_cli.commands.clair3_onnx", "run_inference", VcfClair3OnnxParams

@@ -23,7 +23,7 @@ from wgsextract_cli.core.ref_library.catalog import (
 )
 
 from .library import WatchedFiles, watch_file
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .repair_hints import fasta_index_hint, reference_download_hint
 from .transport import LibraryReadiness, RepairHint
 

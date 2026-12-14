@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { taskOnlyTools } from "../src/tasks/registry.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
 import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
@@ -162,6 +163,7 @@ build_choices = {
 }
 tokens = {
     **build_choices,
+    "extract/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
     "extract/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report.gene_list": list(builtin_ids()),
@@ -255,7 +257,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   const unindex = await describe("vcf/unindex");
   assert.equal(unindex.destructive, true, "Removing a variant index must remain a destructive operation");
   const expectedCopy = new Set(Object.keys(requiredCopy));
-  for (const { slug, ops } of catalog) {
+  const allTools = [...catalog, ...taskOnlyTools];
+  for (const { slug, ops } of allTools) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
       const recipe = recipeFor(op, slug);
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
@@ -337,7 +340,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     ].filter(Boolean)
   );
   const unusedDrops = new Set(Object.keys(caveatHelpDrops));
-  for (const { slug, ops } of catalog) {
+  for (const { slug, ops } of allTools) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
       const { params } = await describe(op);
       for (const { name, schema, presentation, help } of resolveRows(params, recipeFor(op, slug), op)) {
@@ -386,7 +389,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   for (const [name, byOp] of Object.entries(perOperationCopy))
     assert.deepEqual(Object.keys(byOp).sort(), [...(fieldUsers.get(name) ?? [])].sort(), `${name} operations`);
   for (const [op, description] of Object.entries(operations)) {
-    const slug = catalog.find(({ ops }) => ops.includes(op))?.slug;
+    const slug = allTools.find(({ ops }) => ops.includes(op))?.slug;
     for (const field of resolveRows(description.params, slug && recipeFor(op, slug), op)) {
       if (!strongCaution.test(`${field.schema["x-ui-help"] ?? field.schema.description ?? ""}`)) continue;
       assert.match(

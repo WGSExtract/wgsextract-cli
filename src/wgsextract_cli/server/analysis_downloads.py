@@ -203,15 +203,30 @@ def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
     ]
 
 
+def _pgs_needs_calibration(
+    params: HealthPgsParams, *, will_refresh: bool = False
+) -> bool | None:
+    from wgsextract_cli.core.pgs_reference import needs_calibration_reference_for
+
+    return needs_calibration_reference_for(
+        build=params.build,
+        scoring_file=params.scoring_file,
+        pgs_id=params.pgs_id,
+        pgs_ids=params.pgs_ids,
+        trait=params.trait,
+        outdir=params.outdir,
+        input_path=params.input,
+        will_refresh=will_refresh,
+    )
+
+
 def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
     """Resolve the ancestry and PGS reference files an analysis may read."""
     if isinstance(params, AncestryAdmixtureParams):
         return _ancestry_reference_files(params)
     if isinstance(params, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
-
         if (
-            needs_calibration_reference(params, will_refresh=params.download is True)
+            _pgs_needs_calibration(params, will_refresh=params.download is True)
             is not False
         ):
             return _pgs_reference_files(params)
@@ -227,16 +242,18 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         return _yleaf_files(params)
     if not isinstance(params, HealthPgsParams):
         return []
-    from wgsextract_cli.commands.health.pgs import (
-        needs_calibration_reference,
-        selected_pgs_ids,
-    )
     from wgsextract_cli.core import pgs
+    from wgsextract_cli.core.pgs_reference import select_pgs_ids
 
     params = with_config_defaults(params)
     files = []
     if not params.scoring_file:
-        ids = selected_pgs_ids(params, strict=False)
+        ids = select_pgs_ids(
+            pgs_id=params.pgs_id,
+            pgs_ids=params.pgs_ids,
+            trait=params.trait,
+            strict=False,
+        )
         if not ids:
             return []
         folder = (params.outdir or params.input.parent) / "pgs_catalog"
@@ -251,7 +268,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     ),
                 ]
             )
-    if needs_calibration_reference(params, will_refresh=True) is not False:
+    if _pgs_needs_calibration(params, will_refresh=True) is not False:
         files.extend(_pgs_reference_files(params))
     return files
 
@@ -310,7 +327,6 @@ def analysis_licences(params: Params) -> list[str]:
 
         return [ancestry_reference.SOURCE]
     if isinstance(params, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
         from wgsextract_cli.core import ancestry_reference, pgs
 
         params = with_config_defaults(params)
@@ -319,7 +335,7 @@ def analysis_licences(params: Params) -> list[str]:
             if params.scoring_file
             else [pgs.CATALOG_DEFAULT_LICENSE, _PGS_SCORE_TERMS]
         )
-        if needs_calibration_reference(params, will_refresh=True) is not False:
+        if _pgs_needs_calibration(params, will_refresh=True) is not False:
             terms.append(ancestry_reference.SOURCE)
         return terms
     if isinstance(params, LineageMtParams):

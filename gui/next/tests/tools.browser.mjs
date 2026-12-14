@@ -37,7 +37,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
   await page.goto(`${url}/next/task/combine-split?tool=merge-fastq`);
   await page
-    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("navigation", { name: "Aktion auswählen" }) // locator-guard: dynamic — translation under test
     .getByRole("link", { name: "FASTQ-Dateien zusammenführen", exact: true }) // locator-guard: dynamic — translation under test
     .waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor(); // locator-guard: dynamic — translation under test

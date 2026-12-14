@@ -755,17 +755,37 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 		}
 	}
 
-	// Wait for already-admitted state.json writes to finish committing on disk.
-	stateDone := make(chan struct{})
-	go func() {
-		s.admittedStateWritesWg.Wait()
-		close(stateDone)
-	}()
-	select {
-	case <-stateDone:
-	case <-stopCtx.Done():
+	// Wait for already-admitted state.json writes to finish committing on disk without
+	// abandoning a WaitGroup goroutine if the request context is cancelled or times out.
+	s.bundleMu.Lock()
+	var stateIdle <-chan struct{}
+	if s.admittedStateWrites > 0 {
+		if s.admittedStateWritesIdle == nil {
+			s.admittedStateWritesIdle = make(chan struct{})
+		}
+		stateIdle = s.admittedStateWritesIdle
+	}
+	beforeWaitHook := s.onBeforeStateWriteWait
+	afterWaitHook := s.onAfterStateWriteWait
+	s.bundleMu.Unlock()
+
+	if beforeWaitHook != nil {
+		beforeWaitHook()
+	}
+	if stateIdle != nil {
+		select {
+		case <-stateIdle:
+		case <-stopCtx.Done():
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
+			return
+		}
+	}
+	if err := stopCtx.Err(); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
 		return
+	}
+	if afterWaitHook != nil {
+		afterWaitHook()
 	}
 
 	// Replace the managed job server spec with the new bundle's jobServer spec (if managed).
@@ -871,17 +891,17 @@ func (s *Server) handleStateSave(w http.ResponseWriter, r *http.Request, info re
 
 func defaultBundleState() map[string]any {
 	return map[string]any{
-		"localizationCode":        nil,
-		"configFilePaths":         map[string]any{},
-		"fieldValues":             map[string]any{},
-		"autoFilledFieldIDs":      []any{},
-		"checkedOptions":          map[string]any{},
-		"selectedPageID":          nil,
-		"sectionExpansion":        map[string]any{},
-		"setupRun":                nil,
-		"jobHistory":              []any{},
-		"dismissedJobIDs":         []any{},
-		"iconSet":                 "platform",
+		"localizationCode":          nil,
+		"configFilePaths":           map[string]any{},
+		"fieldValues":               map[string]any{},
+		"autoFilledFieldIDs":        []any{},
+		"checkedOptions":            map[string]any{},
+		"selectedPageID":            nil,
+		"sectionExpansion":          map[string]any{},
+		"setupRun":                  nil,
+		"jobHistory":                []any{},
+		"dismissedJobIDs":           []any{},
+		"iconSet":                   "platform",
 		"colorTheme":                "system",
 		"useNamesInLinks":           true,
 		"healthTasksAcknowledged":   false,
@@ -1182,8 +1202,28 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 		return nil, mapBundleStateError(serr)
 	}
 
-	s.admittedStateWritesWg.Add(1)
-	defer s.admittedStateWritesWg.Done()
+	s.bundleMu.RLock()
+	admitHook := s.onBeforeStateWriteAdmit
+	s.bundleMu.RUnlock()
+	if admitHook != nil {
+		admitHook()
+	}
+	s.bundleMu.Lock()
+	if s.setupContextChanging {
+		s.bundleMu.Unlock()
+		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+	}
+	s.admittedStateWrites++
+	s.bundleMu.Unlock()
+	defer func() {
+		s.bundleMu.Lock()
+		s.admittedStateWrites--
+		if s.admittedStateWrites == 0 && s.admittedStateWritesIdle != nil {
+			close(s.admittedStateWritesIdle)
+			s.admittedStateWritesIdle = nil
+		}
+		s.bundleMu.Unlock()
+	}()
 
 	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
 	var result map[string]any

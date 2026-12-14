@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.info import (
     CalculateCoverageParams,
     ChipParams,
@@ -11,22 +11,7 @@ from wgsextract_cli.api._specs.info import (
     InfoParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._command_needs import (
-    _SAM,
-    MINUTES,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.core.command_messages.info import CLI_HELP
-
-NEEDS = {
-    "info": _n(SECONDS, *_SAM, optional="bcftools"),
-    "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
-    "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
-    "info gene": _n(SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"),
-    "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
-}
-
 
 run = command_handler("wgsextract_cli.commands.info.runner", "run")
 chip_handler = command_handler("wgsextract_cli.commands.info.chip", "run")

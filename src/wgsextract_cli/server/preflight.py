@@ -31,7 +31,8 @@ from .job_origin import ORIGIN_HEADER
 from .job_paths import Submission, skips_reference_input
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
-from .operations import Operation, PathGuard, RequestError, find
+from .operation_specs import find_spec as find
+from .path_guard import Operation, PathGuard, RequestError
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
 from .preflight_downloads import estimate_downloads

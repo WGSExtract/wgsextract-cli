@@ -3754,7 +3754,7 @@ test(
     await palette.waitFor({ state: "hidden" });
     await page.keyboard.press("Control+k");
     await search.fill("DeepVariant");
-    await palette.getByRole("link", { name: /DeepVariant.*Call variants/i }).click();
+    await palette.getByRole("link", { name: /DeepVariant.*Find variants/i }).click();
     await page.waitForURL(/\/next\/task\/variants\?tool=deepvariant$/);
     assert.deepEqual(outbound, []);
     assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);

@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.fastq import (
@@ -42,6 +42,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pipeline_status import wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
+    ProcessRegistry,
     managed_process,
     proc_registry,
     wait_for_process,
@@ -514,7 +515,25 @@ def run_staged_alignment(
         raise
 
 
-def _mark(options: argparse.Namespace) -> None:
+def _checkpoint(cancel_event: threading.Event | None) -> Callable[[], None]:
+    if cancel_event is None:
+        return stop.checkpoint
+
+    def check() -> None:
+        stop.checkpoint()
+        if cancel_event.is_set():
+            raise KeyboardInterrupt
+
+    return check
+
+
+def _mark(
+    options: argparse.Namespace,
+    *,
+    input_stream: BinaryIO | None = None,
+    cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
+) -> None:
     samtools = _tool_command_parts(options.samtools)
     threads, memory = samtools_sort_resources(
         options.threads, options.memory, input_bytes=None
@@ -541,9 +560,13 @@ def _mark(options: argparse.Namespace) -> None:
     def seal() -> None:
         assert writer is not None and writer.stdin is not None
         writer.stdin.close()
-        if wait_for_process(writer):
+        if wait_for_process(writer, checkpoint=_checkpoint(cancel_event)):
             raise WGSExtractError("Staged chunk sorter failed")
-        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)])
+        _run_staged_tool(
+            [*samtools, "quickcheck", "-v", str(path)],
+            cancel_event,
+            registry=registry,
+        )
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -562,12 +585,18 @@ def _mark(options: argparse.Namespace) -> None:
             flush=True,
         )
 
-    with (
-        os.fdopen(os.dup(sys.stdin.fileno()), "rb") as input_stream,
-        ExitStack() as chunk,
-    ):
-        for line in input_stream:
-            if stop.requested():
+    # Keep stdin on an outer worker-lifetime ExitStack so per-chunk `chunk.close()`
+    # only tears down the finished chunk's sorter without closing stdin.
+    with ExitStack() as worker_resources, ExitStack() as chunk:
+        stream = (
+            input_stream
+            if input_stream is not None
+            else worker_resources.enter_context(
+                os.fdopen(os.dup(sys.stdin.fileno()), "rb")
+            )
+        )
+        for line in stream:
+            if stop.requested() or (cancel_event is not None and cancel_event.is_set()):
                 raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 header.append(line)
@@ -595,6 +624,7 @@ def _mark(options: argparse.Namespace) -> None:
                         ],
                         stdin=subprocess.PIPE,
                         new_group=False,
+                        registry=registry,
                     )
                 )
                 assert writer.stdin is not None
@@ -613,14 +643,26 @@ def _mark(options: argparse.Namespace) -> None:
             raise WGSExtractError("No records reached staged postprocessing")
 
 
-def _run_staged_tool(command: list[str]) -> None:
-    with managed_process(command, new_group=False, stdin=subprocess.DEVNULL) as proc:
-        code = wait_for_process(proc)
+def _run_staged_tool(
+    command: list[str],
+    cancel_event: threading.Event | None = None,
+    *,
+    registry: ProcessRegistry | None = None,
+) -> None:
+    with managed_process(
+        command, new_group=False, registry=registry, stdin=subprocess.DEVNULL
+    ) as proc:
+        code = wait_for_process(proc, checkpoint=_checkpoint(cancel_event))
         if code:
             raise subprocess.CalledProcessError(code, command)
 
 
-def _merge(options: argparse.Namespace) -> None:
+def _merge(
+    options: argparse.Namespace,
+    *,
+    cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
+) -> None:
     samtools = _tool_command_parts(options.samtools)
     workspace: Path = options.workspace
     manifest_path = workspace / "parts.json"
@@ -663,6 +705,8 @@ def _merge(options: argparse.Namespace) -> None:
                     "-b",
                     str(listing),
                 ],
+                cancel_event,
+                registry=registry,
             )
             _sync_file(target)
             part = {
@@ -714,6 +758,7 @@ def _merge(options: argparse.Namespace) -> None:
                 str(listing),
             ],
             new_group=False,
+            registry=registry,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
         ) as merger,
@@ -731,12 +776,15 @@ def _merge(options: argparse.Namespace) -> None:
                 "-",
             ],
             new_group=False,
+            registry=registry,
             stdin=subprocess.PIPE,
         ) as encoder,
     ):
         assert merger.stdout is not None and encoder.stdin is not None
         in_header = True
         for line in merger.stdout:
+            if stop.requested() or (cancel_event is not None and cancel_event.is_set()):
+                raise KeyboardInterrupt
             if in_header and line.startswith(b"@"):
                 encoder.stdin.write(line)
                 continue
@@ -745,13 +793,13 @@ def _merge(options: argparse.Namespace) -> None:
         encoder.stdin.close()
         merger.stdout.close()
         statuses = wait_for_pipeline(
-            [merger, encoder], None, "Staged merge/encoding", fail_fast=True
+            [merger, encoder], cancel_event, "Staged merge/encoding", fail_fast=True
         )
         if any(code != 0 for code in statuses.codes):
             raise WGSExtractError("Staged merge/encoding failed")
 
 
-def main() -> None:
+def _parse_worker_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("mark", "merge"))
     parser.add_argument("--workspace", type=Path, required=True)
@@ -765,12 +813,26 @@ def main() -> None:
     parser.add_argument("--format", choices=("BAM", "CRAM"), default="BAM")
     parser.add_argument("--reference")
     parser.add_argument("--output-profile", choices=OUTPUT_PROFILES, default="default")
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     options.compression_threads = options.compression_threads or options.threads
+    return options
 
-    action = _mark if options.action == "mark" else _merge
 
-    def run_owned_action() -> None:
+def _run_worker_action(
+    options: argparse.Namespace,
+    *,
+    input_fd: int | None = None,
+    cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
+) -> None:
+    # Take deterministic ownership of any caller-supplied input FD before lock,
+    # ticket, or symlink checks so early rejection never leaks an open pipe.
+    with ExitStack() as resources:
+        input_stream = (
+            resources.enter_context(os.fdopen(input_fd, "rb"))
+            if input_fd is not None
+            else None
+        )
         # A stopped worker may still be unwinding I/O after the main
         # thread's bounded join. Keep ownership with the writer.
         with exclusive_lock(_worker_lock(options.workspace), timeout=0):
@@ -781,11 +843,25 @@ def main() -> None:
                 raise WGSExtractError(
                     "Staged checkpoint ownership changed; the worker cannot resume."
                 )
-            action(options)
+            if options.action == "mark":
+                _mark(
+                    options,
+                    input_stream=input_stream,
+                    cancel_event=cancel_event,
+                    registry=registry,
+                )
+            else:
+                _merge(options, cancel_event=cancel_event, registry=registry)
+
+
+def main() -> None:
+    options = _parse_worker_args()
 
     with stop.signal_handlers():
         try:
-            stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
+            stop.wait_for_io(
+                lambda: _run_worker_action(options), unblock=proc_registry.cancel
+            )
         except KeyboardInterrupt:
             if stop.signum is not None:
                 raise SystemExit(128 + stop.signum) from None

@@ -22,6 +22,12 @@ ENGINE_NAMES = ("ensembl", "vep-rs")
 CHM13 = "T2T-CHM13v2.0"
 ASSEMBLIES = ("GRCh37", "GRCh38", CHM13)
 
+# Ensembl's useast/asia web mirrors do not serve /pub (HTTP 403).
+VEP_MIRRORS = {
+    "uk": "https://ftp.ensembl.org/pub",
+    "ebi": "https://ftp.ebi.ac.uk/ensemblorg/pub",
+}
+
 
 @dataclass(frozen=True)
 class VepEngine:
