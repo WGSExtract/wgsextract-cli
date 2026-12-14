@@ -2,7 +2,7 @@ import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } f
 import { active, type Job } from "../jobs/api.ts";
 import { jobsText as j, statusLabel } from "../jobs/text.ts";
 import type { AnnotationResourceID, GnomadRelease, Inventory, ResourceID, ResourceState, VepInventory } from "./api.ts";
-import { datasetMetadata } from "./data-metadata.ts";
+import { datasetMetadata, datasetPolicyLicenseId } from "./data-metadata.ts";
 import { resourceText } from "./resource-text.ts";
 import { referenceSize, referenceText as t } from "./strings.ts";
 
@@ -360,6 +360,26 @@ function compareDataRows(a: DataRow, b: DataRow): number {
   const rankDiff = dataRank(a) - dataRank(b);
   if (rankDiff !== 0) return rankDiff;
   return a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+}
+
+export function dataRowPolicyId(row: DataRow, selectedRelease?: GnomadRelease, selectedBuild?: string): string {
+  const datasetId =
+    row.kind === "annotation"
+      ? (row.resourceId ?? row.id.replace(/^annotation-/, ""))
+      : row.kind === "managed"
+        ? row.resourceId
+        : row.id;
+  const release =
+    row.kind === "annotation" && row.resourceId === "gnomad"
+      ? (selectedRelease ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
+      : undefined;
+  const build =
+    row.kind === "annotation" && row.mode === "build-select"
+      ? selectedBuild
+      : row.kind === "managed"
+        ? row.buildKey
+        : undefined;
+  return datasetPolicyLicenseId(datasetId, { release, build });
 }
 
 export function dataRowLicense(row: DataRow, selectedRelease?: GnomadRelease): string {

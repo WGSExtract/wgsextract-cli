@@ -1,6 +1,14 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
-  import { message as uiText } from "../locale.ts";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { activeLocale, message as uiText } from "../locale.ts";
+  import {
+    disallowedForDrafts,
+    disallowedForOperation,
+    effectiveToolDrafts,
+    restrictionHeadline,
+  } from "../use-type.ts";
   import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
@@ -257,11 +265,24 @@
     })
   );
   const onlineOnly = $derived(toolSubmission.onlineOnlyState(submission, onlineOnlyFiles, confirmedOnline));
+  const { useType } = desktopLocation();
+  const currentUseType = $derived(useType());
+  const opRestrictions = $derived(disallowedForOperation(op, currentUseType, activeLocale()));
+  const draftRestrictions = $derived(
+    disallowedForDrafts(
+      op,
+      effectiveToolDrafts(operation?.params, checkContext ? activeToolDrafts(checkContext) : drafts),
+      currentUseType,
+      activeLocale()
+    )
+  );
+  const firstRestriction = $derived(opRestrictions[0] ?? Object.values(draftRestrictions)[0]);
+  const useTypeBlocked = $derived(firstRestriction ? restrictionHeadline(firstRestriction) : undefined);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
   const eligibility = $derived(yDnaEligibility(op, ySource?.file, drafts.force === true));
-  const blocked = $derived(eligibility.blocked);
+  const blocked = $derived(useTypeBlocked ?? eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
   const pendingProblems = $derived(
     pending
@@ -487,6 +508,17 @@
   }
 
   $effect(() => {
+    if (!useTypeBlocked) return;
+    untrack(() => {
+      if (checked || plan || checking) {
+        cancelCheck();
+        lastCheckedKey = undefined;
+        submission = toolSubmission.clearCheckedState(submission);
+      }
+    });
+  });
+
+  $effect(() => {
     const candidate = validation;
     if (!candidate) return;
     if (Object.keys(candidate.problems).length) {
@@ -697,6 +729,7 @@
     {op}
     value={drafts[field.name]}
     {retainsCombinedKit}
+    restriction={draftRestrictions[field.name]}
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}
@@ -710,6 +743,9 @@
   <p role="status">{formText.loadingToolOptions}</p>
 {:else}
   <ToolInstructions {slug} {recipe} />
+  {#if opRestrictions.length}
+    <UseTypeNotice restrictions={opRestrictions} />
+  {/if}
   {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} api={jobsApi} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}
@@ -896,7 +932,7 @@
     <div bind:this={preflightPanel} tabindex="-1">
       <ToolPreflightNotices
         bind:this={onlineNotices}
-        {blocked}
+        blocked={eligibility.blocked}
         warning={eligibility.warning}
         {plan}
         yPerson={ySource?.person}
