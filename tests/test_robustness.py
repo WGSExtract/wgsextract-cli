@@ -2,15 +2,45 @@
 and a non-zero exit code. Entry-point and stdin cases run as real subprocesses;
 argument and directory rejections run through the CLI entry point in-process."""
 
+import functools
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import _command_names_snapshot
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.config import settings
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_lazy_parser(
+    settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_key, command_names
+    return _REAL_BUILD_PARSER(lazy=True)
+
+
+@pytest.fixture(autouse=True)
+def _reuse_lazy_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=False)
+        key = tuple(
+            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+        )
+        return _cached_lazy_parser(key, _command_names_snapshot())
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
 
 # Generous ceiling: the point is "exits instead of hanging", and a cold
 # interpreter start on Windows CI can take several seconds.
