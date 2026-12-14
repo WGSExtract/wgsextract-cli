@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from tests.test_vcf_annotations import (
     AM_HEADER,
     HG38_CHR1,

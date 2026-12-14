@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams

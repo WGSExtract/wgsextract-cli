@@ -11,6 +11,7 @@ GPU and reference-evidence cases live in the sibling test_deepvariant_* modules.
 import hashlib
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -20,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
@@ -29,7 +31,6 @@ from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     require_runnable,
-    run_wgsextract,
     sam_to_bam,
     snp_sample,
     vcf_calls,
@@ -64,7 +65,7 @@ ULTIMA = (
 @pytest.fixture
 def linux_x86(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(deepvariant.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
 
 
 _CORE_TOOLS_CHECKED = False
@@ -111,7 +112,7 @@ def dv(request, tmp_path, monkeypatch, linux_x86, ram):
 @pytest.fixture
 def arm64(dv, monkeypatch):
     """Linux ARM64, with a native engine and the native image built."""
-    monkeypatch.setattr(deepvariant.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
     dv.docker.set(arch="aarch64")
     dv.docker.add_image(deepvariant.DEFAULT_ARM64_IMAGE, platform="linux/arm64")
     return dv
@@ -122,7 +123,7 @@ def apple(dv, monkeypatch):
     """An Apple Silicon Mac: Docker Desktop's Linux VM is aarch64, and only
     Google's amd64 image is pulled."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(deepvariant.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
     dv.docker.set(arch="aarch64")
     return dv
 
@@ -460,7 +461,7 @@ def _mac_sysctl(dv, arm64: str) -> None:
 @pytest.fixture
 def rosetta(apple, monkeypatch):
     """x86-64 Python under Rosetta on Apple Silicon: it reports x86_64."""
-    monkeypatch.setattr(deepvariant.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     _mac_sysctl(apple, "1")
     return apple
 

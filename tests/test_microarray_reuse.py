@@ -19,7 +19,7 @@ import pytest
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
-from tests.microarray_helpers import install_all_sites
+from tests.microarray_helpers import install_all_sites, kit_text
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api.microarray import MicroarrayParams
@@ -28,8 +28,8 @@ from wgsextract_cli.core.results import CommandResult, collecting
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
-V3 = "sample_23andMe_V3.txt"
-V5 = "sample_23andMe_V4.txt"
+V3 = "sample_23andMe_V3.zip"
+V5 = "sample_23andMe_V4.zip"
 KIT = "sample_CombinedKit.txt"
 CALLS = "sample_combined.vcf.gz"
 
@@ -192,7 +192,7 @@ def _reused(outdir: Path) -> dict[str, bool]:
 def _genotypes(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(path).splitlines()
         if not line.startswith("#")
     }
 
@@ -244,11 +244,7 @@ def test_issue_1043_changed_template_regenerates_affected_outputs(
     run()
     assert not _reused(outdir)[V3]
     if part == "head":
-        assert (
-            (outdir / V3)
-            .read_text(encoding="utf-8")
-            .startswith("# revised vendor header\n")
-        )
+        assert kit_text(outdir / V3).startswith("# revised vendor header\n")
         assert _stamps(outdir, KIT, CALLS) == before
     else:
         assert _genotypes(outdir / V3)["rs101"] == "CC"
@@ -341,16 +337,14 @@ def test_issue_1043_ncbi36_chain_edit_regenerates_explicit_target_vendor(
         gzip.compress(b"chain 1 chr1 5000 + 0 4000 chr1 5000 + 0 4000 1\n4000\n\n")
     )
     outdir = run(formats="ftdna_v1_affy")
-    vendor = outdir / "sample_FTDNA_V1_Affy.csv"
-    with vendor.open(encoding="utf-8") as source:
-        assert list(csv.reader(source))[-1][-1] == "AC"
+    vendor = outdir / "sample_FTDNA_V1_Affy.zip"
+    assert list(csv.reader(kit_text(vendor).splitlines()))[-1][-1] == "AC"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 5000 + 0 4000 chr1 5000 + 1000 5000 1\n4000\n\n")
     )
     run(formats="ftdna_v1_affy")
     assert not _reused(outdir)[vendor.name]
-    with vendor.open(encoding="utf-8") as source:
-        assert list(csv.reader(source))[-1][-1] == "CC"
+    assert list(csv.reader(kit_text(vendor).splitlines()))[-1][-1] == "CC"
 
 
 def test_issue_1042_outputs_from_old_projection_policy_are_regenerated(

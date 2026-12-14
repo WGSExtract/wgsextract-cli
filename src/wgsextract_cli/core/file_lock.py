@@ -398,6 +398,8 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
             }
         )
     )
+    poll = min(0.05, BUILD_LOCK_POLL_SECONDS)
+    next_log = 0.0
     while True:
         acquired = False
         with _reclaim_guard(path, deadline):
@@ -418,15 +420,19 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
                 acquired = True
         if acquired:
             break
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             raise WGSExtractError(
                 f"Timed out waiting for index builder lock: {path}"
             ) from None
-        logging.info(
-            "Waiting for another run to finish building %s...",
-            lock.removesuffix(".lock"),
-        )
-        time.sleep(min(BUILD_LOCK_POLL_SECONDS, max(0, deadline - time.monotonic())))
+        if now >= next_log:
+            logging.info(
+                "Waiting for another run to finish building %s...",
+                lock.removesuffix(".lock"),
+            )
+            next_log = now + BUILD_LOCK_POLL_SECONDS
+        time.sleep(min(poll, max(0, deadline - now)))
+        poll = min(poll * 2, BUILD_LOCK_POLL_SECONDS)
     stop = threading.Event()
     body_failed = False
     try:

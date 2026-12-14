@@ -10,18 +10,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB
 from tests.fakes.gpu import set_gpus
 from tests.fakes.in_process_dv import real_dv_subprocess
 from tests.fakes.parabricks import FakeParabricks
 from tests.fakes.pixi import FakePixi
-from tests.htslib_helpers import (
-    run_wgsextract,
-    sam_to_bam,
-    snp_sample,
-    vcf_calls,
-    write_fasta,
-)
+from tests.htslib_helpers import sam_to_bam, snp_sample, vcf_calls, write_fasta
 from tests.test_deepvariant import (
     ONT,
     STAGES,

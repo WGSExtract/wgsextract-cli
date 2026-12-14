@@ -10,39 +10,12 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import REPO, tested, validated
 from wgsextract_cli.commands._command_needs import (
     MINUTES,
     SECONDS,
     _n,
 )
 from wgsextract_cli.core.command_messages.microarray import CLI_HELP
-
-CERTIFICATION = {
-    "microarray": validated(
-        "2026-11-25",
-        "HG00096 GRCh38 and CHM13 vendor exports compared with independent chip truth in sampled windows, not at every chip site.",
-        ("Linux",),
-        f"{REPO}/blob/main/docs/microarray-benchmarks.md",
-        f"{REPO}/blob/main/docs/install_testing.md#what-one-run-covers",
-        f"{REPO}/blob/main/tests/test_microarray_chm13_integration.py",
-    ),
-    "microarray compare": tested(
-        "2026-11-30",
-        "test_microarray_compare.py",
-        "Pairwise RAW file comparison, XY PAR reconciliation, and haploid/diploid X matching checked on fixture and full-chip exports.",
-    ),
-    "microarray merge": tested(
-        "2026-11-30",
-        "test_microarray_merge.py",
-        "Multi-file RAW merge (2-10 files), conflict policies, XY PAR reconciliation, and vendor template projection checked on fixtures and full-chip exports.",
-    ),
-    "microarray liftover": tested(
-        "2026-12-01",
-        "test_microarray_liftover.py",
-        "RAW build liftover with fixture chains: positions, dropped and colliding markers, inverted-region complements, vendor layout and header rewrite, chain availability and refusals.",
-    ),
-}
 
 NEEDS = {
     "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),

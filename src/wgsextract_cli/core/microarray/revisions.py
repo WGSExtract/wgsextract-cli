@@ -36,6 +36,7 @@ from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
     delta_bases,
     get_template_format,
+    stream_template_bodies,
     template_rows,
     vendor_chrom,
 )
@@ -98,7 +99,13 @@ def _hash64(marker: str) -> int:
 
 def bottom_k(markers: Iterable[str], k: int = SKETCH_SIZE) -> tuple[int, ...]:
     """The k smallest 64-bit hashes of the distinct marker IDs, ascending."""
-    return tuple(sorted(heapq.nsmallest(k, map(_hash64, set(markers)))))
+    distinct = markers if isinstance(markers, (set, frozenset)) else set(markers)
+    blake2b = hashlib.blake2b
+    smallest = heapq.nsmallest(
+        k, (blake2b(marker.encode(), digest_size=8).digest() for marker in distinct)
+    )
+    from_bytes = int.from_bytes
+    return tuple(from_bytes(digest, "big") for digest in smallest)
 
 
 def encode_sketch(sketch: Sequence[int]) -> str:
@@ -142,16 +149,22 @@ class Fingerprint:
 
 def fingerprint(rows: Iterable[tuple[str, str, str]]) -> Fingerprint:
     """Fingerprint (ID, chromosome, position) rows; row order is ignored."""
-    rows = list(rows)
+    rows = rows if isinstance(rows, list) else list(rows)
     if not rows:
         raise WGSExtractError("The microarray file contains no markers.")
-    ids = frozenset(marker for marker, _, _ in rows)
+    marker_list = [marker for marker, _, _ in rows]
+    ids = frozenset(marker_list)
+    chrom_map: dict[str, str] = {}
+    sites = [
+        f"{marker}\t"
+        f"{chrom_map[chrom] if chrom in chrom_map else chrom_map.setdefault(chrom, vendor_chrom(chrom))}\t"
+        f"{pos}"
+        for marker, chrom, pos in rows
+    ]
     return Fingerprint(
         len(rows),
-        _multiset_sha256([marker for marker, _, _ in rows]),
-        _multiset_sha256(
-            [f"{marker}\t{vendor_chrom(chrom)}\t{pos}" for marker, chrom, pos in rows]
-        ),
+        _multiset_sha256(marker_list),
+        _multiset_sha256(sites),
         bottom_k(ids),
         ids,
     )
@@ -205,13 +218,23 @@ def read_raw_bytes(path: Path, *, limit: int | None = None) -> bytes:
     """A raw-data file's bytes; a ZIP must hold one data file."""
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
-            members = [
+            files = [
                 info
                 for info in archive.infolist()
-                if not info.is_dir()
-                and not Path(info.filename).name.startswith(".")
-                and "__MACOSX" not in info.filename
+                if not info.is_dir() and "__MACOSX" not in info.filename
             ]
+            members = [
+                info for info in files if not Path(info.filename).name.startswith(".")
+            ]
+            if not members:
+                # A kit made from a dot-named input (.sample.bam) holds
+                # .sample_23andMe_V5.txt; macOS metadata stays skipped.
+                members = [
+                    info
+                    for info in files
+                    if not Path(info.filename).name.startswith("._")
+                    and Path(info.filename).name != ".DS_Store"
+                ]
             if len(members) != 1:
                 raise WGSExtractError(
                     "A zipped microarray file must contain exactly one data file."
@@ -252,30 +275,137 @@ def read_raw_export(path: str | Path) -> RawExport:
 
 
 def parse_raw_export(stream: TextIO, name: str) -> RawExport:
-    lines = stream.read().splitlines()
+    raw_text = stream.read()
+    lines = raw_text.splitlines()
     header = [line.strip() for line in lines[:_HEADER_LIMIT] if line[:1] == "#"]
+    has_quotes = '"' in raw_text
+    if not has_quotes and raw_text.isascii():
+        del raw_text
+        delimiter = ""
+        first_body_seen = False
+        first_col_count = 0
+        rows: list[tuple[str, str, str]] = []
+        append_row = rows.append
+        labels = _COLUMN_LABELS
+        for line in lines:
+            if not line or line[0] == "#":
+                continue
+            if (line[0] <= " " or line[-1] <= " ") and not line.strip():
+                continue
+            if not first_body_seen:
+                delimiter = "\t" if "\t" in line else ","
+                first_body_seen = True
+                first_parts = line.split(delimiter)
+                r0 = first_parts[0]
+                if r0 and (r0[0] <= " " or r0[-1] <= " "):
+                    r0 = r0.strip()
+                if len(r0) <= 8 and r0.lower() in labels:
+                    header.append(line)
+                    continue
+                first_col_count = len(first_parts)
+                if first_col_count < 3 or not r0:
+                    raise WGSExtractError(
+                        f"{name}: marker row 1 is not ID, chromosome, position, ..."
+                    )
+                r1 = first_parts[1]
+                if r1 and (r1[0] <= " " or r1[-1] <= " "):
+                    r1 = r1.strip()
+                r2 = first_parts[2]
+                if r2 and (r2[0] <= " " or r2[-1] <= " "):
+                    r2 = r2.strip()
+                append_row((r0, r1, r2))
+                continue
+            parts = line.split(delimiter, 3)
+            r0 = parts[0]
+            if r0 and (r0[0] <= " " or r0[-1] <= " "):
+                r0 = r0.strip()
+            if (
+                len(r0) <= 8
+                and (r0[:2] != "rs" or len(r0) == 4)
+                and r0.lower() in labels
+            ):
+                continue
+            if not first_col_count:
+                first_col_count = len(line.split(delimiter))
+            if len(parts) < 3 or not r0:
+                raise WGSExtractError(
+                    f"{name}: marker row {len(rows) + 1} is not ID, chromosome, position, ..."
+                )
+            r1 = parts[1]
+            if r1 and (r1[0] <= " " or r1[-1] <= " "):
+                r1 = r1.strip()
+            r2 = parts[2]
+            if r2 and (r2[0] <= " " or r2[-1] <= " "):
+                r2 = r2.strip()
+            append_row((r0, r1, r2))
+        del lines
+        if not rows:
+            raise WGSExtractError(f"{name} contains no markers.")
+        text = "\n".join(header)
+        vendor, chip, build = raw_header_identity(text)
+        return RawExport(
+            vendor=vendor,
+            declared_chip=chip,
+            declared_build=build,
+            export_month=_header_month(text),
+            layout=("tsv" if delimiter == "\t" else "csv") + str(first_col_count),
+            fingerprint=fingerprint(rows),
+        )
+    is_ascii = raw_text.isascii()
+    del raw_text
     body = [line for line in lines if line[:1] != "#" and line.strip()]
     del lines
     if not body:
         raise WGSExtractError(f"{name} contains no markers.")
     delimiter = "\t" if "\t" in body[0] else ","
-    fields = (
-        list(csv.reader(body, delimiter=delimiter))
-        if any('"' in line for line in body)
-        else [line.split(delimiter) for line in body]
+    reader = (
+        csv.reader(body, delimiter=delimiter)
+        if has_quotes
+        else (line.split(delimiter) for line in body)
     )
-    del body
-    if fields[0] and fields[0][0].strip().lower() in _COLUMN_LABELS:
-        header.append(delimiter.join(fields[0]))
-    # Concatenated exports (FTDNA autosomal + X) repeat the column labels.
-    fields = [r for r in fields if not r or r[0].strip().lower() not in _COLUMN_LABELS]
-    if not fields:
-        raise WGSExtractError(f"{name} contains no markers.")
-    for number, row in enumerate(fields, 1):
-        if len(row) < 3 or not row[0].strip():
+    rows_q: list[tuple[str, str, str]] = []
+    append_q = rows_q.append
+    labels = _COLUMN_LABELS
+    first_seen = False
+    first_cols = 0
+    for row in reader:
+        if not first_seen:
+            first_seen = True
+            if row:
+                r0 = row[0]
+                if not is_ascii or (r0 and (r0[0] <= " " or r0[-1] <= " ")):
+                    r0 = r0.strip()
+                if len(r0) <= 8 and r0.lower() in labels:
+                    header.append(delimiter.join(row))
+                    continue
+        if row:
+            r0 = row[0]
+            if not is_ascii or (r0 and (r0[0] <= " " or r0[-1] <= " ")):
+                r0 = r0.strip()
+            if (
+                len(r0) <= 8
+                and (r0[:2] != "rs" or len(r0) == 4)
+                and r0.lower() in labels
+            ):
+                continue
+        else:
+            r0 = ""
+        if not first_cols:
+            first_cols = len(row)
+        if len(row) < 3 or not r0:
             raise WGSExtractError(
-                f"{name}: marker row {number} is not ID, chromosome, position, ..."
+                f"{name}: marker row {len(rows_q) + 1} is not ID, chromosome, position, ..."
             )
+        r1 = row[1]
+        if not is_ascii or (r1 and (r1[0] <= " " or r1[-1] <= " ")):
+            r1 = r1.strip()
+        r2 = row[2]
+        if not is_ascii or (r2 and (r2[0] <= " " or r2[-1] <= " ")):
+            r2 = r2.strip()
+        append_q((r0, r1, r2))
+    del body
+    if not rows_q:
+        raise WGSExtractError(f"{name} contains no markers.")
     text = "\n".join(header)
     vendor, chip, build = raw_header_identity(text)
     return RawExport(
@@ -283,10 +413,8 @@ def parse_raw_export(stream: TextIO, name: str) -> RawExport:
         declared_chip=chip,
         declared_build=build,
         export_month=_header_month(text),
-        layout=("tsv" if delimiter == "\t" else "csv") + str(len(fields[0])),
-        fingerprint=fingerprint(
-            (row[0].strip(), row[1].strip(), row[2].strip()) for row in fields
-        ),
+        layout=("tsv" if delimiter == "\t" else "csv") + str(first_cols),
+        fingerprint=fingerprint(rows_q),
     )
 
 
@@ -555,11 +683,13 @@ def template_id_cache(
         yield False
         return
     if not _should_enable_template_cache(rows):
-        yield False
+        with stream_template_bodies(True):
+            yield False
         return
     token = _TEMPLATE_ID_CACHE.set({})
     try:
-        yield True
+        with stream_template_bodies(False):
+            yield True
     finally:
         _TEMPLATE_ID_CACHE.reset(token)
 

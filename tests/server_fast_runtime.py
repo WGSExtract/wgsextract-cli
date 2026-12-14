@@ -38,7 +38,7 @@ from typing import Any, BinaryIO, cast
 
 import pytest
 
-from tests.consent_worker import recorded_worker
+from tests.consent_worker import audited_worker, recorded_worker
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core import pixi_lock
 from wgsextract_cli.core.config import get_config_path
@@ -49,6 +49,7 @@ from wgsextract_cli.server.operations import PathGuard
 from wgsextract_cli.server.worker_process import spawn_worker as _real_spawn_worker
 
 _DEFAULT_WORKER_COMMAND = (sys.executable, "-m", "wgsextract_cli.server.worker")
+_AUDITED_WORKER_COMMAND = tuple(audited_worker())
 _HOLD_WORKER_COMMAND = (
     sys.executable,
     "-c",
@@ -59,6 +60,7 @@ _HOLD_WORKER_COMMAND = (
 # Dispatch matches full exact argv tuples only (never basenames).
 _REGISTERED_WORKERS: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {
     _DEFAULT_WORKER_COMMAND: ("worker", {}),
+    _AUDITED_WORKER_COMMAND: ("worker", {}),
     _HOLD_WORKER_COMMAND: ("hold_worker", {}),
 }
 _REGISTRY_LOCK = threading.Lock()
@@ -177,17 +179,17 @@ def _run_zygote_child(payload: dict[str, Any]) -> int:
             sys.stdin.readline()
             return 0
         if mode == "worker":
-            from wgsextract_cli.server.worker import main
+            from tests.consent_worker import run_audited_worker
 
-            return int(main())
+            return run_audited_worker()
         if mode == "catalog_worker":
+            from tests.consent_worker import run_audited_worker
             from wgsextract_cli.commands.ref import library_commands
-            from wgsextract_cli.server.worker import main
 
             catalog = payload["catalog"]
             library_mod: Any = library_commands
             library_mod.get_available_genomes = lambda: catalog
-            return int(main())
+            return run_audited_worker()
         if mode == "recorded_worker":
             from tests.consent_worker import _run_recorded_worker
             from wgsextract_cli.commands.ref import library_commands

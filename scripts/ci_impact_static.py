@@ -199,3 +199,23 @@ class StaticUsers:
                 continue
             pending.extend(self.importers.get(module_name(current), ()))
         return result
+
+    def reader_importers(self, path: str, tests: set[str]) -> set[str]:
+        """Follow transitive test, helper and conftest importers of an input reader."""
+        result = set()
+        pending = [path]
+        visited = set()
+        while pending:
+            current = pending.pop()
+            if current in visited:
+                continue
+            visited.add(current)
+            if current in tests:
+                result.add(current)
+            if current in {"conftest.py", "tests/conftest.py"}:
+                result.update(tests)
+            elif current.startswith("tests/") and current.endswith("/conftest.py"):
+                prefix = current.rpartition("/")[0] + "/"
+                result.update(t for t in tests if t.startswith(prefix))
+            pending.extend(self.importers.get(module_name(current), ()))
+        return result

@@ -33,7 +33,6 @@ from typing import Any as Any
 from typing import NamedTuple as NamedTuple
 
 from wgsextract_cli.api._specs.reads import ReadsRealignParams as ReadsRealignParams
-from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory

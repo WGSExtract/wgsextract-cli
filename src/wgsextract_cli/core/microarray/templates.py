@@ -11,6 +11,7 @@ template corrections and quality-gated no-calls. The modified work stays under
 GPL-3.0-or-later; see NOTICE and docs/migrating-from-v4.md.
 """
 
+import contextlib
 import functools
 import gzip
 import itertools
@@ -19,6 +20,7 @@ import os
 import shutil
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -169,40 +171,93 @@ DELTA_SUFFIX = ".delta.gz"
 DELTA_EXTENSIONS = (".gz", DELTA_SUFFIX)
 
 
+# Stream template bodies and delta bases line-by-line by default so callers
+# outside the memory-budgeted template_id_cache scope (such as vendor export
+# and target collection) never materialize whole decompressed templates.
+_STREAM_TEMPLATE_BODIES: ContextVar[bool] = ContextVar(
+    "stream_template_bodies", default=True
+)
+
+
+@contextlib.contextmanager
+def stream_template_bodies(enabled: bool = True) -> Iterator[None]:
+    """Select incremental streaming vs bulk template body decoding in this scope."""
+    token = _STREAM_TEMPLATE_BODIES.set(enabled)
+    try:
+        yield
+    finally:
+        _STREAM_TEMPLATE_BODIES.reset(token)
+
+
 def _open_template(path: str) -> TextIO:
     if path.endswith(".gz"):
         return gzip.open(path, "rt", encoding="utf-8")
     return open(path, encoding="utf-8")
 
 
+def _read_template_text(path: str) -> str:
+    if path.endswith(".gz"):
+        with open(path, "rb") as f:
+            return gzip.decompress(f.read()).decode("utf-8")
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
 # A delta's base may itself be a delta, this many deep.
 _MAX_DELTA_DEPTH = 4
 
 
+def _parse_body_line(line: str, api_order: bool) -> tuple[str, str, str] | None:
+    line = line.strip().replace('"', "")
+    if not line or line[0] == "#":
+        return None
+    commas = line.count(",")
+    parts = line.split("," if commas and commas > line.count("\t") else "\t", 3)
+    if len(parts) < 3:
+        return None
+    if api_order:
+        # This template is chrom (chr1), position, rsID.
+        return parts[2], _chrom_from_liftover(parts[0]), parts[1]
+    return parts[0], parts[1], parts[2]
+
+
 def _body_rows(
-    format_name: str, path: str, depth: int = 0
+    format_name: str, path: str, depth: int = 0, *, stream: bool = False
 ) -> Iterator[tuple[str, str, str]]:
     """A template body's rows as stored, before corrections."""
     if path.endswith(DELTA_SUFFIX):
         if depth >= _MAX_DELTA_DEPTH:
             raise WGSExtractError(f"Template delta {path} nests too deep.")
-        yield from _delta_rows(path, depth)
+        yield from _delta_rows(path, depth, stream=stream)
         return
     api_order = format_name == "23andMe_SNPs_API"
-    with _open_template(path) as f:
-        for line in f:
-            line = line.strip().replace('"', "")
-            if not line or line[0] == "#":
+    if stream:
+        with _open_template(path) as f:
+            for line in f:
+                parsed = _parse_body_line(line, api_order)
+                if parsed is not None:
+                    yield parsed
+        return
+    text = _read_template_text(path)
+    lines = text.splitlines()
+    if not api_order and '"' not in text and "," not in text and text.isascii():
+        for line in lines:
+            if not line:
                 continue
-            commas = line.count(",")
-            parts = line.split("," if commas and commas > line.count("\t") else "\t", 3)
-            if len(parts) < 3:
+            if line[0] <= " " or line[-1] <= " ":
+                line = line.strip()
+                if not line:
+                    continue
+            if line[0] == "#":
                 continue
-            if api_order:
-                # This template is chrom (chr1), position, rsID.
-                yield parts[2], _chrom_from_liftover(parts[0]), parts[1]
-            else:
+            parts = line.split("\t", 3)
+            if len(parts) >= 3:
                 yield parts[0], parts[1], parts[2]
+        return
+    for line in lines:
+        parsed = _parse_body_line(line, api_order)
+        if parsed is not None:
+            yield parsed
 
 
 def _delta_base_path(
@@ -247,36 +302,84 @@ def delta_bases(path: str | Path) -> list[Path]:
     return bases
 
 
-def _delta_rows(path: str, depth: int) -> Iterator[tuple[str, str, str]]:
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        header = f.readline().rstrip("\n").split("\t")
-        base_info = get_template_format(header[-1]) if len(header) == 2 else None
-        if header[0] != "#base" or base_info is None or base_info["parts"] != 1:
-            raise WGSExtractError(f"Template delta {path} names no shipped base.")
-        base_path = _delta_base_path(path, header[1], base_info)
-        if not base_path.exists():
-            raise WGSExtractError(f"Template delta {path}: base {header[1]} missing.")
-        base = _body_rows(header[1], str(base_path), depth + 1)
-        for line in f:
-            op, arg = line[0], line[1:].rstrip("\n")
-            if op == "+":
-                snp_id, chrom, pos = arg.split("\t")
-                yield snp_id, chrom, pos
-                continue
-            count = int(arg)
-            taken = list(itertools.islice(base, count))
-            if len(taken) != count:
-                raise WGSExtractError(f"Template delta {path} overruns its base.")
-            if op == "=":
-                yield from taken
-            elif op != "-":
-                raise WGSExtractError(f"Template delta {path}: bad line {line!r}")
+def _delta_rows(
+    path: str, depth: int, *, stream: bool = False
+) -> Iterator[tuple[str, str, str]]:
+    if stream:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            header = f.readline().rstrip("\r\n").split("\t")
+            base_info = get_template_format(header[-1]) if len(header) == 2 else None
+            if header[0] != "#base" or base_info is None or base_info["parts"] != 1:
+                raise WGSExtractError(f"Template delta {path} names no shipped base.")
+            base_path = _delta_base_path(path, header[1], base_info)
+            if not base_path.exists():
+                raise WGSExtractError(
+                    f"Template delta {path}: base {header[1]} missing."
+                )
+            base = _body_rows(header[1], str(base_path), depth + 1, stream=True)
+            for line in f:
+                op, arg = line[0], line[1:].rstrip("\r\n")
+                if op == "+":
+                    snp_id, chrom, pos = arg.split("\t")
+                    yield snp_id, chrom, pos
+                    continue
+                count = int(arg)
+                if count < 0:
+                    raise WGSExtractError(f"Template delta {path} overruns its base.")
+                if op == "=":
+                    taken = 0
+                    for row in itertools.islice(base, count):
+                        taken += 1
+                        yield row
+                    if taken != count:
+                        raise WGSExtractError(
+                            f"Template delta {path} overruns its base."
+                        )
+                elif op == "-":
+                    if sum(1 for _ in itertools.islice(base, count)) != count:
+                        raise WGSExtractError(
+                            f"Template delta {path} overruns its base."
+                        )
+                else:
+                    raise WGSExtractError(f"Template delta {path}: bad line {line!r}")
+        return
+    raw_lines = _read_template_text(path).splitlines(keepends=True)
+    header = (raw_lines[0] if raw_lines else "").rstrip("\r\n").split("\t")
+    base_info = get_template_format(header[-1]) if len(header) == 2 else None
+    if header[0] != "#base" or base_info is None or base_info["parts"] != 1:
+        raise WGSExtractError(f"Template delta {path} names no shipped base.")
+    base_path = _delta_base_path(path, header[1], base_info)
+    if not base_path.exists():
+        raise WGSExtractError(f"Template delta {path}: base {header[1]} missing.")
+    base_rows = list(_body_rows(header[1], str(base_path), depth + 1, stream=False))
+    base_len = len(base_rows)
+    idx = 0
+    for line in raw_lines[1:]:
+        op, arg = line[0], line[1:].rstrip("\r\n")
+        if op == "+":
+            snp_id, chrom, pos = arg.split("\t")
+            yield snp_id, chrom, pos
+            continue
+        count = int(arg)
+        end = idx + count
+        if count < 0 or end > base_len:
+            raise WGSExtractError(f"Template delta {path} overruns its base.")
+        if op == "=":
+            yield from base_rows[idx:end]
+            idx = end
+        elif op == "-":
+            idx = end
+        else:
+            raise WGSExtractError(f"Template delta {path}: bad line {line!r}")
 
 
-def _template_corrections() -> dict[tuple[str, str, str], str]:
-    """{(template, ID, position): corrected position} from corrections.tsv."""
+@functools.lru_cache(maxsize=4)
+def _cached_template_corrections(
+    path: str, mtime_ns: int, size: int
+) -> dict[tuple[str, str, str], str]:
+    del mtime_ns, size
     corrections: dict[tuple[str, str, str], str] = {}
-    with open(_PACKAGED_TEMPLATES / "corrections.tsv", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("#") or not line.strip():
                 continue
@@ -285,20 +388,36 @@ def _template_corrections() -> dict[tuple[str, str, str], str]:
     return corrections
 
 
-def template_rows(format_name: str, path: str) -> Iterator[tuple[str, str, str]]:
+def _template_corrections() -> dict[tuple[str, str, str], str]:
+    """{(template, ID, position): corrected position} from corrections.tsv."""
+    path = _PACKAGED_TEMPLATES / "corrections.tsv"
+    stat = path.stat()
+    return dict(_cached_template_corrections(str(path), stat.st_mtime_ns, stat.st_size))
+
+
+def template_rows(
+    format_name: str, path: str, *, stream: bool | None = None
+) -> Iterator[tuple[str, str, str]]:
     """(ID, chromosome, position) of each marker in a template body, as the
     vendor names them, with corrections.tsv's fixes applied."""
+    corr_path = _PACKAGED_TEMPLATES / "corrections.tsv"
+    stat = corr_path.stat()
+    all_corrections = _cached_template_corrections(
+        str(corr_path), stat.st_mtime_ns, stat.st_size
+    )
     corrections = {
         (snp_id, pos): corrected
-        for (template, snp_id, pos), corrected in _template_corrections().items()
+        for (template, snp_id, pos), corrected in all_corrections.items()
         if template == format_name
     }
-    rows = _body_rows(format_name, path)
+    use_stream = _STREAM_TEMPLATE_BODIES.get() if stream is None else stream
+    rows = _body_rows(format_name, path, stream=use_stream)
     if not corrections:
-        yield from rows
-        return
-    for snp_id, chrom, pos in rows:
-        yield snp_id, chrom, corrections.get((snp_id, pos), pos)
+        return rows
+    return (
+        (snp_id, chrom, corrections.get((snp_id, pos), pos))
+        for snp_id, chrom, pos in rows
+    )
 
 
 def lift_to_grch37(

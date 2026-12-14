@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import sparse_truncate
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small

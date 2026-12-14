@@ -16,8 +16,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.cli.platform_support import verify_platform_support

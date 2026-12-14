@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
 from wgsextract_cli.commands.bam import cmd_merge

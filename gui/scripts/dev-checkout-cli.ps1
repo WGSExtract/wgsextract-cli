@@ -34,6 +34,34 @@ Set-Content -Encoding ascii -LiteralPath (Join-Path $bin "wgsextract.cmd") -Valu
     "pixi run --manifest-path `"%~dp0..\app\pixi.toml`" wgsextract %*"
 )
 
+# As setup does, save Pixi's activation so the runner starts the CLI with the
+# environment's Python instead of `pixi run` for every page's data source.
+# Without it, commands still run, through Pixi.
+$activation = Join-Path $repo ".pixi\wgsextract-activation.json"
+Remove-Item -LiteralPath $activation -ErrorAction SilentlyContinue
+$installedCli = Join-Path $repo "gui\examples\WGSExtract\scripts\installed_cli.py"
+$python = Join-Path $repo ".pixi\envs\default\python.exe"
+$previousOutputEncoding = $OutputEncoding
+$previousConsoleEncoding = [Console]::OutputEncoding
+Push-Location $repo
+try {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = $OutputEncoding
+    $hook = & pixi shell-hook --json --frozen | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "pixi shell-hook failed" }
+    $hook | & $python -X utf8 $installedCli capture $activation
+    if ($LASTEXITCODE -ne 0) { throw "could not save it" }
+} catch {
+    Write-Warning "Could not cache the CLI's activation; commands will run through Pixi. $_"
+} finally {
+    Pop-Location
+    [Console]::OutputEncoding = $previousConsoleEncoding
+    $OutputEncoding = $previousOutputEncoding
+}
+# An agent's shell can set this; then every data source compiles the CLI's
+# modules again, a second or more on Windows.
+Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
+
 $env:WGSEXTRACT_APP_DIR = $app
 Write-Host "CLI: $repo (via $app)"
 Set-Location (Join-Path $repo "gui\app")

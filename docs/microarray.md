@@ -150,10 +150,20 @@ chromosomes run in parallel by default; sites deeper than 255 reads are
 recalled in one stream for exact single-stream calls. `--no-parallel`
 keeps one stream.
 
+## Output files
+
+Each vendor format is written as `<sample>_<format>.zip`, holding the one
+`.txt` or `.csv` file that vendor exports (`sample_23andMe_V5.zip` holds
+`sample_23andMe_V5.txt`).
+The CombinedKit file, `<sample>_CombinedKit.txt`, stays plain text: every vendor
+file is converted from it. `info chip`, `microarray compare`, `merge` and
+`liftover` read the zipped files directly.
+
 ## Reuse and provenance
 
-Each combined kit (`<sample>_CombinedKit.txt`), vendor kit and AADR panel has
-an `<output>.inputs.json`. It records:
+Each combined kit (`<sample>_CombinedKit.txt`), vendor kit
+(`<sample>_<format>.zip`) and AADR panel has an `<output>.inputs.json`. It
+records:
 
 - BAM/CRAM/VCF and reference path, size and modification time;
 - target list, ploidy file, liftover chain and CLI version;

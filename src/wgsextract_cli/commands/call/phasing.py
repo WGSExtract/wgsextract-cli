@@ -14,7 +14,6 @@ import heapq
 import logging
 import os
 import subprocess
-import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Sequence
@@ -24,6 +23,10 @@ from pathlib import Path
 from threading import Event
 
 from wgsextract_cli.api._cli import cli_handler
+from wgsextract_cli.api._platform_support import (
+    PHASING_WINDOWS_UNSUPPORTED,
+    require_phasing_platform,
+)
 from wgsextract_cli.api.vcf_specs.calling import CallPhaseParams
 from wgsextract_cli.commands.vcf.basic import setup_caller
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
@@ -63,16 +66,8 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
 
 LONG_READ_PLATFORMS = {"ont": "--ont", "pacbio": "--pb"}
-WINDOWS_UNSUPPORTED = (
-    "WhatsHap and LongPhase are not available on Windows (Bioconda builds them "
-    "for Linux and macOS only). Run `call phase` on Linux or macOS, for example "
-    "under WSL2."
-)
-
-
-def require_supported_platform() -> None:
-    if sys.platform == "win32":
-        raise WGSExtractError(WINDOWS_UNSUPPORTED)
+WINDOWS_UNSUPPORTED = PHASING_WINDOWS_UNSUPPORTED
+require_supported_platform = require_phasing_platform
 
 
 def require_a_phaser(choice: str | None) -> None:

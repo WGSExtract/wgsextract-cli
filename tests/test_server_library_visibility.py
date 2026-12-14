@@ -845,12 +845,12 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
         inventory = _inventory(http)
         assert {person["name"] for person in inventory["people"]} == {"Alice", "Bob"}
         files = _library_files(http)
-        kit = files["shared_Bob_23andMe_V3.txt"]
+        kit = files["shared_Bob_23andMe_V3.zip"]
         assert kit["job"] == job["id"]
         assert kit["sources_complete"] is True
         assert kit["source_ids"] == [files["shared.vcf"]["id"]]
         assert kit["person_sources_complete"] is False
-        assert files["bob_23andMe_V3.txt"]["person_sources_complete"] is True
+        assert files["bob_23andMe_V3.zip"]["person_sources_complete"] is True
 
 
 def test_1992_reference_and_tool_folders_do_not_create_people(

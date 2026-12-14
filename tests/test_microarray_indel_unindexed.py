@@ -1,7 +1,9 @@
 import pytest
 
 from tests import test_microarray_indels as indel_fixtures
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
+from tests.microarray_helpers import kit_text
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.core.utils import run_command
 
@@ -61,7 +63,7 @@ def test_cli_prepares_unindexed_sources_without_changing_originals(
         "--outdir",
         str(out),
     )
-    exported = next(out.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
+    exported = kit_text(next(out.glob("*23andMe_V4.zip")))
     assert exported.rstrip().endswith("rsProbe\t1\t700\tDI")
     assert source.read_bytes() == original
     if kind != "vcf.gz":  # a bgzipped VCF is indexed beside itself

@@ -22,7 +22,6 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
 from wgsextract_cli.commands._command_needs import (
     INSTANT,
     MINUTES,
@@ -31,79 +30,6 @@ from wgsextract_cli.commands._command_needs import (
 )
 from wgsextract_cli.commands._messages.health import CLI_HELP
 from wgsextract_cli.core.config import settings
-
-_REVIEWED = "2026-11-25"
-_TESTS = f"{REPO}/blob/main/tests"
-
-CERTIFICATION = {
-    "health acmg": experimental(
-        _REVIEWED,
-        "Research-only interpretation; no clinical classification is certified.",
-        f"{REPO}/blob/main/docs/acmg.md",
-    ),
-    "health pgx": experimental(
-        _REVIEWED,
-        "Research pharmacogenomics; fixture workflow tests do not qualify medical recommendations.",
-        f"{_TESTS}/test_pharmcat.py",
-    ),
-    "health callability": tested(
-        _REVIEWED,
-        "test_reference_evidence.py",
-        "Reference and no-call evidence checked on fixture gVCFs.",
-    ),
-    "health cyp2d6": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify CYP2D6 results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health hla": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify HLA results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health paralogs": experimental(
-        _REVIEWED,
-        "Integration fixtures do not qualify Paraphase calls.",
-        f"{_TESTS}/test_typing_paraphase.py",
-    ),
-    "health smn": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify SMN results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health repeats": validated(
-        _REVIEWED,
-        "HG002 ONT repeats compared with GIAB and PacBio PureTarget expansions; long or weakly supported alleles remain uncertain.",
-        ("Linux",),
-        f"{REPO}/blob/main/docs/ont.md#repeat-expansions",
-        f"{_TESTS}/test_typing_str_long_reads.py",
-    ),
-    "health target-cnv": tested(
-        _REVIEWED,
-        "test_typing_target_cnv.py",
-        "Target-depth and callability checks on fixture alignments; not a clinical validation.",
-    ),
-    "health pgs": experimental(
-        _REVIEWED,
-        "Research-only polygenic scores; fixture checks are not clinical calibration.",
-        f"{_TESTS}/test_pgs.py",
-    ),
-    "health panel bed": tested(
-        _REVIEWED,
-        "test_panel.py",
-        "Panel coordinates, aliases and clipping checked on fixture references.",
-    ),
-    "health panel check": tested(
-        _REVIEWED,
-        "test_panel_spec.py",
-        "Panel inputs and interpretation checked against fixtures.",
-    ),
-    "health panel audit": experimental(
-        _REVIEWED,
-        "Capability checks are not a validation of diagnostic completeness.",
-        f"{_TESTS}/test_panel_expected_counts.py",
-    ),
-}
 
 NEEDS = {
     "health acmg": _n(

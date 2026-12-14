@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.test_pharmcat import SNPS, _release, _vcf
 from wgsextract_cli.api import HealthParalogsParams, health
 from wgsextract_cli.core.results import CommandResult

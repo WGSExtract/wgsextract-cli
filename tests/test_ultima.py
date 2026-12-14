@@ -206,7 +206,7 @@ def _samtools_reads(path) -> list[str]:
 
 @needs_tools("samtools")
 def test_to_ubam_keeps_flow_tags_in_read_orientation(tmp_path):
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
 
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:1000", _RG, _record(16)], tmp_path / "ug.bam")
     run_wgsextract("bam", "to-ubam", "--input", bam, "--outdir", str(tmp_path / "o"))
@@ -230,7 +230,8 @@ _GENOME = (
 def test_align_ultima_bam_carries_flow_tags_through_bwa(tmp_path):
     """Realigning an Ultima BAM: a read the aligner turns around gets its tp/t0
     reversed, its read group (flow order) is kept, and it lands where it came from."""
-    from tests.htslib_helpers import run_wgsextract, write_fasta
+    from tests.cli_helpers import run_wgsextract
+    from tests.htslib_helpers import write_fasta
 
     ref = tmp_path / "ref.fa"
     write_fasta(ref, {"chr1": _GENOME * 4})

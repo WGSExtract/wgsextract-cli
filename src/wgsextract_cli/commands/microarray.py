@@ -11,7 +11,6 @@ from pyliftover import LiftOver
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
-from wgsextract_cli.cli.registration.microarray import register as register
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
 from wgsextract_cli.core.alignment.health import warn_about_alignment
@@ -689,7 +688,6 @@ def _output_units(
     generates each vendor or AADR unit. The combined unit exists when the run
     keeps something of its own: the combined kit (not kept beside AADR files,
     which are called in a scratch directory) or the genotype table."""
-    from wgsextract_cli.core.microarray.templates import get_template_format
 
     units: dict[str, reuse.Unit] = {}
     formats: dict[str, str] = {}
@@ -708,10 +706,8 @@ def _output_units(
                 "aadr_sex": params.aadr_sex,
             }
         elif real := resolve_format_key(item):
-            info = get_template_format(real)
-            suffix = info["suffix"] if info else ".txt"
             key = real
-            sidecar = Path(outdir, f"{base_name}_{real}{suffix}{reuse.SIDECAR_SUFFIX}")
+            sidecar = Path(outdir, f"{base_name}_{real}.zip{reuse.SIDECAR_SUFFIX}")
             extra = {"indel_manifest": reuse.file_identity(indel_bindings.get(real))}
         else:
             continue

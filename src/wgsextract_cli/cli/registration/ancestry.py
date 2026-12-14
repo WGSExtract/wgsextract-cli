@@ -11,26 +11,8 @@ from wgsextract_cli.api._specs.ancestry import (
     AncestryRohParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import REPO, experimental, tested
 from wgsextract_cli.commands._command_needs import MINUTES, _n
 from wgsextract_cli.commands._messages.ancestry import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-CERTIFICATION = {
-    "ancestry admixture": experimental(
-        _REVIEWED,
-        "Reference-dependent ancestry estimates are not clinical classifications.",
-        f"{REPO}/blob/main/tests/test_qc_ancestry.py",
-    ),
-    "ancestry relate": tested(
-        _REVIEWED,
-        "test_somalier_relate.py",
-        "Relatedness inputs and output checked on fixture genotypes.",
-    ),
-    "ancestry roh": tested(
-        _REVIEWED, "test_qc_roh.py", "ROH calls and abstention checked on fixture VCFs."
-    ),
-}
 
 NEEDS = {
     "ancestry admixture": _n(MINUTES, "samtools", optional="bcftools"),

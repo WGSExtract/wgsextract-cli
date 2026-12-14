@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import os
 import shutil
 from collections.abc import Callable, Iterator, Set
 from contextvars import Context
@@ -151,6 +152,8 @@ def _atomic_cache_dir(
     digest: str,
     names: tuple[str, ...],
     build: Callable[[Path], None],
+    *,
+    timeout: float = 1800,
 ) -> Path:
     """Build a versioned cache entry atomically, recovering from interrupted runs."""
     cache_dir = _CACHE_ROOT / namespace
@@ -159,7 +162,7 @@ def _atomic_cache_dir(
         return root
     cache_dir.mkdir(parents=True, exist_ok=True)
     staging = cache_dir / f"{digest}.staging"
-    with build_lock(str(root) + ".lock"):
+    with build_lock(str(root) + ".lock", timeout=timeout):
         if not _complete(root, names):
             _clear_path(root)
             _clear_path(staging)
@@ -230,8 +233,37 @@ def _is_packaged_body(path: str) -> bool:
         return False
 
 
-def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
-    """Load a packaged template's marker-ID set from the cross-worker disk cache."""
+@cache
+def _detectable_packaged_templates() -> tuple[str, ...]:
+    from wgsextract_cli.core.microarray.templates import (
+        _resolve_templates_for_format,
+        get_template_format,
+    )
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    packaged_root = str(Path(_PACKAGED_ROOT).resolve())
+    names: list[str] = []
+    seen: set[str] = set()
+    for rev in revisions.load_catalogue():
+        if (
+            rev.detectable
+            and rev.template
+            and rev.template_relation in {"exact", "same-markers"}
+            and rev.template not in seen
+        ):
+            info = get_template_format(rev.template)
+            if info is None:
+                continue
+            try:
+                _resolve_templates_for_format([packaged_root], rev.template, info)
+            except WGSExtractError:
+                continue
+            seen.add(rev.template)
+            names.append(rev.template)
+    return tuple(names)
+
+
+def _template_id_cache_spec(format_name: str) -> tuple[str, list[str]]:
     from wgsextract_cli.core.microarray.templates import (
         _resolve_templates_for_format,
         get_template_format,
@@ -258,8 +290,12 @@ def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
         hasher.update(
             resolved.read_bytes() if resolved == corrections else _file_sha256(resolved)
         )
-    digest = hasher.hexdigest()
+    return hasher.hexdigest(), list(bodies)
 
+
+def _build_template_ids_cache(
+    format_name: str, digest: str, bodies: list[str], *, timeout: float = 1800
+) -> Path:
     def build(staging: Path) -> None:
         ids = sorted(
             {
@@ -272,9 +308,49 @@ def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
         (staging / "ids.sorted.txt").write_bytes(payload)
         (staging / "count.txt").write_text(str(len(ids)), encoding="utf-8")
 
-    root = _atomic_cache_dir(
-        "microarray-template-ids", digest, ("ids.sorted.txt", "count.txt"), build
+    return _atomic_cache_dir(
+        "microarray-template-ids",
+        digest,
+        ("ids.sorted.txt", "count.txt"),
+        build,
+        timeout=timeout,
     )
+
+
+def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
+    """Load a packaged template's marker-ID set from the cross-worker disk cache."""
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    digest, bodies = _template_id_cache_spec(format_name)
+    names = ("ids.sorted.txt", "count.txt")
+    root = _CACHE_ROOT / "microarray-template-ids" / digest
+    if not _complete(root, names):
+        try:
+            root = _build_template_ids_cache(format_name, digest, bodies, timeout=0)
+        except WGSExtractError:
+            # Another xdist worker is building this template; steal unlocked
+            # peer template builds so parallel workers finish the set together
+            # instead of waiting on locks in lockstep.
+            peers = _detectable_packaged_templates()
+            if peers:
+                start = os.getpid() % len(peers)
+                rotated = (*peers[start:], *peers[:start])
+                for peer in rotated:
+                    if _complete(root, names):
+                        break
+                    if peer == format_name:
+                        continue
+                    peer_digest, peer_bodies = _template_id_cache_spec(peer)
+                    peer_root = _CACHE_ROOT / "microarray-template-ids" / peer_digest
+                    if _complete(peer_root, names):
+                        continue
+                    try:
+                        _build_template_ids_cache(
+                            peer, peer_digest, peer_bodies, timeout=0
+                        )
+                    except WGSExtractError:
+                        continue
+            root = _build_template_ids_cache(format_name, digest, bodies)
     buf = (root / "ids.sorted.txt").read_bytes()
     count = int((root / "count.txt").read_text(encoding="utf-8").strip())
     return _FastIdSet(buf, count)

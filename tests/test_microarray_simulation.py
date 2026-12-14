@@ -15,14 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
-from tests.microarray_helpers import install_all_sites
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests.microarray_helpers import install_all_sites, kit_text
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
@@ -135,7 +130,7 @@ def _bam(
 
 def _rows(path: Path, sep: str = "\t") -> dict[str, list[str]]:
     rows = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in kit_text(path).splitlines():
         if line.startswith("#") or not line.strip():
             continue
         parts = [p.strip('"') for p in line.split(sep)]
@@ -283,7 +278,7 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    kit = _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")
     assert {k: v for k, v in kit.items() if k != "rsY"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -293,15 +288,15 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
         "rsX": "GG",  # too few X markers to infer a male kit
         "rsMT": "C",  # 23andMe writes haploid calls as one letter
     }
-    assert _rows(tmp_path / "out" / "male_23andMe_V3.txt")["rsMT"] == [
+    assert _rows(tmp_path / "out" / "male_23andMe_V3.zip")["rsMT"] == [
         "MT",
         "1000",
         "C",
     ]
-    ftdna = _genotypes(tmp_path / "out" / "male_FTDNA_V2.csv", ",")
+    ftdna = _genotypes(tmp_path / "out" / "male_FTDNA_V2.zip", ",")
     assert ftdna == {"RSID": "CHROMOSOME", **kit, "rsMT": "CC", "rsY": "TT"}
     # Positions and chromosome names follow the template, in its order.
-    lines = (tmp_path / "out" / "male_FTDNA_V2.csv").read_text(encoding="utf-8").splitlines()  # fmt: skip
+    lines = kit_text(tmp_path / "out" / "male_FTDNA_V2.zip").splitlines()  # fmt: skip
     assert lines[0] == "RSID,CHROMOSOME"
     assert [line.split(",")[0].strip('"') for line in lines[1:]] == [
         r for r, _, _ in MARKERS
@@ -313,7 +308,7 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
 
 
 def test_male_y_markers_are_called(_base_male_default_output):
-    assert _genotypes(_base_male_default_output / "male_23andMe_V3.txt")["rsY"] == "T"
+    assert _genotypes(_base_male_default_output / "male_23andMe_V3.zip")["rsY"] == "T"
 
 
 def _target_tab(path: Path) -> str:
@@ -331,7 +326,7 @@ def test_reference_model_alias_genome_calls_male_x_haploid(tmp_path):
 
     _microarray(bam, fasta, tmp_path / "out", "--min-gq", "0")
 
-    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsX"] in ("AA", "GG")
+    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")["rsX"] in ("AA", "GG")
 
 
 def test_1334_unknown_build_is_refused_not_called_all_diploid(tmp_path):
@@ -361,7 +356,7 @@ def test_female_x_is_diploid_and_y_is_a_no_call(tmp_path, library):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert kit["rsX"] == "AG"
     assert kit["rsY"] == "--"
 
@@ -373,7 +368,7 @@ def test_library_ploidy_file_calls_male_y(tmp_path, library, _base_male_bam):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsY"] == "T"
+    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")["rsY"] == "T"
 
 
 def test_parallel_calling_writes_the_same_kit_in_natural_order(
@@ -413,7 +408,7 @@ def test_no_reads_at_any_marker_warns_and_writes_no_calls(tmp_path, library, cap
     _microarray(bam, fasta, tmp_path / "out")
 
     assert "No target genotypes were produced" in caplog.text
-    kit = _genotypes(tmp_path / "out" / "empty_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "empty_23andMe_V3.zip")
     assert set(kit.values()) == {"--"}
 
 
@@ -423,10 +418,10 @@ def test_reason_report_distinguishes_low_mapq_and_no_reads_without_changing_kits
     fasta, _ = quality_library
     bam = _copy_male_bam(_base_male_bam, tmp_path)
     _microarray(bam, fasta, tmp_path / "reasons", "--call-reasons")
-    for suffix in ("23andMe_V3.txt", "FTDNA_V2.csv", "CombinedKit.txt"):
-        assert (_base_male_default_output / f"male_{suffix}").read_bytes() == (
+    for suffix in ("23andMe_V3.zip", "FTDNA_V2.zip", "CombinedKit.txt"):
+        assert kit_text(_base_male_default_output / f"male_{suffix}") == kit_text(
             tmp_path / "reasons" / f"male_{suffix}"
-        ).read_bytes()
+        )
     report = _rows(tmp_path / "reasons/male_CombinedKit_reasons.tsv")
     assert report["rsLowMapq"][-2:] == ["--", "low_mapq"]
     assert report["rsNoReads"][-2:] == ["--", "no_reads"]
@@ -445,10 +440,10 @@ def test_vcf_reason_only_preserves_unsupported_records_and_existing_calls(
     vcf = _vcf(tmp_path / "unsupported.vcf", ("1",), records)
     _microarray(vcf, fasta, tmp_path / "legacy")
     _microarray(vcf, fasta, tmp_path / "reasons", "--call-reasons")
-    for suffix in ("23andMe_V3.txt", "FTDNA_V2.csv", "CombinedKit.txt"):
-        assert (tmp_path / "legacy" / f"unsupported_{suffix}").read_bytes() == (
+    for suffix in ("23andMe_V3.zip", "FTDNA_V2.zip", "CombinedKit.txt"):
+        assert kit_text(tmp_path / "legacy" / f"unsupported_{suffix}") == kit_text(
             tmp_path / "reasons" / f"unsupported_{suffix}"
-        ).read_bytes()
+        )
     report = _rows(tmp_path / "reasons/unsupported_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", "unsupported_allele"]
     assert report["rsAlt"][-2:] == ["--", "unsupported_allele"]
@@ -503,7 +498,7 @@ def test_quality_thresholds_suppress_alignment_calls(
     _microarray(bam, fasta, tmp_path / "out", *flags, "--call-reasons")
     report = _rows(tmp_path / "out/male_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", reason]
-    assert _genotypes(tmp_path / "out/male_23andMe_V3.txt")["rsHet"] == "--"
+    assert _genotypes(tmp_path / "out/male_23andMe_V3.zip")["rsHet"] == "--"
     assert "target genotypes are no-calls" in caplog.text
     assert "configured quality/FILTER gates" in caplog.text
     assert "the input has no reads at the kit's positions" not in caplog.text
@@ -607,7 +602,7 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
         "--min-gq", "0",
     )  # fmt: skip
 
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert {k: v for k, v in kit.items() if k != "rsY"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -633,7 +628,7 @@ def test_vcf_with_no_variant_at_any_target_warns(
 
     # Issue #373: it said "written as the reference allele" over a kit of no-calls.
     assert "absent markers are written as no-calls" in caplog.text
-    kit = _genotypes(tmp_path / "out" / "elsewhere_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "elsewhere_23andMe_V3.zip")
     assert set(kit.values()) == {"--"}
 
 
@@ -643,7 +638,7 @@ def test_vcf_input_without_chry_calls_writes_y_no_calls(tmp_path, library):
 
     _microarray(vcf, fasta, tmp_path / "out")
 
-    assert _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")["rsY"] == "--"
+    assert _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")["rsY"] == "--"
 
 
 def test_vcf_absent_reference_assumption_can_be_disabled(tmp_path, quality_library):
@@ -737,7 +732,7 @@ def test_absent_sites_and_weak_exports_are_no_calls_by_default(tmp_path, library
     counts = result.metrics
     assert counts["call_reason_filtered"] == counts["call_reason_low_dp"] == 1
     assert counts["call_reason_low_gq"] == counts["call_reason_absent_from_vcf"] == 1
-    exported = _genotypes(tmp_path / "out/weak_23andMe_V3.txt")
+    exported = _genotypes(tmp_path / "out/weak_23andMe_V3.zip")
     assert exported["rsLowMapq"] == "AA"
     assert all(
         exported[rsid] == "--" for rsid in ("rsHet", "rsAlt", "rsRef", "rsNoReads")
@@ -914,7 +909,7 @@ def test_duplicate_vcf_record_cannot_restore_a_strand_mask(
     )
     report = _rows(tmp_path / "out/duplicate_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", "strand_ambiguous"]
-    assert _genotypes(tmp_path / "out/duplicate_FTDNA_V2.csv", ",")["rsHet"] == "--"
+    assert _genotypes(tmp_path / "out/duplicate_FTDNA_V2.zip", ",")["rsHet"] == "--"
 
 
 @pytest.mark.parametrize("kind", ["bam", "vcf"])
@@ -945,8 +940,8 @@ def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     _microarray(source, fasta, tmp_path / "out", "--resolve-rsids", "--call-reasons")
     report = _rows(tmp_path / "out/male_CombinedKit_reasons.tsv")
     assert report["rs20"][-2:] == ["--", "retired_rsid"]
-    assert _genotypes(tmp_path / "out/male_23andMe_V3.txt")["rs20"] == "--"
-    assert _genotypes(tmp_path / "out/male_FTDNA_V2.csv", ",")["rs20"] == "--"
+    assert _genotypes(tmp_path / "out/male_23andMe_V3.zip")["rs20"] == "--"
+    assert _genotypes(tmp_path / "out/male_FTDNA_V2.zip", ",")["rs20"] == "--"
 
 
 def test_vcf_input_region_in_the_vcfs_naming_style(tmp_path, library):
@@ -1012,7 +1007,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
     out = tmp_path / "out"
     assert _rows(out / "sample_CombinedKit.txt")["rsHet"] == ["1", "1100", "AC"]
     assert _rows(out / "sample_CombinedKit_hg19.txt")["rsHet"] == ["1", "1000", "AC"]
-    kit = _rows(out / "sample_23andMe_V3.txt")
+    kit = _rows(out / "sample_23andMe_V3.zip")
     assert kit["rsHet"] == ["1", "1000", "AC"]
     assert kit["rsAlt"] == ["1", "2000", "CC"]
     assert kit["rsRef"] == ["1", "3000", "--"]
@@ -1062,10 +1057,10 @@ def test_parallel_default_calls_deep_sites_as_one_stream_does(tmp_path, library)
     serial = _records(tmp_path / "serial")
     assert [line.split("\t")[2] for line in serial] == ["rsHet", "rsX", "rsMT"]
     assert _records(tmp_path / "parallel") == serial
-    for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):
-        assert (tmp_path / "parallel" / f"deep_{name}").read_bytes() == (
+    for name in ("CombinedKit.txt", "23andMe_V3.zip", "FTDNA_V2.zip"):
+        assert kit_text(tmp_path / "parallel" / f"deep_{name}") == kit_text(
             tmp_path / "serial" / f"deep_{name}"
-        ).read_bytes()
+        )
 
 
 def test_library_default_runs_from_an_unguarded_spawn_script(
@@ -1092,7 +1087,7 @@ def test_library_default_runs_from_an_unguarded_spawn_script(
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-2000:]
     assert "chromosomes in parallel" in done.stderr
-    for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):
-        assert (tmp_path / "api" / f"male_{name}").read_bytes() == (
+    for name in ("CombinedKit.txt", "23andMe_V3.zip", "FTDNA_V2.zip"):
+        assert kit_text(tmp_path / "api" / f"male_{name}") == kit_text(
             _base_male_default_output / f"male_{name}"
-        ).read_bytes()
+        )
