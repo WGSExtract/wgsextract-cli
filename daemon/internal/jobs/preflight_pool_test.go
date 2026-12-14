@@ -88,7 +88,7 @@ func TestWarmWorkerKeyCanonicalizesEnvOrder(t *testing.T) {
 	if k1 == kDriveChanged {
 		t.Fatalf("expected distinct Windows per-drive env entries (=C: vs =D:) not to collide")
 	}
-	k3 := warmWorkerKey("/bin/python", []string{"-m", "other", "--serve"}, "/work", []string{"A=3", "B=2"})
+	k3 := warmWorkerKey("/bin/python", []string{"-m", "other", "--serve"}, "/work", []string{"B=2", "A=1", "A=3", "=D:=D:\\b", "=C:=C:\\a"})
 	if k1 == k3 {
 		t.Fatalf("expected resolved args to participate in warmWorkerKey")
 	}

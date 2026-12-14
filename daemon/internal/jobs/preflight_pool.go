@@ -106,8 +106,9 @@ func (w *warmPreflightWorker) terminate() {
 	_ = w.stdin.Close()
 
 	// cmd.Wait() has not been called yet, so the child's PID cannot be recycled
-	// by the OS while we decide whether to signal its process tree.
-	if w.alive() && proc != nil {
+	// by the OS while we signal its process tree. Always signal the tree (even
+	// if stderr closed early) so descendant processes cannot survive shutdown.
+	if proc != nil {
 		termCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := runner.TerminateProcessTree(termCtx, proc.Pid, 250*time.Millisecond); err != nil {
 			_ = proc.Kill()

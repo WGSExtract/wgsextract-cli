@@ -39,6 +39,9 @@ function normalizedSourceKey(raw: string): string | null {
     if (part === "." || part === "..") return null;
   }
   if (isWindows) {
+    // JS and Go case-fold some non-ASCII characters differently (e.g. Greek final sigma);
+    // fall back to authoritative server validation for non-ASCII Windows paths.
+    if (/[^\x20-\x7e]/.test(normalized)) return null;
     const unc = normalized.startsWith("\\\\");
     const collapsed = (unc ? "\\\\" : "") + normalized.replace(/^\\\\/, "").replace(/\\+/g, "\\");
     const trimmed = /^[a-z]:\\$/i.test(collapsed) ? collapsed : collapsed.replace(/\\+$/, "");

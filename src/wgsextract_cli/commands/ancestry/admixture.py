@@ -592,11 +592,9 @@ def _resolved_reference_fasta(path: str, ref: Path | None) -> Path | None:
         input_path=path,
         verify_download=False,
     )
-    resolved = library.fasta or given
-    if not resolved:
+    if not library.fasta:
         return None
-    fasta = Path(resolved)
-    return fasta if fasta.is_file() else None
+    return Path(library.fasta)
 
 
 def _too_shallow_to_call(
