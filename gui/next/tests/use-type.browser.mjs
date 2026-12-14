@@ -227,22 +227,22 @@ test(
     });
     await page.route("**/api/next/settings", (route) => {
       settingsCalls += 1;
-      if (settingsCalls === 1) {
-        return route.fulfill({
-          json: {
-            ui: "next",
-            appVersion: "1.0.0",
-            setupRevision: 4,
-            workspace: "/fixture",
-            bundleWorkspace: "/fixture/app",
-            path: "/fixture/config.toml",
-            target: "/fixture/config.toml",
-            network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
-            values: { keep_awake: false, use_type: "personal" },
-          },
-        });
+      if (settingsCalls === 2) {
+        return route.fulfill({ status: 500, json: { error: "Could not read settings file." } });
       }
-      return route.fulfill({ status: 500, json: { error: "Could not read settings file." } });
+      return route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: "1.0.0",
+          setupRevision: 4,
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+          values: { keep_awake: false, use_type: "personal" },
+        },
+      });
     });
     await page.route("**/api/next/references", (route) =>
       route.fulfill({
@@ -314,8 +314,10 @@ test(
       .filter({ has: page.getByRole("rowheader", { name: "ClinVar", exact: true }) });
     assert.equal(await clinvarRow.getByRole("button", { name: "Install ClinVar" }).isDisabled(), false); // locator-guard: dynamic — composed reference name
 
-    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
-    await page.getByRole("link", { name: "Manage installed programs" }).click();
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Installed programs" })
+      .click();
     const doradoRow = page
       .getByRole("table", { name: "Required and optional programs" })
       .getByRole("row")
@@ -323,6 +325,27 @@ test(
     await doradoRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").first().waitFor();
     await doradoRow.getByText("Review license for dorado", { exact: true }).click();
     assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), true);
+
+    // 4. Settings prioritizes the failed-load Try again notice over stale cached settings and restores gates on recovery.
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
+    const retryButton = page.getByRole("button", { name: "Try again" });
+    await retryButton.waitFor();
+    const recoveredRefresh = page.waitForResponse(
+      (response) => response.url().endsWith("/api/next/settings") && response.status() === 200
+    );
+    await retryButton.click();
+    await recoveredRefresh;
+    assert.equal(settingsCalls, 3);
+    await page.getByRole("heading", { name: "Intended use" }).waitFor();
+
+    await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Reference data" }).click();
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Installed programs" })
+      .click();
+    await doradoRow.getByText("Review license for dorado", { exact: true }).click();
+    assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), false);
   }
 );
 
