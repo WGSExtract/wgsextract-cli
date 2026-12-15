@@ -67,6 +67,16 @@ def test_2290_parse_junit_excludes_xdist_worker_crash_from_red_and_fails_as_pare
     assert any("crashed while running" in err for err in runner_errors)
     assert "[gw0] node down: Not properly terminated" in runner_errors
 
+    # Truncated/interrupted JUnit XML must not raise ParseError and must still scan stdout/stderr.
+    truncated = tmp_path / "truncated.xml"
+    truncated.write_text("<testsuite><testcase name='x'", encoding="utf-8")
+    truncated_errors = parse_junit_runner_errors(
+        truncated,
+        stderr="[gw1] node down: Not properly terminated\n",
+    )
+    assert any("truncated or unreadable JUnit XML" in err for err in truncated_errors)
+    assert "[gw1] node down: Not properly terminated" in truncated_errors
+
     head = _run(
         passed={("tests.test_ok", "test_ok"), ("tests.test_crash0", "test_boom")}
     )

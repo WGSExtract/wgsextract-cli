@@ -782,7 +782,7 @@ def _parallel_pytest_args(
         "-n",
         str(workers),
         "--dist",
-        "loadfile",
+        "loadgroup",
         "--max-worker-restart=0",
     )
 

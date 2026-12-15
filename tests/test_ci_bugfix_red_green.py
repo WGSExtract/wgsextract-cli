@@ -197,16 +197,17 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 
     five_files = [f"tests/test_m{i}.py" for i in range(5)]
 
-    # >= 4 distinct files enable bounded xdist loadfile parallelism.
+    # >= 4 distinct files enable bounded xdist loadgroup parallelism.
     parallel_cmd = capture(five_files)
     idx = parallel_cmd.index("xdist") - 1
-    assert parallel_cmd[idx : idx + 6] == [
+    assert parallel_cmd[idx : idx + 7] == [
         "-p",
         "xdist",
         "-n",
         "4",
         "--dist",
-        "loadfile",
+        "loadgroup",
+        "--max-worker-restart=0",
     ]
 
     # Worker count respects available CPUs and stays serial on 1-CPU hosts.
@@ -230,7 +231,7 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
     ):
         override_cmd = capture(five_files, extra_args=override)
         assert override_cmd.count("--dist") <= 1
-        assert "loadfile" not in override_cmd
+        assert "loadgroup" not in override_cmd
 
     # PYTEST_ADDOPTS (xdist or explicit -c/--config-file) and repo config addopts disable auto-xdist cleanly.
     for env_opt in ("-n0", "-c ci/pytest.ini", "--config-file=ci/pytest.ini"):

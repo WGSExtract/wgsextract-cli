@@ -245,16 +245,22 @@ def parse_junit_runner_errors(
     """Return deduplicated runner/worker crash diagnostics from JUnit XML or output."""
     errors: dict[str, None] = {}
     if junit_path.is_file():
-        root = ET.parse(junit_path).getroot()
-        for case in root.iter("testcase"):
-            problem = case.find("error")
-            if problem is None:
-                continue
-            message = (
-                problem.attrib.get("message", "") or (problem.text or "")
-            ).strip()
-            if XDIST_WORKER_CRASH_RE.match(message):
-                errors[message.splitlines()[0]] = None
+        try:
+            root = ET.parse(junit_path).getroot()
+        except (OSError, ET.ParseError) as exc:
+            errors[f"truncated or unreadable JUnit XML ({junit_path.name}): {exc}"] = (
+                None
+            )
+        else:
+            for case in root.iter("testcase"):
+                problem = case.find("error")
+                if problem is None:
+                    continue
+                message = (
+                    problem.attrib.get("message", "") or (problem.text or "")
+                ).strip()
+                if XDIST_WORKER_CRASH_RE.match(message):
+                    errors[message.splitlines()[0]] = None
     output = f"{stdout}\n{stderr}".strip()
     if output:
         for match in XDIST_OUTPUT_CRASH_RE.finditer(output):
