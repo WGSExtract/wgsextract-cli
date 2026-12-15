@@ -58,7 +58,7 @@ from wgsextract_cli.core._regulatory_track import (
     path as path,
 )
 from wgsextract_cli.core._regulatory_track import (
-    provenance as _track_provenance,
+    provenance as provenance,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import bgzip_command
@@ -100,11 +100,6 @@ def guarded_paths(
             yield from resource_paths(windows / "downloads" / _TABLE, download=download)
             return
     yield from resource_paths(path(library_roots(ref).root), download=download)
-
-
-def provenance(table: Path, *, verify: bool = False) -> dict[str, str] | None:
-    """Return provenance only for a complete (and optionally verified) install."""
-    return _track_provenance(table, verify=verify, url=URL, sha256=SHA256)
 
 
 @contextmanager

@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
@@ -72,7 +73,16 @@ def _sha256(file: Path) -> str:
     return digest.hexdigest()
 
 
-def _is_source(data: dict[str, str], *, url: str = URL, sha256: str = SHA256) -> bool:
+def _live_source_pins() -> tuple[str, str]:
+    """Read live URL/SHA256 from ``regulatory_data`` if already loaded, without importing it."""
+    loaded = sys.modules.get(f"{__package__}.regulatory_data")
+    if loaded is None:
+        return URL, SHA256
+    return getattr(loaded, "URL", URL), getattr(loaded, "SHA256", SHA256)
+
+
+def _is_source(data: dict[str, str]) -> bool:
+    url, sha256 = _live_source_pins()
     return (
         data["origin"] == "upstream"
         and data["source_sha256"] == sha256
@@ -83,13 +93,7 @@ def _is_source(data: dict[str, str], *, url: str = URL, sha256: str = SHA256) ->
     )
 
 
-def provenance(
-    table: Path,
-    *,
-    verify: bool = False,
-    url: str = URL,
-    sha256: str = SHA256,
-) -> dict[str, str] | None:
+def provenance(table: Path, *, verify: bool = False) -> dict[str, str] | None:
     """Return provenance only for a complete (and optionally verified) install."""
     if not _allowed(table):
         return None
@@ -105,7 +109,7 @@ def provenance(
         if not (
             data["release"] == LABEL
             and data["build"] == BUILD
-            and _is_source(data, url=url, sha256=sha256)
+            and _is_source(data)
             and table.is_file()
             and index(table).is_file()
         ):

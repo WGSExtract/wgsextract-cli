@@ -7,7 +7,6 @@ import logging
 import os
 import shutil
 from collections.abc import Callable, Iterator
-from functools import cache
 from pathlib import Path
 from typing import IO, Any
 
@@ -16,7 +15,10 @@ from wgsextract_cli.core._resource_mirror_catalog import (
     MANIFEST as MANIFEST,
 )
 from wgsextract_cli.core._resource_mirror_catalog import (
-    load_resources,
+    _load_manifest as _load_manifest,
+)
+from wgsextract_cli.core._resource_mirror_catalog import (
+    resources as resources,
 )
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
@@ -26,12 +28,6 @@ from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.utils import WGSExtractError
 
 MAX_ASSET_BYTES = 1_900_000_000
-
-
-@cache
-def resources() -> dict[str, dict[str, Any]]:
-    """Load local pins only; inspecting the catalog never reaches the network."""
-    return load_resources(MANIFEST)
 
 
 def mirror_for(url: str) -> dict[str, Any] | None:

@@ -22,6 +22,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -373,10 +374,17 @@ def _match_rsids(
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
-        from wgsextract_cli.core.dbsnp_paths import find_dbsnp_sqlite
+        dbsnp_mod = sys.modules.get(f"{__package__}.dbsnp")
+        patched_find = getattr(dbsnp_mod, "find_dbsnp_sqlite", None)
+        if callable(patched_find):
+            find_sqlite = patched_find
+        else:
+            from wgsextract_cli.core.dbsnp_paths import (
+                find_dbsnp_sqlite as find_sqlite,
+            )
 
         for build in ("hg38", "hg19"):
-            db_path = find_dbsnp_sqlite(ref_lib_dir, build)
+            db_path = find_sqlite(ref_lib_dir, build)
             if not db_path or (
                 not allow_online_only and is_cloud_offline_path(db_path)
             ):

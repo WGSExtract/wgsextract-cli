@@ -895,3 +895,44 @@ def test_2364_open_staged_refuses_an_ancestor_swapped_after_the_scope_check(
     ):
         resource_mirrors._open_staged(staged, flags, "ab")
     assert not list((outside / "download.mirror").iterdir())
+
+
+def test_2606_resource_mirrors_and_resource_releases_share_manifest_and_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patching resource_mirrors.MANIFEST + cache_clear() updates pinned_resource() too."""
+    from wgsextract_cli.core import resource_releases
+
+    manifest = tmp_path / "resource_mirrors.json"
+    entry = {
+        "id": "fixture-only-hg38",
+        "upstream_url": "https://example.invalid/fixture-only.bin",
+        "redistributable": False,
+        "upstream_mutable": False,
+        "version": "2026-12-14",
+        "sha256": "a" * 64,
+        "size": 123,
+        "licence": "CC0-1.0",
+        "licence_url": "https://example.invalid/licence",
+        "attribution": "Fixture",
+    }
+    manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
+    monkeypatch.setattr(resource_mirrors, "MANIFEST", manifest)
+    resource_mirrors.resources.cache_clear()
+    try:
+        assert entry["upstream_url"] in resource_mirrors.resources()
+        pinned = resource_releases.pinned_resource("fixture-only", "hg38")
+        assert pinned["sha256"] == "a" * 64
+        assert pinned["upstream_url"] == entry["upstream_url"]
+
+        # Updating the manifest and clearing _load_manifest invalidates both callers.
+        entry["sha256"] = "b" * 64
+        manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
+        resource_mirrors._load_manifest.cache_clear()
+        assert (
+            resource_releases.pinned_resource("fixture-only", "hg38")["sha256"]
+            == "b" * 64
+        )
+    finally:
+        monkeypatch.undo()
+        resource_mirrors.resources.cache_clear()
