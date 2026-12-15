@@ -852,6 +852,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         "cli_groups": cli_groups,
         "local_cli_wrappers": local_cli_wrappers,
         "verified_cli_boundaries": verified_cli_boundaries,
+        "overrides_monkeypatch_fixture": _overrides_monkeypatch_fixture(tree),
     }
 
 
@@ -1912,6 +1913,13 @@ def _is_verified_install_cached_build_parser(fn: ast.FunctionDef) -> bool:
     )
 
 
+def _has_only_constant_defaults(fn: ast.FunctionDef) -> bool:
+    """Reject executable parameter default expressions (e.g. ``lazy=other.build_parser()``)."""
+    return all(isinstance(d, ast.Constant) for d in fn.args.defaults) and all(
+        d is None or isinstance(d, ast.Constant) for d in fn.args.kw_defaults
+    )
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1931,6 +1939,9 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         return False
     if not _has_no_trusted_helper_rebindings(tree, funcs):
         return False
+    for helper_name in _VCF_TRUSTED_HELPERS:
+        if helper_name in funcs and not _has_only_constant_defaults(funcs[helper_name]):
+            return False
     functools_mods, cache_fns, lru_cache_fns = _verified_functools_cache_bindings(tree)
     # _cached_parser_for must use only verified cache decorators and no *args/**kwargs.
     cpf = funcs["_cached_parser_for"]
@@ -2385,6 +2396,64 @@ def _is_pytest_fixture_decorator(dec: ast.expr, pytest_aliases: set[str]) -> boo
     )
 
 
+def _is_any_fixture_decorator_call(dec: ast.expr) -> ast.Call | None:
+    """Return ``dec`` if it calls a fixture decorator (``fixture(...)`` or ``*.fixture(...)``)."""
+    if not isinstance(dec, ast.Call):
+        return None
+    func = dec.func
+    if (isinstance(func, ast.Name) and func.id == "fixture") or (
+        isinstance(func, ast.Attribute) and func.attr == "fixture"
+    ):
+        return dec
+    return None
+
+
+def _overrides_monkeypatch_fixture(tree: ast.Module) -> bool:
+    """True when ``tree`` defines, aliases, or could dynamically shadow pytest's ``monkeypatch`` fixture."""
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom):
+            for alias in stmt.names:
+                if alias.name == "*" or (alias.asname or alias.name) == "monkeypatch":
+                    return True
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if (alias.asname or alias.name.partition(".")[0]) == "monkeypatch":
+                    return True
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if any(
+                    isinstance(sub, ast.Name) and sub.id == "monkeypatch"
+                    for sub in ast.walk(target)
+                ):
+                    return True
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            if stmt.target.id == "monkeypatch":
+                return True
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == "monkeypatch"
+        ):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                fcall = _is_any_fixture_decorator_call(dec)
+                if fcall is None:
+                    continue
+                for kw in fcall.keywords:
+                    if kw.arg is None:
+                        return True
+                    if kw.arg == "name":
+                        if not (
+                            isinstance(kw.value, ast.Constant)
+                            and isinstance(kw.value.value, str)
+                        ):
+                            return True
+                        if kw.value.value == "monkeypatch":
+                            return True
+    return False
+
+
 def _is_verified_monkeypatch_arg(
     call: ast.Call,
     tree: ast.Module,
@@ -2494,13 +2563,9 @@ def _is_verified_monkeypatch_arg(
     # Case 2: pytest `monkeypatch` fixture parameter on a pytest test or @pytest.fixture.
     if var_name != "monkeypatch":
         return False
-    # Reject any module-level redefinition/override of the monkeypatch fixture.
-    for sub in nodes:
-        if (
-            isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and sub.name == "monkeypatch"
-        ):
-            return False
+    # Reject any module-level redefinition/override (including @pytest.fixture(name="monkeypatch")).
+    if _overrides_monkeypatch_fixture(tree):
+        return False
     # fn must be top-level or a direct method of a top-level class.
     fn_parent = parents.get(fn)
     enclosing_cls: ast.ClassDef | None = None
@@ -4267,6 +4332,30 @@ class ImportGraph:
             if actual_boundaries - verified_boundaries:
                 self.module_cli_groups[mod] = None
                 continue
+            # If any ancestor conftest.py overrides pytest's `monkeypatch` fixture
+            # (or failed to parse), fail closed on any module using verified
+            # _vcf_cli_helpers (which may have narrowed install_cached_build_parser).
+            if VCF_CLI_HELPERS in verified_boundaries:
+                mod_file = self.files.get(mod)
+                if mod_file is not None:
+                    conftest_overridden = False
+                    for parent in (mod_file.parent, *mod_file.parent.parents):
+                        conftest = parent / "conftest.py"
+                        if conftest.is_file():
+                            cname = ".".join(
+                                conftest.relative_to(self.root).with_suffix("").parts
+                            )
+                            cscan = self.scans.get(cname)
+                            if cscan is None or cscan.get(
+                                "overrides_monkeypatch_fixture"
+                            ):
+                                conftest_overridden = True
+                                break
+                        if parent == self.root:
+                            break
+                    if conftest_overridden:
+                        self.module_cli_groups[mod] = None
+                        continue
             raw_groups = scan["cli_groups"]
             if all(cmd in known_cmds for cmd in raw_groups):
                 self.module_cli_groups[mod] = frozenset(raw_groups)

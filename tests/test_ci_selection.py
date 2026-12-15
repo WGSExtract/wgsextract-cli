@@ -2817,24 +2817,83 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
                 "    _helper(object())\n"
                 '    fast_run_wgsextract("reads", "align")\n'
             ),
+            "tests/test_aliased_fixture_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+                "def test_aliased(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_dynamic_fixture_name_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                'FIXTURE_NAME = "monkeypatch"\n'
+                "@pytest.fixture(name=FIXTURE_NAME)\n"
+                "def dyn_patch():\n"
+                "    return object()\n"
+                "def test_dyn(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
         },
     )
     assert import_graph(root).lazy_cli_verified
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
         "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
         "tests/test_escaped_installer.py",
         "tests/test_fake_monkeypatch_double.py",
         "tests/test_helper_monkeypatch.py",
         "tests/test_rebound_monkeypatch.py",
     ]
     assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
         "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
         "tests/test_escaped_installer.py",
         "tests/test_fake_monkeypatch_double.py",
         "tests/test_helper_monkeypatch.py",
         "tests/test_reads_cached.py",
         "tests/test_reads_ctx_cached.py",
         "tests/test_rebound_monkeypatch.py",
+    ]
+
+    # An ancestor conftest.py aliasing `monkeypatch` via @pytest.fixture(name="monkeypatch")
+    # must fail closed for tests using install_cached_build_parser(monkeypatch).
+    root_conftest, app_cf = _lazy_cli_repo(
+        tmp_path / "conftest_alias",
+        {
+            "tests/_vcf_cli_helpers.py": verified_helper,
+            "tests/conftest.py": (
+                "import pytest\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+            "tests/test_reads_cached.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_r(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app_cf}/commands/vcf.py"], repository=root_conftest) == [
+        "tests/test_reads_cached.py"
     ]
 
     # Drifted install_cached_build_parser (forces eager) must disable lazy CLI narrowing.
@@ -2886,6 +2945,13 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
             lambda src: src.replace(
                 "    return _cached_parser_for((), (), True)\n",
                 "    return _cached_parser_for((), True)\n",
+            ),
+        ),
+        (
+            "executable_param_default",
+            lambda src: src.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, command_names, lazy=other.build_parser()):\n",
             ),
         ),
     ],
