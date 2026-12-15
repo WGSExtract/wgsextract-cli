@@ -700,3 +700,72 @@ def test_2291_a_buildless_y_vcf_fitting_the_guessed_fasta_only_warns(
     ]
     assert "needs the VCF's records" in rows[0]["message"]
     assert rows[0]["path"].endswith(REF_GENOME_FILENAMES["hg38"])
+
+
+def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When pre-#2676 yfull-tree/<version> matches all files while yfull-ybrowse-positions/<version>
+    has older mismatched sizes, preflight reports only yfull positions as missing."""
+    from wgsextract_cli.api._specs.lineage import LineageYParams
+    from wgsextract_cli.server.preflight_analysis_data import _yleaf_missing
+    from wgsextract_cli.ydna.yleaf_native import data, trees
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+
+    # Populate Yleaf prediction tables with matching sizes.
+    manifest = data.manifest()
+    pred_root = data.archive_root(manifest, library)
+    for name, meta in manifest["archives"]["hg_prediction_tables"]["files"].items():
+        path = pred_root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"0" * int(meta["size"]))
+
+    # Populate legacy yfull-tree/<version> with exact matching sizes (and stubbed sha256 for ensure_module).
+    yfull_meta = trees.tree_metadata("yfull")
+    legacy_tree = trees.legacy_module_root("yfull", "tree", library)
+    assert legacy_tree is not None
+    tree_files = yfull_meta["modules"]["tree"]["files"]
+    for name, meta in tree_files.items():
+        path = legacy_tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"t" * int(meta["size"]))
+
+    # Populate legacy yfull-ybrowse-positions/<version> with mismatched sizes from an older revision.
+    legacy_pos = trees.legacy_module_root("yfull", "positions", library)
+    assert legacy_pos is not None
+    pos_files = yfull_meta["modules"]["positions"]["files"]
+    for name in pos_files:
+        path = legacy_pos / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"old-short-payload")
+
+    sample = tmp_path / "sample.vcf"
+    sample.write_text("", encoding="utf-8")
+    missing = _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
+    assert [asset.label for asset in missing] == ["yfull positions"]
+    assert missing[0].download_target() == {
+        "kind": "analysis",
+        "id": "lineage/y",
+        "label": "Yleaf tree and marker tables",
+    }
+
+    # ensure_module must reuse verified legacy tree without attempting a download.
+    expected_by_path = {
+        (legacy_tree / name).resolve(): meta["sha256"]
+        for name, meta in tree_files.items()
+    }
+    monkeypatch.setattr(
+        data, "file_sha256", lambda p: expected_by_path.get(p.resolve(), "")
+    )
+    monkeypatch.setattr(
+        trees,
+        "download_file",
+        lambda *_a, **_kw: pytest.fail("should not download verified legacy module"),
+    )
+    assert trees.ensure_module("yfull", "tree", library) == legacy_tree

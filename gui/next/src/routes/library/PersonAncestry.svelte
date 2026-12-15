@@ -11,6 +11,7 @@
   import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
+  import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { text } from "../../strings.ts";
   import { taskHref } from "../../tasks/routes.ts";
   import { lineageEvidence } from "./model.ts";
@@ -27,6 +28,8 @@
     unavailable,
     retry,
     calc,
+    api,
+    onSubmitted,
   }: {
     person: Person;
     sources: GenomeFile[];
@@ -36,6 +39,8 @@
     unavailable: boolean;
     retry: () => void;
     calc?: PersonCalcRunner;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
   } = $props();
   const { remote } = desktopLocation();
   const proportions = $derived(results.find(({ job }) => job.op === "ancestry/admixture"));
@@ -134,6 +139,11 @@
                   progress={lineState.progress}
                   error={lineState.error}
                   optionsHref={lineOptionsHref}
+                  {api}
+                  onStarted={(id: string) => calc?.trackSubmitted(line.op, person.id, id)}
+                  onRetry={(onlineOnly?: OnlineOnlyApproval) =>
+                    lineSource?.path && void calc?.launch(line.op, person.id, lineSource.path, { onlineOnly })}
+                  onRepairSubmitted={onSubmitted}
                   compact
                 />
               {/if}
@@ -169,7 +179,17 @@
                 </div>
               {/if}
               {#if lineState?.error}
-                <PersonCalcStatus op={line.op} error={lineState.error} optionsHref={lineOptionsHref} compact />
+                <PersonCalcStatus
+                  op={line.op}
+                  error={lineState.error}
+                  optionsHref={lineOptionsHref}
+                  {api}
+                  onStarted={(id: string) => calc?.trackSubmitted(line.op, person.id, id)}
+                  onRetry={(onlineOnly?: OnlineOnlyApproval) =>
+                    lineSource.path && void calc?.launch(line.op, person.id, lineSource.path, { onlineOnly })}
+                  onRepairSubmitted={onSubmitted}
+                  compact
+                />
               {/if}
             </dd>
           {:else}
@@ -256,6 +276,12 @@
         progress={admixtureState.progress}
         error={admixtureState.error}
         optionsHref={admixtureOptionsHref}
+        {api}
+        onStarted={(id: string) => calc?.trackSubmitted("ancestry/admixture", person.id, id)}
+        onRetry={(onlineOnly?: OnlineOnlyApproval) =>
+          admixtureSource?.path &&
+          void calc?.launch("ancestry/admixture", person.id, admixtureSource.path, { onlineOnly })}
+        onRepairSubmitted={onSubmitted}
       />
     {/if}
     {#if unavailable}<button type="button" class="quiet" onclick={retry}>

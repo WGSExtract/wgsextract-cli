@@ -98,8 +98,13 @@
           {#if historic}<div>{historic}</div>{/if}
           {#if outcome.state === "failed" && outcome.job}
             <JobFailure job={outcome.job} inline />
-          {:else if outcome.state === "failed" && outcome.reason}
-            <FailureNotice diagnostic={{ message: outcome.reason }} inline />
+          {:else if outcome.state === "failed" && (outcome.diagnostic || outcome.reason)}
+            <FailureNotice
+              diagnostic={outcome.diagnostic ?? { message: outcome.reason }}
+              op={outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.op : ""}
+              fallback={outcome.reason}
+              inline
+            />
           {:else if outcome.reason}<div>{outcome.reason}</div>{/if}
         </div>
         {#if outcome.jobId}

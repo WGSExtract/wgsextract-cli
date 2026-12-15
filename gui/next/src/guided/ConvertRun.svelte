@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Conversion, ConversionParameters } from "./convert.ts";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { message } from "../locale.ts";
   import {
     conversionJobParams,
@@ -178,7 +179,18 @@
         </button>{/if}
     {:else if submission?.state === "rejected"}
       {#if submission.code === "path_not_allowed"}
-        <p role="alert">{message("next.ui.guided.convertRun.the-source-reference-or-output-path")}</p>
+        <FailureNotice
+          diagnostic={{
+            code: "path_not_allowed",
+            field: params?.outdir ? "outdir" : undefined,
+            path: params?.outdir,
+            message: message("next.ui.guided.convertRun.the-source-reference-or-output-path"),
+          }}
+          {op}
+          inline
+          announce="alert"
+          onFolderAllowed={() => activePreflight.recheck()}
+        />
       {:else if submission.code === "workspace_busy"}
         <p role="alert">{message("next.ui.guided.convertRun.the-workspace-is-busy-wait-for")}</p>
       {:else if submission.code === "stopping"}

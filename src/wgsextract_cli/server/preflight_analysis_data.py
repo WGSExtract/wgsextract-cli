@@ -84,6 +84,13 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
 
 
+def _asset_cached(asset: Any) -> bool:
+    return _cached(asset.extract_root, asset.files) or (
+        asset.legacy_extract_root is not None
+        and _cached(asset.legacy_extract_root, asset.files)
+    )
+
+
 def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
@@ -167,7 +174,7 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
             for asset in trees.tree_download_assets(
                 tree, build, library, use_panel=use_panel
             )
-            if not _cached(asset.extract_root, asset.files)
+            if not _asset_cached(asset)
         )
     return list(dict.fromkeys(missing))
 

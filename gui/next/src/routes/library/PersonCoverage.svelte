@@ -3,6 +3,7 @@
   import CoverageFacts from "../../coverage/CoverageFacts.svelte";
   import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
   import { desktopLocation } from "../../desktop-location.ts";
+  import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref, bytes } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
@@ -19,6 +20,8 @@
     select,
     installed = false,
     calc,
+    api,
+    onSubmitted,
     heading = $bindable(),
   }: {
     files: GenomeFile[];
@@ -27,6 +30,8 @@
     select: (id: string) => void;
     installed?: boolean;
     calc?: PersonCalcRunner;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
     heading?: HTMLHeadingElement;
   } = $props();
   const { remote } = desktopLocation();
@@ -105,6 +110,11 @@
         progress={calcState.progress}
         error={calcState.error}
         {optionsHref}
+        {api}
+        onStarted={(id: string) => calc?.trackSubmitted("info/calculate-coverage", scopeKey, id)}
+        onRetry={(onlineOnly?: OnlineOnlyApproval) =>
+          file.path && void calc?.launch("info/calculate-coverage", scopeKey, file.path, { onlineOnly })}
+        onRepairSubmitted={onSubmitted}
       />
     {/if}
     <CoverageFacts

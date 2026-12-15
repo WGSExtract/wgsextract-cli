@@ -4,6 +4,8 @@
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { SubmissionOrigin } from "../jobs/origin.ts";
   import type { Diagnostic } from "./api.ts";
+  import InlineRepairAction from "./InlineRepairAction.svelte";
+  import { canInlineRepair } from "./inline-repair.ts";
   import PublicDataPrompt from "./PublicDataPrompt.svelte";
   import { downloadTarget } from "./public-data.ts";
   import type { Params } from "./schema.ts";
@@ -38,6 +40,9 @@
     onPendingChange?: (pending: boolean) => void;
   } = $props();
   const download = $derived(downloadTarget(diagnostic));
+  const inlineRepair = $derived(
+    diagnostic?.repair && canInlineRepair(diagnostic.repair, op) ? diagnostic.repair : undefined
+  );
 </script>
 
 <div class="action-summary">
@@ -50,13 +55,13 @@
       {op}
       announce="status"
       inline
-      actions={download ? downloadAction : undefined}
+      actions={download || inlineRepair ? summaryActions : undefined}
       onFolderAllowed={onDownloaded}
     />
   {/if}
 </div>
 
-{#snippet downloadAction()}
+{#snippet summaryActions()}
   {#if download}
     <PublicDataPrompt
       target={download}
@@ -69,6 +74,17 @@
       {onStarted}
       {onDownloaded}
       {onPendingChange}
+    />
+  {/if}
+  {#if inlineRepair}
+    <InlineRepairAction
+      repair={inlineRepair}
+      code={diagnostic?.code}
+      {api}
+      {origin}
+      {disabled}
+      primary={!download}
+      onRepaired={onDownloaded}
     />
   {/if}
 {/snippet}

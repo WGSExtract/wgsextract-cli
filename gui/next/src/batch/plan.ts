@@ -1,3 +1,4 @@
+import type { Diagnostic } from "../tools/api.ts";
 import type { Params } from "../tools/schema.ts";
 
 export interface BatchPreparation {
@@ -15,7 +16,8 @@ export type BatchEligibility =
       query?: boolean;
       prepare?: (control: BatchPreparation) => Promise<void>;
     }
-  | { kind: "decision" | "redundant"; reason: string };
+  | { kind: "decision"; reason: string; diagnostic?: Partial<Diagnostic> }
+  | { kind: "redundant"; reason: string };
 
 export interface BatchItem {
   id: string;

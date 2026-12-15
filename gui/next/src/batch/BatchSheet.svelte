@@ -1,7 +1,10 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { onMount } from "svelte";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { text } from "../strings.ts";
+  import InlineRepairAction from "../tools/InlineRepairAction.svelte";
+  import { canInlineRepair } from "../tools/inline-repair.ts";
   import { batchText as t } from "./strings.ts";
   import { eligibleItems, groupItems, type BatchPlan } from "./plan.ts";
 
@@ -40,9 +43,33 @@
           <strong>{group.name}</strong>
           <ul>
             {#each group.items as item (item.id)}
+              {@const decisionDiag = item.eligibility.kind === "decision" ? item.eligibility.diagnostic : undefined}
+              {@const inlineRepair =
+                decisionDiag?.repair && canInlineRepair(decisionDiag.repair) ? decisionDiag.repair : undefined}
               <li>
                 <span class="filename">{item.label}</span>
-                <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span>
+                {#if decisionDiag}
+                  <FailureNotice
+                    diagnostic={decisionDiag}
+                    fallback={item.eligibility.kind === "decision" ? item.eligibility.reason : undefined}
+                    inline
+                    actions={inlineRepair ? repairAction : undefined}
+                  />
+                  {#snippet repairAction()}
+                    {#if inlineRepair}
+                      <InlineRepairAction
+                        repair={inlineRepair}
+                        code={decisionDiag.code}
+                        origin={{ surface: "batch", people: item.person ? [item.person.name] : undefined }}
+                        primary
+                      />
+                    {/if}
+                  {/snippet}
+                {:else}
+                  <span>
+                    {item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}
+                  </span>
+                {/if}
                 {#if item.warning}<span>{item.warning}</span>{/if}
                 {#if item.savedHref}<a class="ui-button" data-size="small" href={item.savedHref} onclick={close}>
                     {t.viewResult}

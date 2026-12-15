@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { analyses, analysisPeople } from "../src/batch/analyses.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
+import { classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
+import { indexRepair } from "../src/routes/library/repair-plan.ts";
+import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
+import type { Estimate } from "../src/tools/api.ts";
+import { canInlineRepair, inlineRepairLabel } from "../src/tools/inline-repair.ts";
+
+function makeEstimate(overrides: Partial<Estimate> = {}): Estimate {
+  return {
+    ready: false,
+    diagnostics: [],
+    steps: [],
+    output_bytes: null,
+    temp_bytes: null,
+    memory_bytes: null,
+    download_bytes: null,
+    uncertainty: [],
+    ...overrides,
+  };
+}
+
+function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
+  return {
+    id: "file-1",
+    name: "sample.vcf.gz",
+    location: "/fixture/sample.vcf.gz",
+    path: "/fixture/sample.vcf.gz",
+    tag: "VCF",
+    size_gb: 0.2,
+    status: "needs_fix",
+    ...overrides,
+  };
+}
+
+test("classifyCalcPreflight attaches PublicDataPrompt target and omits dead-end Reference data link for Yleaf/Haplogrep", () => {
+  const yPlan = makeEstimate({
+    diagnostics: [
+      {
+        code: "analysis_data_missing",
+        severity: "error",
+        message: "Missing local analysis data: yfull positions.",
+        download: { kind: "analysis", id: "lineage/y", label: "Yleaf tree and marker tables" },
+      },
+    ],
+  });
+  const yErr = classifyCalcPreflight(yPlan, "blocked", {
+    params: { input: "/fixture/ken.cram", download: false, network: "off" },
+    origin: { surface: "person", people: ["Ken McDonald"] },
+    inputName: "ken.cram",
+  });
+  assert.deepEqual(yErr.download, { kind: "analysis", id: "lineage/y", label: "Yleaf tree and marker tables" });
+  assert.equal(yErr.needsReferenceData, false);
+  assert.deepEqual(yErr.params, { input: "/fixture/ken.cram", download: false, network: "off" });
+  assert.deepEqual(yErr.origin, { surface: "person", people: ["Ken McDonald"] });
+  assert.equal(yErr.diagnostics?.length, 1);
+
+  const mtPlan = makeEstimate({
+    diagnostics: [
+      {
+        code: "analysis_data_missing",
+        severity: "error",
+        message: "Missing local analysis data: Haplogrep tree phylotree-fu-rcrs@1.2.",
+        download: { kind: "analysis", id: "lineage/mt", label: "Haplogrep tree phylotree-fu-rcrs@1.2" },
+      },
+    ],
+  });
+  const mtErr = classifyCalcPreflight(mtPlan, "blocked");
+  assert.equal(mtErr.download?.id, "lineage/mt");
+  assert.equal(mtErr.needsReferenceData, false);
+
+  const ancestryPlan = makeEstimate({
+    diagnostics: [
+      {
+        code: "analysis_data_missing",
+        severity: "error",
+        message: "Missing local analysis data: HGDP+1KG ancestry reference.",
+        download: { kind: "analysis", id: "ancestry/admixture", label: "HGDP+1KG ancestry reference" },
+      },
+    ],
+  });
+  const ancestryErr = classifyCalcPreflight(ancestryPlan, "blocked");
+  assert.equal(ancestryErr.download?.id, "ancestry/admixture");
+  assert.equal(ancestryErr.needsReferenceData, true);
+});
+
+test("onlineOnlyFromPlan extracts deduplicated filenames, reference folders, and digest", () => {
+  const plan = makeEstimate({
+    ready: true,
+    online_only_digest: "a".repeat(64),
+    online_only_references: ["/cloud/refs/hs38.fa"],
+    diagnostics: [
+      { code: "input_online_only", severity: "warning", path: "/cloud/ken.cram", message: "Online only" },
+      { code: "input_online_only", severity: "warning", path: "/cloud/ken.cram", message: "Duplicate" },
+    ],
+  });
+  const info = onlineOnlyFromPlan(plan, "fallback.cram", true);
+  assert.deepEqual(info, {
+    name: "ken.cram",
+    references: ["/cloud/refs/hs38.fa"],
+    digest: "a".repeat(64),
+    changed: true,
+  });
+  assert.equal(onlineOnlyFromPlan(makeEstimate({ ready: true }), "fallback.cram"), undefined);
+});
+
+test("canInlineRepair and inlineRepairLabel gate executable repairs and label stale indexes as Rebuild index", () => {
+  const indexHint = { op: "vcf/index" as const, path: "/fixture/a.vcf.gz", params: { input: "/fixture/a.vcf.gz" } };
+  assert.equal(canInlineRepair(indexHint, "lineage/y"), true);
+  assert.equal(canInlineRepair(indexHint, "vcf/index"), false);
+  assert.equal(
+    canInlineRepair({ op: "ref/library", path: "/ref", params: { install: "hs38" }, requires_consent: true }, ""),
+    false
+  );
+  assert.equal(canInlineRepair({ op: "ref/library-list", path: "/ref", params: {} }, ""), false);
+  assert.equal(inlineRepairLabel(indexHint, "index_stale"), "Rebuild index");
+  assert.equal(inlineRepairLabel(indexHint, "index_mismatch"), "Rebuild index");
+  assert.equal(inlineRepairLabel(indexHint, "index_missing"), "Build variant index");
+  assert.equal(
+    inlineRepairLabel({ op: "reads/sort", path: "/fixture/a.bam", params: { input: "/fixture/a.bam" } }),
+    "Coordinate-sort and index"
+  );
+});
+
+test("indexRepair handles stale indexes across VCF, gVCF, BCF, BAM, and CRAM", () => {
+  for (const [tag, name, expectedOp] of [
+    ["VCF", "significant_cnv_ladan.vcf.gz", "vcf/index"],
+    ["gVCF", "sample.g.vcf.gz", "vcf/index"],
+    ["BCF", "sample.bcf", "vcf/index"],
+    ["BAM", "sample.bam", "reads/index"],
+    ["CRAM", "sample.cram", "reads/index"],
+  ] as const) {
+    const repair = indexRepair(
+      makeFile({
+        tag,
+        name,
+        location: `/fixture/${name}`,
+        readiness: {
+          index: "stale",
+          coordinate_sorted: tag === "BAM" || tag === "CRAM" ? true : undefined,
+        },
+      })
+    );
+    assert.equal(repair.kind, "eligible", `${tag} stale index should be eligible`);
+    assert.equal(repair.op, expectedOp);
+    assert.deepEqual(repair.params, { input: `/fixture/${name}` });
+  }
+});
+
+test("batch analyses skip alignments with a stale index rather than failing later in preflight", () => {
+  const coverage = analyses.find((item) => item.op === "info/coverage-sample");
+  assert.ok(coverage);
+  const staleBam = makeFile({
+    id: "stale-bam",
+    name: "stale.bam",
+    tag: "BAM",
+    status: "ready",
+    location: "/fixture/stale.bam",
+    readiness: { index: "stale", coordinate_sorted: true },
+  });
+  const owner: Person = { id: "ladan", name: "Ladan", files: [staleBam] };
+  const [choice] = analysisPeople(coverage, [owner]);
+  assert.equal(choice?.source, undefined);
+  assert.match(choice?.reason ?? "", /index/i);
+});
+
+test("dependencyTarget preserves Person page return route for tool_missing", () => {
+  const from = "people/ken-mcdonald-203lwo";
+  const target = dependencyTarget(
+    { code: "tool_missing", severity: "error", tool: "samtools", message: "Missing samtools" },
+    from
+  );
+  assert.ok(target);
+  assert.match(target.href, /^\/next\/programs\?tool=samtools&from=people%2Fken-mcdonald-203lwo$/);
+  assert.deepEqual(dependencyLocation(target.href.slice("/next/".length)), { tool: "samtools", from });
+});

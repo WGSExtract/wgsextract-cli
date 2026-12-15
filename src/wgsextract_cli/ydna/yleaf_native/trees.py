@@ -174,6 +174,7 @@ class TreeDownloadAsset:
     files: dict[str, Any]
     size: int | None
     licenses: tuple[str, ...] = ()
+    legacy_extract_root: Path | None = None
 
 
 _LEGACY_ARCHIVE_NOTICES: tuple[tuple[str, str, str], ...] = (
@@ -219,6 +220,18 @@ def module_root(tree_id: str, module: str, library: Path | None = None) -> Path:
     key = spec["sha256"]
     base = Path(library or resolve_reference_library())
     return base / "yleaf" / "modules" / str(spec["folder"]) / str(key)
+
+
+def legacy_module_root(
+    tree_id: str, module: str, library: Path | None = None
+) -> Path | None:
+    """Pre-#2676 version-keyed module folder, checked read-only before re-downloading."""
+    if module == "polarity":
+        return None
+    meta = tree_metadata(tree_id)
+    spec = meta["modules"][module]
+    base = Path(library or resolve_reference_library())
+    return base / "yleaf" / "modules" / str(spec["folder"]) / str(meta["version"])
 
 
 def module_archive_path(tree_id: str, module: str, library: Path | None = None) -> Path:
@@ -304,6 +317,7 @@ def tree_download_assets(
                 files=spec["files"],
                 size=spec["size"] if isinstance(spec.get("size"), int) else None,
                 licenses=(licence,) if licence else (),
+                legacy_extract_root=legacy_module_root(tree_id, module, base),
             )
         )
     return found
@@ -318,6 +332,7 @@ def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Pat
     meta = tree_metadata(tree_id)
     spec: dict[str, Any] = meta["modules"][module]
     root = module_root(tree_id, module, library)
+    legacy = legacy_module_root(tree_id, module, library)
     label = (
         spec["folder"]
         if module == "polarity"
@@ -326,6 +341,8 @@ def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Pat
     files: dict[str, Any] = spec["files"]
     if verified(root, files):
         return root
+    if legacy is not None and verified(legacy, files):
+        return legacy
     from wgsextract_cli.core.network_policy import require_download
 
     require_download(f"{tree_id} {module} data")
@@ -333,6 +350,8 @@ def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Pat
     with build_lock(str(root.parent / f"{root.name}.lock")):
         if verified(root, files):
             return root
+        if legacy is not None and verified(legacy, files):
+            return legacy
         logging.info(spec["notice"])
         archive = module_archive_path(tree_id, module, library)
         try:

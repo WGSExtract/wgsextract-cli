@@ -336,11 +336,19 @@
       <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
     {:else if submission?.state === "rejected"}
       <FailureNotice
-        diagnostic={submission.code ? { code: submission.code } : undefined}
+        diagnostic={submission.code
+          ? {
+              code: submission.code,
+              ...(submission.code === "path_not_allowed" && outdir.trim()
+                ? { field: "outdir", path: outdir.trim() }
+                : {}),
+            }
+          : undefined}
         fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
         op={hirisplexOp}
         announce="alert"
         inline
+        onFolderAllowed={() => checks.recheck()}
       />
     {/if}
     <Preflight check={checks} op={hirisplexOp} part="notices" allowDownloads={false} />

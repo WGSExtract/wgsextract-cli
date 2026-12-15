@@ -9,6 +9,7 @@ const indexRecipes = {
   CRAM: { op: "reads/index", creates: "next.library.repair.cram", coordinate: true },
   VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
   gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
+  BCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
 
 function sortedCopyName(name: string) {

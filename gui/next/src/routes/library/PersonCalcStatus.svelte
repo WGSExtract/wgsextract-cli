@@ -1,11 +1,15 @@
 <script lang="ts">
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
-  import { fraction, type Job, type Progress } from "../../jobs/api.ts";
+  import { fraction, type Job, type JobsApi, type OnlineOnlyApproval, type Progress } from "../../jobs/api.ts";
   import { jobHref, percent } from "../../jobs/format.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { jobsText } from "../../jobs/text.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
+  import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
+  import { canInlineRepair } from "../../tools/inline-repair.ts";
+  import PublicDataPrompt from "../../tools/PublicDataPrompt.svelte";
   import type { PersonCalcLaunchError, PersonCalcOp } from "./person-calc.ts";
 
   let {
@@ -17,6 +21,10 @@
     error,
     optionsHref,
     compact = false,
+    api,
+    onStarted,
+    onRetry,
+    onRepairSubmitted,
   }: {
     op: PersonCalcOp;
     starting?: boolean;
@@ -26,8 +34,13 @@
     error?: PersonCalcLaunchError;
     optionsHref?: string;
     compact?: boolean;
+    api?: JobsApi;
+    onStarted?: (id: string) => void;
+    onRetry?: (onlineOnly?: OnlineOnlyApproval) => void;
+    onRepairSubmitted?: (id: string) => void;
   } = $props();
 
+  let onlineDialog = $state<HTMLDialogElement>();
   const progressClaims = getProgressClaims();
   const activeId = $derived(job?.id ?? jobId);
   const running = $derived(job ? job.status === "running" && !job.cancel_requested : false);
@@ -35,6 +48,9 @@
   $effect(() => (claimedId ? progressClaims.claim(claimedId) : undefined));
 
   const pct = $derived(progress?.fraction_scope === "step" ? undefined : fraction(progress));
+  const inlineRepair = $derived(
+    error?.diagnostic?.repair && canInlineRepair(error.diagnostic.repair, op) ? error.diagnostic.repair : undefined
+  );
   const statusText = $derived.by(() => {
     if (starting) return message("next.ui.guided.guidedRun.starting");
     if (job?.cancel_requested && job.status === "running") return jobsText.stopping;
@@ -58,8 +74,49 @@
   </div>
 {:else if error}
   <div class="calc-error" class:compact>
-    <FailureNotice diagnostic={error.diagnostic} {op} fallback={error.fallback} inline announce="alert">
+    <FailureNotice
+      diagnostic={error.diagnostic}
+      {op}
+      fallback={error.fallback}
+      inline
+      announce="alert"
+      onFolderAllowed={() => onRetry?.()}
+    >
       {#snippet actions()}
+        {#if error.download}
+          <PublicDataPrompt
+            target={error.download}
+            params={error.params}
+            origin={error.origin}
+            {api}
+            diagnostics={error.diagnostics}
+            primary
+            {onStarted}
+            onDownloaded={() => onRetry?.()}
+          />
+        {/if}
+        {#if error.onlineOnly && onRetry}
+          <button
+            type="button"
+            class="ui-button"
+            data-size="small"
+            data-kind="primary"
+            onclick={() => onlineDialog?.showModal()}
+          >
+            {text.downloadAndContinue}
+          </button>
+        {/if}
+        {#if inlineRepair}
+          <InlineRepairAction
+            repair={inlineRepair}
+            code={error.diagnostic?.code}
+            {api}
+            origin={error.origin}
+            primary={!error.download && !error.onlineOnly}
+            onSubmitted={onRepairSubmitted}
+            onRepaired={() => onRetry?.()}
+          />
+        {/if}
         {#if error.needsReferenceData}
           <a class="ui-button" data-size="small" href="/next/references/data">
             {message("next.shell.references")}
@@ -77,6 +134,15 @@
         {/if}
       {/snippet}
     </FailureNotice>
+    {#if error.onlineOnly && onRetry}
+      <OnlineOnlyDialog
+        bind:dialog={onlineDialog}
+        name={error.onlineOnly.name}
+        references={error.onlineOnly.references}
+        changed={error.onlineOnly.changed}
+        confirm={() => onRetry({ digest: error.onlineOnly?.digest })}
+      />
+    {/if}
   </div>
 {/if}
 

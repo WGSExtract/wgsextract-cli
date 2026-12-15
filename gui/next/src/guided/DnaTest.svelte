@@ -16,6 +16,7 @@
   import MicroarrayFormatMatrix from "./MicroarrayFormatMatrix.svelte";
   import { useMicroarrayResources } from "./microarray-resources.svelte.ts";
   import { usePreflight } from "./preflight.svelte.ts";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
   import {
@@ -476,11 +477,19 @@
         {message("next.ui.guided.dnaTest.resend-export")}
       </button>
     {:else if submission?.state === "rejected"}
-      <p role="alert">
-        {submission.pathNotAllowed
-          ? message("next.ui.guided.dnaTest.the-input-or-output-is-outside")
-          : message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
-      </p>
+      <FailureNotice
+        diagnostic={submission.pathNotAllowed
+          ? {
+              code: "path_not_allowed",
+              message: message("next.ui.guided.dnaTest.the-input-or-output-is-outside"),
+            }
+          : undefined}
+        fallback={message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
+        op="microarray"
+        inline
+        announce="alert"
+        onFolderAllowed={() => preflight.recheck()}
+      />
     {/if}
     <Preflight
       check={preflight}

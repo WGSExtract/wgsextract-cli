@@ -206,6 +206,7 @@
       {op}
       inline
       announce="alert"
+      onFolderAllowed={() => preflight.recheck()}
     />
   {/if}
 {/snippet}
