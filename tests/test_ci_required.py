@@ -104,18 +104,17 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
         '    echo "unexpected gh args: $*" >&2\n'
         "    exit 2\n"
         "fi\n"
-        'case "$2" in\n'
-        '    ""|-*)\n'
-        '        echo "invalid gh endpoint: $2" >&2\n'
-        "        exit 2\n"
-        "        ;;\n"
-        "esac\n"
+        'if [ "$2" != "repos/example/repo/pulls/27" ]; then\n'
+        '    echo "unexpected gh endpoint: $2" >&2\n'
+        "    exit 2\n"
+        "fi\n"
         "shift 2\n"
+        "jq_seen=0\n"
         "while [ $# -gt 0 ]; do\n"
         '    case "$1" in\n'
         "        --jq)\n"
-        "            if [ $# -lt 2 ]; then\n"
-        '                echo "missing value for --jq" >&2\n'
+        '            if [ "$jq_seen" -ne 0 ] || [ $# -lt 2 ]; then\n'
+        '                echo "unexpected --jq usage" >&2\n'
         "                exit 2\n"
         "            fi\n"
         '            case "$2" in\n'
@@ -124,6 +123,7 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
         "                    exit 2\n"
         "                    ;;\n"
         "            esac\n"
+        "            jq_seen=1\n"
         "            shift 2\n"
         "            ;;\n"
         "        *)\n"
@@ -132,6 +132,10 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
         "            ;;\n"
         "    esac\n"
         "done\n"
+        'if [ "$jq_seen" -ne 1 ]; then\n'
+        '    echo "missing required --jq argument" >&2\n'
+        "    exit 2\n"
+        "fi\n"
         "remaining=$(cat remaining)\n"
         'if [ "$remaining" -gt 0 ]; then\n'
         '    printf "%s\\n" "$((remaining - 1))" > remaining\n'
