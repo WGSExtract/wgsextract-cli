@@ -426,6 +426,38 @@ def test_ftp_same_length_replacement_with_new_mdtm_restarts_from_byte_zero(
     assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
 
 
+def test_ftp_recent_whole_second_mdtm_restarts_unpinned_to_prevent_same_second_splice(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    from datetime import UTC, datetime
+
+    old_payload = ftp_server.files["/pub/PR1.fa.gz"]
+    new_payload = bytes((i + 37) % 251 for i in range(len(old_payload)))
+    recent_mdtm = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = recent_mdtm
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    dest = tmp_path / "PR1.fa.gz"
+    partial = tmp_path / "PR1.fa.gz.partial"
+
+    cancel = threading.Event()
+    ftp_server.chunk_size = 64 * 1024
+    assert not downloads.download_file(
+        url,
+        str(dest),
+        progress_callback=lambda done, total, speed: cancel.set(),
+        cancel_event=cancel,
+        use_cache=False,
+    )
+    assert 0 < len(partial.read_bytes()) < len(old_payload)
+
+    # Same-second rewrite with identical whole-second MDTM must NOT REST-splice.
+    ftp_server.files["/pub/PR1.fa.gz"] = new_payload
+    ftp_server.commands.clear()
+    assert downloads.download_file(url, str(dest), use_cache=False)
+    assert dest.read_bytes() == new_payload
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+
 def test_ftp_fractional_mdtm_same_second_distinguishes_revisions(
     ftp_server: LoopbackFtpServer, tmp_path: Path
 ) -> None:

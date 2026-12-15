@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -2373,10 +2374,24 @@ func (m *Manager) completeWorker(
 			repair = parseRepairHint(rawRepair)
 		}
 		mj.rec.Result = cloneMap(result)
-		if rawCode, ok := result["exit_code"].(float64); ok {
+		switch rawCode := result["exit_code"].(type) {
+		case float64:
 			c := int(rawCode)
 			mj.rec.ExitCode = &c
-		} else {
+		case int:
+			c := rawCode
+			mj.rec.ExitCode = &c
+		case int64:
+			c := int(rawCode)
+			mj.rec.ExitCode = &c
+		case json.Number:
+			if iv, err := rawCode.Int64(); err == nil {
+				c := int(iv)
+				mj.rec.ExitCode = &c
+			} else {
+				mj.rec.ExitCode = cloneIntPtr(exitCode)
+			}
+		default:
 			mj.rec.ExitCode = cloneIntPtr(exitCode)
 		}
 

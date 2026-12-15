@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
@@ -346,6 +347,13 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 						case int:
 							iv := int64(v)
 							artSize = &iv
+						case json.Number:
+							if iv, err := v.Int64(); err == nil {
+								artSize = &iv
+							} else if fv, err := v.Float64(); err == nil {
+								iv := int64(fv)
+								artSize = &iv
+							}
 						}
 						break
 					}

@@ -825,17 +825,21 @@ func (s *Service) applyCoverageEnrichment(
 }
 
 func applyObservedSex(f *LibraryFile, observed *LibrarySex) bool {
+	return applyObservedSexWithOptions(f, observed, false)
+}
+
+func applyObservedSexWithOptions(f *LibraryFile, observed *LibrarySex, overwriteObserved bool) bool {
 	if f == nil || observed == nil || !sexEvidenceSupported(*observed) {
 		return false
 	}
-	if f.ObservedSex != nil && sexEvidenceSupported(*f.ObservedSex) {
+	if !overwriteObserved && f.ObservedSex != nil && sexEvidenceSupported(*f.ObservedSex) {
 		return false
 	}
 	obs := observed.Clone()
 	obs.Declared = false
 	f.ObservedSex = obs
 	if f.SexEvidence == nil || !f.SexEvidence.Declared {
-		if f.SexEvidence == nil || !sexEvidenceSupported(*f.SexEvidence) {
+		if overwriteObserved || f.SexEvidence == nil || !sexEvidenceSupported(*f.SexEvidence) {
 			f.Sex = obs.Value
 			f.SexEvidence = obs.Clone()
 		}
@@ -877,9 +881,6 @@ func (s *Service) applySexEnrichment(
 		for i := range files {
 			f := &files[i]
 			if !isSexEnrichableKind(f.Kind) || f.Status == StatusOnlineOnly || f.OnlineOnly {
-				continue
-			}
-			if f.ObservedSex != nil && sexEvidenceSupported(*f.ObservedSex) {
 				continue
 			}
 			path, ok := locs[f.ID]
@@ -926,7 +927,7 @@ func (s *Service) applySexEnrichment(
 		if !ok {
 			continue
 		}
-		if applyObservedSex(f, ev) {
+		if applyObservedSexWithOptions(f, ev, true) {
 			if pIdx, hasPerson := personIdxByFileID[fileID]; hasPerson {
 				dirtyPeople[pIdx] = struct{}{}
 			}

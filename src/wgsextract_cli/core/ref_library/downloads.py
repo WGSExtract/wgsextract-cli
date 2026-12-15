@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
+from datetime import UTC, datetime
 from email.message import Message
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
@@ -351,6 +352,23 @@ class _CancellableFTP(ftplib.FTP):
         self.set_watched_socket("data", None)
         self.set_watched_socket("ctrl", None)
         super().close()
+
+
+def _is_strong_ftp_mdtm(mdtm: str, *, now: datetime | None = None) -> bool:
+    """An FTP MDTM token is strong for unpinned REST resume when it carries
+    sub-second precision or is strictly older than 60 seconds (RFC 9110
+    section 8.8.2.2 weak-vs-strong timestamp rule), preventing same-second
+    upstream rewrites from splicing mixed bytes."""
+    if not mdtm:
+        return False
+    if "." in mdtm:
+        return True
+    try:
+        modified = datetime.strptime(mdtm[:14], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    current = now if now is not None else datetime.now(UTC)
+    return (current - modified).total_seconds() >= 60.0
 
 
 def _ftp_mdtm_token(ftp: ftplib.FTP, remote_path: str) -> str:
@@ -1036,7 +1054,7 @@ def _ftp_download(
         revision_matched = (
             total_size is not None
             and 0 < existing < total_size
-            and bool(served.mdtm)
+            and _is_strong_ftp_mdtm(served.mdtm)
             and known.same_as(served)
         )
         pin_authorized_resume = (

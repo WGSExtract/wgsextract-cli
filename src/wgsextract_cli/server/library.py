@@ -290,11 +290,16 @@ def _sex_evidence_supported(evidence: LibrarySex | None) -> bool:
     )
 
 
-def apply_observed_sex(file: LibraryFile, observed: LibrarySex | None) -> bool:
+def apply_observed_sex(
+    file: LibraryFile,
+    observed: LibrarySex | None,
+    *,
+    overwrite_observed: bool = False,
+) -> bool:
     """Attach verified observed sex to ``file`` without overriding a manual declaration."""
     if observed is None or not _sex_evidence_supported(observed):
         return False
-    if _sex_evidence_supported(file.get("observed_sex")):
+    if not overwrite_observed and _sex_evidence_supported(file.get("observed_sex")):
         return False
     normalized: LibrarySex = {
         "value": observed["value"],
@@ -305,7 +310,7 @@ def apply_observed_sex(file: LibraryFile, observed: LibrarySex | None) -> bool:
     file["observed_sex"] = normalized
     existing = file.get("sex_evidence")
     if existing is None or not existing["declared"]:
-        if not _sex_evidence_supported(existing):
+        if overwrite_observed or not _sex_evidence_supported(existing):
             file["sex"] = normalized["value"]
             file["sex_evidence"] = LibrarySex(
                 value=normalized["value"],
@@ -381,7 +386,7 @@ def apply_sex_enrichment(
             if file["status"] == "online_only" or file["kind"] in {"FASTQ", "unknown"}:
                 continue
             ev = evidences.get(file["id"])
-            if ev is not None and apply_observed_sex(file, ev):
+            if ev is not None and apply_observed_sex(file, ev, overwrite_observed=True):
                 sex_changed = True
         return sex_changed
 

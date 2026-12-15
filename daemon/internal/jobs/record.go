@@ -1281,6 +1281,12 @@ func redactRemoteResult(result map[string]any) map[string]any {
 	switch v := result["exit_code"].(type) {
 	case float64, int, int64:
 		out["exit_code"] = v
+	case json.Number:
+		if iv, err := v.Int64(); err == nil {
+			out["exit_code"] = iv
+		} else if fv, err := v.Float64(); err == nil {
+			out["exit_code"] = fv
+		}
 	}
 	if rawOutputs, ok := result["outputs"]; ok {
 		if outs := redactRemoteOutputs(rawOutputs); len(outs) > 0 {
@@ -1355,6 +1361,12 @@ func redactRemoteOutputs(raw any) []any {
 		switch sz := m["size_bytes"].(type) {
 		case float64, int, int64:
 			cp["size_bytes"] = sz
+		case json.Number:
+			if iv, err := sz.Int64(); err == nil {
+				cp["size_bytes"] = iv
+			} else if fv, err := sz.Float64(); err == nil {
+				cp["size_bytes"] = fv
+			}
 		}
 		if metrics, ok := m["metrics"].(map[string]any); ok {
 			safeMetrics := make(map[string]any)

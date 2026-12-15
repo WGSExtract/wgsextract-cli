@@ -646,3 +646,83 @@ func jsonNumberInt(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestPersistedRecordUseNumberPreservesOutputSizesAndRemoteProjections(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "derived.vcf.gz")
+	if err := os.WriteFile(outPath, []byte("original-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobsDir := filepath.Join(dir, "jobs")
+	if err := os.MkdirAll(jobsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawJob, err := json.Marshal(map[string]any{
+		"schema":   "wgsextract.job/1",
+		"id":       "11111111-2222-4333-8444-555555555555",
+		"op":       "call/small",
+		"kind":     "job",
+		"status":   "succeeded",
+		"created":  "2026-12-15T10:00:00Z",
+		"finished": "2026-12-15T10:01:00Z",
+		"result": map[string]any{
+			"status":    "ok",
+			"op":        "call/small",
+			"exit_code": 0,
+			"inputs":    []any{map[string]any{"path": filepath.Join(dir, "in.cram"), "role": "input"}},
+			"outputs": []any{
+				map[string]any{
+					"path":       outPath,
+					"kind":       "vcf",
+					"role":       "output",
+					"size_bytes": st.Size(),
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobsDir, "11111111-2222-4333-8444-555555555555.json"), rawJob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir: jobsDir,
+		Allowed: []string{dir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+
+	snap, err := mgr.Get("11111111-2222-4333-8444-555555555555")
+	if err != nil || snap == nil {
+		t.Fatalf("expected persisted record to reload via UseNumber(): err=%v", err)
+	}
+	// Remote projection must preserve json.Number exit_code and output size_bytes.
+	remote := snap.View(jobs.ViewOptions{RedactRemote: true})
+	if _, hasCode := remote.Result["exit_code"]; !hasCode {
+		t.Fatalf("remote projection dropped exit_code after UseNumber reload: %+v", remote.Result)
+	}
+	outs, _ := remote.Result["outputs"].([]any)
+	if len(outs) != 1 {
+		t.Fatalf("expected 1 remote output, got %+v", outs)
+	}
+	outMap, _ := outs[0].(map[string]any)
+	if _, hasSz := outMap["size_bytes"]; !hasSz {
+		t.Fatalf("remote projection dropped output size_bytes after UseNumber reload: %+v", outMap)
+	}
+
+	// Lineage lookup must preserve OutputSize from reloaded json.Number so a
+	// different-sized replacement file does NOT inherit stale job/source links.
+	srv := &Server{cfg: Config{NativeJobManager: mgr}}
+	lookup := srv.libraryLineageLookup(workspaceSnapshot{nativeJobs: mgr})
+	entries := lookup(context.Background())
+	if len(entries) != 1 || entries[0].OutputSize == nil || *entries[0].OutputSize != st.Size() {
+		t.Fatalf("libraryLineageLookup lost OutputSize on UseNumber reload: %+v", entries)
+	}
+}

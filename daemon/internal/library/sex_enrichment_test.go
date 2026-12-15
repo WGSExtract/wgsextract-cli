@@ -193,3 +193,69 @@ func TestSanitizeRemoteSexStrictAllowlist(t *testing.T) {
 		t.Fatalf("expected coverage sex fallback 'recorded evidence', got %q", redacted.People[0].Files[0].Coverage.SexEvidence.Method)
 	}
 }
+
+func TestApplySexEnrichmentReplacesNonDeclaredCachedObservation(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(Options{})
+	staleObs := &LibrarySex{Value: "Female", Method: "cached workspace observation", Confidence: "medium"}
+	lib := &Library{
+		People: []LibraryPerson{
+			{
+				ID:   "p-stale",
+				Name: "Stale Cached",
+				Files: []LibraryFile{
+					{
+						ID:          "f-stale",
+						Name:        "sample.cram",
+						Kind:        KindCRAM,
+						Status:      StatusReady,
+						Sex:         "Female",
+						SexEvidence: staleObs.Clone(),
+						ObservedSex: staleObs.Clone(),
+					},
+				},
+			},
+			{
+				ID:   "p-declared",
+				Name: "Declared Person",
+				Files: []LibraryFile{
+					{
+						ID:          "f-declared",
+						Name:        "declared.cram",
+						Kind:        KindCRAM,
+						Status:      StatusReady,
+						Sex:         "Female",
+						SexEvidence: &LibrarySex{Value: "Female", Method: "declared", Confidence: "high", Declared: true},
+						ObservedSex: staleObs.Clone(),
+					},
+				},
+			},
+		},
+	}
+	locs := map[string]string{
+		"f-stale":    "/tmp/sample.cram",
+		"f-declared": "/tmp/declared.cram",
+	}
+	stamps := map[string]FileStamp{
+		"f-stale":    {Size: 100, MtimeNs: 1},
+		"f-declared": {Size: 100, MtimeNs: 2},
+	}
+	lookup := func(_ context.Context, targets []CoverageFileTarget, _ func(string, FileStamp) string) map[string]*LibrarySex {
+		res := make(map[string]*LibrarySex, len(targets))
+		for _, target := range targets {
+			res[target.FileID] = &LibrarySex{Value: "Male", Method: "chrX/chrY depth", Confidence: "high"}
+		}
+		return res
+	}
+	if err := svc.applySexEnrichment(ctx, lib, locs, stamps, Options{}, nil, false, nil, lookup); err != nil {
+		t.Fatalf("applySexEnrichment: %v", err)
+	}
+	fStale := lib.People[0].Files[0]
+	if fStale.Sex != "Male" || fStale.ObservedSex == nil || fStale.ObservedSex.Value != "Male" || lib.People[0].SexEvidence == nil || lib.People[0].SexEvidence.Value != "Male" {
+		t.Fatalf("fresh detect-sex receipt did not replace non-declared cached observation: file=%+v person=%+v", fStale, lib.People[0].SexEvidence)
+	}
+	fDeclared := lib.People[1].Files[0]
+	if fDeclared.Sex != "Female" || !fDeclared.SexEvidence.Declared || fDeclared.ObservedSex.Value != "Male" {
+		t.Fatalf("manual declaration must stay authoritative while updating observed_sex: file=%+v", fDeclared)
+	}
+}
