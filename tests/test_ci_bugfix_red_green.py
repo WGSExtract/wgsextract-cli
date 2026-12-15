@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import importlib
 import json
 import os
 import py_compile
@@ -130,6 +131,242 @@ def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) ->
     )
 
     assert result.passed == {("tests.test_sample", "test_sample")}
+
+
+def test_2290_run_pytest_parallel_selection_and_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    commands: list[list[str]] = []
+
+    def fake_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    orig_import_module = importlib.import_module
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", fake_run)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            object()
+            if name in {"xdist", "xdist.plugin", "xdist.newhooks", "execnet"}
+            else orig_import_module(name, package)
+        ),
+    )
+
+    def capture(
+        targets: list[str],
+        *,
+        extra_args: tuple[str, ...] = (),
+        python_executable: str = sys.executable,
+        run_tree: Path = tree,
+    ) -> list[str]:
+        commands.clear()
+        run_pytest(
+            run_tree,
+            targets,
+            junit_path=tmp_path / "out.xml",
+            basetemp=tmp_path / "bt",
+            python_executable=python_executable,
+            extra_args=extra_args,
+        )
+        return commands[-1]
+
+    # Small batches (< 4 targets) stay serial with zero xdist overhead.
+    for small_targets in (
+        ["tests/test_a.py"],
+        ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"],
+        [f"tests/test_a.py::test_{i}" for i in range(4)],
+        [
+            "tests/test_a.py::test_1",
+            "tests/test_a.py::test_2",
+            "tests/test_b.py::test_1",
+            "tests/test_c.py::test_1",
+        ],
+    ):
+        cmd = capture(small_targets)
+        assert "-n" not in cmd
+        assert "--dist" not in cmd
+        assert "xdist" not in cmd
+
+    five_files = [f"tests/test_m{i}.py" for i in range(5)]
+
+    # >= 4 distinct files enable bounded xdist loadfile parallelism.
+    parallel_cmd = capture(five_files)
+    idx = parallel_cmd.index("xdist") - 1
+    assert parallel_cmd[idx : idx + 6] == [
+        "-p",
+        "xdist",
+        "-n",
+        "4",
+        "--dist",
+        "loadfile",
+    ]
+
+    # Worker count respects available CPUs and stays serial on 1-CPU hosts.
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    two_cpu_cmd = capture(five_files)
+    assert two_cpu_cmd[two_cpu_cmd.index("-n") + 1] == "2"
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)
+    assert "-n" not in capture(five_files)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+
+    # Caller-supplied xdist or explicit config-file flags always take precedence.
+    for override in (
+        ("-n", "0"),
+        ("-n2",),
+        ("--numprocesses=2",),
+        ("--dist=load",),
+        ("-p", "no:xdist"),
+        ("-c", "ci/pytest.ini"),
+        ("--config-file=ci/pytest.ini",),
+    ):
+        override_cmd = capture(five_files, extra_args=override)
+        assert override_cmd.count("--dist") <= 1
+        assert "loadfile" not in override_cmd
+
+    # PYTEST_ADDOPTS (xdist or explicit -c/--config-file) and repo config addopts disable auto-xdist cleanly.
+    for env_opt in ("-n0", "-c ci/pytest.ini", "--config-file=ci/pytest.ini"):
+        monkeypatch.setenv("PYTEST_ADDOPTS", env_opt)
+        env_cmd = capture(five_files)
+        assert "-n" not in env_cmd
+        assert "xdist" not in env_cmd
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+    for cfg_name, cfg_body in (
+        ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = "-p no:xdist"\n'),
+        ("pytest.ini", "[pytest]\naddopts = -n 0\n"),
+        ("tox.ini", "[pytest]\naddopts = -p no:xdist\n"),
+        ("setup.cfg", "[tool:pytest]\naddopts = --numprocesses=0\n"),
+    ):
+        cfg_tree = tmp_path / f"cfg-{cfg_name.replace('.', '_')}"
+        _write_files(cfg_tree, {cfg_name: cfg_body})
+        cfg_cmd = capture(five_files, run_tree=cfg_tree)
+        assert "-n" not in cfg_cmd
+        assert "xdist" not in cfg_cmd
+
+    # Missing or partially broken xdist (e.g. missing execnet) explicitly disables xdist autoload.
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            (_ for _ in ()).throw(ModuleNotFoundError(name))
+            if name == "execnet"
+            else orig_import_module(name, package)
+        ),
+    )
+    serial_cmd = capture(five_files)
+    assert "-n" not in serial_cmd
+    assert "--dist" not in serial_cmd
+    assert "no:xdist" in serial_cmd
+    assert "no:xdist.looponfail" in serial_cmd
+    assert "xdist" not in serial_cmd
+
+    # Confirmed xdist plugin startup failure (before JUnit XML) retries serially with -p no:xdist within remaining budget.
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            object()
+            if name in {"xdist", "xdist.plugin", "xdist.newhooks", "execnet"}
+            else orig_import_module(name, package)
+        ),
+    )
+    clock = [50.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    startup_calls: list[tuple[list[str], float]] = []
+    startup_junit = tmp_path / "startup-retry.xml"
+
+    def fake_startup_error(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        startup_calls.append((command, float(kwargs["timeout"])))  # type: ignore[arg-type]
+        if len(startup_calls) == 1:
+            clock[0] += 3.0
+            return subprocess.CompletedProcess(
+                command,
+                4,
+                "",
+                'ERROR: Error importing plugin "xdist": broken plugin entry point\n',
+            )
+        startup_junit.write_text(
+            '<testsuite><testcase classname="tests.test_m0" name="test_ok"/></testsuite>',
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(command, 0, ".", "")
+
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.subprocess.run", fake_startup_error
+    )
+    recovered = run_pytest(
+        tree,
+        five_files,
+        junit_path=startup_junit,
+        basetemp=tmp_path / "bt-startup",
+        timeout=10.0,
+    )
+    assert len(startup_calls) == 2
+    assert "-n" in startup_calls[0][0]
+    assert "-n" not in startup_calls[1][0]
+    assert "no:xdist" in startup_calls[1][0]
+    assert "no:xdist.looponfail" in startup_calls[1][0]
+    assert [t for _, t in startup_calls] == [10.0, 7.0]
+    assert recovered.exit_code == 0
+    assert recovered.passed == {("tests.test_m0", "test_ok")}
+
+    # Non-xdist startup failure (e.g. broken conftest.py) does NOT spuriously retry.
+    conftest_calls: list[list[str]] = []
+
+    def fake_conftest_error(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        conftest_calls.append(command)
+        return subprocess.CompletedProcess(
+            command,
+            4,
+            "",
+            "ImportError while loading conftest '/tmp/tests/conftest.py'.\n",
+        )
+
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.subprocess.run", fake_conftest_error
+    )
+    conftest_res = run_pytest(
+        tree,
+        five_files,
+        junit_path=tmp_path / "conftest-no-retry.xml",
+        basetemp=tmp_path / "bt-conftest",
+        timeout=10.0,
+    )
+    assert len(conftest_calls) == 1
+    assert conftest_res.exit_code == 4
+
+    # Non-default python_executable probes subprocess and falls back cleanly when missing.
+    probe_rc = [1]
+
+    def fake_probe_and_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        if "-c" in command:
+            return subprocess.CompletedProcess(command, probe_rc[0], "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.subprocess.run", fake_probe_and_run
+    )
+    missing_other = capture(five_files, python_executable="/fake/python-no-xdist")
+    assert "-n" not in missing_other
+    probe_rc[0] = 0
+    present_other = capture(five_files, python_executable="/fake/python-with-xdist")
+    assert present_other[present_other.index("-n") + 1] == "4"
 
 
 _FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
@@ -1948,6 +2185,515 @@ def test_2290_fixture_repo_skipped_tests_on_runner_fail(
         "fail",
         "green-green-skipped",
     )
+
+
+def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    # Subcase A: 5 distinct files with 1 collection error + 1 assertion red -> red-green via xdist.
+    repo, base = _make_fixture_repo(tmp_path / "mixed")
+    files_mixed: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+            "\n"
+            "def mul(a: int, b: int) -> int:\n"
+            "    return a * b\n"
+        ),
+        "tests/test_m0_import.py": (
+            "import os\n"
+            "from demo.calc import mul\n"
+            "\n"
+            "def test_mul_parallel():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert mul(3, 4) == 12\n"
+        ),
+        "tests/test_m1_red.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_parallel():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(2, 5):
+        files_mixed[f"tests/test_m{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx + 5}, 0) == {idx + 5}\n"
+        )
+    _write_files(repo, files_mixed)
+    head_mixed = _commit(repo, "fix add, add mul, and add 5 test files")
+    mixed_verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head_mixed,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert mixed_verdict.passed is True, mixed_verdict.summary
+    assert mixed_verdict.classification == "red-green", mixed_verdict.summary
+    assert mixed_verdict.red_tests == ("tests.test_m1_red::test_positive_sum_parallel",)
+    assert _worktree_count(repo) == 1
+
+    # Subcase B: 4 distinct files where only collection/import errors fail on parent -> red-green-collection.
+    repo_col, base_col = _make_fixture_repo(tmp_path / "collection")
+    files_col: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+            "\n"
+            "def mul(a: int, b: int) -> int:\n"
+            "    return a * b\n"
+        ),
+        "tests/test_c0_import.py": (
+            "import os\n"
+            "from demo.calc import mul\n"
+            "\n"
+            "def test_mul_only():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert mul(3, 4) == 12\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files_col[f"tests/test_c{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx + 2}, 0) == {idx + 2}\n"
+        )
+    _write_files(repo_col, files_col)
+    head_col = _commit(repo_col, "add mul with 4 test files and no assertion red")
+    col_verdict = verify_red_green(
+        repo=repo_col,
+        base=base_col,
+        head=head_col,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert col_verdict.passed is False, col_verdict.summary
+    assert col_verdict.classification == "red-green-collection", col_verdict.summary
+    assert "no assertion ran" in col_verdict.summary
+    assert _worktree_count(repo_col) == 1
+
+
+def test_2290_fixture_repo_parallel_falls_back_to_serial_without_xdist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    orig_import_module = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            (_ for _ in ()).throw(ModuleNotFoundError(f"No module named '{name}'"))
+            if name in {"xdist", "xdist.plugin", "xdist.newhooks", "execnet"}
+            else orig_import_module(name, package)
+        ),
+    )
+
+    repo, base = _make_fixture_repo(tmp_path)
+    files: dict[str, str | None] = {
+        "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+        "tests/test_s0_red.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_serial():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files[f"tests/test_s{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            f"    assert add({idx + 1}, 0) == {idx + 1}\n"
+        )
+    _write_files(repo, files)
+    head = _commit(repo, "fix add across 4 files without xdist")
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict.passed is True, verdict.summary
+    assert verdict.classification == "red-green", verdict.summary
+    assert verdict.red_tests == ("tests.test_s0_red::test_positive_sum_serial",)
+    assert _worktree_count(repo) == 1
+
+
+def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": (
+                "CRASH_ON_PARENT = True\n"
+                "def add(a: int, b: int) -> int:\n"
+                "    return a + b\n"
+            ),
+        },
+    )
+    base = _commit(repo, "parent where worker crashes mid-test")
+    files: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "CRASH_ON_PARENT = False\n"
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+        ),
+        "tests/test_crash0.py": (
+            "import os\n"
+            "from demo.calc import CRASH_ON_PARENT\n"
+            "\n"
+            "def test_worker_crash():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    if CRASH_ON_PARENT:\n"
+            "        os._exit(137)\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files[f"tests/test_crash_ok{idx}.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_ok_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx}, 0) == {idx}\n"
+        )
+    _write_files(repo, files)
+    head = _commit(repo, "avoid worker crash on head across 4 files")
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict.passed is False, verdict.summary
+    assert verdict.classification == "parent-error", verdict.summary
+    assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+    # Mixed result: parent worker crash alongside a genuine failing sibling STILL returns parent-error.
+    repo_mix, _ = _make_fixture_repo(tmp_path / "mixed-crash")
+    _write_files(
+        repo_mix,
+        {
+            "src/demo/calc.py": (
+                "CRASH_ON_PARENT = True\n"
+                "def add(a: int, b: int) -> int:\n"
+                "    return a - b\n"
+            ),
+        },
+    )
+    base_mix = _commit(repo_mix, "parent with both worker crash and add bug")
+    files_mix: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "CRASH_ON_PARENT = False\n"
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+        ),
+        "tests/test_crash0.py": (
+            "import os\n"
+            "from demo.calc import CRASH_ON_PARENT\n"
+            "\n"
+            "def test_worker_crash():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    if CRASH_ON_PARENT:\n"
+            "        os._exit(137)\n"
+        ),
+        "tests/test_crash_red1.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_failing_sibling():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(2, 4):
+        files_mix[f"tests/test_crash_ok{idx}.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_ok_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx}, 0) == {idx}\n"
+        )
+    _write_files(repo_mix, files_mix)
+    head_mix = _commit(repo_mix, "fix add and worker crash across 4 files")
+
+    mixed_verdict = verify_red_green(
+        repo=repo_mix,
+        base=base_mix,
+        head=head_mix,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert mixed_verdict.passed is False, mixed_verdict.summary
+    assert mixed_verdict.classification == "parent-error", mixed_verdict.summary
+    assert mixed_verdict.red_tests == ()
+    assert _worktree_count(repo_mix) == 1
+
+
+def test_2290_fixture_repo_parallel_respects_pytest_addopts_and_repo_addopts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    def build_serial_assert_files() -> dict[str, str | None]:
+        files: dict[str, str | None] = {
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_a0_red.py": (
+                "import os\n"
+                "from demo.calc import add\n"
+                "\n"
+                "def test_positive_sum_opt():\n"
+                "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+        }
+        for idx in range(1, 4):
+            files[f"tests/test_a{idx}_ok.py"] = (
+                "import os\n"
+                "from demo.calc import add\n"
+                "\n"
+                f"def test_zero_{idx}():\n"
+                "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+                f"    assert add({idx + 1}, 0) == {idx + 1}\n"
+            )
+        return files
+
+    # Case 1: PYTEST_ADDOPTS=-n0 disables auto-xdist and runs serially.
+    repo_env, base_env = _make_fixture_repo(tmp_path / "env-addopts")
+    _write_files(repo_env, build_serial_assert_files())
+    head_env = _commit(repo_env, "fix add across 4 files with PYTEST_ADDOPTS")
+    monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n0")
+    verdict_env = verify_red_green(
+        repo=repo_env,
+        base=base_env,
+        head=head_env,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict_env.passed is True, verdict_env.summary
+    assert verdict_env.classification == "red-green", verdict_env.summary
+    assert verdict_env.red_tests == ("tests.test_a0_red::test_positive_sum_opt",)
+    assert _worktree_count(repo_env) == 1
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+    # Case 2: pyproject.toml addopts = "-p no:xdist" disables auto-xdist and runs serially.
+    repo_cfg, _ = _make_fixture_repo(tmp_path / "repo-addopts")
+    _write_files(
+        repo_cfg,
+        {
+            "pyproject.toml": ('[tool.pytest.ini_options]\naddopts = "-p no:xdist"\n'),
+        },
+    )
+    base_cfg = _commit(repo_cfg, "repo disables xdist in pyproject.toml")
+    _write_files(repo_cfg, build_serial_assert_files())
+    head_cfg = _commit(repo_cfg, "fix add across 4 files with repo addopts")
+    verdict_cfg = verify_red_green(
+        repo=repo_cfg,
+        base=base_cfg,
+        head=head_cfg,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict_cfg.passed is True, verdict_cfg.summary
+    assert verdict_cfg.classification == "red-green", verdict_cfg.summary
+    assert verdict_cfg.red_tests == ("tests.test_a0_red::test_positive_sum_opt",)
+    assert _worktree_count(repo_cfg) == 1
+
+    # Case 3: PYTEST_ADDOPTS="-c ci/pytest.ini" conservatively skips auto-xdist.
+    repo_custom, _ = _make_fixture_repo(tmp_path / "custom-config")
+    _write_files(
+        repo_custom,
+        {"ci/pytest.ini": "[pytest]\naddopts = -p no:xdist\n"},
+    )
+    base_custom = _commit(repo_custom, "repo with explicit ci/pytest.ini")
+    _write_files(repo_custom, build_serial_assert_files())
+    head_custom = _commit(repo_custom, "fix add across 4 files with -c ci/pytest.ini")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/pytest.ini")
+    verdict_custom = verify_red_green(
+        repo=repo_custom,
+        base=base_custom,
+        head=head_custom,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict_custom.passed is True, verdict_custom.summary
+    assert verdict_custom.classification == "red-green", verdict_custom.summary
+    assert verdict_custom.red_tests == ("tests.test_a0_red::test_positive_sum_opt",)
+    assert _worktree_count(repo_custom) == 1
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+
+def test_2290_fixture_repo_parallel_broken_xdist_autoload_falls_back_with_no_xdist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    # A broken execnet on child PYTHONPATH crashes pytest11 xdist autoload unless -p no:xdist is passed.
+    repo, _ = _make_fixture_repo(tmp_path / "broken-autoload")
+    _write_files(
+        repo,
+        {
+            "src/execnet.py": "raise RuntimeError('broken execnet in child')\n",
+        },
+    )
+    base = _commit(repo, "parent with broken execnet shadowing xdist autoload")
+    files: dict[str, str | None] = {
+        "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+        "tests/test_bx0_red.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_recovered():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files[f"tests/test_bx{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            f"    assert add({idx + 1}, 0) == {idx + 1}\n"
+        )
+    _write_files(repo, files)
+    head = _commit(repo, "fix add across 4 files with broken child xdist autoload")
+
+    # Path A: startup-error serial fallback disables xdist autoload with -p no:xdist.
+    verdict_startup = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict_startup.passed is True, verdict_startup.summary
+    assert verdict_startup.classification == "red-green", verdict_startup.summary
+    assert verdict_startup.red_tests == (
+        "tests.test_bx0_red::test_positive_sum_recovered",
+    )
+    assert _worktree_count(repo) == 1
+
+    # Path B: failed _python_has_xdist probe ALSO disables xdist autoload with -p no:xdist.
+    orig_import_module = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            (_ for _ in ()).throw(ModuleNotFoundError(f"No module named '{name}'"))
+            if name == "execnet"
+            else orig_import_module(name, package)
+        ),
+    )
+    verdict_probe = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict_probe.passed is True, verdict_probe.summary
+    assert verdict_probe.classification == "red-green", verdict_probe.summary
+    assert verdict_probe.red_tests == (
+        "tests.test_bx0_red::test_positive_sum_recovered",
+    )
+    assert _worktree_count(repo) == 1
+
+
+def test_2290_fixture_repo_parallel_collection_mismatch_falls_back_to_serial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    repo, base = _make_fixture_repo(tmp_path)
+    files: dict[str, str | None] = {
+        "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+        "tests/test_cm0_mismatch.py": (
+            "import os\n"
+            "import pytest\n"
+            "\n"
+            "_WORKER = os.environ.get('PYTEST_XDIST_WORKER', '')\n"
+            "@pytest.mark.parametrize('x', [1] if _WORKER == 'gw0' else [1, 2])\n"
+            "def test_worker_divergent_collection(x):\n"
+            "    assert x > 0\n"
+        ),
+        "tests/test_cm1_red.py": (
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_after_retry():\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(2, 4):
+        files[f"tests/test_cm{idx}_ok.py"] = (
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            f"    assert add({idx + 3}, 0) == {idx + 3}\n"
+        )
+    _write_files(repo, files)
+    head = _commit(repo, "fix add alongside xdist-divergent collection module")
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict.passed is True, verdict.summary
+    assert verdict.classification == "red-green", verdict.summary
+    assert verdict.red_tests == ("tests.test_cm1_red::test_positive_sum_after_retry",)
+    assert _worktree_count(repo) == 1
 
 
 def test_2290_cli_verify_and_classify_outputs(

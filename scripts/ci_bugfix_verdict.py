@@ -27,6 +27,17 @@ PYTEST_IMPORT_ERROR_RE = re.compile(
     r'^(?:failed on (?:setup|teardown) with ")?'
     r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'
 )
+# Synthetic JUnit <error> emitted by pytest-xdist when a worker process dies.
+XDIST_WORKER_CRASH_RE = re.compile(
+    r'^(?:failed on (?:setup|teardown) with ")?'
+    r"(?:worker '[^']+' crashed while running '|(?:\[[^\]]+\]\s+)?node down:\s*)"
+)
+XDIST_OUTPUT_CRASH_RE = re.compile(
+    r"^(?:\[[^\]]+\]\s+node down:\s*.+|"
+    r"worker \S+ crashed and worker restarting disabled|"
+    r"maximum crashed workers reached:\s*.+)$",
+    re.MULTILINE,
+)
 
 VerdictClass = Literal[
     "red-green",
@@ -67,6 +78,7 @@ class ReplayRunResult:
     stdout: str = ""
     stderr: str = ""
     ambiguous: frozenset[CaseKey] = frozenset()
+    runner_errors: tuple[str, ...] = ()
 
     @property
     def clean_passed(self) -> frozenset[CaseKey]:
@@ -92,6 +104,7 @@ class ReplayRunResult:
             self.timed_out
             or self.collection_errors
             or self.failed
+            or self.runner_errors
             or self.exit_code not in (0, 5)
             or not self.clean_passed
         )
@@ -147,6 +160,7 @@ def combine_test_runs(runs: Sequence[ReplayRunResult]) -> ReplayRunResult:
         stdout="\n".join(run.stdout for run in runs if run.stdout),
         stderr="\n".join(run.stderr for run in runs if run.stderr),
         ambiguous=frozenset().union(*(run.ambiguous for run in runs)),
+        runner_errors=tuple(error for run in runs for error in run.runner_errors),
     )
 
 
@@ -199,6 +213,9 @@ def parse_junit(
             problem = case.find("failure")
         if problem is not None:
             message = problem.attrib.get("message", "") or (problem.text or "")
+            # Synthetic xdist worker-crash reports must never count as red assertions.
+            if problem.tag == "error" and XDIST_WORKER_CRASH_RE.match(message):
+                continue
             # Pytest reports test-body exceptions as failures and fixture
             # exceptions as errors; neither may turn a missing import into red.
             if (
@@ -217,6 +234,32 @@ def parse_junit(
         frozenset(skipped),
         tuple(collection_errors),
     )
+
+
+def parse_junit_runner_errors(
+    junit_path: Path,
+    *,
+    stdout: str = "",
+    stderr: str = "",
+) -> tuple[str, ...]:
+    """Return deduplicated runner/worker crash diagnostics from JUnit XML or output."""
+    errors: dict[str, None] = {}
+    if junit_path.is_file():
+        root = ET.parse(junit_path).getroot()
+        for case in root.iter("testcase"):
+            problem = case.find("error")
+            if problem is None:
+                continue
+            message = (
+                problem.attrib.get("message", "") or (problem.text or "")
+            ).strip()
+            if XDIST_WORKER_CRASH_RE.match(message):
+                errors[message.splitlines()[0]] = None
+    output = f"{stdout}\n{stderr}".strip()
+    if output:
+        for match in XDIST_OUTPUT_CRASH_RE.finditer(output):
+            errors[match.group(0).strip()] = None
+    return tuple(errors)
 
 
 def _format_case(case: CaseKey) -> str:
@@ -283,6 +326,7 @@ def evaluate_red_green(
     if (
         head_run.collection_errors
         or head_run.failed
+        or head_run.runner_errors
         or head_run.exit_code not in (0, 5)
     ):
         details: list[str] = []
@@ -297,17 +341,27 @@ def evaluate_red_green(
                 for _, name, msg in head_run.collection_errors[:3]
             )
             details.append(f"collection errors: {error_summary}")
+        if head_run.runner_errors:
+            runner_summary = "; ".join(
+                msg.splitlines()[0] for msg in head_run.runner_errors[:3] if msg
+            )
+            details.append(f"runner errors: {runner_summary}")
         tail = _stderr_tail(head_run)
         if tail != "no output":
             details.append(f"output: {tail}")
         suffix = f" [{'; '.join(details)}]" if details else ""
+        runner_part = (
+            f", runner_errors={len(head_run.runner_errors)}"
+            if head_run.runner_errors
+            else ""
+        )
         return RedGreenVerdict(
             outcome="fail",
             classification="head-failed",
             summary=(
                 "Changed tests did not pass cleanly on HEAD "
                 f"(exit {head_run.exit_code}, failed={len(head_run.failed)}, "
-                f"collection_errors={len(head_run.collection_errors)}).{suffix}"
+                f"collection_errors={len(head_run.collection_errors)}{runner_part}).{suffix}"
             ),
             targets=target_tuple,
         )
@@ -332,6 +386,17 @@ def evaluate_red_green(
         )
     if parent_run is None:
         raise ValueError("A passing HEAD run needs a parent run to compare")
+    if parent_run.runner_errors:
+        detail = "; ".join(parent_run.runner_errors[:3])
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="parent-error",
+            summary=(
+                f"A test worker crashed on the parent {parent} "
+                f"(exit {parent_run.exit_code}): {detail}"
+            ),
+            targets=target_tuple,
+        )
     # A case (or descendant subtest) under a skipped/todo or ambiguous ancestor
     # on either side cannot supply red or green evidence.
     parent_clean_failed = parent_run.clean_failed
