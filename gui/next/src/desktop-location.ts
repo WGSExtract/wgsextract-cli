@@ -33,6 +33,7 @@ type DesktopLocation = {
 
 type DesktopLocationInput = {
   installed: boolean;
+  remote?: () => boolean;
   settings: () => DesktopSettings | undefined;
   settingsStatus?: () => "loading" | "ready" | "error";
   settingsError?: () => boolean;
@@ -42,13 +43,14 @@ type DesktopLocationInput = {
 
 export function setDesktopLocation({
   installed,
+  remote,
   settings,
   settingsStatus,
   settingsError,
   patchSettings,
   jobs,
 }: DesktopLocationInput) {
-  const isRemote = () => settings()?.remote === true;
+  const isRemote = () => Boolean(remote?.()) || settings()?.remote === true;
   setContext<DesktopLocation>(locationKey, {
     installed,
     remote: isRemote,

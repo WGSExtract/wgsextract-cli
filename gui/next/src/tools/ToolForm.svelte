@@ -1,7 +1,9 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
   import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { desktopLocation } from "../desktop-location.ts";
+  import { useTaskSourceNavigation } from "../library-catalog-context.ts";
   import { activeLocale, message as uiText } from "../locale.ts";
   import {
     disallowedForDrafts,
@@ -10,7 +12,7 @@
     restrictionHeadline,
   } from "../use-type.ts";
   import { onMount, tick, untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
+  import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -31,9 +33,9 @@
     type Description,
   } from "./api.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
-  import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
+  import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourceFormats, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
-  import type { Library } from "../library.ts";
+  import type { GenomeFile, Library, Person } from "../library.ts";
   import { fieldType, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
@@ -78,6 +80,7 @@
     type ToolValidationContext,
   } from "./form-validation.ts";
   import * as toolSubmission from "./form-submission.ts";
+  import { applyInferredProperties, inferredToolProperties } from "./source-properties.ts";
 
   let {
     op,
@@ -130,6 +133,9 @@
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
   let multiInitialized = false;
+  const taskNav = useTaskSourceNavigation();
+  const manualFields = new SvelteSet<string>();
+  const autoFilledFields = new SvelteSet<string>();
   let multiSelected = $state<PickedSource[]>([]);
   let linkedMissing = $state(false);
   let linkedReviewReason = $state<LinkedReviewReason>();
@@ -196,6 +202,10 @@
   const isSource = (name: string) => primary.some((f) => f.name === name) || (op === "reads/align" && name === "r2");
   const sourceRows = $derived(trio.length ? [] : rows.filter(({ name }) => isSource(name)));
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
+  const singlePrimaryField = $derived.by(() => {
+    const only = primary.length === 1 ? primary[0] : undefined;
+    return only && fieldType(only.schema) !== "array" ? only.name : undefined;
+  });
   const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
   const choices = $derived(toolLibraryChoices(library, person, primary, op));
   const sources = $derived(selectedToolSources(choices, drafts));
@@ -313,6 +323,17 @@
         initialRecipeDrafts(op, slug, selector),
         repairDraft(op, repair, operation.params)
       );
+      const preserved = taskNav?.consumeManualDrafts(op, slug);
+      if (preserved) {
+        for (const [name, value] of Object.entries(preserved.drafts)) {
+          if (!Object.hasOwn(operation.params.properties, name)) continue;
+          drafts[name] = value;
+          manualFields.add(name);
+        }
+        if (preserved.mode && recipeMode(op, operation.params)?.options.some((opt) => opt.value === preserved.mode)) {
+          selectedMode = preserved.mode;
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted)
         loadError = error instanceof ApiError ? error.message : formText.couldNotLoadThisTool;
@@ -367,6 +388,98 @@
     invalidateCheck();
   });
 
+  $effect(() => {
+    if (!taskNav || !operation) return;
+    const formats = primaryInputs(op, operation.params).flatMap((field) => sourceFormats(op, field.name));
+    taskNav.setPrimaryFormats(formats);
+    return () => taskNav.setPrimaryFormats(undefined);
+  });
+
+  $effect(() => {
+    if (!taskNav) return;
+    taskNav.registerManualDrafts(() => {
+      const saved: Record<string, Draft> = {};
+      for (const name of manualFields) {
+        if (sourceFields.has(name) || ["sample", "proband_sample", "mother_sample", "father_sample"].includes(name))
+          continue;
+        const draft = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
+        if (draft !== undefined) saved[name] = draft;
+      }
+      const modeChoice = selectedMode || undefined;
+      return Object.keys(saved).length > 0 || modeChoice ? { op, slug, drafts: saved, mode: modeChoice } : undefined;
+    });
+    return () => taskNav.registerManualDrafts(undefined);
+  });
+
+  $effect(() => {
+    if (!taskNav) return;
+    taskNav.registerSameRoutePick((choice) => {
+      if (singlePrimaryField && drafts[singlePrimaryField] !== choice.path) update(singlePrimaryField, choice.path);
+    });
+    return () => taskNav.registerSameRoutePick(undefined);
+  });
+
+  $effect(() => {
+    if (!operation) return;
+    const currentLibrary = library;
+    if (multi) {
+      const first = multiSelected[0];
+      untrack(() => syncSourceProperties(first?.path, first?.file, first?.person, currentLibrary));
+      return;
+    }
+    const primaryPath = primary
+      .map(({ name }) => drafts[name])
+      .filter((value): value is string => typeof value === "string")
+      .flatMap((value) => value.split(/\r?\n/).map((line) => line.trim()))
+      .find(Boolean);
+    if (primaryPath) untrack(() => syncSourceProperties(primaryPath, undefined, undefined, currentLibrary));
+  });
+
+  function choosePrimaryLibrarySource(choice: LibrarySourceChoice) {
+    if (taskNav) {
+      taskNav.selectSource(choice);
+      return;
+    }
+    if (singlePrimaryField) update(singlePrimaryField, choice.path);
+  }
+
+  function firstPathFromDraft(value: Draft): string | undefined {
+    if (typeof value !== "string") return undefined;
+    return value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+  }
+
+  function syncSourceProperties(
+    path?: string,
+    file?: GenomeFile,
+    personObj?: Person,
+    activeLibrary: Library | undefined = library
+  ) {
+    if (!operation) return;
+    const inferred =
+      path || file
+        ? inferredToolProperties({
+            op,
+            schema: operation.params,
+            library: activeLibrary,
+            file,
+            person: personObj,
+            path,
+            rows,
+          })
+        : {};
+    const changed = applyInferredProperties({
+      inferred,
+      drafts,
+      errors,
+      autoFilled: autoFilledFields,
+      manualFields,
+    });
+    if (changed.length > 0) invalidateCheck(false);
+  }
+
   function chooseMulti(next: PickedSource[]) {
     multiInitialized = true;
     multiSelected = next;
@@ -374,6 +487,7 @@
     linkedMissing = false;
     syncSourcesUrl(next);
     if (multi) delete errors[multi.field];
+    syncSourceProperties(next[0]?.path, next[0]?.file, next[0]?.person);
     invalidateCheck(true);
   }
 
@@ -397,6 +511,10 @@
   }
 
   function update(name: string, value: Draft, edited = true) {
+    if (edited) {
+      manualFields.add(name);
+      autoFilledFields.delete(name);
+    }
     if (edited && sourceFields.has(name)) linkedReviewReason = undefined;
     const notice = applyToolDraftUpdate({
       op,
@@ -409,6 +527,9 @@
       modeOptions: mode?.options,
       rows,
     });
+    if (primary.some((field) => field.name === name)) {
+      syncSourceProperties(firstPathFromDraft(value));
+    }
     if (notice !== undefined) inputNotice = notice;
     invalidateCheck(edited);
   }
@@ -733,6 +854,7 @@
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}
+    onChooseLibrary={field.name === singlePrimaryField ? choosePrimaryLibrarySource : undefined}
   />
 {/snippet}
 

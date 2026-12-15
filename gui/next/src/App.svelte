@@ -70,6 +70,7 @@
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
+  import { provideLibraryCatalog } from "./library-catalog-context.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import LazyView from "./LazyView.svelte";
   import {
@@ -221,11 +222,17 @@
 
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
+    remote: () => remote,
     settings: () => desktopSettings,
     settingsStatus: () => desktopSettingsStatus,
     settingsError: () => desktopError,
     patchSettings: patchDesktop,
     jobs,
+  });
+  provideLibraryCatalog({
+    people: () => orderedPeople,
+    unassigned: () => unassigned,
+    loading: () => loadState === "loading",
   });
   const batch = createBatchRun(
     () => jobs.jobs,

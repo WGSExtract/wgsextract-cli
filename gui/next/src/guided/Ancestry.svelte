@@ -2,8 +2,11 @@
   import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import { ChevronRight, ScanLine } from "@lucide/svelte";
+  import { findLibrarySourceByPath } from "../components/library-source-picker.ts";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
+  import { inferFileBuild, matchBuildChoice } from "../tools/source-properties.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
   import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
   import { taskText } from "../tasks/text.ts";
@@ -47,6 +50,9 @@
   let input = $state("");
   let reference = $state("");
   let build = $state<"" | "hg19" | "hg38" | "t2t">("");
+  let buildManual = false;
+  let buildAutoFilled = false;
+  const catalog = useLibraryCatalog();
   const source = $derived(ancestrySource(input));
   const bcf = $derived(/\.bcf$/i.test(input.trim()));
   const selectableFiles = $derived(
@@ -148,10 +154,31 @@
     if (path === input) return;
     input = path;
     reference = "";
-    build = "";
+    if (!buildManual) {
+      build = "";
+      buildAutoFilled = false;
+    }
     drafts = {};
     selectedAnalysis = undefined;
   }
+
+  $effect(() => {
+    if (source !== "kit") return;
+    const file =
+      assignment ?? (input ? findLibrarySourceByPath(catalog.people(), catalog.unassigned(), input)?.file : undefined);
+    const inferred = input ? inferFileBuild(file, input) : undefined;
+    const matched = inferred ? matchBuildChoice(inferred, ["hg19", "hg38", "t2t"]) : undefined;
+    untrack(() => {
+      if (buildManual) return;
+      if (matched && (!build || buildAutoFilled)) {
+        build = matched as "hg19" | "hg38" | "t2t";
+        buildAutoFilled = true;
+      } else if (!matched && buildAutoFilled) {
+        build = "";
+        buildAutoFilled = false;
+      }
+    });
+  });
 
   function chooseInput(path: string) {
     setInput(path);
@@ -259,6 +286,8 @@
             ] as const}
             value={build}
             change={(value: typeof build) => {
+              buildManual = true;
+              buildAutoFilled = false;
               build = value;
             }}
           />
