@@ -486,6 +486,16 @@ test(
           } finally {
             deleteGate.resolve();
           }
+
+          // Return to Ada and retry remove photo -> must not be stuck in "Removing photo…", succeeds and restores initials.
+          await sidebarAda.click();
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.getByRole("button", { name: "Remove photo" }).click();
+          await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
+          assert.equal(getDeleteCalls(), 2);
+          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
         }
       ),
     ]);

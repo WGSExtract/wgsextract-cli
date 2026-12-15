@@ -100,15 +100,15 @@ async function awaitClockedRequest(
     if (!startedRequest && isMatch(request)) startedRequest = request;
   };
   page.on("request", onRequest);
-  let paused = false;
+  let clockPaused = false;
   try {
     let startTime;
     for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
       const now = await page.evaluate(() => Date.now());
       try {
         startTime = now + leadMs;
+        clockPaused = true;
         await page.clock.pauseAt(startTime);
-        paused = true;
         break;
       } catch (error) {
         if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
@@ -135,13 +135,13 @@ async function awaitClockedRequest(
     }
     assert.ok(startedRequest, `Expected ${label} to start within ${maxBudgetMs}ms of fake time`);
     await page.clock.resume();
-    paused = false;
+    clockPaused = false;
     const settled = await startedRequest.response();
     assert.ok(settled, `Expected response for ${label}`);
     await settled.finished();
     return { request: startedRequest, response: settled };
   } finally {
-    if (paused) await page.clock.resume().catch(() => undefined);
+    if (clockPaused) await page.clock.resume().catch(() => undefined);
     page.off("request", onRequest);
   }
 }
@@ -1082,15 +1082,24 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           }
         ),
 
-        // Concurrent commercial task-gate checks (Steps 4, 6, 7 & 8).
+        // Concurrent commercial task-gate checks (Steps 4, 6, 7 & 8) after switching personal -> commercial in-app.
         withUseTypePage(
           { viewport: { width: 1100, height: 900 }, guardExternal: true },
           async ({ page, url, outbound }) => {
-            await installCommercialRoutes(page, "commercial");
+            const { getValues } = await installCommercialRoutes(page, "personal");
             await page.clock.install();
 
+            // Switch use_type from personal to commercial in-app without reloading before opening task forms.
+            await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+            await page
+              .getByRole("group", { name: "Intended use" })
+              .getByRole("radio", { name: /Commercial/ })
+              .click();
+            await page.getByRole("status").filter({ hasText: "Intended use saved." }).waitFor();
+            assert.equal(getValues().use_type, "commercial");
+
             // 4. Untouched schema default (Annotation chain includes REVEL) blocks until REVEL is removed!
-            await page.goto(`${url}/next/tasks`, { waitUntil: "domcontentloaded" });
+            await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
             await page.getByRole("link", { name: /Annotation chain/ }).click();
             await page.getByRole("button", { name: "https://sites.google.com/site/revelgenomics/" }).first().waitFor(); // locator-guard: dynamic — policy licence URL
             assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);

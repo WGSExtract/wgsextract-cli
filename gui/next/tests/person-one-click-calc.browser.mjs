@@ -37,15 +37,15 @@ async function waitForPostResponse(page, url, pathname, trigger) {
 
 async function awaitClockedSequence(page, url, trigger, steps) {
   const origin = new URL(url).origin;
-  let paused = false;
+  let clockPaused = false;
   let currentTime;
   try {
     for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
       const now = await page.evaluate(() => Date.now());
       try {
         currentTime = now + leadMs;
+        clockPaused = true;
         await page.clock.pauseAt(currentTime);
-        paused = true;
         break;
       } catch (error) {
         if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
@@ -110,9 +110,9 @@ async function awaitClockedSequence(page, url, trigger, steps) {
     }
 
     await page.clock.resume();
-    paused = false;
+    clockPaused = false;
   } finally {
-    if (paused) await page.clock.resume().catch(() => undefined);
+    if (clockPaused) await page.clock.resume().catch(() => undefined);
   }
 }
 
