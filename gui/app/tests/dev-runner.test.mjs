@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -134,10 +135,12 @@ test("a bundle edit restarts the development server once it settles", { timeout:
     await pause(quietMs);
     assert.equal(changes, 0);
     // A page and its strings saved together are one restart, not two.
-    await Promise.all([
+    const writes = await Promise.allSettled([
       writeFile(path.join(dir, "pages", "extract-vcf.json"), "{}"),
       writeFile(path.join(dir, "strings.en.toml"), ""),
     ]);
+    const failedWrite = writes.find((result) => result.status === "rejected");
+    if (failedWrite) throw failedWrite.reason;
     await eventually(() => changes > 0, 5000, pollMs);
     await pause(quietMs);
     assert.equal(changes, 1);
@@ -146,6 +149,28 @@ test("a bundle edit restarts the development server once it settles", { timeout:
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+function createFakeWatchImpl() {
+  let listener = null;
+  const fakeWatcher = new EventEmitter();
+  fakeWatcher.closed = false;
+  fakeWatcher.close = () => {
+    if (fakeWatcher.closed) return;
+    fakeWatcher.closed = true;
+    fakeWatcher.emit("close");
+  };
+  return {
+    watchImpl(_dir, _options, onEvent) {
+      listener = onEvent;
+      return fakeWatcher;
+    },
+    emit(event, filename) {
+      assert.ok(listener, "watchImpl listener was not registered");
+      listener(event, filename);
+    },
+    fakeWatcher,
+  };
+}
 
 test("#2722: watchBundle ignores delayed duplicate and metadata-only notifications after an edit settles", { timeout: 20000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dev-bundle-dup-"));
@@ -177,6 +202,141 @@ test("#2722: watchBundle ignores delayed duplicate and metadata-only notificatio
   } finally {
     watcher.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2722: watchBundle deterministically deduplicates identical-content notifications and streams large files", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = await mkdtemp(path.join(tmpdir(), "dev-bundle-det-"));
+  const pageFile = path.join(dir, "pages", "extract-vcf.json");
+  const largeFile = path.join(dir, "pages", "large.bin");
+  await mkdir(path.join(dir, "pages"));
+  const fake = createFakeWatchImpl();
+  let changes = 0;
+  const watcher = watchBundle(dir, () => { changes += 1; }, { debounceMs: 300, watchImpl: fake.watchImpl });
+  try {
+    // Coalesce a burst into one notification once debounce settles.
+    await writeFile(pageFile, "{}");
+    fake.emit("rename", "pages/extract-vcf.json");
+    t.mock.timers.tick(150);
+    assert.equal(changes, 0);
+    await writeFile(path.join(dir, "strings.en.toml"), "");
+    fake.emit("change", "strings.en.toml");
+    t.mock.timers.tick(299);
+    assert.equal(changes, 0);
+    t.mock.timers.tick(1);
+    assert.equal(changes, 1);
+
+    // Explicit delayed duplicate notification after settle must not trigger a second reload.
+    fake.emit("change", "pages/extract-vcf.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 1);
+
+    // Directory-level events caused by nested dotfiles must also be ignored.
+    await writeFile(path.join(dir, "pages", ".workspace-sync.json"), "{}");
+    fake.emit("change", "pages");
+    fake.emit("change", null);
+    t.mock.timers.tick(300);
+    assert.equal(changes, 1);
+
+    // Real edit (> 64 KiB to exercise multi-chunk streaming) triggers the next reload.
+    const largePayload = Buffer.alloc(130 * 1024, 0x61);
+    await writeFile(largeFile, largePayload);
+    fake.emit("change", "pages/large.bin");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 2);
+
+    // Trailing duplicate notification on unchanged large file is suppressed.
+    fake.emit("change", "pages/large.bin");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 2);
+
+    // Flipping a byte beyond the first 64 KiB chunk triggers a reload.
+    largePayload[129 * 1024] = 0x62;
+    await writeFile(largeFile, largePayload);
+    fake.emit("change", "pages/large.bin");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 3);
+
+    // Closing the watcher synchronously cancels any pending debounced flush.
+    await writeFile(pageFile, '{"title":"AfterClose"}');
+    fake.emit("change", "pages/extract-vcf.json");
+    watcher.close();
+    t.mock.timers.tick(300);
+    assert.equal(changes, 3);
+
+    // Root ENOTDIR (bundle path is a regular file) is treated as missing, not an error reload.
+    const fileRootFake = createFakeWatchImpl();
+    let fileRootChanges = 0;
+    const fileRootWatcher = watchBundle(pageFile, () => { fileRootChanges += 1; }, {
+      debounceMs: 300,
+      watchImpl: fileRootFake.watchImpl,
+    });
+    try {
+      fileRootFake.emit("change", "extract-vcf.json");
+      t.mock.timers.tick(300);
+      assert.equal(fileRootChanges, 0);
+    } finally {
+      fileRootWatcher.close();
+    }
+  } finally {
+    watcher.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2722: watchBundle clears lastSnapshot after unreadable-snapshot notifications so reverting triggers onChange", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fake = createFakeWatchImpl();
+  let current = { status: "ok", digest: "digest-A" };
+  let changes = 0;
+  const watcher = watchBundle("/virtual/bundle", () => { changes += 1; }, {
+    debounceMs: 300,
+    watchImpl: fake.watchImpl,
+    snapshotImpl: () => current,
+  });
+  try {
+    // Non-retryable error notifies onChange and clears lastSnapshot so reverting to A still notifies.
+    current = { status: "error" };
+    fake.emit("change", "pages/a.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 1);
+
+    current = { status: "ok", digest: "digest-A" };
+    fake.emit("change", "pages/a.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 2);
+
+    // Subsequent duplicate with digest-A is suppressed once digest-A is recorded again.
+    fake.emit("change", "pages/a.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 2);
+
+    // Retry exhaustion notifies onChange and clears lastSnapshot so reverting to A still notifies.
+    current = { status: "retry" };
+    fake.emit("change", "pages/a.json");
+    for (let retry = 0; retry < 5; retry++) {
+      t.mock.timers.tick(300);
+      assert.equal(changes, 2);
+    }
+    t.mock.timers.tick(300);
+    assert.equal(changes, 3);
+
+    current = { status: "ok", digest: "digest-A" };
+    fake.emit("change", "pages/a.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 4);
+
+    // Transient retry recovers once snapshot succeeds with a new digest.
+    current = { status: "retry" };
+    fake.emit("change", "pages/a.json");
+    t.mock.timers.tick(300);
+    assert.equal(changes, 4);
+    current = { status: "ok", digest: "digest-B" };
+    t.mock.timers.tick(300);
+    assert.equal(changes, 5);
+  } finally {
+    watcher.close();
   }
 });
 
