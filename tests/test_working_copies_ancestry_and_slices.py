@@ -71,7 +71,7 @@ def _cached_chry_ref(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Pa
     fai = cache_dir / "ref.fa.fai"
     ready = cache_dir / "ready"
     if not (ready.is_file() and ref.is_file() and fai.is_file()):
-        with build_lock(cache_dir / "ref.lock"):
+        with build_lock(str(cache_dir / "ref.lock")):
             if not (ready.is_file() and ref.is_file() and fai.is_file()):
                 chunk = b"A" * 100_000 + b"\n"
                 full_chunks, remainder = divmod(ybrowse.Y_LENGTH, 100_000)
