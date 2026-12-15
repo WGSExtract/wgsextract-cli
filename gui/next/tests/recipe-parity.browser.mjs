@@ -16,60 +16,71 @@ async function chooseRadio(page, name) {
   assert.ok(await radio.isChecked());
 }
 
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
 async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const before = getCount();
   const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    const settled = await response;
-    await settled.finished();
-    return settled;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+  void response.catch(() => undefined);
+  let advanced = 0;
+  while (getCount() === before && advanced < maxBudgetMs) {
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    if (getCount() > before) break;
+    const step = Math.min(tickMs, maxBudgetMs - advanced);
+    await page.clock.fastForward(step);
+    advanced += step;
   }
+  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+  const settled = await response;
+  await settled.finished();
+  return settled;
 }
 
 async function triggerDebouncedEstimate(page, trigger, matchRequest, expectedDelayMs = 400) {
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
   const tickMs = Math.min(200, Math.max(100, Math.floor(expectedDelayMs / 2)));
-  let matchedRequest = null;
+  const isMatch = (request) =>
+    new URL(request.url()).pathname === "/v1/estimate" && request.method() === "POST" && matchRequest(request);
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isMatch(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
   const response = page.waitForResponse(
-    (res) => {
-      if (new URL(res.url()).pathname !== "/v1/estimate" || res.request().method() !== "POST") return false;
-      if (!matchRequest(res.request())) return false;
-      matchedRequest = res.request();
-      return true;
-    },
+    (res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())),
     { timeout: 5_000 }
   );
+  void response.catch(() => undefined);
   try {
     await trigger();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
     let advanced = 0;
-    while (!matchedRequest && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (matchedRequest) break;
+    while (!startedRequest && advanced < maxBudgetMs) {
       const step = Math.min(tickMs, maxBudgetMs - advanced);
       await page.clock.fastForward(step);
       advanced += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
     }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
     const settled = await response;
     await settled.finished();
-    assert.ok(matchedRequest, `Expected /v1/estimate within ${maxBudgetMs}ms of fake time`);
-    return matchedRequest;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+    return startedRequest;
+  } finally {
+    page.off("request", onRequest);
   }
 }
 
@@ -89,33 +100,38 @@ async function setupHarness(t, schemas) {
   );
   const openPage = async ({ installClock = false } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-    if (installClock) await page.clock.install();
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(descriptions) } }));
-    await page.route("**/v1/ops/**", (route) =>
-      route.fulfill({ json: descriptions[new URL(route.request().url()).pathname.slice(8)] })
-    );
-    await page.route("**/v1/system", (route) =>
-      route.fulfill({ json: { architecture: "x86_64", gpu: "none", logical_cpus: 4, memory_bytes: null } })
-    );
-    await page.route("**/v1/estimate", (route) =>
-      route.fulfill({
-        json: {
-          ready: true,
-          diagnostics: [],
-          steps: [],
-          uncertainty: [],
-          output_bytes: null,
-          temp_bytes: null,
-          memory_bytes: null,
-          download_bytes: null,
-        },
-      })
-    );
-    const go = async (slug) => {
-      await page.goto(`${url}${toolTaskHref(slug)}`);
-      await page.getByRole("region", { name: "Input compatibility" }).waitFor();
-    };
-    return { page, go, url };
+    try {
+      if (installClock) await page.clock.install();
+      await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(descriptions) } }));
+      await page.route("**/v1/ops/**", (route) =>
+        route.fulfill({ json: descriptions[new URL(route.request().url()).pathname.slice(8)] })
+      );
+      await page.route("**/v1/system", (route) =>
+        route.fulfill({ json: { architecture: "x86_64", gpu: "none", logical_cpus: 4, memory_bytes: null } })
+      );
+      await page.route("**/v1/estimate", (route) =>
+        route.fulfill({
+          json: {
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            uncertainty: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+          },
+        })
+      );
+      const go = async (slug) => {
+        await page.goto(`${url}${toolTaskHref(slug)}`);
+        await page.getByRole("region", { name: "Input compatibility" }).waitFor();
+      };
+      return { page, go, url };
+    } catch (error) {
+      await page.close().catch(() => undefined);
+      throw error;
+    }
   };
   const withPage = async (fn, options = {}) => {
     const handle = await openPage(options);
@@ -150,7 +166,7 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
       dry_run: toggle,
     },
   });
-  await Promise.all([
+  await runConcurrent([
     withPage(
       async ({ page, go }) => {
         await go("align");
@@ -225,7 +241,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
     microarray: { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
   });
-  await Promise.all([
+  await runConcurrent([
     withPage(async ({ page, go }) => {
       await go("scores");
       await page.getByRole("checkbox", { name: /gnomAD/ }).check();
@@ -527,7 +543,7 @@ test(
         },
       },
     };
-    await Promise.all([
+    await runConcurrent([
       withPage(
         async ({ page, go }) => {
           await go("contamination");
@@ -595,7 +611,7 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     result: { outputs: [] },
   }));
 
-  await Promise.all(
+  await runConcurrent(
     targets.map(({ id, op, selector, tool, inputParam, guided }) =>
       withPage(
         async ({ page, url }) => {
@@ -712,7 +728,7 @@ test("#2181: live receipts preserve selectors without a dedicated tool slug", { 
     });
   }
 
-  await Promise.all([
+  await runConcurrent([
     // 1. Granite VCF quality check: live run -> View result -> Back to tool options preserves engine=granite.
     withPage(
       async ({ page, go }) => {

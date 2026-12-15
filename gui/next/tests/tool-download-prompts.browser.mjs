@@ -54,60 +54,71 @@ async function routePgsMissing(page, op, extraDiagnostics = () => []) {
 
 const GUIDED_PREVIEW_ARGS = ["--mock-guided"];
 
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
 async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const before = getCount();
   const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    const settled = await response;
-    await settled.finished();
-    return settled;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+  void response.catch(() => undefined);
+  let advanced = 0;
+  while (getCount() === before && advanced < maxBudgetMs) {
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    if (getCount() > before) break;
+    const step = Math.min(tickMs, maxBudgetMs - advanced);
+    await page.clock.fastForward(step);
+    advanced += step;
   }
+  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+  const settled = await response;
+  await settled.finished();
+  return settled;
 }
 
 async function triggerDebouncedEstimate(page, trigger, expectedDelayMs = 400, matchRequest = () => true) {
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
   const tickMs = Math.min(200, Math.max(75, Math.floor(expectedDelayMs / 2)));
-  let matched = false;
+  const isMatch = (request) =>
+    new URL(request.url()).pathname === "/v1/estimate" && request.method() === "POST" && matchRequest(request);
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isMatch(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
   const response = page.waitForResponse(
-    (res) => {
-      if (new URL(res.url()).pathname !== "/v1/estimate" || res.request().method() !== "POST") return false;
-      if (!matchRequest(res.request())) return false;
-      matched = true;
-      return true;
-    },
+    (res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())),
     { timeout: 5_000 }
   );
+  void response.catch(() => undefined);
   try {
     await trigger();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
     let advanced = 0;
-    while (!matched && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (matched) break;
+    while (!startedRequest && advanced < maxBudgetMs) {
       const step = Math.min(tickMs, maxBudgetMs - advanced);
       await page.clock.fastForward(step);
       advanced += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
     }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
     const settled = await response;
     await settled.finished();
-    assert.ok(matched, `Expected /v1/estimate within ${maxBudgetMs}ms of fake time`);
     return settled;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+  } finally {
+    page.off("request", onRequest);
   }
 }
 
@@ -189,7 +200,10 @@ test(
       route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
     );
 
-    await triggerDebouncedEstimate(page, () => page.goto(`${url}${fixtureToolHref("clinvar")}`));
+    await triggerDebouncedEstimate(page, async () => {
+      await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+      await page.getByRole("region", { name: "Tool actions" }).waitFor();
+    });
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download…" });
     await review.waitFor();
@@ -374,7 +388,7 @@ test(
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
       ["microarray", "microarray", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
     ];
-    const launches = await Promise.all(
+    const launches = await runConcurrent(
       cases.map(async ([slug, opId, host, licence]) => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
         try {
@@ -445,7 +459,10 @@ test(
             });
           });
 
-          await triggerDebouncedEstimate(page, () => page.goto(`${url}${fixtureToolHref(slug)}`));
+          await triggerDebouncedEstimate(page, async () => {
+            await page.goto(`${url}${fixtureToolHref(slug)}`);
+            await page.getByRole("region", { name: "Tool actions" }).waitFor();
+          });
           const actions = page.getByRole("region", { name: "Tool actions" });
           await actions.getByRole("button", { name: "Review download and run…" }).click();
           const dialog = page.getByRole("dialog", { name: "Review download and run" });
@@ -756,7 +773,10 @@ test(
       });
     });
 
-    await triggerDebouncedEstimate(page, () => page.goto(`${url}${fixtureToolHref("clinvar")}`));
+    await triggerDebouncedEstimate(page, async () => {
+      await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+      await page.getByRole("region", { name: "Tool actions" }).waitFor();
+    });
     const actions = page.getByRole("region", { name: "Tool actions" });
     await actions.getByRole("button", { name: "Review download…" }).click();
     const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });

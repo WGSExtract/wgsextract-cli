@@ -29,23 +29,19 @@ async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    const settled = await response;
-    await settled.finished();
-    return settled;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+  void response.catch(() => undefined);
+  let advanced = 0;
+  while (getCount() === before && advanced < maxBudgetMs) {
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    if (getCount() > before) break;
+    const step = Math.min(tickMs, maxBudgetMs - advanced);
+    await page.clock.fastForward(step);
+    advanced += step;
   }
+  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+  const settled = await response;
+  await settled.finished();
+  return settled;
 }
 
 async function desktopPage(t, settings, { installClock = false } = {}) {

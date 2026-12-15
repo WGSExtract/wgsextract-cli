@@ -10,115 +10,165 @@ import { readPanel } from "../scripts/ancestry-region-colours.mjs";
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 const SHARED_PREVIEW_ARGS = ["--mock-speed", "3600", "--mock-guided", "--mock-tool-jobs"];
 
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
 async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
-  let matched = false;
+  const isSavedRequest = (request) => {
+    const target = new URL(request.url());
+    return target.pathname === "/v1/jobs" && target.searchParams.has("source") && request.method() === "GET";
+  };
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isSavedRequest(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
   const savedResponse = page.waitForResponse(
-    (res) => {
-      const target = new URL(res.url());
-      if (target.pathname !== "/v1/jobs" || !target.searchParams.has("source") || res.request().method() !== "GET") {
-        return false;
-      }
-      matched = true;
-      return true;
-    },
+    (res) => (startedRequest ? res.request() === startedRequest : isSavedRequest(res.request())),
     { timeout: 10_000 }
   );
+  void savedResponse.catch(() => undefined);
   const libraryResponse = page.waitForResponse(
     (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET",
     { timeout: 10_000 }
   );
+  void libraryResponse.catch(() => undefined);
   try {
     await page.goto(href, waitUntil ? { waitUntil } : undefined);
     await (await libraryResponse).finished();
     if (ready) await ready();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
     const maxBudgetMs = 500;
     let advanced = 0;
-    while (!matched && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (matched) break;
+    while (!startedRequest && advanced < maxBudgetMs) {
       const step = Math.min(125, maxBudgetMs - advanced);
       await page.clock.fastForward(step);
       advanced += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
     }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(isSavedRequest, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected /v1/jobs?source=* to start within ${maxBudgetMs}ms of fake time`);
     const settled = await savedResponse;
     await settled.finished();
-    assert.ok(matched, `Expected /v1/jobs?source=* within ${maxBudgetMs}ms of fake time`);
     return settled;
-  } catch (error) {
-    void savedResponse.catch(() => undefined);
-    void libraryResponse.catch(() => undefined);
-    throw error;
+  } finally {
+    page.off("request", onRequest);
   }
 }
 
-async function triggerDebouncedResponse(page, trigger, matchResponse, expectedDelayMs) {
+async function triggerDebouncedResponse(page, trigger, matchRequest, expectedDelayMs) {
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
   const tickMs = Math.min(200, Math.max(75, Math.floor(expectedDelayMs / 2)));
-  let matched = false;
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && matchRequest(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
   const response = page.waitForResponse(
-    (res) => {
-      if (!matchResponse(res)) return false;
-      matched = true;
-      return true;
-    },
+    (res) => (startedRequest ? res.request() === startedRequest : matchRequest(res.request())),
     { timeout: 5_000 }
   );
+  void response.catch(() => undefined);
   try {
     await trigger();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
     let advanced = 0;
-    while (!matched && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (matched) break;
+    while (!startedRequest && advanced < maxBudgetMs) {
       const step = Math.min(tickMs, maxBudgetMs - advanced);
       await page.clock.fastForward(step);
       advanced += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
     }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(matchRequest, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected debounced request to start within ${maxBudgetMs}ms of fake time`);
     const settled = await response;
     await settled.finished();
-    assert.ok(matched, `Expected response within ${maxBudgetMs}ms of fake time`);
     return settled;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
+  } finally {
+    page.off("request", onRequest);
   }
 }
 
 async function submitAndAwaitGuidedJob(page, url, trigger, expectedIntervalMs = 2_000) {
+  const origin = new URL(url).origin;
   const isTerminal = (status) => ["succeeded", "failed", "cancelled", "interrupted"].includes(status);
+  const exactJobDetailPath = /^\/v1\/jobs\/[^/]+$/;
   const jobReads = new Map();
-  const onResponse = async (res) => {
-    if (res.request().method() !== "GET") return;
-    const pathname = new URL(res.url()).pathname;
-    if (!pathname.startsWith("/v1/jobs/")) return;
-    let body;
-    try {
-      body = await res.json();
-    } catch {
-      // Ignore non-JSON or aborted reads.
+  const entryFor = (pathname) => {
+    let entry = jobReads.get(pathname);
+    if (!entry) {
+      entry = { started: 0, terminal: false, pendingBodies: [], lastRequest: null };
+      jobReads.set(pathname, entry);
     }
-    const entry = jobReads.get(pathname) ?? { count: 0, terminal: false };
-    if (isTerminal(body?.status)) entry.terminal = true;
-    entry.count += 1;
-    jobReads.set(pathname, entry);
+    return entry;
   };
+  const onRequest = (request) => {
+    if (request.method() !== "GET") return;
+    const target = new URL(request.url());
+    if (target.origin !== origin || !exactJobDetailPath.test(target.pathname)) return;
+    const entry = entryFor(target.pathname);
+    entry.started += 1;
+    entry.lastRequest = request;
+  };
+  const onResponse = (res) => {
+    if (res.request().method() !== "GET") return;
+    const target = new URL(res.url());
+    if (target.origin !== origin || !exactJobDetailPath.test(target.pathname)) return;
+    const entry = entryFor(target.pathname);
+    const bodyRead = res
+      .json()
+      .then((body) => {
+        if (isTerminal(body?.status)) entry.terminal = true;
+      })
+      .catch(() => undefined);
+    entry.pendingBodies.push(bodyRead);
+  };
+  page.on("request", onRequest);
   page.on("response", onResponse);
+  const submittedPromise = page.waitForResponse(
+    (response) => {
+      const target = new URL(response.url());
+      return (
+        target.origin === origin &&
+        target.pathname === "/v1/ops/ancestry/admixture" &&
+        response.request().method() === "POST"
+      );
+    },
+    { timeout: 10_000 }
+  );
+  void submittedPromise.catch(() => undefined);
   try {
-    const [submitted] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === "/v1/ops/ancestry/admixture" && response.request().method() === "POST",
-        { timeout: 10_000 }
-      ),
-      trigger(),
-    ]);
+    await trigger();
+    const submitted = await submittedPromise;
     assert.equal(submitted.ok(), true, await submitted.text());
     const jobId = (await submitted.json()).id;
     const pathname = `/v1/jobs/${jobId}`;
+    const entry = entryFor(pathname);
     const firstDeadline = Date.now() + 5_000;
-    while (!(jobReads.get(pathname)?.count > 0) && Date.now() < firstDeadline) {
+    while (entry.started === 0 && Date.now() < firstDeadline) {
       await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
     }
-    if (jobReads.get(pathname)?.terminal) return submitted;
+    assert.ok(entry.started > 0, `Expected initial GET ${pathname}`);
+    while (entry.pendingBodies.length === 0 && Date.now() < firstDeadline) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    }
+    await Promise.all(entry.pendingBodies.slice());
+    if (entry.terminal) return submitted;
 
     // Wait for the fast mock server job (~1ms at --mock-speed 3600) to reach a terminal state before
     // advancing GuidedRun's 2s poll timer so a single poll observes the finished result.
@@ -128,34 +178,49 @@ async function submitAndAwaitGuidedJob(page, url, trigger, expectedIntervalMs = 
       if (isTerminal(snap?.status)) break;
       await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(resolve)));
     }
-    if (jobReads.get(pathname)?.terminal) return submitted;
+    await Promise.all(entry.pendingBodies.slice());
+    if (entry.terminal) return submitted;
 
-    const before = jobReads.get(pathname)?.count ?? 0;
+    const beforeStarted = entry.started;
     const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+    let polledRequest = null;
+    const trackPoll = (request) => {
+      if (polledRequest || request.method() !== "GET") return;
+      const target = new URL(request.url());
+      if (target.origin === origin && target.pathname === pathname) polledRequest = request;
+    };
+    page.on("request", trackPoll);
     const settled = page.waitForResponse(
-      (res) => new URL(res.url()).pathname === pathname && res.request().method() === "GET",
+      (res) => {
+        if (polledRequest) return res.request() === polledRequest;
+        const target = new URL(res.url());
+        return target.origin === origin && target.pathname === pathname && res.request().method() === "GET";
+      },
       { timeout: 5_000 }
     );
+    void settled.catch(() => undefined);
     try {
       let advanced = 0;
-      while ((jobReads.get(pathname)?.count ?? 0) === before && advanced < maxBudgetMs) {
+      while (entry.started === beforeStarted && advanced < maxBudgetMs) {
         await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if ((jobReads.get(pathname)?.count ?? 0) > before) break;
+        if (entry.started > beforeStarted) break;
         const step = Math.min(500, maxBudgetMs - advanced);
         await page.clock.fastForward(step);
         advanced += step;
       }
       assert.ok(
-        (jobReads.get(pathname)?.count ?? 0) > before,
-        `Expected poll of ${pathname} within ${maxBudgetMs}ms of fake time`
+        entry.started > beforeStarted,
+        `Expected poll of ${pathname} to start within ${maxBudgetMs}ms of fake time`
       );
-      await (await settled).finished();
-    } catch (error) {
-      void settled.catch(() => undefined);
-      throw error;
+      const response = await settled;
+      await response.finished();
+      await Promise.all(entry.pendingBodies.slice());
+    } finally {
+      page.off("request", trackPoll);
     }
     return submitted;
   } finally {
+    page.off("request", onRequest);
     page.off("response", onResponse);
   }
 }
@@ -226,7 +291,7 @@ test(
         pseudo
       );
     // The rendered results, not the page-wide load event, tell us when to check the colours.
-    const european = await Promise.all(
+    const european = await runConcurrent(
       profiles.map(async ({ person, file }) => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 1160 }, colorScheme: "light" });
         try {
@@ -315,12 +380,17 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
     if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
   });
 
+  const admixtureSchema = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+  );
+  void admixtureSchema.catch(() => undefined);
   await page.goto(`${url}/next/task/haplogroups`);
+  await (await admixtureSchema).finished();
   const source = page.getByLabel("Made from");
   await triggerDebouncedResponse(
     page,
     () => source.fill("/data/fixture.txt"),
-    (res) => new URL(res.url()).pathname === "/v1/estimate" && res.request().method() === "POST",
+    (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
     250
   );
   await page.getByText("From a microarray, so less exact than from a genome").waitFor();
@@ -363,10 +433,10 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await triggerDebouncedResponse(
     page,
     () => source.fill("/data/fixture.cram"),
-    (res) =>
-      new URL(res.url()).pathname === "/v1/estimate" &&
-      res.request().method() === "POST" &&
-      res.request().postDataJSON()?.op === "ancestry/admixture",
+    (req) =>
+      new URL(req.url()).pathname === "/v1/estimate" &&
+      req.method() === "POST" &&
+      req.postDataJSON()?.op === "ancestry/admixture",
     250
   );
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
@@ -400,6 +470,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
 
 test("#2301: guided Y-STR preflight and submission accept only schema fields", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, SHARED_PREVIEW_ARGS);
+  const origin = new URL(url).origin;
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.clock.install();
@@ -411,10 +482,15 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
   const defaultEstimate = await triggerDebouncedResponse(
     page,
     () => page.getByLabel("Choose what to do").selectOption("lineage/y-str"),
-    (response) =>
-      new URL(response.url()).pathname === "/v1/estimate" &&
-      response.request().method() === "POST" &&
-      response.request().postDataJSON()?.op === "lineage/y-str",
+    (request) => {
+      const target = new URL(request.url());
+      return (
+        target.origin === origin &&
+        target.pathname === "/v1/estimate" &&
+        request.method() === "POST" &&
+        request.postDataJSON()?.op === "lineage/y-str"
+      );
+    },
     250
   );
   assert.equal(defaultEstimate.ok(), true, await defaultEstimate.text());
@@ -423,20 +499,27 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
   const estimate = await triggerDebouncedResponse(
     page,
     () => page.getByRole("textbox", { name: "Output folder", exact: true }).fill("/chosen"),
-    (response) =>
-      new URL(response.url()).pathname === "/v1/estimate" &&
-      response.request().method() === "POST" &&
-      response.request().postDataJSON()?.params.outdir?.startsWith("/chosen/ancestry-"),
+    (request) => {
+      const target = new URL(request.url());
+      return (
+        target.origin === origin &&
+        target.pathname === "/v1/estimate" &&
+        request.method() === "POST" &&
+        request.postDataJSON()?.params.outdir?.startsWith("/chosen/ancestry-")
+      );
+    },
     250
   );
   assert.equal(estimate.ok(), true, await estimate.text());
-  const [submitted] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === "/v1/ops/lineage/y-str" && response.request().method() === "POST"
-    ),
-    page.getByRole("button", { name: "Read Y-STR markers" }).click(),
-  ]);
+  const submittedPromise = page.waitForResponse((response) => {
+    const target = new URL(response.url());
+    return (
+      target.origin === origin && target.pathname === "/v1/ops/lineage/y-str" && response.request().method() === "POST"
+    );
+  });
+  void submittedPromise.catch(() => undefined);
+  await page.getByRole("button", { name: "Read Y-STR markers" }).click();
+  const submitted = await submittedPromise;
   assert.equal(submitted.ok(), true, await submitted.text());
   const params = submitted.request().postDataJSON();
   assert.deepEqual(params, estimate.request().postDataJSON().params);
@@ -782,7 +865,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
     await gotoAndLoadSavedResults(page, href, options);
   }
 
-  await Promise.all([
+  await runConcurrent([
     // Alice flow: initial person page -> unavailable lineage -> forced override -> post-force person & Library views.
     (async () => {
       await withFixturePage(async (page) => {
@@ -803,7 +886,9 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get("op"), "sample/set");
 
-        await gotoWithSavedResults(page, `${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}`);
+        await gotoWithSavedResults(page, `${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}`, {
+          ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Alice" }).waitFor(),
+        });
         const lineage = page.getByRole("region", { name: "Lineage", exact: true });
         await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
         await lineage.getByText(/not meaningful: no Y chromosome detected.*chrX\/chrY depth/i).waitFor();
@@ -829,10 +914,10 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         await triggerDebouncedResponse(
           page,
           () => page.getByRole("combobox", { name: /Bypass the female-sample safeguard/ }).selectOption("true"),
-          (res) =>
-            new URL(res.url()).pathname === "/v1/estimate" &&
-            res.request().method() === "POST" &&
-            res.request().postDataJSON()?.params?.force === true,
+          (req) =>
+            new URL(req.url()).pathname === "/v1/estimate" &&
+            req.method() === "POST" &&
+            req.postDataJSON()?.params?.force === true,
           400
         );
         assert.equal((await forced.promise).input, "/data/sample.bam");
@@ -845,7 +930,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         assert.equal(await strip.getByText(/Not meaningful/).count(), 0);
       });
 
-      await Promise.all([
+      await runConcurrent([
         withFixturePage(async (page) => {
           await gotoWithSavedResults(page, `${url}/next/people/${slugFor("alice")}`);
           const history = page.getByRole("region", { name: "Ancestry and lineage results" });
@@ -936,9 +1021,9 @@ test(
     }
 
     async function withLinkPage(fn) {
-      const page = await browser.newPage();
       const opened = [];
       const unexpectedExternal = [];
+      const page = await browser.newPage();
       try {
         await page.clock.install();
         await page.addInitScript(() => {
@@ -1020,13 +1105,9 @@ test(
           const reply = page.waitForResponse(
             (res) => new URL(res.url()).pathname === "/api/docs/open" && res.request().method() === "POST"
           );
-          try {
-            await button.click();
-            await (await reply).finished();
-          } catch (error) {
-            void reply.catch(() => undefined);
-            throw error;
-          }
+          void reply.catch(() => undefined);
+          await button.click();
+          await (await reply).finished();
         };
         await fn({ page, opened, unexpectedExternal, clickExternal });
         assert.deepEqual(unexpectedExternal, []);
@@ -1035,7 +1116,7 @@ test(
       }
     }
 
-    await Promise.all([
+    await runConcurrent([
       // Guided Ancestry view displays long-form Y haplogroup (R1b1) while links prefer
       // the terminal marker (M-leaf), disclose destination + data before click, and fetch nothing until clicked.
       withLinkPage(async ({ page, opened, unexpectedExternal, clickExternal }) => {
@@ -1151,7 +1232,7 @@ test(
       uncertainty: [],
     };
 
-    await Promise.all([
+    await runConcurrent([
       (async () => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
         try {
@@ -1166,7 +1247,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam"),
-            (res) => new URL(res.url()).pathname === "/v1/estimate" && res.request().method() === "POST",
+            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
             250
           );
           await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
@@ -1181,7 +1262,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
-            (res) => new URL(res.url()).pathname === "/v1/estimate" && res.request().method() === "POST",
+            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
             250
           );
           await page.locator(".estimate-summary").nth(2).waitFor();
@@ -1212,7 +1293,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
-            (res) => new URL(res.url()).pathname === "/v1/estimate" && res.request().method() === "POST",
+            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
             250
           );
           await preview.locator(".estimate-summary").waitFor();
