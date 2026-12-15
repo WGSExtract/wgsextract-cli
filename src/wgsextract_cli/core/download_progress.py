@@ -224,9 +224,18 @@ class TransferRateTracker:
 
 
 def require_http_url(url: str, label: str = "download URL") -> None:
-    """Reject URL schemes that should not be opened by network download paths."""
+    """Reject URL schemes that should not be opened by HTTP download paths."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
+        raise ValueError(
+            f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
+        )
+
+
+def require_download_url(url: str, label: str = "download URL") -> None:
+    """Allow only supported network download URL schemes (HTTP, HTTPS, FTP)."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https", "ftp"}:
         raise ValueError(
             f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
         )

@@ -1,23 +1,26 @@
 from __future__ import annotations
 
 import dataclasses
+import ftplib
 import json
 import logging
 import os
 import re
 import shutil
+import socket
+import threading
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from email.message import Message
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Protocol
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urlparse, urlsplit
 from urllib.request import Request
 
-from wgsextract_cli.core import download_progress
+from wgsextract_cli.core import download_progress, operation_signals
 from wgsextract_cli.core.atomic_output import (
     output_publication_scope,
     publication_lock,
@@ -39,9 +42,10 @@ from wgsextract_cli.core.download_progress import (
     DownloadIncomplete,
     copy_response_to_file,
     redact_urls,
-    require_http_url,
+    require_download_url,
     retryable_http_status,
 )
+from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
@@ -84,6 +88,133 @@ DOWNLOAD_ATTEMPTS = _STORAGE_LIMITS.download_attempts
 # Failures that leave a usable .partial behind.
 _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
 _MAX_RELEASE_METADATA = 4 * 1024 * 1024
+_FTP_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_FTP_CANCEL_POLL_SECONDS = 0.1
+
+
+@dataclasses.dataclass(frozen=True)
+class _FtpTarget:
+    host: str
+    port: int
+    remote_path: str
+    username: str | None
+    password: str | None
+    origin: str
+
+
+def _parse_ftp_url(url: str) -> _FtpTarget:
+    """Validate an FTP download URL strictly to prevent command injection."""
+    if _FTP_CONTROL_CHAR_RE.search(url):
+        raise ValueError(
+            f"Invalid FTP download URL (control characters): {redact_urls(url)!r}"
+        )
+    parsed = urlsplit(url)
+    if parsed.scheme != "ftp":
+        raise ValueError(
+            f"Unsupported download URL scheme '{parsed.scheme}' for {redact_urls(url)!r}"
+        )
+    if parsed.query or parsed.fragment:
+        raise ValueError(
+            f"Invalid FTP download URL (query or fragment): {redact_urls(url)!r}"
+        )
+    host = parsed.hostname
+    if (
+        not host
+        or _FTP_CONTROL_CHAR_RE.search(host)
+        or _FTP_CONTROL_CHAR_RE.search(unquote(host))
+    ):
+        raise ValueError(
+            f"Invalid FTP download URL (missing or invalid host): {redact_urls(url)!r}"
+        )
+    port = parsed.port
+    if port is None:
+        port = 21
+    elif not 1 <= port <= 65535:
+        raise ValueError(
+            f"Invalid FTP download URL (port out of range): {redact_urls(url)!r}"
+        )
+    raw_user = parsed.username
+    raw_pass = parsed.password
+    username = unquote(raw_user) if raw_user is not None else None
+    password = unquote(raw_pass) if raw_pass is not None else None
+    for piece in (raw_user, raw_pass, username, password):
+        if piece is not None and _FTP_CONTROL_CHAR_RE.search(piece):
+            raise ValueError(
+                f"Invalid FTP download URL (invalid credentials): {redact_urls(url)!r}"
+            )
+    raw_path = parsed.path
+    remote_path = unquote(raw_path)
+    if (
+        not remote_path
+        or remote_path == "/"
+        or _FTP_CONTROL_CHAR_RE.search(raw_path)
+        or _FTP_CONTROL_CHAR_RE.search(remote_path)
+    ):
+        raise ValueError(
+            f"Invalid FTP download URL (missing or invalid path): {redact_urls(url)!r}"
+        )
+    host_netloc = parsed.netloc.rsplit("@", 1)[-1].lower()
+    return _FtpTarget(
+        host=host,
+        port=port,
+        remote_path=remote_path,
+        username=username,
+        password=password,
+        origin=f"ftp://{host_netloc}",
+    )
+
+
+def _ftp_check_cancel(cancel_event: CancelEvent | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise DownloadCancelled("Download cancelled by user.")
+    try:
+        operation_signals.checkpoint()
+    except operation_signals.Cancelled as exc:
+        raise DownloadCancelled(str(exc)) from exc
+
+
+class _FtpSocketResponse:
+    """Adapt an FTP passive data socket to ``copy_response_to_file``."""
+
+    def __init__(
+        self,
+        sock: socket.socket,
+        headers: Message,
+        *,
+        timeout: float,
+        cancel_event: CancelEvent | None,
+    ) -> None:
+        self._sock = sock
+        self._headers = headers
+        self._timeout = timeout
+        self._cancel_event = cancel_event
+
+    def info(self) -> Message:
+        return self._headers
+
+    def read(self, size: int = -1) -> bytes:
+        read_size = size if size > 0 else 1024 * 256
+        deadline = time.monotonic() + self._timeout
+        while True:
+            _ftp_check_cancel(self._cancel_event)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("FTP data connection timed out.")
+            wait = (
+                min(_FTP_CANCEL_POLL_SECONDS, remaining)
+                if self._cancel_event is not None
+                else remaining
+            )
+            self._sock.settimeout(wait)
+            try:
+                return self._sock.recv(read_size)
+            except TimeoutError:
+                if self._cancel_event is None:
+                    raise
+                continue
+            except OSError:
+                _ftp_check_cancel(self._cancel_event)
+                raise
 
 
 class DownloadChecksumError(WGSExtractError):
@@ -202,7 +333,9 @@ def download_file(
     require_download(Path(dest).name)
     if cancel_event is None:
         cancel_event = current().cancel
-    require_http_url(url, "download URL")
+    require_download_url(url, "download URL")
+    if urlsplit(url).scheme == "ftp":
+        _parse_ftp_url(url)
     if expected_sha256 is not None and not re.fullmatch(
         r"[a-fA-F0-9]{64}", expected_sha256
     ):
@@ -499,9 +632,11 @@ def _download_file(
             return True
 
     # A large file over several connections (servers that cap each one), unless
-    # an earlier single-connection attempt left a partial to resume.
+    # an earlier single-connection attempt left a partial to resume or the URL
+    # uses FTP (which transfers over a single passive binary data channel).
+    is_ftp = urlsplit(url).scheme == "ftp"
     single_partial = partial_path.exists() and not segments_path.exists()
-    if not single_partial:
+    if not is_ftp and not single_partial:
         remote = (
             None
             if not download_progress.SEGMENTED_SIZE_PROBES_ENABLED
@@ -581,6 +716,17 @@ def _download_file(
         if cancel_event and cancel_event.is_set():
             return False
         try:
+            if is_ftp:
+                return _ftp_download(
+                    url,
+                    dest,
+                    partial_dest,
+                    progress_callback,
+                    cancel_event,
+                    commit,
+                    checksum_hint,
+                    use_cache,
+                )
             return _urllib_download(
                 url,
                 dest,
@@ -615,6 +761,212 @@ def _download_file(
                     if remaining <= 0:
                         break
                     time.sleep(min(0.1, remaining))
+    return False
+
+
+def _ftp_download(
+    url: str,
+    dest: str,
+    partial_dest: str,
+    progress_callback: ProgressCallback | None,
+    cancel_event: CancelEvent | None,
+    commit: _CommitStaged,
+    checksum_hint: str | None,
+    use_cache: bool = True,
+) -> bool:
+    """One passive binary FTP attempt; interrupted transfers raise _RESUMABLE
+    and leave the .partial file for the next attempt to resume via REST."""
+    target = _parse_ftp_url(url)
+    approved_origins = current().public_http_origins
+    if approved_origins is not None:
+        if target.username is not None or target.password is not None:
+            raise NetworkRestricted(
+                "This request with embedded URL credentials is outside the "
+                "approved public download."
+            )
+        if target.origin not in approved_origins:
+            raise NetworkRestricted(
+                f"This request to {target.origin} is outside the approved "
+                "public download."
+            )
+
+    partial_path = Path(partial_dest)
+    source = read_source(partial_path)
+    known = source[1] if source is not None else segmented.Revision()
+
+    sock_lock = threading.Lock()
+    active_sockets: dict[str, socket.socket | None] = {"ctrl": None, "data": None}
+
+    def set_socket(kind: str, sock: socket.socket | None) -> None:
+        with sock_lock:
+            active_sockets[kind] = sock
+
+    def abort_sockets() -> None:
+        with sock_lock:
+            sockets = [s for s in active_sockets.values() if s is not None]
+        for sock in sockets:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+    unregister_cancel: Callable[[], None] | None = None
+    on_cancel = getattr(cancel_event, "on_cancel", None)
+    if callable(on_cancel):
+        unregister_cancel = on_cancel(abort_sockets)
+
+    ftp = ftplib.FTP(timeout=DOWNLOAD_TIMEOUT_SECONDS)
+    ftp.set_pasv(True)
+    data_sock: socket.socket | None = None
+    try:
+        _ftp_check_cancel(cancel_event)
+        ftp.connect(target.host, target.port, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+        set_socket("ctrl", ftp.sock)
+        _ftp_check_cancel(cancel_event)
+
+        if target.username is not None:
+            ftp.login(target.username, target.password or "")
+        else:
+            ftp.login()
+        _ftp_check_cancel(cancel_event)
+        ftp.voidcmd("TYPE I")
+        _ftp_check_cancel(cancel_event)
+
+        total_size: int | None = None
+        try:
+            probed = ftp.size(target.remote_path)
+            if probed is not None and probed >= 0:
+                total_size = probed
+        except (ftplib.error_perm, ftplib.error_reply, ValueError):
+            total_size = None
+        _ftp_check_cancel(cancel_event)
+
+        existing = partial_path.stat().st_size if partial_path.exists() else 0
+        same_size = known.size is None or known.size == total_size
+        if (
+            total_size is not None
+            and known.size == total_size
+            and existing == total_size
+            and existing > 0
+        ):
+            logging.info("%s is already fully downloaded.", Path(dest).name)
+            with suppress(ftplib.Error, OSError, EOFError):
+                ftp.quit()
+            return _finish_download(
+                url, dest, partial_dest, commit, checksum_hint, use_cache
+            )
+
+        initial_size = (
+            existing
+            if total_size is not None and same_size and 0 < existing < total_size
+            else 0
+        )
+        cmd = f"RETR {target.remote_path}"
+        if initial_size > 0:
+            try:
+                data_sock = ftp.transfercmd(cmd, rest=initial_size)
+            except (ftplib.error_perm, ftplib.error_reply):
+                _ftp_check_cancel(cancel_event)
+                logging.info(
+                    "%s: FTP server refused resume (REST); starting from scratch.",
+                    Path(dest).name,
+                )
+                initial_size = 0
+                data_sock = ftp.transfercmd(cmd)
+        else:
+            data_sock = ftp.transfercmd(cmd)
+        set_socket("data", data_sock)
+        _ftp_check_cancel(cancel_event)
+
+        whole = initial_size == 0
+        start = os.O_TRUNC if whole else os.O_APPEND
+        headers = Message()
+        if total_size is not None:
+            headers["Content-Length"] = str(max(0, total_size - initial_size))
+        response = _FtpSocketResponse(
+            data_sock,
+            headers,
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+            cancel_event=cancel_event,
+        )
+        try:
+            with (
+                reference_read(partial_path),
+                open_staged(
+                    partial_dest,
+                    os.O_WRONLY | os.O_CREAT | start,
+                    "wb" if whole else "ab",
+                    label=PARTIAL_LABEL,
+                ) as f,
+            ):
+                if whole:
+                    write_source(url, partial_path, segmented.Revision(size=total_size))
+                copy_response_to_file(
+                    response,
+                    f,
+                    initial_size=initial_size,
+                    resource_size=total_size,
+                    progress_callback=progress_callback,
+                    progress_label=Path(dest).name,
+                    cancel_event=cancel_event,
+                )
+        finally:
+            set_socket("data", None)
+            with suppress(OSError):
+                data_sock.close()
+            data_sock = None
+
+        _ftp_check_cancel(cancel_event)
+        completion = ftp.voidresp()
+        if completion[:3] not in {"226", "250"}:
+            raise ftplib.error_reply(completion)
+
+        if total_size is not None:
+            staged_size = partial_path.stat().st_size
+            if staged_size < total_size:
+                raise DownloadIncomplete(
+                    f"{Path(dest).name}: FTP transfer ended after "
+                    f"{staged_size} of {total_size} bytes"
+                )
+            if staged_size > total_size:
+                partial_path.unlink(missing_ok=True)
+                raise WGSExtractError(
+                    f"{Path(dest).name}: FTP transfer exceeded reported size "
+                    f"({staged_size} > {total_size} bytes)"
+                )
+
+        with suppress(ftplib.Error, OSError, EOFError):
+            ftp.quit()
+        return _finish_download(
+            url, dest, partial_dest, commit, checksum_hint, use_cache
+        )
+    except DownloadCancelled as e:
+        logging.info(redact_urls(str(e), sources=(url,)))
+    except DownloadChecksumError:
+        Path(partial_dest + ".source").unlink(missing_ok=True)
+        raise
+    except (OnlineOnlyError, NetworkRestricted):
+        raise
+    except _RESUMABLE:
+        if cancel_event and cancel_event.is_set():
+            return False
+        raise
+    except (ftplib.error_temp, EOFError) as e:
+        if cancel_event and cancel_event.is_set():
+            return False
+        raise ConnectionError(str(e)) from e
+    except (ftplib.Error, OSError, WGSExtractError) as e:
+        if cancel_event and cancel_event.is_set():
+            return False
+        logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
+    finally:
+        if unregister_cancel is not None:
+            unregister_cancel()
+        set_socket("data", None)
+        set_socket("ctrl", None)
+        if data_sock is not None:
+            with suppress(OSError):
+                data_sock.close()
+        with suppress(OSError):
+            ftp.close()
     return False
 
 

@@ -282,14 +282,14 @@ def _mirror_sources(source: str) -> list[str]:
 def _origin(source: str) -> str:
     url = urlsplit(source)
     if (
-        url.scheme not in {"http", "https", "fasp"}
+        url.scheme not in {"http", "https", "ftp", "fasp"}
         or not url.netloc
         or url.username is not None
         or url.password is not None
         or url.query
         or url.fragment
     ):
-        raise ValueError("Not a public HTTP resource URL")
+        raise ValueError("Not a public download resource URL")
     return f"{url.scheme}://{url.netloc.lower()}"
 
 
