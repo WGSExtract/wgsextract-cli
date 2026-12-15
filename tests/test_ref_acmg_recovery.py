@@ -33,24 +33,19 @@ def _http_publisher(monkeypatch: pytest.MonkeyPatch) -> Iterator[RangeServer]:
 
 @pytest.fixture
 def publishers(monkeypatch: pytest.MonkeyPatch) -> Iterator[RangeServer]:
-    """Lazy wrapper for the full ACMG publisher dataset (only loaded when
-    ``@needs_fastvep`` tests actually run)."""
+    """Fresh function-scoped HTTP server populated with the ACMG publisher
+    dataset (lazily loaded only when ``@needs_fastvep`` tests actually run)."""
     from tests.acmg_test_helpers import put_fastvep_on_path
-    from tests.test_ref_acmg_data import (
-        _PUBLISHER_ATTRS,
-        _reset_publishers_server,
-        _shared_publishers_server,
-    )
+    from tests.test_ref_acmg_data import _PUBLISHER_ATTRS, _base_publisher_data
 
     put_fastvep_on_path(monkeypatch)
-    server = _shared_publishers_server()
-    _reset_publishers_server(server)
-    for name, path in _PUBLISHER_ATTRS.items():
-        monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
-    try:
+    base_files, base_headers = _base_publisher_data()
+    with serving(None, {}) as server:
+        server.files = dict(base_files)
+        server.headers = dict(base_headers)
+        for name, path in _PUBLISHER_ATTRS.items():
+            monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
         yield server
-    finally:
-        server.drain()
 
 
 @pytest.fixture

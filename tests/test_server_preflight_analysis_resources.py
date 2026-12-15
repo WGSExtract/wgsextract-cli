@@ -2,11 +2,9 @@
 
 import contextlib
 import gzip
-import hashlib
 import json
 import os
 import shutil
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -14,14 +12,12 @@ from uuid import uuid4
 
 import pytest
 
-from tests import server_preflight_helpers
 from tests.consent_downloads import assert_reviewed_download
 from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
-from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import (
     aadr_resources,
     annotation_resources,
@@ -31,57 +27,8 @@ from wgsextract_cli.core import (
     resource_mirrors,
 )
 from wgsextract_cli.core.config import get_config_path, reload_settings
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
 from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _ensure_shared_wgsextractd_binary(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    """Share a single compiled ``wgsextractd`` binary across xdist workers."""
-    if not os.environ.get("PYTEST_XDIST_WORKER"):
-        return
-    if (
-        server_preflight_helpers._CACHED_DAEMON is not None
-        and server_preflight_helpers._CACHED_DAEMON.is_file()
-    ):
-        return
-    if any(
-        os.environ.get(key, "").strip()
-        for key in ("WGSE_DAEMON_BIN", "WGSEXTRACTD_BIN")
-    ):
-        return
-    if serve_cmd.find_wgsextractd() is not None:
-        return
-
-    from tests.vep_pgs_helpers import shared_basetemp_cache
-
-    checkout_key = hashlib.sha256(str(_REPO_ROOT).encode("utf-8")).hexdigest()[:16]
-    cache_dir = shared_basetemp_cache(
-        tmp_path_factory, f"wgsextractd_bin_{checkout_key}"
-    )
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    cached_bin = cache_dir / binary_name
-    ready_path = cache_dir / ".ready"
-    if ready_path.exists() and cached_bin.is_file():
-        server_preflight_helpers._CACHED_DAEMON = cached_bin
-        return
-    with build_lock(str(cache_dir / "build.lock")):
-        if ready_path.exists() and cached_bin.is_file():
-            server_preflight_helpers._CACHED_DAEMON = cached_bin
-            return
-        built = server_preflight_helpers.ensure_wgsextractd_binary()
-        tmp_bin = cache_dir / f"{binary_name}.tmp.{os.getpid()}"
-        tmp_ready = cache_dir / f".ready.tmp.{os.getpid()}"
-        shutil.copy2(built, tmp_bin)
-        os.replace(tmp_bin, cached_bin)
-        tmp_ready.write_bytes(b"ok\n")
-        os.replace(tmp_ready, ready_path)
-        server_preflight_helpers._CACHED_DAEMON = cached_bin
 
 
 @pytest.fixture(scope="module")
@@ -89,13 +36,15 @@ def _offline_native_daemon(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[tuple[Any, Path, Path]]:
     """Module-scoped native ``wgsextractd`` daemon shared across offline estimate tests."""
-    _ensure_shared_wgsextractd_binary(tmp_path_factory)
     shared_root = tmp_path_factory.mktemp("preflight_native_daemon")
     shared_config = shared_root / "config.toml"
     shared_config.write_text("", encoding="utf-8")
-    with config.scoped_config(shared_config):
-        with _serve(shared_root, [shared_root], network="off") as client:
-            yield client, shared_root, shared_config
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            client = stack.enter_context(
+                _serve(shared_root, [shared_root], network="off")
+            )
+        yield client, shared_root, shared_config
 
 
 @contextlib.contextmanager
@@ -110,6 +59,10 @@ def _daemon_case(
         yield client, case_dir, shared_config
     finally:
         shared_config.write_text("", encoding="utf-8")
+        try:
+            shutil.rmtree(case_dir)
+        except FileNotFoundError:
+            pass
 
 
 def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> None:
