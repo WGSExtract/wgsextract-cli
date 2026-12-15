@@ -1047,5 +1047,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		foundOutput = true
 	}
+	// Detailed info/chip with --no-html records structured metrics/details without
+	// writing an HTML file; accept it once input verification passed (while still
+	// verifying every output above whenever outputs were recorded).
+	if !foundOutput && job.Op == "info/chip" && len(job.Result.Outputs) == 0 {
+		return true
+	}
 	return foundOutput
 }

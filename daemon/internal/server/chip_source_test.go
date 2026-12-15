@@ -70,9 +70,16 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		},
 		"list_only": {
 			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
-			"inputs":  []any{},
+			"inputs":  []any{rawRec},
 			"outputs": []any{listHTMLRec},
 			"metrics": map[string]any{"revisions": 82},
+		},
+		"detailed_no_html": {
+			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
+			"inputs":  []any{rawRec},
+			"outputs": []any{},
+			"metrics": map[string]any{"probes": 1, "nocalls": 0, "build": "GRCh37"},
+			"details": map[string]any{"totals": map[string]any{"num_probes": 1, "nocalls": 0}},
 		},
 	}
 
@@ -165,12 +172,13 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. Even newer list_revisions-only run succeeds.
+	// 3. Even newer list_revisions-only run with the same tracked input and a valid
+	// known_chips.html output succeeds; only the detailed filter excludes it.
 	setClock(t0.Add(20 * time.Second))
 	listJob, err := mgr.Submit(jobs.SubmitRequest{
 		Op:     "info/chip",
 		Kind:   jobs.KindJob,
-		Params: map[string]any{"list_revisions": true, "_tag": "list_only"},
+		Params: map[string]any{"input": rawPath, "list_revisions": true, "detailed": false, "_tag": "list_only"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +193,25 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		t.Fatalf("expected earlier detailed info/chip job %s to survive newer non-detailed runs, got %v", detailedJob.ID(), got)
 	}
 
-	// 4. Replacing the file on disk invalidates the fingerprint so stale stats are NOT returned.
+	// 4. Newer --detailed --no-html run (no HTML outputs) is returned cleanly once its input verifies.
+	setClock(t0.Add(30 * time.Second))
+	detailedNoHTMLJob, err := mgr.Submit(jobs.SubmitRequest{
+		Op:     "info/chip",
+		Kind:   jobs.KindJob,
+		Params: map[string]any{"input": rawPath, "detailed": true, "html": false, "_tag": "detailed_no_html"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Wait(context.Background(), detailedNoHTMLJob.ID(), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	gotNoHTML := querySource(rawPath)
+	if len(gotNoHTML) != 1 || gotNoHTML[0]["id"] != detailedNoHTMLJob.ID() {
+		t.Fatalf("expected detailed --no-html info/chip job %s to be returned, got %v", detailedNoHTMLJob.ID(), gotNoHTML)
+	}
+
+	// 5. Replacing the file on disk invalidates the fingerprint so stale stats are NOT returned.
 	if err := os.WriteFile(rawPath, []byte("# replaced content\nrs9\t1\t9999\tGG\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
