@@ -309,6 +309,9 @@ test("#2732: isAnimatedImageBlob walks PNG chunks past 4 KiB metadata to detect 
   }
   avifBytes.set(new TextEncoder().encode("avis"), 64);
   assert.equal(await isAnimatedImageBlob(new Blob([avifBytes], { type: "image/avif" }), "anim.avif"), true);
+  // Declared size 0 extends to EOF per ISO BMFF.
+  avifBytes[3] = 0;
+  assert.equal(await isAnimatedImageBlob(new Blob([avifBytes], { type: "image/avif" }), "anim-eof.avif"), true);
 });
 
 test("#2732: decodePhotoForCrop fails closed and revokes the animated URL if first-frame freezing fails", async (t) => {

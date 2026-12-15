@@ -297,7 +297,8 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
 
 function isAnimatedAvifHeader(bytes: Uint8Array): boolean {
   if (bytes.length < 16 || !bytesMatchAscii(bytes, 4, "ftyp")) return false;
-  const boxSize = Math.min(bytes.length, readUint32BE(bytes, 0));
+  const declared = readUint32BE(bytes, 0);
+  const boxSize = declared === 0 ? bytes.length : Math.min(bytes.length, declared);
   if (boxSize < 16) return false;
   if (bytesMatchAscii(bytes, 8, "avis")) return true;
   for (let offset = 16; offset + 4 <= boxSize; offset += 4) {
