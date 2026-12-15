@@ -577,9 +577,17 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 2);
 
-    // Release manual A's delayed Unknown detail -> MUST NOT show inconclusive message over B!
+    // Release manual A's delayed Unknown detail -> await A's specific response + UI flush,
+    // and assert it does NOT show an inconclusive message over B!
+    const detailAResponse = page.waitForResponse((res) => res.url().endsWith(`/v1/jobs/${manualAId}`));
     releaseDetailA();
-    await page.waitForTimeout(200);
+    await detailAResponse;
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => resolve(undefined)))
+        )
+    );
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
     assert.equal(await page.getByText("Sample sex could not be determined from this file.").count(), 0);
   });

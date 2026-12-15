@@ -185,7 +185,7 @@ def sex_receipt(job: Job, resolve: PathResolver) -> SexReceipt | None:
     if (
         not isinstance(job_id, str)
         or not job_id
-        or job.get("op") not in SEX_OPERATIONS
+        or job.get("op") != DETECT_SEX
         or job.get("status") != "succeeded"
     ):
         return None
@@ -375,7 +375,7 @@ def build_sex_lookup(
                 continue
             if (
                 isinstance(raw, dict)
-                and raw.get("op") in SEX_OPERATIONS
+                and raw.get("op") == DETECT_SEX
                 and isinstance(raw.get("id"), str)
                 and isinstance(raw.get("status"), str)
                 and isinstance(raw.get("params"), dict)

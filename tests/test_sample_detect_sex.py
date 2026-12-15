@@ -339,9 +339,12 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
         json.dumps(sex_job), encoding="utf-8"
     )
     # Malformed job JSON alongside valid job must be cleanly skipped without
-    # raising KeyError or aborting lookup for valid receipts!
+    # raising KeyError/TypeError or aborting lookup for valid receipts!
     (jobs_root / "malformed-missing-fields.json").write_text(
         json.dumps({"op": "sample/detect-sex"}), encoding="utf-8"
+    )
+    (jobs_root / "malformed-unhashable-op.json").write_text(
+        json.dumps({"op": []}), encoding="utf-8"
     )
 
     def cov_lookup(
