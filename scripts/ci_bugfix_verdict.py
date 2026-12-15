@@ -175,10 +175,10 @@ def no_supported_tests_verdict(
             "only unsupported test files changed ("
             + ", ".join(other_tests[:3])
             + (", ..." if len(other_tests) > 3 else "")
-            + "); this runner checks Python and New UI tests"
+            + "); this runner checks Python and GUI tests"
         )
     else:
-        detail = "no test under tests/ or gui/next/tests/ changed"
+        detail = "no test under tests/, gui/next/tests/, or gui/app/tests/ changed"
     return RedGreenVerdict(
         outcome="fail",
         classification="no-tests",

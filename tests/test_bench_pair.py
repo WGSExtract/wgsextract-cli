@@ -64,21 +64,20 @@ def _wait_for_group_member(
                     assert os.getpgid(pid) == pgid
                 assert proc.is_running()
                 return proc
-        time.sleep(0.02)
+        time.sleep(0.005)
     raise AssertionError(f"grandchild did not write PID file within {timeout}s")
 
 
 def _spawn_stubborn_grandchild_cmd(pid_file: Path, *, ignore_sigterm: bool) -> str:
     """Return a shell command that spawns a grandchild writing its PID then sleeping."""
+    del pid_file
+    trap_cmd = "trap '' TERM; " if ignore_sigterm else ""
     grandchild = (
-        "import os, pathlib, signal, time; "
-        + ("signal.signal(signal.SIGTERM, signal.SIG_IGN); " if ignore_sigterm else "")
-        + "pathlib.Path(os.environ['BENCH_PID_FILE']).write_text(str(os.getpid()), encoding='utf-8'); "
-        + "time.sleep(60)"
+        f'{trap_cmd}printf "%s" "$$" > "$BENCH_PID_FILE.tmp" && '
+        'mv "$BENCH_PID_FILE.tmp" "$BENCH_PID_FILE" && '
+        "exec sleep 60"
     )
-    quoted_py = shlex.quote(sys.executable)
-    quoted_code = shlex.quote(grandchild)
-    return f"{quoted_py} -c {quoted_code} & wait"
+    return f"sh -c {shlex.quote(grandchild)} & wait"
 
 
 class _FakeClock:
@@ -183,7 +182,7 @@ def test_bench_pair_timeout_kills_and_reaps_stubborn_grandchild(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A shell timeout escalates SIGTERM -> SIGKILL across the whole process group."""
-    monkeypatch.setattr(bench_pair, "_TERM_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(bench_pair, "_TERM_GRACE_SECONDS", 0.05)
     pid_file = tmp_path / "grandchild.pid"
     env = dict(os.environ, BENCH_PID_FILE=str(pid_file))
     cmd = _spawn_stubborn_grandchild_cmd(pid_file, ignore_sigterm=True)
@@ -196,11 +195,9 @@ def test_bench_pair_timeout_kills_and_reaps_stubborn_grandchild(
         input: str | None = None,
         timeout: float | None = None,
     ) -> tuple[str, str]:
-        try:
-            return real_communicate(self, input=input, timeout=timeout)
-        except subprocess.TimeoutExpired:
+        if not captured:
             captured.append(_wait_for_group_member(pid_file, self.pid))
-            raise
+        return real_communicate(self, input=input, timeout=timeout)
 
     monkeypatch.setattr(subprocess.Popen, "communicate", capturing_communicate)
 
@@ -211,7 +208,7 @@ def test_bench_pair_timeout_kills_and_reaps_stubborn_grandchild(
                 shell=True,
                 cwd=tmp_path,
                 env=env,
-                timeout=1.0,
+                timeout=0.05,
                 verbose=False,
             )
 
@@ -226,7 +223,7 @@ def test_bench_pair_keyboard_interrupt_kills_grandchild_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """KeyboardInterrupt terminates and reaps the spawned shell process tree."""
-    monkeypatch.setattr(bench_pair, "_TERM_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(bench_pair, "_TERM_GRACE_SECONDS", 0.05)
     pid_file = tmp_path / "interrupt_grandchild.pid"
     env = dict(os.environ, BENCH_PID_FILE=str(pid_file))
     cmd = _spawn_stubborn_grandchild_cmd(pid_file, ignore_sigterm=False)
@@ -239,9 +236,9 @@ def test_bench_pair_keyboard_interrupt_kills_grandchild_tree(
         input: str | None = None,
         timeout: float | None = None,
     ) -> tuple[str, str]:
-        for _ in range(100):
+        for _ in range(500):
             try:
-                real_communicate(self, input=input, timeout=0.05)
+                real_communicate(self, input=input, timeout=0.01)
             except subprocess.TimeoutExpired:
                 if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip():
                     captured.append(_wait_for_group_member(pid_file, self.pid))
@@ -369,7 +366,7 @@ def test_bench_pair_waits_for_dying_orphan_after_sigkill_when_killpg_reports_gon
             if sig == sigkill:
                 sigkill_sent = True
                 proc.kill()
-                delayed_kill = threading.Timer(0.15, _cleanup_proc, args=(grandchild,))
+                delayed_kill = threading.Timer(0.05, _cleanup_proc, args=(grandchild,))
                 delayed_kill.start()
                 return
             if sig == 0 and sigkill_sent:

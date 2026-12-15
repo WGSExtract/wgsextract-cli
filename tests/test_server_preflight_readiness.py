@@ -5,18 +5,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     write_fasta,
 )
 from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
+from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index as bgzip_index
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
@@ -30,6 +33,36 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server import library_catalog
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_readiness_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _bgzip_file(source: Path, dest: Path, *, keep: bool = True) -> None:
+    if _pysam is not None:
+        with _pysam.BGZFile(str(dest), "wb") as sink:
+            sink.write(source.read_bytes())
+        if not keep:
+            source.unlink()
+        return
+    if keep:
+        with dest.open("wb") as stream:
+            run_command(["bgzip", "-c", source], stdout=stream)
+    else:
+        run_command(["bgzip", source])
+
 
 _SIMPLE_VCF = (
     "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
@@ -110,7 +143,7 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
         "alt00000\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
         encoding="utf-8",
     )
-    run_command(["bgzip", source])
+    _bgzip_file(source, Path(f"{source}.gz"), keep=False)
     with _serve(tmp_path, [folder]) as client:
         _, library = client.request("GET", "/library?include_unlisted=1")
         files = {
@@ -338,6 +371,28 @@ def _readiness_bam(
     length: int = 1000,
     checksum: str = "",
 ) -> None:
+    if _pysam is not None:
+        sq: list[dict[str, Any]] = [
+            {"SN": "1", "LN": length, **({"M5": checksum} if checksum else {})}
+        ]
+        if decoy:
+            sq.append({"SN": "decoy", "LN": 2000})
+        header = {"HD": {"VN": "1.6", "SO": sort}, "SQ": sq}
+        seq = "A" * 150
+        qual = _pysam.qualitystring_to_array("I" * 150)
+        with _pysam.AlignmentFile(str(path), "wb", header=header) as out:
+            for i in range(copies):
+                seg = _pysam.AlignedSegment(out.header)
+                seg.query_name = f"read{i}"
+                seg.flag = 0
+                seg.reference_id = 0
+                seg.reference_start = 19
+                seg.mapping_quality = 60
+                seg.cigar = ((0, 150),)
+                seg.query_sequence = seq
+                seg.query_qualities = qual
+                out.write(seg)
+        return
     sam = path.with_suffix(".sam")
     sam.write_text(
         f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:{length}"
@@ -834,7 +889,7 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\tTWO\n" + tail,
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "synthetic.vcf.gz")
     compressed = tmp_path / "synthetic.vcf.gz"
     original = compressed.read_bytes()[:-28]
     compressed.write_bytes(original)
@@ -878,7 +933,7 @@ def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
         f"chrX\t{pos}\t.\tA\t<NON_REF>\t.\tPASS\t{info}\n",
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "calls.vcf.gz")
     compressed = tmp_path / "calls.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
     with _serve(tmp_path, [tmp_path]) as client:
@@ -941,7 +996,7 @@ def test_2104_trailing_grch38_contigs_must_be_substantial_to_suggest_a_cut_off(
         ),
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "synthetic.vcf.gz")
     compressed = tmp_path / "synthetic.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
     # Simulate a verdict persisted by the previous rule for the same file.
