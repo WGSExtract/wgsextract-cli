@@ -10,18 +10,23 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib.util
+import configparser
+import importlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path, PurePosixPath
+
+import tomllib
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,6 +54,7 @@ from scripts.ci_bugfix_verdict import (  # noqa: E402
     evaluate_red_green,
     no_supported_tests_verdict,
     parse_junit,
+    parse_junit_runner_errors,
 )
 from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import is_test_filename  # noqa: E402
@@ -363,7 +369,8 @@ def run_pytest(
     env["PYTHONPATH"] = os.pathsep.join(
         (str(tree / "src"), str(tree), str(tree / "tests"))
     )
-    command = [
+    parallel_args = _parallel_pytest_args(tree, targets, extra_args, python_executable)
+    base_command = [
         python_executable,
         "-m",
         "pytest",
@@ -372,28 +379,78 @@ def run_pytest(
         f"--rootdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
-        *_parallel_pytest_args(targets, extra_args, python_executable),
-        *extra_args,
-        *targets,
     ]
+    command = [*base_command, *parallel_args, *extra_args, *targets]
+    deadline = time.monotonic() + timeout
+    exit_code, timed_out, stdout, stderr = _exec_pytest(
+        command, cwd=tree, env=env, timeout=timeout
+    )
+    passed, failed, skipped, collection_errors = parse_junit(junit_path)
+    used_xdist = bool(parallel_args)
+    if (
+        parallel_args
+        and not timed_out
+        and (
+            _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
+            or _is_xdist_collection_mismatch(passed, failed, skipped, stdout, stderr)
+        )
+    ):
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            junit_path.unlink(missing_ok=True)
+            serial_command = [*base_command, *extra_args, *targets]
+            exit_code, timed_out, stdout, stderr = _exec_pytest(
+                serial_command, cwd=tree, env=env, timeout=remaining
+            )
+            passed, failed, skipped, collection_errors = parse_junit(junit_path)
+            used_xdist = False
+    runner_errors = parse_junit_runner_errors(
+        junit_path,
+        stdout=stdout if used_xdist and exit_code != 0 else "",
+        stderr=stderr if used_xdist and exit_code != 0 else "",
+    )
+    return ReplayRunResult(
+        passed=passed,
+        failed=failed,
+        skipped=skipped,
+        collection_errors=collection_errors,
+        exit_code=exit_code,
+        timed_out=timed_out,
+        stdout=stdout,
+        stderr=stderr,
+        runner_errors=runner_errors,
+    )
+
+
+_XDIST_MODULES = ("xdist", "xdist.plugin", "xdist.newhooks", "execnet")
+_XDIST_STARTUP_ERROR_RE = re.compile(
+    r'Error (?:importing|while loading) plugin "xdist[^"]*"'
+    r"|unrecognized arguments:[^\n]*(?:^|\s)(?:-n|--dist)\b",
+    re.MULTILINE,
+)
+
+
+def _exec_pytest(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+) -> tuple[int, bool, str, str]:
     try:
         completed = subprocess.run(
-            command,
-            cwd=tree,
+            list(command),
+            cwd=cwd,
             env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
-        exit_code = completed.returncode
-        timed_out = False
-        stdout = completed.stdout
-        stderr = completed.stderr
+        return completed.returncode, False, completed.stdout, completed.stderr
     except subprocess.TimeoutExpired as exc:
-        exit_code = -1
-        timed_out = True
         stdout = (
             exc.stdout.decode("utf-8", errors="replace")
             if isinstance(exc.stdout, bytes)
@@ -404,17 +461,102 @@ def run_pytest(
             if isinstance(exc.stderr, bytes)
             else (exc.stderr or "")
         )
-    passed, failed, skipped, collection_errors = parse_junit(junit_path)
-    return ReplayRunResult(
-        passed=passed,
-        failed=failed,
-        skipped=skipped,
-        collection_errors=collection_errors,
-        exit_code=exit_code,
-        timed_out=timed_out,
-        stdout=stdout,
-        stderr=stderr,
+        return -1, True, stdout, stderr
+
+
+def _is_xdist_startup_error(
+    exit_code: int,
+    junit_path: Path,
+    stdout: str,
+    stderr: str,
+) -> bool:
+    if exit_code not in (3, 4) or junit_path.is_file():
+        return False
+    return bool(_XDIST_STARTUP_ERROR_RE.search(f"{stdout}\n{stderr}"))
+
+
+def _is_xdist_collection_mismatch(
+    passed: frozenset[tuple[str, str]],
+    failed: frozenset[tuple[str, str]],
+    skipped: frozenset[tuple[str, str]],
+    stdout: str,
+    stderr: str,
+) -> bool:
+    return (
+        not passed
+        and not failed
+        and not skipped
+        and "Different tests were collected between" in f"{stdout}\n{stderr}"
     )
+
+
+def _split_addopts(value: object) -> list[str]:
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError:
+            return value.split()
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return list(value)
+    return []
+
+
+def _ini_addopts(path: Path, section: str) -> list[str]:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(path, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return []
+    if not parser.has_section(section):
+        return []
+    return _split_addopts(parser.get(section, "addopts", fallback=""))
+
+
+def _tree_pytest_addopts(tree: Path) -> list[str]:
+    """Return `addopts` tokens from `tree`'s active pytest config, if any."""
+    for name in ("pytest.toml", ".pytest.toml"):
+        candidate = tree / name
+        if candidate.is_file():
+            try:
+                data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError):
+                return []
+            table = data.get("pytest")
+            return (
+                _split_addopts(table.get("addopts")) if isinstance(table, dict) else []
+            )
+    for name in ("pytest.ini", ".pytest.ini"):
+        candidate = tree / name
+        if candidate.is_file():
+            return _ini_addopts(candidate, "pytest")
+    pyproject = tree / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return []
+        tool = data.get("tool")
+        if isinstance(tool, dict):
+            tool_pytest = tool.get("pytest")
+            if isinstance(tool_pytest, dict):
+                if "addopts" in tool_pytest:
+                    return _split_addopts(tool_pytest.get("addopts"))
+                ini_options = tool_pytest.get("ini_options")
+                if isinstance(ini_options, dict):
+                    return _split_addopts(ini_options.get("addopts"))
+                if any(key != "ini_options" for key in tool_pytest):
+                    return []
+    for filename, section in (("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        candidate = tree / filename
+        if candidate.is_file():
+            parser = configparser.ConfigParser(interpolation=None)
+            try:
+                parser.read(candidate, encoding="utf-8")
+            except (OSError, configparser.Error):
+                return []
+            if parser.has_section(section):
+                return _split_addopts(parser.get(section, "addopts", fallback=""))
+    return []
 
 
 def _extra_args_control_xdist(extra_args: Sequence[str]) -> bool:
@@ -442,20 +584,15 @@ def _extra_args_control_xdist(extra_args: Sequence[str]) -> bool:
 
 
 def _python_has_xdist(python_executable: str) -> bool:
-    """Return whether `python_executable` can load the `pytest-xdist` plugin."""
+    """Return whether `python_executable` can import the `pytest-xdist` plugin."""
     if python_executable == sys.executable:
         try:
-            return (
-                importlib.util.find_spec("xdist") is not None
-                and importlib.util.find_spec("xdist.plugin") is not None
-            )
-        except (ImportError, ValueError):
+            for module_name in _XDIST_MODULES:
+                importlib.import_module(module_name)
+        except Exception:
             return False
-    probe = (
-        "import importlib.util, sys; "
-        "sys.exit(0 if importlib.util.find_spec('xdist') "
-        "and importlib.util.find_spec('xdist.plugin') else 1)"
-    )
+        return True
+    probe = "import xdist, xdist.plugin, xdist.newhooks, execnet"
     try:
         completed = subprocess.run(
             [python_executable, "-c", probe],
@@ -470,12 +607,19 @@ def _python_has_xdist(python_executable: str) -> bool:
 
 
 def _parallel_pytest_args(
+    tree: Path,
     targets: Sequence[str],
     extra_args: Sequence[str],
     python_executable: str,
 ) -> tuple[str, ...]:
     """Return pytest-xdist flags for multi-file replays, or `()` for serial."""
-    if _extra_args_control_xdist(extra_args):
+    if (
+        _extra_args_control_xdist(extra_args)
+        or _extra_args_control_xdist(
+            _split_addopts(os.environ.get("PYTEST_ADDOPTS", ""))
+        )
+        or _extra_args_control_xdist(_tree_pytest_addopts(tree))
+    ):
         return ()
     distinct_files = {target.partition("::")[0] for target in targets if target}
     if len(distinct_files) < PARALLEL_MIN_FILES:
@@ -636,6 +780,7 @@ def _head_run_failed(run: ReplayRunResult) -> bool:
         run.timed_out
         or run.collection_errors
         or run.failed
+        or run.runner_errors
         or run.exit_code not in (0, 5)
     )
 
