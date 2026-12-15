@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import fnmatch as fnmatch
+import functools
+import io
 import json as json
 import os as os
 import re
+import shutil
 import subprocess as subprocess
 import sys as sys
+from contextlib import redirect_stdout
 from pathlib import Path as Path
 from pathlib import PurePosixPath as PurePosixPath
 from typing import Any as Any
 
 import pytest as pytest
 
+from scripts import (
+    ci_changes,
+    ci_codeql_scope,
+    ci_moves,
+    ci_select_tests,
+    ci_test_dependencies,
+)
 from scripts import pr_checks_ready as pr_checks_ready
 from scripts.ci_certifications import required_layers
 from scripts.ci_changes import gui_ci_routes, windows_arm64_routes
@@ -42,33 +53,182 @@ from scripts.ci_test_dependencies import test_inputs as referenced_inputs
 from scripts.ci_test_dependencies import test_module_paths as repository_test_modules
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
-from tests.ci_routing_helpers import run_router, scans_repository, stage_router
+from tests.ci_routing_helpers import scans_repository, stage_router
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
 
+_FAST_GIT_COMMIT = [
+    "git",
+    "-c",
+    "user.name=CI",
+    "-c",
+    "user.email=ci@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "commit",
+    "-qm",
+]
+
+
+def _ensure_git_template(
+    cache_dir: Path,
+    name: str,
+    files: dict[str, str],
+    *,
+    allow_empty: bool = False,
+) -> tuple[Path, str]:
+    """Build a reusable git repository template once per pytest basetemp."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    template_dir = cache_dir / name
+    marker = template_dir / "head.sha"
+    repo_dir = template_dir / "checkout"
+    if marker.is_file() and repo_dir.is_dir():
+        return repo_dir, marker.read_text(encoding="utf-8").strip()
+    with build_lock(str(template_dir) + ".lock"):
+        if marker.is_file() and repo_dir.is_dir():
+            return repo_dir, marker.read_text(encoding="utf-8").strip()
+        staging = cache_dir / f"{name}.staging.{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        staged_repo = staging / "checkout"
+        staged_repo.mkdir(parents=True)
+        try:
+            subprocess.run(["git", "init", "-q"], cwd=staged_repo, check=True)
+            subprocess.run(
+                ["git", "config", "maintenance.auto", "false"],
+                cwd=staged_repo,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "config", "gc.auto", "0"],
+                cwd=staged_repo,
+                check=True,
+            )
+            for rel, content in files.items():
+                target = staged_repo / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            if files:
+                subprocess.run(["git", "add", "-A"], cwd=staged_repo, check=True)
+            commit_cmd = [*_FAST_GIT_COMMIT, "base"]
+            if allow_empty:
+                commit_cmd.append("--allow-empty")
+            subprocess.run(commit_cmd, cwd=staged_repo, check=True)
+            head = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"],
+                cwd=staged_repo,
+                text=True,
+                encoding="utf-8",
+            ).strip()
+            (staging / "head.sha").write_text(head, encoding="utf-8")
+            if template_dir.exists():
+                shutil.rmtree(template_dir)
+            staging.rename(template_dir)
+            return repo_dir, head
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _run_ci_changes_in_process(cwd: Path, *args: str) -> str:
+    """Run ``scripts.ci_changes.main`` in-process against real ``ROOT`` from ``cwd``."""
+    argv = [str(ROOT / "scripts/ci_changes.py"), *args]
+    stdout_buf = io.StringIO()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(cwd)
+        mp.setattr(sys, "argv", argv)
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_changes.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    return stdout_buf.getvalue()
+
+
+def _run_router_in_process(root: Path, base: str, *args: str) -> str:
+    """Run ``scripts.ci_changes.main`` in-process against synthetic ``root``."""
+    argv = [
+        str(root / "scripts" / "ci_changes.py"),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        *args,
+    ]
+    stdout_buf = io.StringIO()
+
+    def _fresh_cache(fn: Any) -> Any:
+        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
+
+    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
+    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
+    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
+    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
+    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(root)
+        mp.setattr(sys, "argv", argv)
+        mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
+        mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
+        mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
+        mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
+        mp.setattr(ci_moves, "test_inputs", fresh_inputs)
+        mp.setattr(ci_changes, "test_inputs", fresh_inputs)
+        mp.setattr(ci_select_tests, "import_graph", fresh_graph)
+        mp.setattr(ci_moves, "import_graph", fresh_graph)
+        mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
+        mp.setattr(ci_moves, "selection_context", fresh_ctx)
+        mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+        mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
+        for name in (
+            "ci_path",
+            "ci_policy_tests",
+            "ci_test_targets",
+            "docs_test_targets",
+            "documentation_targets",
+            "os_selection",
+            "package_smoke_required",
+            "queue_test_targets",
+            "ready_optional_tests",
+            "ready_test_selection",
+            "repository_guard_targets",
+            "routed_suites",
+            "routes",
+            "select_moves",
+            "select_tests",
+            "structural_test_targets",
+        ):
+            orig = getattr(ci_changes, name)
+            mp.setattr(ci_changes, name, functools.partial(orig, repository=root))
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_changes.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    return stdout_buf.getvalue()
+
 
 @pytest.fixture
-def empty_routing_checkout(tmp_path: Path) -> Path:
-    root = tmp_path / "checkout"
-    root.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=CI",
-            "-c",
-            "user.email=ci@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            "base",
-            "--allow-empty",
-        ],
-        cwd=root,
-        check=True,
+def empty_routing_checkout(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    template, _ = _ensure_git_template(
+        shared_basetemp_cache(tmp_path_factory, "ci-changes"),
+        "empty-routing-checkout",
+        {},
+        allow_empty=True,
     )
+    root = tmp_path / "checkout"
+    shutil.copytree(template, root, ignore=shutil.ignore_patterns("*.lock"))
     return root
 
 
@@ -129,7 +289,7 @@ def test_1495_remote_supervisor_change_runs_native_smoke_not_product_suite() -> 
 def test_release_only_lanes_are_not_exported_by_the_pr_router(
     empty_routing_checkout: Path,
 ) -> None:
-    output = run_router(empty_routing_checkout, "HEAD")
+    output = _run_router_in_process(empty_routing_checkout, "HEAD")
     assert dict(line.split("=") for line in output.splitlines()) == {
         "cli": "false",
         "docs": "false",
@@ -218,36 +378,33 @@ def test_1199_optional_caller_and_router_changes_exercise_integrations(
     ],
 )
 def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
-    tmp_path: Path, changed: str, runtime: bool
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    changed: str,
+    runtime: bool,
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
-        ).strip()
-
-    git("init", "--quiet")
-    git("config", "user.name", "CI routing test")
-    git("config", "user.email", "ci@example.invalid")
-    consumer = tmp_path / "tests" / "test_contamination.py"
-    consumer.parent.mkdir()
-    consumer.write_text(
-        "from wgsextract_cli.core import contamination\n", encoding="utf-8"
-    )
-    (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
-    (tmp_path / "tests" / "test_cli_help.py").write_text("", encoding="utf-8")
     guards = ("tests/test_check_test_locators.py", "tests/test_command_renames.py")
-    for guard in guards:
-        (tmp_path / guard).write_text("REPOSITORY_GUARD = True\n", encoding="utf-8")
-    git("add", "tests")
-    git("commit", "--quiet", "-m", "base")
-    base = git("rev-parse", "HEAD")
-    path = tmp_path / changed
+    template, base = _ensure_git_template(
+        shared_basetemp_cache(tmp_path_factory, "ci-changes"),
+        "queue-smoke-base",
+        {
+            "tests/test_contamination.py": (
+                "from wgsextract_cli.core import contamination\n"
+            ),
+            "tests/test_server_paths.py": "",
+            "tests/test_cli_help.py": "",
+            **dict.fromkeys(guards, "REPOSITORY_GUARD = True\n"),
+        },
+    )
+    repo = tmp_path / "repo"
+    shutil.copytree(template, repo, ignore=shutil.ignore_patterns("*.lock"))
+    path = repo / changed
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("changed\n", encoding="utf-8")
-    git("add", changed)
-    git("commit", "--quiet", "-m", "change")
-    output = run_router(
-        tmp_path, base, "--queue", "--certified", "linux-x64", "generic"
+    subprocess.run(["git", "-C", str(repo), "add", changed], check=True)
+    subprocess.run([*_FAST_GIT_COMMIT, "change"], cwd=repo, check=True)
+    output = _run_router_in_process(
+        repo, base, "--queue", "--certified", "linux-x64", "generic"
     )
     lanes = dict(line.split("=", 1) for line in output.splitlines())
     assert json.loads(lanes["queue_runners"]) == (
@@ -484,24 +641,21 @@ def test_757_deleted_directory_inputs_still_run_their_readers(tmp_path: Path) ->
 
 @pytest.mark.parametrize("draft", [False, True])
 def test_757_diff_routes_both_sides_of_a_cross_area_rename(
-    tmp_path: Path, draft: bool
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, draft: bool
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
-        ).strip()
-
-    git("init", "--quiet")
-    git("config", "user.name", "CI routing test")
-    git("config", "user.email", "ci@example.invalid")
-    (tmp_path / "source.py").write_text("print('hello')\n", encoding="utf-8")
-    git("add", ".")
-    git("commit", "--quiet", "-m", "base")
-    base = git("rev-parse", "HEAD")
-    (tmp_path / "native").mkdir()
-    git("mv", "source.py", "native/source.py")
-    git("commit", "--quiet", "-m", "move")
-    output = run_router(tmp_path, base, *(["--draft"] if draft else []))
+    template, base = _ensure_git_template(
+        shared_basetemp_cache(tmp_path_factory, "ci-changes"),
+        "cross-area-rename-base",
+        {"source.py": "print('hello')\n"},
+    )
+    repo = tmp_path / "repo"
+    shutil.copytree(template, repo, ignore=shutil.ignore_patterns("*.lock"))
+    (repo / "native").mkdir()
+    subprocess.run(
+        ["git", "-C", str(repo), "mv", "source.py", "native/source.py"], check=True
+    )
+    subprocess.run([*_FAST_GIT_COMMIT, "move"], cwd=repo, check=True)
+    output = _run_router_in_process(repo, base, *(["--draft"] if draft else []))
     selected = dict(line.split("=", 1) for line in output.splitlines())
     assert selected["fast"] == str(draft).lower()
     assert selected["docs"] == "false"
@@ -765,15 +919,19 @@ CODEQL_SCOPE = Path(__file__).resolve().parents[1] / "scripts/ci_codeql_scope.py
 
 
 def codeql_scope(repo: Path, *args: str) -> list[str]:
-    result = subprocess.run(
-        [sys.executable, str(CODEQL_SCOPE), *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    key, _, value = result.stdout.strip().partition("=")
+    argv = [str(CODEQL_SCOPE), *args]
+    stdout_buf = io.StringIO()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(repo)
+        mp.setattr(sys, "argv", argv)
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_codeql_scope.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    key, _, value = stdout_buf.getvalue().strip().partition("=")
     assert key == "analyze"
     languages: list[str] = json.loads(value)
     return languages
@@ -799,39 +957,29 @@ def codeql_scope(repo: Path, *args: str) -> list[str]:
     ],
 )
 def test_1373_codeql_pr_analyzes_only_the_languages_it_touches(
-    tmp_path: Path, changed: dict[str, str], expected: list[str]
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    changed: dict[str, str],
+    expected: list[str],
 ) -> None:
-    def commit(files: dict[str, str]) -> str:
-        for name, text in files.items():
-            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text, encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-qm",
-                "c",
-            ],
-            cwd=tmp_path,
-            check=True,
-        )
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True, encoding="utf-8"
-        ).strip()
-
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    base = commit({"src/pkg/mod.py": "x = 1\n", "crate/Cargo.toml": "[package]\n"})
-    head = commit(changed)
-    assert codeql_scope(tmp_path, "--base", base, "--head", head) == expected
+    template, base = _ensure_git_template(
+        shared_basetemp_cache(tmp_path_factory, "ci-changes"),
+        "codeql-base",
+        {"src/pkg/mod.py": "x = 1\n", "crate/Cargo.toml": "[package]\n"},
+    )
+    repo = tmp_path / "repo"
+    shutil.copytree(template, repo, ignore=shutil.ignore_patterns("*.lock"))
+    for name, text in changed.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*_FAST_GIT_COMMIT, "c"], cwd=repo, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True, encoding="utf-8"
+    ).strip()
+    assert codeql_scope(repo, "--base", base, "--head", head) == expected
     # Pushes and the nightly schedule keep every language.
-    assert codeql_scope(tmp_path, "--all") == [
+    assert codeql_scope(repo, "--all") == [
         "python",
         "javascript-typescript",
         "actions",
@@ -1048,26 +1196,18 @@ def test_2292_windows_arm64_cli_mode_writes_outputs_on_two_dot_diff(
         check=True,
     )
     output = tmp_path / "windows-arm64-output.txt"
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_changes.py"),
-            "--windows-arm64",
-            "--base",
-            "HEAD^1",
-            "--head",
-            "HEAD",
-            "--output",
-            str(output),
-        ],
-        cwd=empty_routing_checkout,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
+    stdout = _run_ci_changes_in_process(
+        empty_routing_checkout,
+        "--windows-arm64",
+        "--base",
+        "HEAD^1",
+        "--head",
+        "HEAD",
+        "--output",
+        str(output),
     )
     expected = "build_packages=false\n"
-    assert result.stdout == expected
+    assert stdout == expected
     assert output.read_text(encoding="utf-8") == expected
 
 
@@ -1083,40 +1223,23 @@ def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
         check=True,
     )
     subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-m",
-            "Edit GUI example script",
-        ],
+        [*_FAST_GIT_COMMIT, "Edit GUI example script"],
         cwd=empty_routing_checkout,
         check=True,
     )
     output = tmp_path / "gui-output.txt"
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_changes.py"),
-            "--gui",
-            "--base",
-            "HEAD^1",
-            "--head",
-            "HEAD",
-            "--output",
-            str(output),
-        ],
-        cwd=empty_routing_checkout,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
+    stdout = _run_ci_changes_in_process(
+        empty_routing_checkout,
+        "--gui",
+        "--base",
+        "HEAD^1",
+        "--head",
+        "HEAD",
+        "--output",
+        str(output),
     )
     expected = "workflows=false\nnext_browser=false\nnext_browser_daemon_only=false\n"
-    assert result.stdout == expected
+    assert stdout == expected
     assert output.read_text(encoding="utf-8") == expected
 
 
@@ -1134,67 +1257,53 @@ def test_2292_required_layers_follow_arm64_platform_relevance() -> None:
 
 def _git_commit_in(root: Path, message: str) -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-qm",
-            message,
-        ],
-        cwd=root,
-        check=True,
-    )
+    subprocess.run([*_FAST_GIT_COMMIT, message], cwd=root, check=True)
 
 
 def _ready_router_outputs(root: Path, base: str) -> dict[str, str]:
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_changes.py"),
-            "--base",
-            base,
-            "--head",
-            "HEAD",
-            "--ready",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
+    stdout = _run_ci_changes_in_process(
+        root,
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        "--ready",
     )
-    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+    return dict(line.split("=", 1) for line in stdout.splitlines())
 
 
-def _minimal_ready_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+def _minimal_ready_repo(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    files: dict[str, str],
+) -> tuple[Path, str]:
+    template, base = _ensure_git_template(
+        shared_basetemp_cache(tmp_path_factory, "ci-changes"),
+        "minimal-ready-base",
+        {
+            "src/wgsextract_cli/__init__.py": "",
+            "tests/test_imputation.py": "def test_imputation():\n    pass\n",
+            "tests/test_table_writer.py": "def test_writer():\n    pass\n",
+        },
+    )
     root = tmp_path / "repo"
-    root.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    base_files = {
-        "src/wgsextract_cli/__init__.py": "",
-        "tests/test_imputation.py": "def test_imputation():\n    pass\n",
-        "tests/test_table_writer.py": "def test_writer():\n    pass\n",
-        **files,
-    }
-    for rel, content in base_files.items():
-        target = root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    _git_commit_in(root, "base")
-    base = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=root, text=True
-    ).strip()
+    shutil.copytree(template, root, ignore=shutil.ignore_patterns("*.lock"))
+    if files:
+        for rel, content in files.items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        _git_commit_in(root, "extra base")
+        base = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
     return root, base
 
 
 def test_2292_ready_router_keeps_arm64_for_imputation_only_change(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    root, base = _minimal_ready_repo(tmp_path, {})
+    root, base = _minimal_ready_repo(tmp_path, tmp_path_factory, {})
     (root / "tests/test_imputation.py").write_text(
         "def test_imputation():\n    assert True\n", encoding="utf-8"
     )
@@ -1206,9 +1315,9 @@ def test_2292_ready_router_keeps_arm64_for_imputation_only_change(
 
 
 def test_2292_ready_router_keeps_arm64_for_unknown_path_fallback(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    root, base = _minimal_ready_repo(tmp_path, {})
+    root, base = _minimal_ready_repo(tmp_path, tmp_path_factory, {})
     unknown = root / "unknown/new-config"
     unknown.parent.mkdir(parents=True, exist_ok=True)
     unknown.write_text("setting = 1\n", encoding="utf-8")
@@ -1222,10 +1331,11 @@ def test_2292_ready_router_keeps_arm64_for_unknown_path_fallback(
 
 
 def test_2292_ready_router_keeps_arm64_for_unproven_product_module_deletion(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     root, base = _minimal_ready_repo(
         tmp_path,
+        tmp_path_factory,
         {
             "src/wgsextract_cli/core/__init__.py": "",
             "src/wgsextract_cli/core/removed_module.py": "VALUE = 1\n",
