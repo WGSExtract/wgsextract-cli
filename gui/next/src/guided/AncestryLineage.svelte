@@ -9,8 +9,7 @@
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
-  import { preferredLineage } from "../y-result.ts";
-  import { text } from "../strings.ts";
+  import { preferredLineage, yHaplogroupDisplay, yMarkerEvidence, yQcDetails } from "../y-result.ts";
 
   let {
     input,
@@ -69,77 +68,148 @@
         {@const marker = result?.metrics?.haplogroup_marker}
         {@const tree = reportedTree(result?.details)}
         {@const validMarkers = line.key === "y" ? reportedYMarkerCount(result?.details, haplogroup) : undefined}
+        {@const yCall =
+          line.key === "y" && typeof haplogroup === "string" && haplogroup ? yHaplogroupDisplay(haplogroup) : undefined}
+        {@const yEvidence = line.key === "y" && result?.metrics ? yMarkerEvidence(result.metrics) : undefined}
+        {@const hasYEvidence = Boolean(
+          yCall?.exclusions ||
+          yEvidence?.summary ||
+          yEvidence?.terminalAncestral ||
+          (line.key === "y" && yQcDetails(result?.metrics).length > 0)
+        )}
+        {@const displayCall = yCall?.label ?? (typeof haplogroup === "string" ? haplogroup : "")}
+        {@const hasScore =
+          line.key === "mt" && (typeof score === "number" || (typeof score === "string" && Boolean(score)))}
+        {@const hasMarker = typeof marker === "string" && Boolean(marker)}
+        {@const hasMeta = hasScore || hasMarker || validMarkers !== undefined || Boolean(tree)}
+        {@const hasFooter = Boolean(saved || blocked || supported)}
         <div class="lineage" data-line={line.key}>
           <h3 id={line.key === "mt" ? "guided-maternal-line" : undefined} tabindex="-1">
             {line.title} <small>{line.description}</small>
           </h3>
-          {#if typeof haplogroup === "string" && haplogroup}
-            {#if line.key === "y"}<YHaplogroup
-                value={haplogroup}
-                note={yResultForceNote(saved)}
-                metrics={result?.metrics}
-              />
-            {:else}<p class="guided-haplogroup"><bdi>{haplogroup}</bdi></p>{/if}
-            {#if historic}<p>{historic}</p>{/if}
-            {#if result?.metrics?.synthetic_preview === true}<p>
-                {message("next.ui.guided.ancestryLineage.synthetic-preview-result")}
-              </p>{/if}
-            {#if line.key === "mt" && (typeof score === "number" || (typeof score === "string" && score))}
-              <p><strong>{message("next.ui.guided.ancestryLineage.quality-score")}</strong> {score}</p>
+          <div class="lineage-body">
+            {#if typeof haplogroup === "string" && haplogroup}
+              <div class="lineage-call" data-long={displayCall.length > 14 ? "" : undefined}>
+                {#if line.key === "y"}
+                  <YHaplogroup
+                    value={haplogroup}
+                    note={yResultForceNote(saved)}
+                    metrics={result?.metrics}
+                    part="call"
+                  />
+                {:else}
+                  <strong class="guided-haplogroup"><bdi>{haplogroup}</bdi></strong>
+                {/if}
+              </div>
+              {#if historic}<p class="lineage-note">{historic}</p>{/if}
+              {#if result?.metrics?.synthetic_preview === true}
+                <p class="lineage-note">
+                  {message("next.ui.guided.ancestryLineage.synthetic-preview-result")}
+                </p>
+              {/if}
+              {#if hasMeta}
+                <dl class="lineage-meta">
+                  {#if hasScore}
+                    <div>
+                      <dt>{message("next.ui.guided.ancestryLineage.quality-score")}</dt>
+                      <dd>{score}</dd>
+                    </div>
+                  {/if}
+                  {#if hasMarker}
+                    <div>
+                      <dt>{message("next.ui.guided.ancestryLineage.reported-marker")}</dt>
+                      <dd><code>{marker}</code></dd>
+                    </div>
+                  {/if}
+                  {#if validMarkers !== undefined}
+                    <div>
+                      <dt>{message("next.ui.guided.ancestryLineage.valid-markers")}</dt>
+                      <dd>{formatNumber(validMarkers)}</dd>
+                    </div>
+                  {/if}
+                  {#if tree}
+                    <div>
+                      <dt>{message("next.ui.guided.ancestryLineage.tree")}</dt>
+                      <dd>{tree}</dd>
+                    </div>
+                  {/if}
+                </dl>
+              {/if}
+              {#if line.key === "y" && hasYEvidence}
+                <div class="lineage-evidence">
+                  <YHaplogroup
+                    value={haplogroup}
+                    note={yResultForceNote(saved)}
+                    metrics={result?.metrics}
+                    part="evidence"
+                  />
+                </div>
+              {/if}
+              <LineageExternalLinks op={line.op} metrics={result?.metrics} />
+            {:else if blocked}
+              <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
+            {:else if !source}
+              <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage")}</p>
+            {:else if !supported}
+              <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf")}</p>
+            {:else if lookup.state === "ready"}
+              <p class="lineage-empty">
+                {message("next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this")}
+              </p>
+            {:else}
+              <p class="lineage-empty">
+                {message("next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this")}
+              </p>
             {/if}
-            {#if typeof marker === "string" && marker}<p>
-                <strong>{message("next.ui.guided.ancestryLineage.reported-marker")}</strong> <code>{marker}</code>
-              </p>{/if}
-            {#if validMarkers !== undefined}<p>{text.yPanelMarkers(formatNumber(validMarkers))}</p>{/if}
-            {#if tree}<p><strong>{message("next.ui.guided.ancestryLineage.tree")}</strong> {tree}</p>{/if}
-            <LineageExternalLinks op={line.op} metrics={result?.metrics} />
-          {:else if blocked}
-            <p>{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
-          {:else if !source}
-            <p>{message("next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage")}</p>
-          {:else if !supported}
-            <p>{message("next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf")}</p>
-          {:else if lookup.state === "ready"}
-            <p>{message("next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this")}</p>
-          {:else}
-            <p>{message("next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this")}</p>
-          {/if}
-          {#if blocked}
-            {#if !historic}<p>{blocked}</p>{/if}
-            <button
-              type="button"
-              class="ui-button"
-              data-size="small"
-              onclick={() => document.getElementById("guided-maternal-line")?.focus()}
-            >
-              {message("next.ui.guided.ancestryLineage.use-mtdna-instead")}
-            </button>
-          {/if}
-          {#if line.key === "y" && yWarning}<p class="notice">{yWarning}</p>{/if}
-          {#if saved}
-            <a href={jobLink(saved.id)}>
-              {message("next.ui.guided.ancestryLineage.view-saved-lineage-result")}
-            </a>
-          {/if}
-          {#if saved && !blocked}
-            <details class="lineage-run">
-              <summary>{message("next.ui.guided.ancestryLineage.run-again")}</summary>
-              <GuidedRun
-                op={line.op}
-                {params}
-                {runs}
-                label={message("next.ui.guided.ancestryLineage.run-lineage-again")}
-              />
-            </details>
-          {:else if !saved && supported && !blocked}
-            <GuidedRun
-              op={line.op}
-              {params}
-              {runs}
-              label={message("next.ui.guided.ancestryLineage.find-value1-haplogroup", {
-                value1: line.key === "y" ? "Y-DNA" : "mtDNA",
-              })}
-            />
+            {#if blocked && !historic}
+              <p class="lineage-note">{blocked}</p>
+            {/if}
+            {#if line.key === "y" && yWarning}<p class="notice">{yWarning}</p>{/if}
+          </div>
+          {#if hasFooter}
+            <div class="lineage-footer">
+              {#if saved}
+                <a class="ui-button" data-size="small" href={jobLink(saved.id)}>
+                  {message("next.ui.guided.ancestryLineage.view-saved-lineage-result")}
+                </a>
+              {/if}
+              {#if blocked}
+                <button
+                  type="button"
+                  class="ui-button"
+                  data-size="small"
+                  onclick={() => document.getElementById("guided-maternal-line")?.focus()}
+                >
+                  {message("next.ui.guided.ancestryLineage.use-mtdna-instead")}
+                </button>
+              {/if}
+              {#if saved && !blocked}
+                <details class="lineage-run">
+                  <summary>{message("next.ui.guided.ancestryLineage.run-again")}</summary>
+                  <div class="lineage-run-body">
+                    <GuidedRun
+                      op={line.op}
+                      {params}
+                      {runs}
+                      buttonKind="secondary"
+                      buttonSize="small"
+                      label={message("next.ui.guided.ancestryLineage.run-lineage-again")}
+                    />
+                  </div>
+                </details>
+              {:else if !saved && supported && !blocked}
+                <div class="lineage-footer-run">
+                  <GuidedRun
+                    op={line.op}
+                    {params}
+                    {runs}
+                    label={message("next.ui.guided.ancestryLineage.find-value1-haplogroup", {
+                      value1: line.key === "y" ? "Y-DNA" : "mtDNA",
+                    })}
+                  />
+                </div>
+              {/if}
+            </div>
           {/if}
         </div>
       {/each}

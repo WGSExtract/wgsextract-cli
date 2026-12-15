@@ -51,7 +51,27 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-2);
-    margin-block-start: var(--sp-2);
+    gap: 6px;
+    margin-block-start: var(--sp-1);
+  }
+  .lineage-external-links :global(.ui-button) {
+    min-height: 28px;
+    padding: 4px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-pill);
+    background: var(--c-surface-2);
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    font-weight: 550;
+    line-height: 1.2;
+    transition:
+      background var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .lineage-external-links :global(.ui-button:not(:disabled, [aria-disabled="true"]):hover) {
+    border-color: var(--c-border-strong);
+    background: var(--c-surface-3);
+    color: var(--c-text);
   }
 </style>
