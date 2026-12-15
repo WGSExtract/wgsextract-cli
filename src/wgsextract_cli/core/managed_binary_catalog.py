@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import windows_arm64
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.policy import dorado_license_policy
 
 ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads

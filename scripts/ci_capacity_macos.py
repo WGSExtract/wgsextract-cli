@@ -90,6 +90,7 @@ READY_MAC = {
             "daemon/go.sum",
             ".github/workflows/gui-dev-setup.yml",
             ".github/actions/setup-gui/**",
+            ".github/actions/rust-cache/**",
             ".github/actions/apt-install/**",
         ),
         (),

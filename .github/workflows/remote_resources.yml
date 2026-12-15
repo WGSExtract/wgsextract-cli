@@ -86,7 +86,13 @@ jobs:
           pixi run pytest -m remote -v tests/test_remote_resources.py \
             tests/test_remote_downloads.py::test_built_in_gene_list_downloads_and_matches_its_pins \
             --basetemp out/remote -o tmp_path_retention_policy=all
+      - name: Check real-chip concordance for affected PR changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: pixi run -e dev python scripts/check_remote_resources.py --chip-benchmark-base "$BASE_SHA"
       - name: Check real-chip concordance against repository-hosted fixtures
+        if: github.event_name != 'pull_request'
         run: |
           pixi run pytest -m remote -v tests/test_remote_benchmark.py \
             --basetemp out/remote-chip -o tmp_path_retention_policy=all

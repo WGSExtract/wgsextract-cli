@@ -491,12 +491,15 @@ async function checked(response: Response, onUnauthorized?: () => void) {
   if (!response.ok) {
     if (response.status === 401) onUnauthorized?.();
     const problem = (await response.json().catch(() => undefined)) as
-      { error?: Diagnostic; consent?: unknown; online_only?: unknown } | undefined;
+      { error?: Diagnostic | string; code?: unknown; consent?: unknown; online_only?: unknown } | undefined;
+    const nested = problem?.error && typeof problem.error === "object" ? problem.error : undefined;
+    const flatMessage = typeof problem?.error === "string" ? problem.error : undefined;
+    const flatCode = typeof problem?.code === "string" ? problem.code : undefined;
     throw new JobRequestError(
       response.status,
-      problem?.error?.code,
+      nested?.code ?? flatCode,
       readDownloadConsent(problem?.consent),
-      problem?.error?.message,
+      nested?.message ?? flatMessage,
       readOnlineOnlyDisclosure(problem?.online_only)
     );
   }

@@ -2492,8 +2492,13 @@
 "next.intake.realignStopping" = "Neuausrichtung wird gestoppt"  # i18n-source-hash:245b4efb
 "next.intake.reviewJobs" = "Aufträge prüfen"  # i18n-source-hash:71890d1f
 "next.intake.whyGRCh38" = "Warum eine GRCh38-Kopie erstellen?"  # i18n-source-hash:5e8b105e
+"next.jobs.actionAlreadyFinished" = "Dieser Auftrag ist bereits abgeschlossen."  # i18n-source-hash:b0d474ef
 "next.jobs.actionDemo" = "Aufträge können in der Demo-Bibliothek nicht geändert werden."  # i18n-source-hash:3f5c8849
+"next.jobs.actionDismiss" = "Schließen"  # i18n-source-hash:70afe9ef
 "next.jobs.actionError" = "Es konnte nicht bestätigt werden, ob diese Änderung übernommen wurde. Prüfen Sie die Auftragsliste, bevor Sie es erneut versuchen."  # i18n-source-hash:d438dbaa
+"next.jobs.actionJobMissing" = "Dieser Auftrag ist nicht mehr im Verlauf — die Liste wurde aktualisiert."  # i18n-source-hash:81e257b5
+"next.jobs.actionReload" = "Seite neu laden"  # i18n-source-hash:37614e96
+"next.jobs.actionSessionExpired" = "Ihre Sitzung wurde aktualisiert — laden Sie die Seite neu, um die Verbindung wiederherzustellen."  # i18n-source-hash:7201366a
 "next.jobs.actionUnavailable" = "WGS Extract kann derzeit keine Aufträge ausführen. Warten Sie einen Moment oder starten Sie die App neu und versuchen Sie es dann erneut."  # i18n-source-hash:20b0c49b
 "next.jobs.activeCount.one" = "%{count} Job läuft oder in der Warteschlange"  # i18n-source-hash:60f00fd3
 "next.jobs.activeCount.other" = "%{count}-Jobs laufen oder stehen an"  # i18n-source-hash:9099f933
@@ -2519,7 +2524,11 @@
 "next.jobs.confirmRemoveHistory" = "Aus Verlauf entfernen"  # i18n-source-hash:5c3f6c86
 "next.jobs.confirmStop" = "Auftrag stoppen"  # i18n-source-hash:b3372d6b
 "next.jobs.copyCommand" = "Befehl über das Kopieren"  # i18n-source-hash:a8e10478
+"next.jobs.copyErrorAndLog" = "Fehler & Protokoll kopieren"  # i18n-source-hash:fa3b92c8
 "next.jobs.copyLog" = "Kopieren Sie sichtbares Protokoll"  # i18n-source-hash:584a9fb7
+"next.jobs.copySectionCommand" = "Befehl"  # i18n-source-hash:8901895f
+"next.jobs.copySectionError" = "Fehler"  # i18n-source-hash:7f2f6a15
+"next.jobs.copySectionLog" = "Protokoll"  # i18n-source-hash:8bf95ea3
 "next.jobs.countInRail" = "%{count} aktiv"  # i18n-source-hash:15362f4e
 "next.jobs.disconnected" = "Verbindung zu WGS Extract unterbrochen"  # i18n-source-hash:98f24488
 "next.jobs.dismissAttention" = "Aus „Handlung nötig“ ausblenden"  # i18n-source-hash:19f6970d
@@ -2539,6 +2548,7 @@
 "next.jobs.downloadsHelp" = "Downloads laufen parallel zu Analyseaufträgen, sofern sie nicht in denselben Ordner schreiben."  # i18n-source-hash:0eb099d8
 "next.jobs.empty" = "Noch keine Aufträge"  # i18n-source-hash:b876de5e
 "next.jobs.emptyHelp" = "Aufträge erscheinen hier, sobald auf diesem Computer ein Vorgang startet."  # i18n-source-hash:d97053fa
+"next.jobs.errorAndLogCopied" = "Fehler und Protokoll kopiert."  # i18n-source-hash:78c28271
 "next.jobs.estimate.with" = "Über %{time} links"  # i18n-source-hash:71013c30
 "next.jobs.estimate.without" = "Über %{time} links in diesem Schritt"  # i18n-source-hash:96be3992
 "next.jobs.failure.allowOrChooseOutputFolder" = "Erlauben Sie diesen Ordner oder wählen Sie einen Ausgabeordner in den Einstellungen oder für diesen Durchlauf."  # i18n-source-hash:c12ecbff
@@ -2605,6 +2615,7 @@
 "next.jobs.headline.samples.other" = "%{count} Proben"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Y-Haplogruppe: %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Hintergrundprüfungen ausblenden"  # i18n-source-hash:169e0c25
+"next.jobs.hideLog" = "Protokoll ausblenden"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Verlauf"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Bis zu 50 gespeicherte Läufe mit Warnungen und Links zu Ergebnissen."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} Eintrag aus dem Verlauf entfernt. Gespeicherte Ausgabedateien wurden behalten."  # i18n-source-hash:7887716c
@@ -2624,8 +2635,11 @@
 "next.jobs.logCopied" = "Protokoll kopiert."  # i18n-source-hash:acb7a386
 "next.jobs.logCopyFailed" = "Das Protokoll konnte nicht kopiert werden. Wählen Sie den Text, um es manuell zu kopieren."  # i18n-source-hash:3dcd7ee3
 "next.jobs.logFailed" = "Ich konnte das Job-Log nicht laden."  # i18n-source-hash:cd032a5b
+"next.jobs.logMissing" = "Die Protokolldatei für diesen Auftrag ist nicht mehr verfügbar."  # i18n-source-hash:3ed4e91c
 "next.jobs.logOnDesktop" = "Öffnen Sie diesen Auftrag auf dem Computer, auf dem die App läuft. Auftragsprotokolle können private Pfade und Ausführungsdetails enthalten."  # i18n-source-hash:2d845782
+"next.jobs.logSessionExpired" = "Ihre Sitzung wurde aktualisiert — laden Sie die Seite neu, um das Auftragsprotokoll zu laden."  # i18n-source-hash:75406d8c
 "next.jobs.logTruncated" = "Frühere Ausgaben werden nicht angezeigt. Laden Sie das vollständige Protokoll herunter, um es zu sehen."  # i18n-source-hash:d75e9816
+"next.jobs.logUnavailable" = "Die App konnte nicht erreicht werden, um das Auftragsprotokoll zu laden. Warten Sie einen Moment und versuchen Sie es erneut."  # i18n-source-hash:25dcf5e3
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Keine Downloads laufen oder stehen an."  # i18n-source-hash:300015ae
 "next.jobs.noFiles" = "Für diesen Auftrag wurden keine Ausgabedateien aufgezeichnet."  # i18n-source-hash:7c3fda25
@@ -2792,6 +2806,7 @@
 "next.jobs.unavailable" = "Aufträge konnten nicht geladen werden"  # i18n-source-hash:8a527448
 "next.jobs.unavailableResult" = "Für diesen Auftrag wurden keine Ergebnisdetails aufgezeichnet."  # i18n-source-hash:49670429
 "next.jobs.unknownDiagnostic" = "Es wurden keine Details aufgezeichnet."  # i18n-source-hash:c10bfa03
+"next.jobs.viewLog" = "Protokoll anzeigen"  # i18n-source-hash:7af488b2
 "next.jobs.viewResult" = "Sichtergebnis"  # i18n-source-hash:a4a3e204
 "next.jobs.waitForLog" = "Warten auf den Job, um Output zu schreiben."  # i18n-source-hash:9b014ccc
 "next.jobs.warningCount.one" = "%{count}-Warnung"  # i18n-source-hash:e87cb006

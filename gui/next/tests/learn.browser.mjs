@@ -3,9 +3,26 @@ import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
+async function withPage(browser, options, fn) {
+  const page = await browser.newPage(options);
+  try {
+    return await fn(page);
+  } finally {
+    await page.close();
+  }
+}
+
 test("German Learn renders translated lessons and glossary at 1024px", async (t) => {
-  const url = await startPreview(t);
-  const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
+  const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
+  const page = await browser.newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
   await page.goto(`${url}/next/learn`);
   await page.getByRole("heading", { name: "Das eigene Genom verstehen" }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByRole("heading", { name: "Understand your genome" }).count(), 0);
@@ -28,241 +45,264 @@ test(
   "Learn sections and glossary preserve reading position and never call public docs in preview",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t);
-    const browser = await launchBrowser(t);
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
     const helpRequests = [];
-    await context.route(/^https?:\/\//, async (request) => {
-      const destination = request.request().url();
-      if (!destination.startsWith(`${url}/`) || destination === `${url}/api/docs/open`) {
-        helpRequests.push(destination);
-        await request.abort();
-      } else {
-        await request.continue();
-      }
-    });
-    const page = await context.newPage();
-    await page.goto(`${url}/next/`);
-    const learn = page.getByRole("link", { name: "Learn", exact: true });
-    await learn.click();
-    await page.getByRole("heading", { name: "Understand your genome" }).waitFor();
-    assert.equal(await learn.getAttribute("aria-current"), "page");
-    assert.equal(await page.getByRole("link", { name: "Library", exact: true }).getAttribute("aria-current"), null);
-    const lessons = page.getByRole("navigation", { name: "Genomics basics lessons" });
-    assert.equal(await lessons.getByRole("link").count(), 8);
+    const attachHelpGuard = async (page) => {
+      await page.context().route(/^https?:\/\//, async (request) => {
+        const destination = request.request().url();
+        if (!destination.startsWith(`${url}/`) || destination === `${url}/api/docs/open`) {
+          helpRequests.push(destination);
+          await request.abort();
+        } else {
+          await request.continue();
+        }
+      });
+    };
 
-    await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
-    await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
-    assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
-    const backToLearn = page.getByRole("banner").getByRole("link", { name: "Learn", exact: true });
-    await backToLearn.focus();
-    await page.keyboard.press("Enter");
-    await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
-    await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
-    await page.goBack();
-    await backToLearn.and(page.locator(":focus")).waitFor();
+    await runConcurrent([
+      // Flow A1: Desktop navigation, DNA & genomes lesson, term reload and reading-position restore.
+      withPage(browser, { viewport: { width: 1440, height: 900 }, colorScheme: "light" }, async (page) => {
+        await attachHelpGuard(page);
+        await page.goto(`${url}/next/`);
+        const learn = page.getByRole("link", { name: "Learn", exact: true });
+        await learn.click();
+        await page.getByRole("heading", { name: "Understand your genome" }).waitFor();
+        assert.equal(await learn.getAttribute("aria-current"), "page");
+        assert.equal(await page.getByRole("link", { name: "Library", exact: true }).getAttribute("aria-current"), null);
+        const lessons = page.getByRole("navigation", { name: "Genomics basics lessons" });
+        assert.equal(await lessons.getByRole("link").count(), 8);
 
-    const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
-    await variant.scrollIntoViewIfNeeded();
-    await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
-    await variant.click();
-    await page.waitForFunction(() => document.activeElement?.id === "term-variant");
-    assert.equal(await backToLearn.getAttribute("href"), "/next/learn");
-    await page.reload();
-    await page.waitForFunction(() => document.activeElement?.id === "term-variant");
-    await page.goBack();
-    await page.waitForFunction(() => document.activeElement?.textContent === "variant");
-    await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
-    await page.getByRole("main").evaluate((main) => {
-      main.scrollTop = 0;
-    });
-    await waitForReadingPosition(page, 0);
-    await page.reload();
-    await page.locator("h1:focus").filter({ hasText: "DNA & genomes" }).waitFor({ timeout: 3_000 });
-    await waitForReadingPosition(page, 0);
-    await page.locator("#dna").getByRole("link", { name: "DNA", exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.id === "term-dna");
-    const glossary = page.getByRole("link", { name: "Glossary", exact: true });
-    await glossary.click();
-    await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
-    await glossary.click();
-    await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
-    const search = page.getByRole("searchbox", { name: "Search the full glossary" });
-    await search.fill("no term can match this text");
-    await page
-      .getByRole("status")
-      .filter({ hasText: /try another search term/i })
-      .waitFor();
-    await search.fill("Binary Alignment Map");
-    const bam = page.getByRole("heading", { name: "BAM · Binary Alignment Map" }); // locator-guard: dynamic — heading combines glossary abbreviation and expansion
-    await bam.waitFor();
-    const readLesson = bam.locator("..").getByRole("link", { name: "Read the lesson" });
-    const focusedReadLesson = readLesson.and(page.locator(":focus"));
-    await readLesson.click();
-    await page.waitForFunction(() => document.activeElement?.id === "bam");
-    const reading = page.getByRole("button", { name: "Microarray Test Companies" }).locator("..");
-    assert.match(await reading.innerText(), /Microarray Test Companies\.$/);
-    const filesTop = await scrollFurther(page);
-    await page.goBack();
-    await focusedReadLesson.waitFor();
-    assert.equal(await search.inputValue(), "Binary Alignment Map");
-    await search.fill("");
-    await page.waitForFunction(() => document.querySelector("main").scrollTop > 0);
-    await page.getByRole("main").evaluate((main) => {
-      main.scrollTop = 0;
-    });
-    await waitForReadingPosition(page, 0);
-    await page.goForward();
-    await page.waitForFunction(() => document.activeElement?.id === "bam");
-    await waitForReadingPosition(page, filesTop);
-    await page.goBack();
-    await focusedReadLesson.waitFor({ timeout: 3_000 });
-    assert.equal(await search.inputValue(), "");
-    await waitForReadingPosition(page, 0);
-    await search.fill("Unaligned BAM");
-    await page.goForward();
-    await page.reload();
-    await page.waitForFunction(() => document.activeElement?.id === "bam");
-    await page.goBack();
-    await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
-    assert.equal(await search.inputValue(), "Unaligned BAM");
-    await page.reload();
-    await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
-    assert.equal(await search.inputValue(), "");
-    await page.goForward();
-    await page.waitForFunction(() => document.activeElement?.id === "bam");
-    await page.reload();
-    await page.waitForFunction(() => document.activeElement?.id === "bam");
-    await page.route(`${url}/classic/`, (request) =>
-      request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" })
-    );
-    await page.locator("#computing").getByRole("link", { name: "Open Classic" }).click();
-    await page.waitForURL(`${url}/classic/`);
+        await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
+        await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
+        assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
+        const backToLearn = page.getByRole("banner").getByRole("link", { name: "Learn", exact: true });
+        await backToLearn.focus();
+        await page.keyboard.press("Enter");
+        await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
+        await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
+        await page.goBack();
+        await backToLearn.and(page.locator(":focus")).waitFor();
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${url}/next/learn/sequencing`);
-    await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
-    await assertMainFits(page);
-    // Hold the job list until the definition shows: a late refresh must not remount the lesson or move focus (#2381).
-    let releaseJobs;
-    const jobsHeld = new Promise((resolve) => {
-      releaseJobs = resolve;
-    });
-    const jobList = /\/v1\/jobs\?detail=1$/;
-    await page.route(jobList, async (request) => {
-      await jobsHeld;
-      await request.continue();
-    });
-    await page.goto(`${url}/next/learn`);
-    await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
-    const aligned = page.getByRole("link", { name: "aligned", exact: true });
-    await aligned.focus();
-    const tooltip = page.getByRole("tooltip");
-    await tooltip.waitFor();
-    releaseJobs();
-    await page
-      .locator('a[href="/next/jobs"]')
-      .filter({ hasText: /Jobs needing attention/ })
-      .waitFor({ state: "attached" });
-    await page.unroute(jobList);
-    assert.equal(
-      await aligned.evaluate((link) => link === document.activeElement),
-      true,
-      "A job refresh leaves focus on the term"
-    );
-    assert.match(await tooltip.innerText(), /raw reads/);
-    const bounds = await tooltip.boundingBox();
-    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390, "The definition fits in a narrow viewport");
-    await page.keyboard.press("Escape");
-    await tooltip.waitFor({ state: "hidden" });
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement?.id === "term-align");
+        const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
+        await variant.scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
+        await variant.click();
+        await page.waitForFunction(() => document.activeElement?.id === "term-variant");
+        assert.equal(await backToLearn.getAttribute("href"), "/next/learn");
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.id === "term-variant");
+        await page.goBack();
+        await page.waitForFunction(() => document.activeElement?.textContent === "variant");
+        await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
+        await page.getByRole("main").evaluate((main) => {
+          main.scrollTop = 0;
+        });
+        await waitForReadingPosition(page, 0);
+        await page.reload();
+        await page.locator("h1:focus").filter({ hasText: "DNA & genomes" }).waitFor({ timeout: 3_000 });
+        await waitForReadingPosition(page, 0);
+        await page.locator("#dna").getByRole("link", { name: "DNA", exact: true }).click();
+        await page.waitForFunction(() => document.activeElement?.id === "term-dna");
+        const glossary = page.getByRole("link", { name: "Glossary", exact: true });
+        await glossary.click();
+        await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+        await glossary.click();
+        await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+      }),
+      // Flow A2: Glossary search, BAM lesson reading position across back/forward/reload, and Open Classic link.
+      withPage(browser, { viewport: { width: 1440, height: 900 }, colorScheme: "light" }, async (page) => {
+        await attachHelpGuard(page);
+        await page.goto(`${url}/next/learn`);
+        await page.getByRole("link", { name: "Glossary", exact: true }).click();
+        await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+        const search = page.getByRole("searchbox", { name: "Search the full glossary" });
+        await search.fill("no term can match this text");
+        await page
+          .getByRole("status")
+          .filter({ hasText: /try another search term/i })
+          .waitFor();
+        await search.fill("Binary Alignment Map");
+        const bam = page.getByRole("heading", { name: "BAM · Binary Alignment Map" }); // locator-guard: dynamic — heading combines glossary abbreviation and expansion
+        await bam.waitFor();
+        const readLesson = bam.locator("..").getByRole("link", { name: "Read the lesson" });
+        const focusedReadLesson = readLesson.and(page.locator(":focus"));
+        await readLesson.click();
+        await page.waitForFunction(() => document.activeElement?.id === "bam");
+        const reading = page.getByRole("button", { name: "Microarray Test Companies" }).locator("..");
+        assert.match(await reading.innerText(), /Microarray Test Companies\.$/);
+        const filesTop = await scrollFurther(page);
+        await page.goBack();
+        await focusedReadLesson.waitFor();
+        assert.equal(await search.inputValue(), "Binary Alignment Map");
+        await search.fill("");
+        await page.waitForFunction(() => document.querySelector("main").scrollTop > 0);
+        await page.getByRole("main").evaluate((main) => {
+          main.scrollTop = 0;
+        });
+        await waitForReadingPosition(page, 0);
+        await page.goForward();
+        await page.waitForFunction(() => document.activeElement?.id === "bam");
+        await waitForReadingPosition(page, filesTop);
+        await page.goBack();
+        await focusedReadLesson.waitFor({ timeout: 3_000 });
+        assert.equal(await search.inputValue(), "");
+        await waitForReadingPosition(page, 0);
+        await search.fill("Unaligned BAM");
+        await page.goForward();
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.id === "bam");
+        await page.goBack();
+        await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+        assert.equal(await search.inputValue(), "Unaligned BAM");
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+        assert.equal(await search.inputValue(), "");
+        await page.goForward();
+        await page.waitForFunction(() => document.activeElement?.id === "bam");
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.id === "bam");
+        await page.route(`${url}/classic/`, (request) =>
+          request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" })
+        );
+        await page.locator("#computing").getByRole("link", { name: "Open Classic" }).click();
+        await page.waitForURL(`${url}/classic/`);
+      }),
+      // Flow B: Narrow viewport sequencing layout, late job-list refresh focus preservation, and external wiki button.
+      withPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light" }, async (page) => {
+        await attachHelpGuard(page);
+        await page.goto(`${url}/next/learn/sequencing`);
+        await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
+        await assertMainFits(page);
+        // Hold the job list until the definition shows: a late refresh must not remount the lesson or move focus (#2381).
+        let releaseJobs;
+        const jobsHeld = new Promise((resolve) => {
+          releaseJobs = resolve;
+        });
+        const jobList = /\/v1\/jobs\?detail=1$/;
+        await page.route(jobList, async (request) => {
+          await jobsHeld;
+          await request.continue();
+        });
+        try {
+          await page.goto(`${url}/next/learn`);
+          await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
+          const aligned = page.getByRole("link", { name: "aligned", exact: true });
+          await aligned.focus();
+          const tooltip = page.getByRole("tooltip");
+          await tooltip.waitFor();
+          releaseJobs();
+          await page
+            .locator('a[href="/next/jobs"]')
+            .filter({ hasText: /Jobs needing attention/ })
+            .waitFor({ state: "attached" });
+          await page.unroute(jobList);
+          assert.equal(
+            await aligned.evaluate((link) => link === document.activeElement),
+            true,
+            "A job refresh leaves focus on the term"
+          );
+          assert.match(await tooltip.innerText(), /raw reads/);
+          const bounds = await tooltip.boundingBox();
+          assert.ok(
+            bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390,
+            "The definition fits in a narrow viewport"
+          );
+          await page.keyboard.press("Escape");
+          await tooltip.waitFor({ state: "hidden" });
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(() => document.activeElement?.id === "term-align");
+        } finally {
+          releaseJobs();
+        }
 
-    await page.goto(`${url}/next/learn/health/clinvar`);
-    await page.getByRole("heading", { name: "Interpreting health findings", exact: true }).waitFor();
-    assert.match(await page.locator("main .v2-head__sub").innerText(), /drug-response genes\.$/);
-    const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
-    await example.click();
-    await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
-    const readingTop = await scrollFurther(page);
-    await page.goBack();
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("aria-label") === "Jump to Example: review stars and read support"
-    );
-    await page.goForward();
-    await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
-    await waitForReadingPosition(page, readingTop);
-    const compareStars = page.getByText("Compare review stars and evidence", { exact: true });
-    const fictionalRecord = page.getByText("Pathogenic · three stars · Condition A", { exact: true });
-    await fictionalRecord.waitFor({ state: "hidden" });
-    await compareStars.focus();
-    await page.keyboard.press("Enter");
-    await fictionalRecord.waitFor();
-    const readSupport = page.getByRole("link", { name: "read support", exact: true });
-    await readSupport.scrollIntoViewIfNeeded();
-    const linkTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
-    await readSupport.click();
-    await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
-    await page.goBack();
-    await readSupport.and(page.locator(":focus")).waitFor();
-    const returnedTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
-    assert.ok(
-      Math.abs(returnedTop - linkTop) <= 2,
-      `Back should return the focused link to y=${linkTop}, not y=${returnedTop}`
-    );
-    assert.equal(await fictionalRecord.isVisible(), true);
-    await page.goForward();
-    await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
-    await page.getByText("Compare read patterns", { exact: true }).click();
-    await page.getByText("Only one strand", { exact: true }).waitFor();
-    await page.getByRole("link", { name: "Variant table", exact: true }).click();
-    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("navigation", { name: "Choose what to do" })
-        .getByRole("link", { name: "Variant table", exact: true })
-        .getAttribute("aria-current"),
-      "page"
-    );
-    await page.goBack();
-    await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
-    const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
-    await introVcf.click();
-    await page.waitForFunction(() => document.activeElement?.id === "term-vcf");
-    await page.goBack();
-    await introVcf.and(page.locator(":focus")).waitFor();
+        await page.goto(`${url}/next/learn`);
+        const wikiButton = page.getByRole("button", { name: "H600 Project wiki" });
+        assert.equal(await wikiButton.getAttribute("href"), null);
+        assert.equal(await page.locator('a[href^="https://"]').count(), 0);
+        await page.evaluate(() => {
+          globalThis.__openedExternal = [];
+          globalThis.open = (...args) => {
+            globalThis.__openedExternal.push(args);
+            return null;
+          };
+        });
+        // Synthetic click must never open the destination.
+        await wikiButton.evaluate((element) => element.click());
+        assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), []);
+        // Trusted user click opens the validated shipped URL synchronously in preview mode.
+        await wikiButton.click();
+        assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), [
+          ["https://h600.org/wiki/HomePage", "_blank", "noopener,noreferrer"],
+        ]);
+      }),
+      // Flow C: Health ClinVar & try-it lessons, reading position and focus restoration.
+      withPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light" }, async (page) => {
+        await attachHelpGuard(page);
+        await page.goto(`${url}/next/learn/health/clinvar`);
+        await page.getByRole("heading", { name: "Interpreting health findings", exact: true }).waitFor();
+        assert.match(await page.locator("main .v2-head__sub").innerText(), /drug-response genes\.$/);
+        const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
+        await example.click();
+        await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
+        const readingTop = await scrollFurther(page);
+        await page.goBack();
+        await page.waitForFunction(
+          () => document.activeElement?.getAttribute("aria-label") === "Jump to Example: review stars and read support"
+        );
+        await page.goForward();
+        await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
+        await waitForReadingPosition(page, readingTop);
+        const compareStars = page.getByText("Compare review stars and evidence", { exact: true });
+        const fictionalRecord = page.getByText("Pathogenic · three stars · Condition A", { exact: true });
+        await fictionalRecord.waitFor({ state: "hidden" });
+        await compareStars.focus();
+        await page.keyboard.press("Enter");
+        await fictionalRecord.waitFor();
+        const readSupport = page.getByRole("link", { name: "read support", exact: true });
+        await readSupport.scrollIntoViewIfNeeded();
+        const linkTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+        await readSupport.click();
+        await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+        await page.goBack();
+        await readSupport.and(page.locator(":focus")).waitFor();
+        const returnedTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+        assert.ok(
+          Math.abs(returnedTop - linkTop) <= 2,
+          `Back should return the focused link to y=${linkTop}, not y=${returnedTop}`
+        );
+        assert.equal(await fictionalRecord.isVisible(), true);
+        await page.goForward();
+        await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+        await page.getByText("Compare read patterns", { exact: true }).click();
+        await page.getByText("Only one strand", { exact: true }).waitFor();
+        await page.getByRole("link", { name: "Variant table", exact: true }).click();
+        await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+        assert.equal(
+          await page
+            .getByRole("navigation", { name: "Choose what to do" })
+            .getByRole("link", { name: "Variant table", exact: true })
+            .getAttribute("aria-current"),
+          "page"
+        );
+        await page.goBack();
+        await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
+        const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
+        await introVcf.click();
+        await page.waitForFunction(() => document.activeElement?.id === "term-vcf");
+        await page.goBack();
+        await introVcf.and(page.locator(":focus")).waitFor();
 
-    await page.goto(`${url}/next/learn/health/try-it`);
-    await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
-    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("navigation", { name: "Choose what to do" })
-        .getByRole("link", { name: "ClinVar", exact: true })
-        .getAttribute("aria-current"),
-      "page"
-    );
-
-    await page.goto(`${url}/next/learn`);
-    const wikiButton = page.getByRole("button", { name: "H600 Project wiki" });
-    assert.equal(await wikiButton.getAttribute("href"), null);
-    assert.equal(await page.locator('a[href^="https://"]').count(), 0);
-    assert.deepEqual(helpRequests, []);
-    await page.evaluate(() => {
-      globalThis.__openedExternal = [];
-      globalThis.open = (...args) => {
-        globalThis.__openedExternal.push(args);
-        return null;
-      };
-    });
-    // Synthetic click must never open the destination.
-    await wikiButton.evaluate((element) => element.click());
-    assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), []);
-    assert.deepEqual(helpRequests, []);
-    // Trusted user click opens the validated shipped URL synchronously in preview mode.
-    await wikiButton.click();
-    assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), [
-      ["https://h600.org/wiki/HomePage", "_blank", "noopener,noreferrer"],
+        await page.goto(`${url}/next/learn/health/try-it`);
+        await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
+        await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+        assert.equal(
+          await page
+            .getByRole("navigation", { name: "Choose what to do" })
+            .getByRole("link", { name: "ClinVar", exact: true })
+            .getAttribute("aria-current"),
+          "page"
+        );
+      }),
     ]);
     assert.deepEqual(helpRequests, []);
   }

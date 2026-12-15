@@ -174,9 +174,9 @@ def get_resource_defaults(
     if memory_arg is not None and str(memory_arg).strip().lower() != "auto":
         memory = str(memory_arg)
     else:
-        from wgsextract_cli.core.alignment.memory import total_memory
+        from wgsextract_cli.core.alignment._host_memory import current_total_memory
 
-        per_thread_bytes = total_memory() // 4 // int(threads)
+        per_thread_bytes = current_total_memory() // 4 // int(threads)
         if per_thread_bytes < 1:
             raise WGSExtractError(
                 "Not enough RAM for the automatic memory budget; lower --threads."

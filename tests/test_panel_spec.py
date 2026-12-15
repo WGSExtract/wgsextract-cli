@@ -2,6 +2,7 @@
 
 import copy
 import gzip
+import hashlib
 import json
 import sys
 from collections.abc import Callable
@@ -12,8 +13,13 @@ import jsonschema
 import pytest
 import tomli_w
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.errors import CodedError
 
 if sys.version_info >= (3, 11):
@@ -29,10 +35,39 @@ SCHEMA = json.loads(
     ).read_text(encoding="utf-8")
 )
 Panel = dict[str, Any]
+_PANEL_TEMPLATE: Panel = json.loads(
+    (FIXTURES / "research_panel.json").read_text(encoding="utf-8")
+)
+_VERIFIED_SCHEMA_DIGESTS: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def _fast_panel_spec_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+
+def _validate_schema(document: object, schema: dict[str, Any]) -> None:
+    digest = hashlib.sha256(
+        json.dumps(schema, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if digest not in _VERIFIED_SCHEMA_DIGESTS:
+        jsonschema.Draft202012Validator.check_schema(schema)
+        _VERIFIED_SCHEMA_DIGESTS.add(digest)
+    jsonschema.Draft202012Validator(schema).validate(document)
 
 
 def _panel() -> Panel:
-    return json.loads((FIXTURES / "research_panel.json").read_text(encoding="utf-8"))
+    return copy.deepcopy(_PANEL_TEMPLATE)
 
 
 def _check(path: Path, **fields: Any) -> api.Result:
@@ -185,8 +220,8 @@ def test_the_schema_refuses_what_it_can_express(code, location, edit, in_schema)
 
 def test_the_schema_accepts_the_valid_panels():
     toml = tomllib.loads((FIXTURES / "research_panel.toml").read_text("utf-8"))
-    jsonschema.validate(toml, SCHEMA)
-    jsonschema.validate(_panel(), SCHEMA)
+    _validate_schema(toml, SCHEMA)
+    _validate_schema(_panel(), SCHEMA)
 
 
 def test_misplaced_keys_name_the_keys_that_fit(tmp_path):
@@ -334,7 +369,7 @@ def _audit_inputs(
         + f"chr1\t11796335\t.\tC\tA,{symbolic}\t.\tPASS\t.\tGT:DP:GQ:AD\t0/1:2:5:1,1,0\n",
         encoding="utf-8",
     )
-    return _write(tmp_path, panel, ".json"), Path(bgzip_index(vcf)), gvcf
+    return _write(tmp_path, panel, ".json"), Path(bgzip_index_fast(vcf)), gvcf
 
 
 @needs_htslib
@@ -480,7 +515,7 @@ def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
         panel.write_text(json.dumps(document), encoding="utf-8")
     counts = tmp_path / "combined.vcf"
     counts.write_text(header + "".join(control + observed), encoding="utf-8")
-    indexed = Path(bgzip_index(counts))
+    indexed = Path(bgzip_index_fast(counts))
     gheader = gvcf.read_text(encoding="utf-8").split("#CHROM")[0]
     blocks = [
         (923931, 923939, 30, 60),
@@ -676,7 +711,7 @@ def test_1287_null_matches_x_controls_and_counts_haploid_evidence(
     result = api.health.panel_audit(
         api.HealthPanelAuditParams(
             panel=panel,
-            vcf_input=Path(bgzip_index(vcf)),
+            vcf_input=Path(bgzip_index_fast(vcf)),
             gvcf=gvcf,
             exons=model,
             research_panel=True,
@@ -780,7 +815,7 @@ def test_1429_expected_counts_cannot_replace_callable_cds(tmp_path: Path) -> Non
     document = _panel()
     document["calibration"]["match_on"] = ["gnomad_expected_syn"]
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(document, SCHEMA)
+        _validate_schema(document, SCHEMA)
     result = _check(_write(tmp_path, document, ".json"))
     assert result.exit_code == 1
     assert result.details is not None
