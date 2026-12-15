@@ -193,6 +193,7 @@ func ptrBool(b bool) *bool { return &b }
 // --- Tests ---
 
 func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	rerunID := "20260101-000000-abcdef"
 	rec := &JobRecord{
@@ -367,6 +368,7 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 }
 
 func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	jobsDir := filepath.Join(stateDir, "jobs")
 	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
@@ -493,6 +495,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 }
 
 func TestBoundedLogWriterAndTailReader(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "test.log")
 
@@ -548,6 +551,7 @@ func TestBoundedLogWriterAndTailReader(t *testing.T) {
 }
 
 func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
+	t.Parallel()
 	leaseStr := "lease-1"
 	req := WorkerRequest{
 		Op:             "info/coverage-sample",
@@ -617,6 +621,7 @@ func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
 }
 
 func TestExecWorkerProtocolRoundTrip(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
@@ -672,12 +677,14 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 }
 
 func TestExecWorkerCancelAndTreeKill(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
 	t.Run("graceful_stdin_cancel", func(t *testing.T) {
+		t.Parallel()
 		mgr, err := NewManager(ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 5 * time.Second,
@@ -726,6 +733,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 	})
 
 	t.Run("stubborn_worker_killed_after_grace", func(t *testing.T) {
+		t.Parallel()
 		mgr, err := NewManager(ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 150 * time.Millisecond,
@@ -766,6 +774,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 }
 
 func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
+	t.Parallel()
 	blockCh := make(chan struct{})
 	runningCh := make(chan string, 16)
 
@@ -899,6 +908,7 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 }
 
 func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
+	t.Parallel()
 	hub := NewEventHub(EventHubOptions{
 		MaxHistoryPerJob: 64,
 		SubscriberBuffer: 4,
@@ -1004,6 +1014,7 @@ func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
 }
 
 func TestHistoryPruningAndRemoval(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	jobsDir := filepath.Join(stateDir, "jobs")
 
@@ -1058,6 +1069,7 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 }
 
 func TestConcurrentSubmitCancelAndSSEUnderRace(t *testing.T) {
+	t.Parallel()
 	spawner := &fakeSpawner{
 		handler: func(spec WorkerLaunchSpec) *fakeWorker {
 			return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, stdin io.Reader, stdout io.Writer, _ io.Writer, termCh <-chan struct{}) (int, string) {

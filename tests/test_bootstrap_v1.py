@@ -401,8 +401,7 @@ def test_2609_bootstrap_repair_refuses_an_online_only_manifest(
 ) -> None:
     """Review: the repair check read bootstrap_manifest.json unguarded, so an
     online-only manifest would be recalled from the cloud without approval."""
-    from tests.online_only_helpers import _forbid_reads
-    from tests.test_online_only_approvals import _offline
+    from tests.online_only_helpers import _forbid_reads, _offline
     from wgsextract_cli.core import execution_context
     from wgsextract_cli.core.dataless_io import OnlineOnlyError
     from wgsextract_cli.core.ref_library import processing

@@ -24,22 +24,35 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
 def test_pipeline_heartbeat_preserves_binary_data_and_counts_stderr(
     tmp_path, caplog, monkeypatch
 ):
-    original = utils.Heartbeat
+    stop = tmp_path / "stop"
+
+    class _SignalingHeartbeat(Heartbeat):
+        def report(self) -> None:
+            super().report()
+            if "2/4 reads (50.0%)" in caplog.text:
+                stop.touch()
+
     monkeypatch.setattr(
-        utils, "Heartbeat", lambda *a, **k: original(*a, interval=0.01, **k)
+        utils, "Heartbeat", lambda *a, **k: _SignalingHeartbeat(*a, interval=0.01, **k)
     )
-    stages = [
-        [
-            sys.executable,
-            "-c",
-            "import sys,time;sys.stderr.write('Processed 2 reads in 1s\\n');"
-            "sys.stderr.flush();sys.stdout.buffer.write(b'\\x00data\\xff');time.sleep(.06)",
-            "bwa",
-        ]
-    ]
     caplog.set_level(logging.INFO)
     events: list[ProgressEvent] = []
     for enabled in (False, True):
+        wait_code = (
+            f"\np=pathlib.Path({str(stop)!r});d=time.monotonic()+5\n"
+            "while not p.exists() and time.monotonic()<d: time.sleep(.005)"
+            if enabled
+            else ""
+        )
+        stages = [
+            [
+                sys.executable,
+                "-c",
+                "import pathlib,sys,time;sys.stderr.write('Processed 2 reads in 1s\\n');"
+                f"sys.stderr.flush();sys.stdout.buffer.write(b'\\x00data\\xff'){wait_code}",
+                "bwa",
+            ]
+        ]
         with (
             (tmp_path / str(enabled)).open("wb") as stream,
             execution_context.bound(progress=events.append),
@@ -200,16 +213,20 @@ def test_failing_estimate_keeps_the_tools_own_count(tmp_path, caplog, monkeypatc
     monkeypatch.setattr(
         utils, "Heartbeat", lambda *a, **k: original(*a, interval=0.01, **k)
     )
+    failed = tmp_path / "estimate-failed"
     stage = [
         sys.executable,
         "-c",
-        "import sys,time;time.sleep(.1)\n"
+        "import pathlib,sys,time\n"
+        f"p=pathlib.Path({str(failed)!r});d=time.monotonic()+5\n"
+        "while not p.exists() and time.monotonic()<d: time.sleep(.005)\n"
         "sys.stderr.write('[M::bam2fq_mainloop] processed 4 reads\\n')",
         "samtools",
         "fastq",
     ]
 
     def estimate() -> tuple[float, float]:
+        failed.touch()
         raise OSError("bucket vanished")
 
     caplog.set_level(logging.INFO)
@@ -221,11 +238,29 @@ def test_failing_estimate_keeps_the_tools_own_count(tmp_path, caplog, monkeypatc
     assert "Progress scan unavailable" not in caplog.text
 
 
+def _spin_until(stop_file: Path) -> str:
+    return (
+        f"import pathlib,time\np=pathlib.Path({str(stop_file)!r})\n"
+        "d=time.monotonic()+5.0\n"
+        "while not p.exists() and time.monotonic()<d:\n"
+        "    for _ in range(4096): pass\n"
+    )
+
+
+def _sleep_until(stop_file: Path) -> str:
+    return (
+        f"import pathlib,time\np=pathlib.Path({str(stop_file)!r})\n"
+        "d=time.monotonic()+5.0\n"
+        "while not p.exists() and time.monotonic()<d:\n"
+        "    time.sleep(0.08)\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("work", "state"),
     [
-        ("t=time.time()\nwhile time.time()-t<1.5: pass", "busy"),
-        ("time.sleep(1.5)", "stalled"),
+        ("spin", "busy"),
+        ("sleep", "stalled"),
     ],
 )
 def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
@@ -233,24 +268,43 @@ def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
 ):
     """#431: minimap2 spent hours on a batch of chr4 satellite ONT reads while
     the heartbeat repeated the same read count, which looked like a hang."""
-    original = utils.Heartbeat
+    stop = tmp_path / "stop"
+    expected_log = f"{Path(sys.executable).stem} {state}: no progress for"
+    ticks_in_state = 0
+
+    class _SignalingHeartbeat(Heartbeat):
+        def report(self) -> None:
+            nonlocal ticks_in_state
+            before = len(caplog.records)
+            super().report()
+            if (
+                any(expected_log in rec.getMessage() for rec in caplog.records[before:])
+                and self.worker is not None
+                and self.worker.running()
+            ):
+                ticks_in_state += 1
+                if ticks_in_state >= 2:
+                    stop.touch()
+
     monkeypatch.setattr(
         utils,
         "Heartbeat",
-        lambda *a, **k: original(*a, interval=0.1, stall_after=0.5, **k),
+        lambda *a, **k: _SignalingHeartbeat(*a, interval=0.025, stall_after=0.15, **k),
     )
+    body = _spin_until(stop) if work == "spin" else _sleep_until(stop)
     stage = [
         sys.executable,
         "-c",
-        "import sys,time\nsys.stderr.write('[M::worker_pipeline] mapped 2 sequences\\n')\n"
-        f"sys.stderr.flush()\n{work}",
+        "import sys\nsys.stderr.write('[M::worker_pipeline] mapped 2 sequences\\n')\n"
+        f"sys.stderr.flush()\n{body}",
         "minimap2",
     ]
     caplog.set_level(logging.INFO)
     with collecting(result := CommandResult(command="align")):
         with (tmp_path / "out").open("wb") as output:
             utils.run_pipeline([stage], stdout=output, heartbeat=True)
-    assert f"{Path(sys.executable).stem} {state}: no progress for" in caplog.text
+    assert expected_log in caplog.text
+    assert ticks_in_state >= 2
     stalls = [w.code for w in result.warnings if w.code == "aligner_stalled"]
     assert stalls == (["aligner_stalled"] if state == "stalled" else [])
 
@@ -258,16 +312,27 @@ def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
 def test_aligner_waiting_on_busy_upstream_stage_is_not_stalled(tmp_path, monkeypatch):
     """PR #576 review: samtools collate reads a whole 30x input before bwa gets
     a read; bwa idling on its empty stdin meanwhile is no stall."""
-    original = utils.Heartbeat
+    stop = tmp_path / "stop"
+    ticks_past_stall = 0
+
+    class _SignalingHeartbeat(Heartbeat):
+        def report(self) -> None:
+            nonlocal ticks_past_stall
+            super().report()
+            if time.monotonic() - self.started >= 0.20:
+                ticks_past_stall += 1
+                if ticks_past_stall >= 2:
+                    stop.touch()
+
     monkeypatch.setattr(
         utils,
         "Heartbeat",
-        lambda *a, **k: original(*a, interval=0.1, stall_after=0.5, **k),
+        lambda *a, **k: _SignalingHeartbeat(*a, interval=0.025, stall_after=0.15, **k),
     )
     collate = [
         sys.executable,
         "-c",
-        "import time\nt=time.time()\nwhile time.time()-t<1.5: pass\nprint('r')",
+        f"{_spin_until(stop)}print('r')",
     ]
     aligner = [
         sys.executable,
@@ -287,11 +352,26 @@ def test_sorting_after_the_aligner_exits_is_not_a_slow_batch(
 ):
     """PR #576 review: samtools sort's final merge runs for many minutes after
     bwa has exited; that is neither a slow aligner batch nor a stall."""
-    original = utils.Heartbeat
+    stop = tmp_path / "stop"
+    ticks_past_stall = 0
+
+    class _SignalingHeartbeat(Heartbeat):
+        def report(self) -> None:
+            nonlocal ticks_past_stall
+            super().report()
+            if (
+                self.worker is not None
+                and not self.worker.running()
+                and time.monotonic() - self._progressed >= 0.20
+            ):
+                ticks_past_stall += 1
+                if ticks_past_stall >= 2:
+                    stop.touch()
+
     monkeypatch.setattr(
         utils,
         "Heartbeat",
-        lambda *a, **k: original(*a, interval=0.1, stall_after=0.5, **k),
+        lambda *a, **k: _SignalingHeartbeat(*a, interval=0.025, stall_after=0.15, **k),
     )
     aligner = [
         sys.executable,
@@ -302,8 +382,7 @@ def test_sorting_after_the_aligner_exits_is_not_a_slow_batch(
     sort = [
         sys.executable,
         "-c",
-        "import sys,time\nsys.stdin.read()\nt=time.time()\n"
-        "while time.time()-t<1.5: pass",
+        f"import sys\nsys.stdin.read()\n{_spin_until(stop)}",
     ]
     caplog.set_level(logging.INFO)
     with collecting(result := CommandResult(command="realign")):

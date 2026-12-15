@@ -154,6 +154,7 @@ func (f *stubPreflightEvaluator) PrepareSubmission(ctx context.Context, req jobs
 }
 
 func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	outDir := filepath.Join(allowedDir, "out")
@@ -343,6 +344,7 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 }
 
 func TestNativeOpsOptionBRefusalsEmptyAllowedAndOnlineOnly409(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "cloud.bam")
 	outDir := filepath.Join(allowedDir, "out")
@@ -524,6 +526,7 @@ func TestNativeOpsOptionBRefusalsEmptyAllowedAndOnlineOnly409(t *testing.T) {
 }
 
 func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	_ = os.WriteFile(inFile, []byte("bam"), 0o600)

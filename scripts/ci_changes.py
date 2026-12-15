@@ -295,6 +295,7 @@ def routes(
 GUI_NEXT_BROWSER_INDEPENDENT_PREFIXES = (
     "docs/",
     "gui/app/web/packagers/tauri/",
+    "gui/app/web/src/server/",
     "gui/devdocs/",
     "gui/docs/",
     "gui/examples/",
@@ -317,6 +318,20 @@ GUI_NEXT_BROWSER_INDEPENDENT_FILES = frozenset(
         "gui/make.ps1",
         "gui/pyproject.toml",
         "gui/uv.lock",
+        "gui/app/scripts/capture-docs-screenshot.mjs",
+        "gui/app/scripts/node-test-tracker.mjs",
+        "gui/app/scripts/run-node-tests.mjs",
+        "gui/app/scripts/verify-desktop-interactions.mjs",
+        "gui/app/scripts/verify-gene-page.mjs",
+        "gui/app/scripts/verify-genome-viewer.mjs",
+        "gui/app/scripts/verify-viewer-jobs.mjs",
+        "gui/app/scripts/verify-viewer-library.mjs",
+        "gui/app/scripts/verify-viewer-memory.mjs",
+        "gui/app/scripts/verify-viewer-offline.mjs",
+        "gui/app/scripts/verify-viewer-parity.mjs",
+        "gui/app/scripts/verify-viewer-popups.mjs",
+        "gui/app/scripts/viewer-process-groups.mjs",
+        "gui/app/scripts/viewer-verification-process.mjs",
         "justfile",
         "pixi.lock",
         "pixi.toml",
@@ -327,6 +342,15 @@ GUI_NEXT_BROWSER_INDEPENDENT_FILES = frozenset(
         ".github/workflows/gui-distribution.yml",
         ".github/workflows/gui-rust.yml",
         ".github/workflows/gui-tauri-installer.yml",
+    }
+)
+# Only tests/web-path-picker.browser.mjs starts wgsextractd (enforced by
+# tests/test_workflow_paths.py); daemon-only diffs run just that browser test.
+GUI_NEXT_BROWSER_DAEMON_PREFIXES = ("daemon/",)
+GUI_NEXT_BROWSER_DAEMON_FILES = frozenset(
+    {
+        "gui/app/scripts/wgsextractd-bin.mjs",
+        "gui/app/scripts/offline-verification-settings.mjs",
     }
 )
 GUI_NEXT_BROWSER_SERVER_FILES = frozenset(
@@ -350,6 +374,7 @@ def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
         for path in paths
     )
     next_browser = False
+    daemon_touched = False
     for path in paths:
         if path.endswith(".md"):
             continue
@@ -371,11 +396,81 @@ def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
             continue
         if path.startswith("scripts/") and path not in GUI_NEXT_BROWSER_SCRIPT_FILES:
             continue
+        if path in GUI_NEXT_BROWSER_DAEMON_FILES or path.startswith(
+            GUI_NEXT_BROWSER_DAEMON_PREFIXES
+        ):
+            daemon_touched = True
+            continue
         # Fail open for gui/next, gui/app sources/scripts/locks, gui/resources,
-        # daemon, policy, contracts, gui-ci.yml, setup-gui actions, or unknowns.
+        # policy, contracts, gui-ci.yml, setup-gui actions, or unknowns.
         next_browser = True
         break
-    return {"workflows": workflows, "next_browser": next_browser}
+    return {
+        "workflows": workflows,
+        "next_browser": next_browser,
+        "next_browser_daemon_only": daemon_touched and not next_browser,
+    }
+
+
+# Proven non-qualification paths that never affect Windows ARM64 package builds
+# or candidate staging (#2292). Every other path (including windows_arm64.py,
+# restore_pixi_hashes.py, packaging/**, native/**, scripts/**, src/**, actions,
+# and any unknown path) fails open to full 15-recipe qualification.
+WINDOWS_ARM64_NON_PACKAGE_PREFIXES = (
+    "contracts/",
+    "daemon/",
+    "docs/",
+    "gui/",
+    "policy/",
+    "site/",
+    "site_src/",
+    "tests/",
+)
+WINDOWS_ARM64_NON_PACKAGE_FILES = frozenset(
+    {
+        ".git-blame-ignore-revs",
+        ".pre-commit-config.yaml",
+        "NOTICE",
+        "justfile",
+        ".github/workflows/auto_merge_watch.yml",
+        ".github/workflows/ci_weekly_reports.yml",
+        ".github/workflows/codeql.yml",
+        ".github/workflows/copilot_review_collaborators.yml",
+        ".github/workflows/gitleaks.yml",
+        ".github/workflows/gui-ci.yml",
+        ".github/workflows/gui-dev-setup.yml",
+        ".github/workflows/gui-rust.yml",
+        ".github/workflows/pages.yml",
+        ".github/workflows/pr_ci.yml",
+        ".github/workflows/priority_collaborator_prs.yml",
+        ".github/workflows/rerun_lost_runners.yml",
+        ".github/workflows/selector_misses.yml",
+    }
+)
+
+
+def windows_arm64_routes(paths: list[str]) -> dict[str, bool]:
+    """Gate full 15-recipe Windows ARM64 rebuilds to qualification inputs (#2292).
+
+    Only proven test-only, docs, and non-ARM64 areas skip package rebuilds (and
+    still run native Windows ARM64 Python tests on windows-11-arm). Every real
+    qualification input (including src/wgsextract_cli/core/windows_arm64.py,
+    scripts/restore_pixi_hashes.py, packaging/**, native/**, scripts/**, src/**,
+    .github/actions/**, unknown workflows, windows_arm64.yml, and unknown paths)
+    fails open.
+    """
+    build_packages = False
+    for path in paths:
+        if path.endswith(".md"):
+            continue
+        if path in WINDOWS_ARM64_NON_PACKAGE_FILES or path.startswith(
+            WINDOWS_ARM64_NON_PACKAGE_PREFIXES
+        ):
+            continue
+        # Fail open for any qualification input or unknown path/workflow.
+        build_packages = True
+        break
+    return {"build_packages": build_packages}
 
 
 def changed_entries(
@@ -411,6 +506,7 @@ def main() -> None:
     mode.add_argument("--ready", action="store_true")
     mode.add_argument("--queue", action="store_true")
     mode.add_argument("--gui", action="store_true")
+    mode.add_argument("--windows-arm64", action="store_true")
     parser.add_argument(
         "--certified", nargs="*", choices=(*PLATFORMS, "generic"), default=[]
     )
@@ -421,12 +517,14 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.gui:
+    if args.gui or args.windows_arm64:
         entries = changed_entries(args.base, args.head, two_dot=True)
         paths = [path for _, path in entries]
+        selected_routes = (
+            gui_ci_routes(paths) if args.gui else windows_arm64_routes(paths)
+        )
         output = "".join(
-            f"{key}={str(value).lower()}\n"
-            for key, value in gui_ci_routes(paths).items()
+            f"{key}={str(value).lower()}\n" for key, value in selected_routes.items()
         )
         print(output, end="")
         if args.output:

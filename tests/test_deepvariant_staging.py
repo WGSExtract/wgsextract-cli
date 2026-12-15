@@ -15,14 +15,14 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import require_bare_name_fakes
-from tests.fakes.deepvariant import FakeDeepVariant
-from tests.fakes.docker import FakeDocker
-from tests.fakes.in_process_cli import (
+from tests.fakes._subprocess_shim import (
     _CompletedProcess as _CliCompletedProcess,
 )
-from tests.fakes.in_process_cli import (
+from tests.fakes._subprocess_shim import (
     _deliver_stream,
 )
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
 from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (

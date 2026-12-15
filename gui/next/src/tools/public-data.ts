@@ -131,6 +131,7 @@ export async function waitForDownload(
   while (true) {
     signal.throwIfAborted();
     const job = await api.get(id, signal);
+    signal.throwIfAborted();
     if (terminalStatuses.has(job.status)) {
       return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
     }

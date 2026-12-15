@@ -76,11 +76,12 @@ type RemoteConnection struct {
 	// opMu serializes disk load/import/forget operations (matching Node's promise queue).
 	opMu sync.Mutex
 	// stateMu guards in-memory generation, active import registrations, and loaded connection.
-	stateMu    sync.Mutex
-	connection *remoteAddress
-	loaded     bool
-	generation uint64
-	imports    map[string]uint64
+	stateMu          sync.Mutex
+	connection       *remoteAddress
+	loaded           bool
+	generation       uint64
+	imports          map[string]uint64
+	beforeRenameHook func()
 }
 
 // NewRemoteConnection creates a RemoteConnection backed by configFile.
@@ -238,20 +239,19 @@ func (rc *RemoteConnection) persistImportedAddressLocked(addr remoteConfigTOML, 
 	if runtime.GOOS != "windows" {
 		_ = os.Chmod(tmpPath, 0o600)
 	}
-	if err := os.Rename(tmpPath, rc.configFile); err != nil {
-		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "remoteConfigurationInvalid"}
-	}
-	if !rc.isGenerationCurrent(generation) {
-		_ = os.Remove(rc.configFile)
-		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusConflict, Message: "remoteConnectionChanged"}
+	if rc.beforeRenameHook != nil {
+		rc.beforeRenameHook()
 	}
 
 	id := newUUIDv4()
 	rc.stateMu.Lock()
 	if rc.generation != generation {
 		rc.stateMu.Unlock()
-		_ = os.Remove(rc.configFile)
 		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusConflict, Message: "remoteConnectionChanged"}
+	}
+	if err := os.Rename(tmpPath, rc.configFile); err != nil {
+		rc.stateMu.Unlock()
+		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "remoteConfigurationInvalid"}
 	}
 	rc.connection = &remoteAddress{ID: id, URL: addr.URL, Token: addr.Token}
 	rc.loaded = true
@@ -481,10 +481,11 @@ type pendingRemoteOpen struct {
 type RemoteViewer struct {
 	Connection *RemoteConnection
 
-	client            *http.Client
-	transport         *http.Transport
-	now               func() time.Time
-	beforePublishHook func()
+	client                *http.Client
+	transport             *http.Transport
+	now                   func() time.Time
+	beforePublishHook     func()
+	beforeBeginImportHook func()
 
 	mu           sync.Mutex
 	grantOrder   []string
@@ -537,9 +538,9 @@ func (rv *RemoteViewer) Close() {
 
 // Revoke cancels any pending import/open and revokes grants matching session ID or owner requestID.
 func (rv *RemoteViewer) Revoke(id string) {
-	rv.Connection.CancelImport(id)
-
 	rv.mu.Lock()
+	// Lock order: rv.mu -> rv.Connection.stateMu (RemoteConnection never calls back into RemoteViewer).
+	rv.Connection.CancelImport(id)
 	var cancels []context.CancelFunc
 	if _, already := rv.revoked[id]; !already {
 		rv.revoked[id] = struct{}{}
@@ -575,11 +576,8 @@ func (rv *RemoteViewer) Revoke(id string) {
 	}
 }
 
-// RevokeAll cancels all imports, pending opens, and active remote viewer grants.
-func (rv *RemoteViewer) RevokeAll() {
+func (rv *RemoteViewer) revokeAllLocked() []context.CancelFunc {
 	rv.Connection.CancelImports()
-
-	rv.mu.Lock()
 	var cancels []context.CancelFunc
 	for _, p := range rv.pending {
 		p.invalidated = true
@@ -592,6 +590,13 @@ func (rv *RemoteViewer) RevokeAll() {
 		}
 	}
 	rv.grantOrder = rv.grantOrder[:0]
+	return cancels
+}
+
+// RevokeAll cancels all imports, pending opens, and active remote viewer grants.
+func (rv *RemoteViewer) RevokeAll() {
+	rv.mu.Lock()
+	cancels := rv.revokeAllLocked()
 	rv.mu.Unlock()
 
 	for _, c := range cancels {
@@ -602,13 +607,21 @@ func (rv *RemoteViewer) RevokeAll() {
 // BeginImport revokes existing grants and starts an operator credential import for owner.
 func (rv *RemoteViewer) BeginImport(owner string) (uint64, *auth.HTTPError) {
 	rv.mu.Lock()
-	_, isRevoked := rv.revoked[owner]
-	rv.mu.Unlock()
-	if isRevoked {
+	if _, isRevoked := rv.revoked[owner]; isRevoked {
+		rv.mu.Unlock()
 		return 0, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "remoteGrantExpired"}
 	}
-	rv.RevokeAll()
-	return rv.Connection.BeginImport(owner)
+	cancels := rv.revokeAllLocked()
+	if rv.beforeBeginImportHook != nil {
+		rv.beforeBeginImportHook()
+	}
+	gen, herr := rv.Connection.BeginImport(owner)
+	rv.mu.Unlock()
+
+	for _, c := range cancels {
+		c()
+	}
+	return gen, herr
 }
 
 // Open validates consent, remote paths, and upstream file sizes via HEAD preflight,

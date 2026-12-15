@@ -102,7 +102,7 @@ def ready(
     check: bool = True,
 ) -> CommandResult:
     """Report a command line's offline readiness (see ``DepsReadyParams``)."""
-    from wgsextract_cli.commands._deps_status import run_ready
+    from wgsextract_cli.commands._readiness import run_ready
 
     return execute(params, run_ready, progress=progress, cancel=cancel, check=check)
 

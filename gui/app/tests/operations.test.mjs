@@ -29,9 +29,24 @@ const { renderPage } = await import("../dist/web/src/client/view/page.js");
 const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
 const { askToMoveSettingFolder, bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
 const { runSetFieldsAction } = await import("../dist/web/src/client/field-selection.js");
+const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+/** Lightweight JSON response matching the subset `api()` reads, avoiding undici Response/ReadableStream allocation in schedule loops. */
+function jsonResponse(body, status = 200) {
+  const payload = JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: "",
+    headers: { get: (name) => (name.toLowerCase() === "content-type" ? "application/json" : null) },
+    async text() { return payload; },
+    async json() { return JSON.parse(payload); },
+  };
+}
 
 function setupNetworkSettings() {
-  return Promise.resolve(Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
+  return Promise.resolve(jsonResponse({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
 }
 
 test("#2102: a second selection does not mix its sample with the first selection's file", async (t) => {
@@ -415,14 +430,14 @@ test("#2187: Classic state save queue drops edits after a committed switch and p
       let transitionSection;
 
       fetch = async (url, init) => {
-        if (url === "/api/path/pick") return Response.json({ path: "/bundle-b" });
+        if (url === "/api/path/pick") return jsonResponse({ path: "/bundle-b" });
         if (url === "/api/bundle/load") {
           if (outcome === "failure") transitionSection = persistSectionExpansion({ "settings/options": true });
           loadStarted.resolve();
           await hold(`load:${outcome}`);
-          if (outcome === "failure") return Response.json({ error: "Invalid bundle manifest." }, { status: 400 });
+          if (outcome === "failure") return jsonResponse({ error: "Invalid bundle manifest." }, 400);
           serverGeneration = 1;
-          return Response.json({ bundleRootPath: "/bundle-b", bundleGeneration: serverGeneration });
+          return jsonResponse({ bundleRootPath: "/bundle-b", bundleGeneration: serverGeneration });
         }
         assert.equal(url, "/api/state/save");
         const { state: patch, bundleGeneration } = JSON.parse(init.body);
@@ -434,11 +449,11 @@ test("#2187: Classic state save queue drops edits after a committed switch and p
           await hold("old-1:reply");
         }
         if (bundleGeneration !== serverGeneration) {
-          return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+          return jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412);
         }
         if (sample) committedSamples.push(sample);
         Object.assign(savedSections, patch.sectionExpansion);
-        return Response.json({});
+        return jsonResponse({});
       };
       return {
         operations: {
@@ -509,16 +524,16 @@ test("#2187: failed replacement manifest never pairs old client fields with the 
     const loadingManifest = Promise.withResolvers();
     const writes = [];
     fetch = async (url, init) => {
-      if (url === "/api/path/pick") return Response.json({ path: "/bundle-b" });
-      if (url === "/api/bundle/load") return Response.json({ bundleRootPath: "/bundle-b", bundleGeneration: 1 });
+      if (url === "/api/path/pick") return jsonResponse({ path: "/bundle-b" });
+      if (url === "/api/bundle/load") return jsonResponse({ bundleRootPath: "/bundle-b", bundleGeneration: 1 });
       if (url === "/api/manifest") {
         loadingManifest.resolve();
         await hold("manifest:failure");
-        return Response.json({ error: "Manifest failed" }, { status: 500 });
+        return jsonResponse({ error: "Manifest failed" }, 500);
       }
       assert.equal(url, "/api/state/save");
       writes.push(JSON.parse(init.body));
-      return Response.json({});
+      return jsonResponse({});
     };
     return {
       operations: {
@@ -563,11 +578,11 @@ for (const outcome of ["failure", "commit"]) {
           replied.add(queue);
           await switchStarted.promise;
           await hold(`${queue}:412`);
-          return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+          return jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412);
         }
         assert.equal(bundleGeneration, 0);
         committed[queue].push(patch.fieldValues ?? patch.sectionExpansion);
-        return Response.json({});
+        return jsonResponse({});
       };
       // Both queues already have an in-flight save and a successor when the replacement starts.
       state.fieldValues = { sample: "first" };
@@ -614,12 +629,12 @@ test("#2187: delayed config edit and load must not write old fields into a repla
     fetch = async (url, init) => {
       if (url === "/api/state/save") {
         writes.push(JSON.parse(init.body));
-        return Response.json({});
+        return jsonResponse({});
       }
       assert.ok(["/api/config/load", "/api/config/save"].includes(url), url);
       const { path } = JSON.parse(init.body);
       await hold(`${url}:reply`);
-      return Response.json({ path, values: { ref_path: "/a/loaded" }, keyCount: 1, warnings: [] });
+      return jsonResponse({ path, values: { ref_path: "/a/loaded" }, keyCount: 1, warnings: [] });
     };
     const onOldBundle = (run) => () => state.bundleGeneration === 0 ? run() : undefined;
     return {
@@ -673,11 +688,11 @@ test("#2187: checkedOptionsChanged in a replacement bundle does not wait for the
           await hold("oldCheckboxSave:reply");
           completedBeforeOldReply = replacementEditCompleted;
         }
-        return Response.json({ path: body.path, keyCount: 1 });
+        return jsonResponse({ path: body.path, keyCount: 1 });
       }
       assert.equal(url, "/api/state/save");
       stateSaves.push(body.bundleGeneration);
-      return Response.json({});
+      return jsonResponse({});
     };
     const oldEdit = checkedOptionsChanged(new Set(["fast"]), flags);
     await oldSaveStarted.promise;
@@ -1216,19 +1231,22 @@ test("#2187: external generation change flags stale bundle notice and maps bundl
   });
 
   await persistBundleState();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(state.bundleStateStale, true);
   assert.equal(renders, 1);
 
   // Subsequent 412s do not spam redundant re-renders.
   await persistBundleState();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(renders, 1);
 
   // Verify bundleStateStale is localized in all 4 shipped locales.
-  for (const locale of ["en", "de", "fr", "pt-BR"]) {
-    const raw = await readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
-    const labels = localizationLabels(parseTomlStrings(raw));
+  const locales = ["en", "de", "fr", "pt-BR"];
+  const rawCatalogs = await Promise.all(
+    locales.map((locale) => readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8")),
+  );
+  for (const [index, locale] of locales.entries()) {
+    const labels = localizationLabels(parseTomlStrings(rawCatalogs[index]));
     state.labels = labels;
     const translated = errorMessage("bundleStateStale");
     assert.notEqual(translated, "bundleStateStale", `${locale} must translate bundleStateStale`);
@@ -1348,20 +1366,18 @@ function setupBundleAConfigSaveState(refValue = "/a/ref-edited", extraControls =
 function configSaveSwitchScenario(switchOutcome, setFetch) {
   return async ({ hold }) => {
     const { refSetting, settingsControl } = setupBundleAConfigSaveState();
-    const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
-    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
     const server = { bundle: "/bundle-a", generation: 0, switching: false, requests: [], committed: [] };
     setFetch(async (url, init) => {
       const body = init?.body ? JSON.parse(init.body) : {};
-      if (url === "/api/path/pick") return Response.json({ path: "/bundle-b" });
+      if (url === "/api/path/pick") return jsonResponse({ path: "/bundle-b" });
       if (url === "/api/bundle/load") {
         server.switching = true;
         await hold("load:reply");
         server.switching = false;
-        if (switchOutcome === "fails") return Response.json({ error: "Bundle load failed." }, { status: 500 });
+        if (switchOutcome === "fails") return jsonResponse({ error: "Bundle load failed." }, 500);
         server.bundle = body.path;
         server.generation += 1;
-        return Response.json({ bundleRootPath: server.bundle, bundleGeneration: server.generation });
+        return jsonResponse({ bundleRootPath: server.bundle, bundleGeneration: server.generation });
       }
       assert.equal(url, "/api/config/save");
       const generation = init?.headers?.["x-wgse-bundle-generation"];
@@ -1370,8 +1386,8 @@ function configSaveSwitchScenario(switchOutcome, setFetch) {
       if (!stale) server.committed.push({ bundle: server.bundle, path: body.path, value: body.values.ref_path });
       await hold(`save ${body.values.ref_path}:reply`);
       return stale
-        ? Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 })
-        : Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+        ? jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412)
+        : jsonResponse({ path: body.path, keyCount: Object.keys(body.values).length });
     });
     const captured = [];
     // Each save captures its own value and (for a failed switch) path, then mutates live state so a replay must resend the capture.
@@ -1550,8 +1566,8 @@ test("#2237: unexpected stale-generation 412 on precheck, config load, config sa
         await hold("request:reply");
         stale = requested !== serverGeneration;
         return stale
-          ? Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 })
-          : Response.json({ error: "Unrelated error" }, { status: 500 });
+          ? jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412)
+          : jsonResponse({ error: "Unrelated error" }, 500);
       };
       return {
         operations: { request: scenario.run, externalSwitch: () => { serverGeneration = 1; } },

@@ -54,7 +54,9 @@ def test_1634_pinned_binary_recovers_from_an_outage_without_trusting_cache(
     destination.write_bytes(b"corrupt cached tool")
     helper = ROOT / ".github/actions/setup-pixi/fetch-pinned.sh"
     with ThreadingHTTPServer(("127.0.0.1", 0), Download) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
+        worker = Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         worker.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/pixi"
@@ -222,6 +224,7 @@ $env:USERPROFILE = $PSScriptRoot
         text=True,
         encoding="utf-8",
         check=False,
+        timeout=30,
     )
 
 

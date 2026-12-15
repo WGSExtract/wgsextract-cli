@@ -8,7 +8,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,8 @@ from tests.cli_helpers import run_cli
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
-from tests.test_vcf_annotations import (
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_annotation_helpers import (
     REVEL_HEADER,
     SAMPLE_ROWS,
     _query,
@@ -26,14 +26,12 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
-from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import (
-    cached_lazy_parser,
     fast_bgzip_index_text,
     fast_tabix_tsv,
+    install_cached_build_parser,
     run_cli_in_process,
 )
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.core import stop
@@ -44,8 +42,6 @@ from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 ChainCase = tuple[list[str], Path, str]
-
-_PARSING_CACHE = threading.local()
 
 
 def _session_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -92,18 +88,7 @@ def _in_process_chain_children(
     monkeypatch.setenv("XDG_CACHE_HOME", str(_chain_xdg_cache))
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    real_build = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False):
-        if lazy and not getattr(_PARSING_CACHE, "active", False):
-            _PARSING_CACHE.active = True
-            try:
-                return cached_lazy_parser()
-            finally:
-                _PARSING_CACHE.active = False
-        return real_build(lazy=lazy)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
     def run_step_command(command: list[str], **kwargs: Any) -> Any:
         if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:

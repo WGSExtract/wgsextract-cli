@@ -26,6 +26,7 @@ import (
 //     the verified root without following replacement symlinks.
 //   - Manual mode accepts typed paths only when neither native picker nor job server is configured.
 func TestViewerRemoteImport_EnforcesPickerModeAuthorityAndBrowseNoFollow(t *testing.T) {
+	t.Parallel()
 	remoteToken := "remote-server-bearer-token-0123456789abcdef"
 
 	// 1. Native picker mode: supplying `selection` MUST return 400 without importing or revoking existing connection.
@@ -270,6 +271,7 @@ func TestViewerRemoteImport_EnforcesPickerModeAuthorityAndBrowseNoFollow(t *test
 // P1 #2 (HTTP route): /api/viewer/remote/forget returns 500 when config deletion fails with a non-ENOENT
 // error while still immediately revoking active remote viewer grants and clearing in-memory status.
 func TestViewerRemoteForget_RoutePropagatesDeletionFailure(t *testing.T) {
+	t.Parallel()
 	remoteToken := "remote-server-bearer-token-0123456789abcdef"
 	remoteSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+remoteToken {
@@ -376,6 +378,7 @@ func TestViewerRemoteForget_RoutePropagatesDeletionFailure(t *testing.T) {
 // P1 #7: Viewer local data validates the viewer token BEFORE reading settings on disk,
 // and resolveViewerLibraries fails closed on malformed or oversized settings TOML.
 func TestViewerSettings_TokenPrecheckAndFailClosedOnInvalidOrOversized(t *testing.T) {
+	t.Parallel()
 	fx := newViewerTestFixture(t, nil)
 
 	// Write syntactically invalid TOML to config.toml.

@@ -65,6 +65,7 @@ func realServerTempDir(t *testing.T) string {
 }
 
 func TestNativeLibraryRoutesDesktopRemoteRedactionAndETag(t *testing.T) {
+	t.Parallel()
 	libRoot := realServerTempDir(t)
 	aliceDir := filepath.Join(libRoot, "alice_secret_host_folder")
 	bamPath := filepath.Join(aliceDir, "alice.bam")
@@ -278,6 +279,7 @@ hidden = true
 }
 
 func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
+	t.Parallel()
 	root1 := t.TempDir()
 	root2 := t.TempDir()
 	canonRoot1, _ := confined.CanonicalRoot(root1)
@@ -411,6 +413,7 @@ func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
 }
 
 func TestPhase1ProxyIntactWhenNativeLibraryUnset(t *testing.T) {
+	t.Parallel()
 	var upstreamHits int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/library" {

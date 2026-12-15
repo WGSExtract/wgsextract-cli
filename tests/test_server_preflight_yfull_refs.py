@@ -23,8 +23,8 @@ from tests.online_only_helpers import (
     _cloud_stat_key,
     _patch_cloud_stats,
 )
-from tests.server_helpers import _serve
-from tests.test_server_contracts import validate
+from tests.server_contract_validation import validate
+from tests.server_preflight_client import _serve
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, yfull_realign

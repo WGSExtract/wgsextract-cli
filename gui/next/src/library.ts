@@ -314,6 +314,7 @@ export function watchJob(
       if (done) return;
       if (response.ok) {
         const value: unknown = await response.json().catch(() => undefined);
+        if (done) return;
         const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
         if (status) {
           finish(status);
@@ -331,6 +332,7 @@ export function watchJob(
         if (pendingStopIfUnresolved) cleanup();
       } else {
         await response.body?.cancel();
+        if (done) return;
         if (response.status < 500) {
           cleanup();
         } else if (pendingStopIfUnresolved) {

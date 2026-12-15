@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from tests import fast_htslib_queries
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions

@@ -51,6 +51,7 @@ jobs:
     outputs:
       workflows: ${{ steps.diff.outputs.workflows }}
       next_browser: ${{ steps.diff.outputs.next_browser }}
+      next_browser_daemon_only: ${{ steps.diff.outputs.next_browser_daemon_only }}
     steps:
       - name: Checkout code
         if: github.event_name == 'pull_request'
@@ -63,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
-            printf 'workflows=true\nnext_browser=true\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'workflows=true\nnext_browser=true\nnext_browser_daemon_only=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           python3 scripts/ci_changes.py --gui --base HEAD^1 --head HEAD --output "$GITHUB_OUTPUT"
@@ -206,6 +207,38 @@ jobs:
         # Keep in step with test:browser in package.json; npm would append
         # --test-shard after the file pattern, where Node ignores it.
         run: node --test --test-concurrency=1 --test-shard="$BROWSER_SHARD" "tests/*.browser.mjs"
+
+  next-browser-daemon:
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.next_browser_daemon_only == 'true' }}
+    name: GUI new UI daemon browser test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the app toolchain
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: ci-ignore-scripts
+
+      - name: Restore Chromium
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+
+      - name: Install Chromium and Linux browser libraries
+        working-directory: gui/next
+        run: npx playwright install --with-deps chromium
+
+      - name: Test the new UI against the live daemon
+        timeout-minutes: 10
+        working-directory: gui/next
+        run: node --test --test-concurrency=1 tests/web-path-picker.browser.mjs
 
   test:
     if: ${{ github.event.pull_request.draft != true }}

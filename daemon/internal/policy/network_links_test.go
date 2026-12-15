@@ -7,6 +7,7 @@ import (
 )
 
 func TestNetworkModeRankAndActivityPolicy(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	if resolved.NetworkModeRank(NetworkModeOff) != 0 ||
@@ -102,6 +103,7 @@ func TestNetworkModeRankAndActivityPolicy(t *testing.T) {
 }
 
 func TestDocsLearnAndExternalToolAllowlists(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	// Owner-approved call #6: wgse.bio accepted, stale wgsextract.github.io rejected.
@@ -141,6 +143,7 @@ func TestDocsLearnAndExternalToolAllowlists(t *testing.T) {
 }
 
 func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	// RFC 3986 encoding parity.

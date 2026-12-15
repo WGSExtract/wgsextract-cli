@@ -18,14 +18,31 @@ globalThis.window = Object.assign(new EventTarget(), {
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { applyMenuCheckResult, checkForUpdates, dismissUpdatePopover, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
 const { renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
-globalThis.fetch = async () => Response.json(state.networkSettings);
-const english = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"));
-const french = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.fr.toml", import.meta.url), "utf8"));
+function jsonResponse(body, status = 200) {
+  const payload = JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: "",
+    headers: { get: (name) => (name.toLowerCase() === "content-type" ? "application/json" : null) },
+    async text() { return payload; },
+    async json() { return JSON.parse(payload); },
+  };
+}
+
+globalThis.fetch = async () => jsonResponse(state.networkSettings);
+const [englishRaw, frenchRaw] = await Promise.all([
+  readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"),
+  readFile(new URL("../../resources/BuiltinStrings/strings.fr.toml", import.meta.url), "utf8"),
+]);
+const english = parseTomlStrings(englishRaw);
+const french = parseTomlStrings(frenchRaw);
+const englishLabels = localizationLabels(english);
 
 function resetState() {
   Object.assign(state, createInitialState(), {
     applicationVersion: "1.0.0",
-    labels: localizationLabels(english),
+    labels: englishLabels,
     networkSettings: { consent: "accepted", allowUpdateChecks: true, mode: "automatic", detectedCost: "unconstrained" },
   });
   delete globalThis.window.__TAURI__;
@@ -154,7 +171,7 @@ test("#1591 an update found on Wi-Fi waits for confirmation after the connection
   resetState();
   state.update.updateRid = 7;
   state.update.status = "available";
-  t.mock.method(globalThis, "fetch", async () => Response.json({ ...state.networkSettings, detectedCost: "constrained" }));
+  t.mock.method(globalThis, "fetch", async () => jsonResponse({ ...state.networkSettings, detectedCost: "constrained" }));
   const downloads = [];
   setTauriMock(async (command) => {
     downloads.push(command);
@@ -174,7 +191,7 @@ test("#1591 automatic download uses the new unrestricted connection after cached
   state.networkSettings.detectedCost = "constrained";
   state.update.updateRid = 7;
   state.update.status = "available";
-  t.mock.method(globalThis, "fetch", async () => Response.json({ ...state.networkSettings, detectedCost: "unconstrained" }));
+  t.mock.method(globalThis, "fetch", async () => jsonResponse({ ...state.networkSettings, detectedCost: "unconstrained" }));
   setTauriMock(async () => ({ bytesRid: 8, downloadedBytes: 10 }));
 
   await downloadUpdate("auto");
@@ -352,7 +369,7 @@ test("#1591 an installed app checks at startup when its launch setting is on", a
 test("#1591 a scheduled update check honors Off saved in another window", async (t) => {
   resetState();
   state.autoUpdate = true;
-  t.mock.method(globalThis, "fetch", async () => Response.json({ ...state.networkSettings, mode: "off" }));
+  t.mock.method(globalThis, "fetch", async () => jsonResponse({ ...state.networkSettings, mode: "off" }));
   const commands = [];
   await runStartup("startup-off-elsewhere", async (command) => { commands.push(command); });
   assert.deepEqual(commands, []);
@@ -518,7 +535,7 @@ test("installing an update stops a running Setup first and waits for it", async 
   const events = [];
   registerSetupStopper(async () => {
     events.push("stop setup");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setImmediate(resolve));
     events.push("setup stopped");
   });
   setTauriMock(async (command) => {

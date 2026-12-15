@@ -1,12 +1,17 @@
 import hashlib
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
+from functools import cache
 from pathlib import Path
 
 import pytest
+
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 SH = shutil.which("sh")
@@ -14,6 +19,64 @@ pytestmark = pytest.mark.skipif(
     SH is None or sys.platform == "win32",
     reason="POSIX installer platform guard",
 )
+
+
+@cache
+def _install_script_text() -> str:
+    return (ROOT / "install.sh").read_text(encoding="utf-8")
+
+
+@cache
+def _uninstall_script_bytes() -> tuple[bytes, int]:
+    path = ROOT / "uninstall.sh"
+    return path.read_bytes(), path.stat().st_mode & 0o777
+
+
+def _source_archive(
+    tmp_path_factory: pytest.TempPathFactory,
+    dest: Path,
+    manifest: str,
+    *,
+    include_uninstall: bool = True,
+) -> Path:
+    """Build or reuse an immutable source tarball in the session basetemp cache."""
+    manifest_bytes = manifest.encode("utf-8")
+    uninstall_bytes, uninstall_mode = (
+        _uninstall_script_bytes() if include_uninstall else (b"", 0)
+    )
+    digest = hashlib.sha256(
+        manifest_bytes + (b"\x01" if include_uninstall else b"\x00") + uninstall_bytes
+    ).hexdigest()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "install-platform-archives")
+    cached = cache_dir / f"{digest}.tar.gz"
+    if not cached.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(cached) + ".lock"):
+            if not cached.is_file():
+                staging = cache_dir / f".{digest}.{os.getpid()}.staging.tar.gz"
+                try:
+                    with tarfile.open(staging, "w:gz", compresslevel=1) as tar:
+                        root_info = tarfile.TarInfo("wgsextract-cli")
+                        root_info.type = tarfile.DIRTYPE
+                        root_info.mode = 0o755
+                        tar.addfile(root_info)
+                        manifest_info = tarfile.TarInfo("wgsextract-cli/pixi.toml")
+                        manifest_info.size = len(manifest_bytes)
+                        manifest_info.mode = 0o644
+                        tar.addfile(manifest_info, io.BytesIO(manifest_bytes))
+                        if include_uninstall:
+                            uninstall_info = tarfile.TarInfo(
+                                "wgsextract-cli/uninstall.sh"
+                            )
+                            uninstall_info.size = len(uninstall_bytes)
+                            uninstall_info.mode = uninstall_mode
+                            tar.addfile(uninstall_info, io.BytesIO(uninstall_bytes))
+                    staging.replace(cached)
+                except BaseException:
+                    staging.unlink(missing_ok=True)
+                    raise
+    shutil.copy2(cached, dest)
+    return dest
 
 
 @pytest.mark.parametrize(
@@ -36,18 +99,16 @@ pytestmark = pytest.mark.skipif(
     ],
 )
 def test_1211_failed_upgrade_keeps_the_previous_app(
-    tmp_path: Path, step: str, detached: bool
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    step: str,
+    detached: bool,
 ) -> None:
-    payload = tmp_path / "source"
-    payload.mkdir()
-    (payload / "pixi.toml").write_text(
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
         '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
-        encoding="utf-8",
     )
-    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
 
     installation = tmp_path / "installation"
     app = installation / "app"
@@ -170,17 +231,14 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
 
 @pytest.mark.parametrize("location", ["explicit", "path", "home"])
 def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
-    tmp_path: Path, location: str
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, location: str
 ) -> None:
-    payload = tmp_path / "source"
-    payload.mkdir()
-    (payload / "pixi.toml").write_text(
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
         '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
-        encoding="utf-8",
+        include_uninstall=False,
     )
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
     home = tmp_path / "home"
     binary = home / ".pixi/bin/pixi"
     binary.parent.mkdir(parents=True)
@@ -232,18 +290,18 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
     ids=["no-minimum", "invalid-constraint", "incomplete-version"],
 )
 def test_1138_pinned_release_without_pixi_minimum_installs_but_bad_constraint_fails(
-    tmp_path: Path, requirement: str | None
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    requirement: str | None,
 ) -> None:
-    payload = tmp_path / "source"
-    payload.mkdir()
     manifest = '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
     if requirement:
         manifest += requirement + "\n"
-    (payload / "pixi.toml").write_text(manifest, encoding="utf-8")
-    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        manifest,
+    )
     binary = tmp_path / "pixi"
     binary.write_text(
         '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; fi\n',
@@ -291,19 +349,17 @@ def test_1138_pinned_release_without_pixi_minimum_installs_but_bad_constraint_fa
     ids=["bad-digest", "failed-cleanup", "valid-digest"],
 )
 def test_1717_installer_verifies_source_digest_and_expands_tilde(
-    tmp_path: Path, valid_digest: bool, cleanup_fails: bool
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    valid_digest: bool,
+    cleanup_fails: bool,
 ) -> None:
-    payload = tmp_path / "source"
-    payload.mkdir()
-    (payload / "pixi.toml").write_text(
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
         '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
         'requires-pixi = ">=0.82.0,<1" # minimum and upper bound\n',
-        encoding="utf-8",
     )
-    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
     digest = (
         hashlib.sha256(archive.read_bytes()).hexdigest() if valid_digest else "0" * 64
     )
@@ -385,7 +441,7 @@ def test_issue_801_macos_preflight_does_not_initialize_developer_state(
         encoding="utf-8",
     )
     xcrun.chmod(0o755)
-    source = (ROOT / "install.sh").read_text(encoding="utf-8")
+    source = _install_script_text()
     preflight = source.split("verify_xcode_command_line_tools() {", 1)[1].split(
         "\nresolve_latest_release_tag()", 1
     )[0]
@@ -484,7 +540,7 @@ def test_linux_arm_pixi_asset_is_native(tmp_path: Path, architecture: str) -> No
         encoding="utf-8",
     )
     uname.chmod(0o755)
-    source = (ROOT / "install.sh").read_text(encoding="utf-8")
+    source = _install_script_text()
     function = source.split("pixi_asset_name() {", 1)[1].split(
         "\nmake_staging_directory()", 1
     )[0]
@@ -537,6 +593,7 @@ def test_linux_arm_pixi_asset_is_native(tmp_path: Path, architecture: str) -> No
 )
 def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
     tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     architecture: str,
     declaration: str,
     supported: bool,
@@ -566,14 +623,12 @@ def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
         )
         pixi.chmod(0o755)
 
-    payload = tmp_path / "payload"
-    payload.mkdir()
     manifest_text = '[workspace]\nrequires-pixi = ">=0.82.0"\n' + declaration + "\n"
-    (payload / "pixi.toml").write_text(manifest_text, encoding="utf-8")
-    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        manifest_text,
+    )
 
     installation = tmp_path / "installation"
     app = installation / "app"
@@ -640,17 +695,13 @@ def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
 
 def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
     tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    payload = tmp_path / "source"
-    payload.mkdir()
-    (payload / "pixi.toml").write_text(
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
         '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
-        encoding="utf-8",
     )
-    shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
-    archive = tmp_path / "source.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(payload, arcname="wgsextract-cli")
     binary = tmp_path / "pixi"
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)

@@ -2,6 +2,8 @@ package jobserver
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +27,12 @@ func TestHelperPostReadyErrorServer(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_POST_READY_ERROR") != "1" {
 		return
 	}
-	const token = "post-ready-error-secret-token-123456"
+	var tokBytes [24]byte
+	if _, err := rand.Read(tokBytes[:]); err != nil {
+		fmt.Fprintf(os.Stderr, "rand failed: %v\n", err)
+		os.Exit(1)
+	}
+	token := "post-ready-tok-" + hex.EncodeToString(tokBytes[:])
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "listen failed: %v\n", err)
@@ -295,5 +302,74 @@ func TestInterleavingEnsureStartedCoalescesWithConcurrentStop(t *testing.T) {
 	}
 	if addr := mgr.ActiveAddress(); addr != nil {
 		t.Fatalf("expected nil ActiveAddress after concurrent Stop, got %v", addr)
+	}
+}
+
+// TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces verifies
+// two #2232 restart edge cases: a delayed Stop(ctx, staleAddr) never terminates a newly
+// started server generation, and concurrent Stop(ctx, nil) calls coalesce cleanly on the
+// active run's exit channel.
+func TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces(t *testing.T) {
+	pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
+
+	mgr := NewManager(Options{
+		Spec:           Spec{Command: helperPostReadyErrorCommand(t), StartupTimeout: 5 * time.Second},
+		BundleRoot:     t.TempDir(),
+		ProcessManager: pm,
+		ProbeReadiness: true,
+		ExtraEnv: map[string]string{
+			"GO_WANT_HELPER_POST_READY_ERROR": "1",
+		},
+	})
+	defer mgr.Close(context.Background())
+
+	addr1, err := mgr.EnsureStarted(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureStarted gen1: %v", err)
+	}
+	if err := mgr.Stop(context.Background(), addr1); err != nil {
+		t.Fatalf("Stop gen1: %v", err)
+	}
+	addr2, err := mgr.EnsureStarted(context.Background())
+	if err != nil {
+		t.Fatalf("EnsureStarted gen2: %v", err)
+	}
+	if addr2.Token == addr1.Token {
+		t.Fatalf("expected distinct gen2 token, got identical %q", addr2.Token)
+	}
+
+	// Delayed Stop(stale addr1) and Stop(gen2 URL with stale gen1 token) must both be no-ops against live gen2.
+	for _, stale := range []*Address{addr1, {URL: addr2.URL, Token: addr1.Token}} {
+		if err := mgr.Stop(context.Background(), stale); err != nil {
+			t.Fatalf("Stop(stale %+v): %v", stale, err)
+		}
+		if cur := mgr.ActiveAddress(); cur == nil || cur.URL != addr2.URL || cur.Token != addr2.Token {
+			t.Fatalf("stale Stop(%+v) disturbed gen2: got %v want %v", stale, cur, addr2)
+		}
+	}
+
+	// Race 3 concurrent Stop(nil) callers on gen2 from a channel barrier; all must succeed cleanly.
+	const stoppers = 3
+	start := make(chan struct{})
+	errs := make([]error, stoppers)
+	var wg sync.WaitGroup
+	for i := range stoppers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			errs[idx] = mgr.Stop(context.Background(), nil)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, serr := range errs {
+		if serr != nil {
+			t.Fatalf("concurrent Stop %d failed: %v", i, serr)
+		}
+	}
+	if cur := mgr.ActiveAddress(); cur != nil {
+		t.Fatalf("expected nil ActiveAddress after concurrent Stop, got %v", cur)
 	}
 }

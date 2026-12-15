@@ -35,7 +35,12 @@ from wgsextract_cli.server.online_only_approval import (
     online_only_digest,
     require_online_only_approval,
 )
-from wgsextract_cli.server.operations import find, operations
+from wgsextract_cli.server.operation_specs import (
+    find_spec as find,
+)
+from wgsextract_cli.server.operation_specs import (
+    spec_operations as operations,
+)
 from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 _WORKER = """

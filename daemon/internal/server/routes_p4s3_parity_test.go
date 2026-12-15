@@ -101,13 +101,14 @@ type inlineWorkerProc struct {
 	stdout io.ReadCloser
 }
 
-func (p *inlineWorkerProc) PID() int                                    { return 4242 }
-func (p *inlineWorkerProc) Stdin() io.WriteCloser                       { return p.stdin }
-func (p *inlineWorkerProc) Stdout() io.ReadCloser                       { return p.stdout }
-func (p *inlineWorkerProc) Wait() (int, string, error)                  { return 0, "", nil }
+func (p *inlineWorkerProc) PID() int                                       { return 4242 }
+func (p *inlineWorkerProc) Stdin() io.WriteCloser                          { return p.stdin }
+func (p *inlineWorkerProc) Stdout() io.ReadCloser                          { return p.stdout }
+func (p *inlineWorkerProc) Wait() (int, string, error)                     { return 0, "", nil }
 func (p *inlineWorkerProc) Terminate(context.Context, time.Duration) error { return nil }
 
 func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")

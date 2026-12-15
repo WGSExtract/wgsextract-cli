@@ -144,6 +144,8 @@ async function request(path: string, body: Record<string, unknown>, signal?: Abo
 }
 
 let lastReferencesCache: { token: string; inventory: Inventory } | undefined;
+let nextReferencesRead = 0;
+let latestReferencesCacheSeq = 0;
 
 export function cachedReferences(): Inventory | undefined {
   const token = desktopToken();
@@ -151,13 +153,19 @@ export function cachedReferences(): Inventory | undefined {
 }
 
 export function clearReferencesCache() {
+  latestReferencesCacheSeq = ++nextReferencesRead;
   lastReferencesCache = undefined;
 }
 
 export async function readReferences(signal: AbortSignal, options?: { force?: boolean }): Promise<Inventory> {
+  const token = desktopToken();
+  const readSeq = ++nextReferencesRead;
   const body = options?.force ? { force: true } : {};
   const inventory = (await (await request("", body, signal)).json()) as Inventory;
-  lastReferencesCache = { token: desktopToken(), inventory };
+  if (readSeq > latestReferencesCacheSeq && !signal.aborted && desktopToken() === token) {
+    latestReferencesCacheSeq = readSeq;
+    lastReferencesCache = { token, inventory };
+  }
   return inventory;
 }
 

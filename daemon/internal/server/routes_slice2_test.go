@@ -86,6 +86,7 @@ func makeRemoteSessionCookie(t *testing.T, ts *httptest.Server, client *http.Cli
 }
 
 func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Whole file <= 32 MiB succeeds; > 32 MiB fails on GET, succeeds on HEAD.
 	if s, e, p, ok := ParseByteRange("", 100, false, viewerMaxFallbackBytes, viewerMaxClosedRangeBytes); !ok || s != 0 || e != 99 || p {
 		t.Fatalf("unexpected whole-file range: %d %d %v %v", s, e, p, ok)
@@ -129,6 +130,7 @@ func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
 }
 
 func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
+	t.Parallel()
 	allowedRoot := realServerTempDir(t)
 	outsideRoot := realServerTempDir(t)
 
@@ -295,6 +297,7 @@ func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
 }
 
 func TestV1JobRerunAndBrowsePicker(t *testing.T) {
+	t.Parallel()
 	allowedRoot := t.TempDir()
 	allowedRootCanon, _ := filepath.EvalSymlinks(allowedRoot)
 	rootHashBytes := sha256.Sum256([]byte(allowedRootCanon))
@@ -504,6 +507,7 @@ func TestV1JobRerunAndBrowsePicker(t *testing.T) {
 }
 
 func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	allowedRoot := filepath.Join(wsDir, "outputs")
 	if err := os.MkdirAll(allowedRoot, 0o755); err != nil {
@@ -889,6 +893,7 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 }
 
 func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	bundleDir := t.TempDir()
 	appSupportDir := t.TempDir()

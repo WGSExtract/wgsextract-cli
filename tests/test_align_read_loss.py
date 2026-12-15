@@ -2,37 +2,359 @@
 
 import builtins
 import gzip
+import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import threading
 import zlib
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.htslib_helpers import needs_tools, write_read_pairs
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.align import run_streamed_alignment
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads,
     validate_fastq,
 )
 from wgsextract_cli.core.atomic_output import atomic_output_mode
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_tools("bwa", "samtools")
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = [
+    needs_tools("bwa", "samtools"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+_THIS_FILE = Path(__file__).resolve()
+_PYSAM_LOCK = threading.Lock()
+_SEQ = "".join(
+    (lambda rng: (rng.choice("ACGT") for _ in range(8000)))(random.Random(848))
+)
+_TEMPLATE_NAMES = (
+    "ref.fa",
+    "ref.fa.fai",
+    *(f"ref.fa{suffix}" for suffix in bwa_index.INDEX_SUFFIXES),
+    "reads_R1.fq",
+    "reads_R2.fq",
+)
+
+
+def _pre_resolved_tool(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_pre_resolved(exe: str, expected: Path | None, *, has_env: bool) -> bool:
+    if expected is None:
+        return False
+    is_abs = os.path.isabs(exe)
+    if has_env and not is_abs:
+        return False
+    if not is_abs and (os.sep in exe or (bool(os.altsep) and os.altsep in exe)):
+        return False
+    candidate = exe if is_abs else shutil.which(exe)
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _run_pysam_samtools_query(
+    cmd: list[str], *, samtools_path: Path | None, has_env: bool
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 2:
+        return None
+    args = cmd[1:]
+    if args == ["--version"] or not _matches_pre_resolved(
+        cmd[0], samtools_path, has_env=has_env
+    ):
+        return None
+
+    # samtools view -H --no-PG [-T <ref>] <bam_path>
+    if args[0] == "view":
+        rest = args[1:]
+        ref: str | None = None
+        target: str | None = None
+        saw_h = False
+        saw_no_pg = False
+        idx = 0
+        valid = True
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "-H":
+                saw_h = True
+                idx += 1
+            elif tok == "--no-PG":
+                saw_no_pg = True
+                idx += 1
+            elif tok == "-T" and idx + 1 < len(rest):
+                ref = rest[idx + 1]
+                idx += 2
+            elif not tok.startswith("-") and target is None and idx == len(rest) - 1:
+                target = tok
+                idx += 1
+            else:
+                valid = False
+                break
+        if (
+            valid
+            and saw_h
+            and saw_no_pg
+            and target
+            and target != "-"
+            and target.lower().endswith((".bam", ".cram"))
+            and Path(target).is_file()
+        ):
+            mode = "rc" if target.lower().endswith(".cram") else "rb"
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(
+                        target, mode, reference_filename=ref
+                    ) as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+
+    # samtools idxstats <bam_path>
+    if len(args) == 2 and args[0] == "idxstats":
+        target = args[1]
+        if (
+            target.lower().endswith(".bam")
+            and Path(target).is_file()
+            and (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, "rb") as af:
+                        rows = [
+                            f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                            for s in af.get_index_statistics()
+                        ]
+                        rows.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                        return (0, "".join(rows), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_samtools_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or not mod_name.startswith("wgsextract_cli"):
+            continue
+        for attr, value in list(vars(mod).items()):
+            if value is real_terminate:
+                monkeypatch.setattr(mod, attr, _safe_terminate)
+
+    samtools_path = _pre_resolved_tool("samtools")
+    if _pysam is None or samtools_path is None:
+        return
+
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _safe_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if same_cwd and compatible_stdin:
+            result = _run_pysam_samtools_query(
+                cmd_list,
+                samtools_path=samtools_path,
+                has_env=kwargs.get("env") is not None,
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target, stdout_text, text=text, fallback_stream=None
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target, stderr_text, text=text, fallback_stream=None
+                )
+                return _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _safe_spawn)
+
+
+def _write_indexed_fasta_direct(path: Path, seqs: dict[str, str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    offset = 0
+    fai_lines: list[str] = []
+    with path.open("wb") as stream:
+        for name, seq in seqs.items():
+            header = f">{name}\n".encode()
+            body = seq.encode("ascii")
+            stream.write(header)
+            offset += len(header)
+            fai_lines.append(
+                f"{name}\t{len(body)}\t{offset}\t{len(body)}\t{len(body) + 1}\n"
+            )
+            stream.write(body)
+            stream.write(b"\n")
+            offset += len(body) + 1
+    Path(f"{path}.fai").write_text("".join(fai_lines), encoding="utf-8")
+    return path
+
+
+def _count_bam_records(
+    bam: Path | str, *, exclude_flag: int = 0, require_flag: int = 0
+) -> int:
+    if _pysam is not None:
+        with _PYSAM_LOCK, _pysam.AlignmentFile(str(bam), "rb") as af:
+            return sum(
+                1
+                for rec in af.fetch(until_eof=True)
+                if (rec.flag & exclude_flag) == 0
+                and (rec.flag & require_flag) == require_flag
+            )
+    cmd = ["samtools", "view", "-c"]
+    if exclude_flag:
+        cmd.extend(["-F", hex(exclude_flag)])
+    if require_flag:
+        cmd.extend(["-f", hex(require_flag)])
+    cmd.append(str(bam))
+    return int(run_command(cmd, capture_output=True).stdout)
+
+
+def _reads_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def build(root: Path) -> None:
+        ref = _write_indexed_fasta_direct(root / "ref.fa", {"chr1": _SEQ})
+        run_command(["bwa", "index", str(ref)])
+        write_read_pairs(
+            _SEQ, root / "reads_R1.fq", root / "reads_R2.fq", [100, 500, 1000]
+        )
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "align-read-loss-reads"),
+        b"reads-ref-bwa-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bwa"),
+        names=_TEMPLATE_NAMES,
+        build=build,
+    )
+
+
+def _baseline_alignment_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path, int, int]:
+    reads_dir = _reads_template(tmp_path_factory)
+
+    def build(root: Path) -> None:
+        for name in _TEMPLATE_NAMES:
+            shutil.copy2(reads_dir / name, root / name)
+        result = _align(
+            root, root / "ref.fa", root / "reads_R1.fq", root / "reads_R2.fq"
+        )
+        (root / "metrics.json").write_text(
+            json.dumps(
+                {
+                    "input_reads": result.metrics["input_reads"],
+                    "primary_records": result.metrics["primary_records"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "align-read-loss-baseline"),
+        b"baseline-align-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bwa"),
+        names=(
+            "aligned/reads_aligned.bam",
+            "aligned/reads_aligned.bam.bai",
+            "metrics.json",
+        ),
+        build=build,
+    )
+    metrics_data = json.loads((cached / "metrics.json").read_text(encoding="utf-8"))
+    return (
+        cached / "aligned" / "reads_aligned.bam",
+        cached / "aligned" / "reads_aligned.bam.bai",
+        int(metrics_data["input_reads"]),
+        int(metrics_data["primary_records"]),
+    )
 
 
 @pytest.fixture
-def reads(tmp_path):
-    rng = random.Random(848)
-    seq = "".join(rng.choice("ACGT") for _ in range(8000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
-    r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
-    write_read_pairs(seq, r1, r2, [100, 500, 1000])
-    return ref, r1, r2, seq
+def reads(tmp_path, tmp_path_factory):
+    cached = _reads_template(tmp_path_factory)
+    for name in _TEMPLATE_NAMES:
+        shutil.copy2(cached / name, tmp_path / name)
+    return tmp_path / "ref.fa", tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq", _SEQ
 
 
 def _align(tmp_path, ref, r1, r2=None):
@@ -58,20 +380,29 @@ def _align(tmp_path, ref, r1, r2=None):
     ],
 )
 def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
-    tmp_path, reads, damage
+    tmp_path, tmp_path_factory, reads, monkeypatch, damage
 ):
     ref, r1, r2, seq = reads
-    result = _align(tmp_path, ref, r1, r2)
-    bam = tmp_path / "aligned/reads_aligned.bam"
-    original = bam.read_bytes()
+    base_bam, base_bai, input_reads, primary_records = _baseline_alignment_template(
+        tmp_path_factory
+    )
+    aligned_dir = tmp_path / "aligned"
+    aligned_dir.mkdir(parents=True, exist_ok=True)
+    bam = aligned_dir / "reads_aligned.bam"
     index = bam.with_suffix(".bam.bai")
+    shutil.copy2(base_bam, bam)
+    shutil.copy2(base_bai, index)
+    original = bam.read_bytes()
     original_index = index.read_bytes()
     if damage in {"short_r1_past_prefix", "short_r2_past_prefix"}:
-        from wgsextract_cli.core.alignment.fastq import DEFAULT_VALIDATION_RECORDS
-
-        # Both mates exceed the 4,096-record prefix so validation samples;
+        # Both mates exceed the validation prefix so validation samples;
         # BWA's unequal-mate diagnostic must still fail before publication.
-        count = DEFAULT_VALIDATION_RECORDS + 2
+        prefix_limit = 8
+        monkeypatch.setattr(
+            "wgsextract_cli.core.alignment.fastq.DEFAULT_VALIDATION_RECORDS",
+            prefix_limit,
+        )
+        count = prefix_limit + 2
         write_read_pairs(seq, r1, r2, [100] * count)
         shorter = r1 if damage == "short_r1_past_prefix" else r2
         shorter.write_text(
@@ -114,7 +445,7 @@ def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
         _align(tmp_path, ref, r1, r2)
     assert bam.read_bytes() == original
     assert index.read_bytes() == original_index
-    assert result.metrics["input_reads"] == result.metrics["primary_records"] == 6
+    assert input_reads == primary_records == 6
 
 
 @pytest.mark.parametrize("paired", [True, False])
@@ -143,16 +474,8 @@ def test_matched_and_single_end_reads_have_exact_primary_accounting(
             )
     result = _align(tmp_path, ref, r1, r2 if paired else None)
     bam = next(output.path for output in result.outputs if output.role == "alignment")
-    primary = int(
-        run_command(
-            ["samtools", "view", "-c", "-F", "0x900", bam], capture_output=True
-        ).stdout
-    )
-    supplementary = int(
-        run_command(
-            ["samtools", "view", "-c", "-f", "0x800", bam], capture_output=True
-        ).stdout
-    )
+    primary = _count_bam_records(bam, exclude_flag=0x900)
+    supplementary = _count_bam_records(bam, require_flag=0x800)
     assert primary == (8 if paired else 4)
     assert supplementary > 0
     assert result.metrics["input_reads"] == result.metrics["primary_records"] == primary
@@ -180,14 +503,7 @@ def test_primary_count_gate_ignores_secondary_records_and_preserves_output(
             duplicates=None, expected_reads=999, exact_reads=1,
         )  # fmt: skip
     previous = bam.read_bytes()
-    assert (
-        int(
-            run_command(
-                ["samtools", "view", "-c", str(bam)], capture_output=True
-            ).stdout
-        )
-        == 3
-    )
+    assert _count_bam_records(bam) == 3
     with (
         atomic_output_mode(True),
         pytest.raises(WGSExtractError, match="2 input reads"),
@@ -224,12 +540,19 @@ def test_missing_reference_is_reported_before_malformed_fastq(tmp_path, reads):
     assert not list((tmp_path / "aligned").glob("*aligned.bam"))
 
 
-def test_cancelling_read_validation_preserves_previous_alignment(tmp_path, reads):
+def test_cancelling_read_validation_preserves_previous_alignment(
+    tmp_path, tmp_path_factory, reads
+):
     ref, r1, r2, seq = reads
-    _align(tmp_path, ref, r1, r2)
-    bam = tmp_path / "aligned/reads_aligned.bam"
+    base_bam, base_bai, _, _ = _baseline_alignment_template(tmp_path_factory)
+    aligned_dir = tmp_path / "aligned"
+    aligned_dir.mkdir(parents=True, exist_ok=True)
+    bam = aligned_dir / "reads_aligned.bam"
+    shutil.copy2(base_bam, bam)
+    shutil.copy2(base_bai, bam.with_suffix(".bam.bai"))
     previous = bam.read_bytes()
-    write_read_pairs(seq, r1, r2, [100] * 4096)
+    # Paired validation emits ``reads_validation`` every 1,024 reads (512 pairs).
+    write_read_pairs(seq, r1, r2, [100] * 600)
     token = api.CancelToken()
 
     def cancel_in_validation(event):
@@ -254,24 +577,40 @@ def test_named_fifo_reads_are_staged_without_losing_input(tmp_path, reads):
     fifo1, fifo2 = tmp_path / "pipe_R1.fq", tmp_path / "pipe_R2.fq"
     os.mkfifo(fifo1)
     os.mkfifo(fifo2)
-    writer = subprocess.Popen(
-        [
-            sys.executable, "-c",
-            "import sys; from pathlib import Path\n"
-            "for source, target in zip(sys.argv[1:3], sys.argv[3:]):\n"
-            " with open(target, 'wb') as out: out.write(Path(source).read_bytes())\n",
-            str(r1), str(r2), str(fifo1), str(fifo2),
-        ]
-    )  # fmt: skip
+    payloads = (r1.read_bytes(), r2.read_bytes())
+
+    def _feed_fifos() -> None:
+        for data, target in zip(payloads, (fifo1, fifo2), strict=True):
+            try:
+                with open(target, "wb") as out:
+                    out.write(data)
+            except OSError:
+                return
+
+    writer = threading.Thread(target=_feed_fifos, daemon=True)
+    writer.start()
     try:
         result = _align(tmp_path, ref, fifo1, fifo2)
         assert result.metrics["input_reads"] == result.metrics["primary_records"] == 6
         assert (tmp_path / "aligned/pipe_aligned.bam").is_file()
         assert not list((tmp_path / "aligned").glob(".wgse_reads_*"))
     finally:
-        if writer.poll() is None:
-            writer.terminate()
-        writer.wait(timeout=10)
+        rescue_fds: list[int] = []
+        try:
+            if writer.is_alive():
+                for target in (fifo1, fifo2):
+                    try:
+                        rescue_fds.append(os.open(target, os.O_RDONLY | os.O_NONBLOCK))
+                    except OSError:
+                        pass
+            writer.join(timeout=5)
+        finally:
+            for fd in rescue_fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        assert not writer.is_alive()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX standard input")
@@ -288,11 +627,7 @@ def test_piped_standard_input_is_validated_and_mapped_once(tmp_path, reads):
         input=r1.read_bytes(), capture_output=True, timeout=60,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr.decode()
-    count = run_command(
-        ["samtools", "view", "-c", "-F", "0x900", str(out / "stdin_aligned.bam")],
-        capture_output=True,
-    )
-    assert int(count.stdout) == 3
+    assert _count_bam_records(out / "stdin_aligned.bam", exclude_flag=0x900) == 3
     assert not list(out.glob(".wgse_reads_*"))
 
 
@@ -302,7 +637,7 @@ def test_cancellation_interrupts_waiting_for_a_fifo_producer(tmp_path, reads):
     fifo = tmp_path / "waiting.fq"
     os.mkfifo(fifo)
     token = api.CancelToken()
-    timer = threading.Timer(0.1, token.cancel)
+    timer = threading.Timer(0.01, token.cancel)
 
     def cancel_when_staging(event):
         if event.stage == "reads_staging":
@@ -540,16 +875,35 @@ def test_check_primary_reads_threads_samtools_and_bounded_align_skips_recount(
     tmp_path, reads, monkeypatch
 ):
     ref, r1, r2, seq = reads
-    sam = tmp_path / "single.sam"
-    sam.write_text(
-        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8000\n"
-        f"p0\t0\tchr1\t101\t60\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
-        f"p0\t256\tchr1\t101\t0\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
-        f"p0\t2048\tchr1\t201\t0\t100M\t*\t0\t0\t{seq[200:300]}\t{'I' * 100}\n",
-        encoding="utf-8",
-    )
     bam = tmp_path / "single.bam"
-    run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
+    if _pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chr1", "LN": 8000}],
+        }
+        quals = _pysam.qualitystring_to_array("I" * 100)
+        with _PYSAM_LOCK, _pysam.AlignmentFile(str(bam), "wb", header=header) as out:
+            for flag, pos0, mapq in ((0, 100, 60), (256, 100, 0), (2048, 200, 0)):
+                seg = _pysam.AlignedSegment(out.header)
+                seg.query_name = "p0"
+                seg.flag = flag
+                seg.reference_id = 0
+                seg.reference_start = pos0
+                seg.mapping_quality = mapq
+                seg.cigartuples = [(0, 100)]
+                seg.query_sequence = seq[pos0 : pos0 + 100]
+                seg.query_qualities = quals
+                out.write(seg)
+    else:
+        sam = tmp_path / "single.sam"
+        sam.write_text(
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8000\n"
+            f"p0\t0\tchr1\t101\t60\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
+            f"p0\t256\tchr1\t101\t0\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
+            f"p0\t2048\tchr1\t201\t0\t100M\t*\t0\t0\t{seq[200:300]}\t{'I' * 100}\n",
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
 
     seen_cmds: list[list[str]] = []
     real_run = run_command
@@ -575,3 +929,86 @@ def test_check_primary_reads_threads_samtools_and_bounded_align_skips_recount(
     assert "input_reads" not in result.metrics
     assert "primary_records" not in result.metrics
     assert not any("-c" in cmd and "0x900" in cmd for cmd in seen_cmds)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX non-blocking FIFO staging")
+def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an initial read wakeup, stage_read_input must still detect EOF on a
+    subsequent select() timeout (regression for macOS XNU kqueue/poll missed HUP)."""
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.alignment import fastq as fastq_mod
+
+    fifo = tmp_path / "missed_hup.fq"
+    os.mkfifo(fifo)
+    first = b"@r1\nACGT\n"
+    second = b"+\nIIII\n"
+
+    class _MissedHangupSelector:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        def register(self, fileobj: Any, events: int) -> None:
+            del fileobj, events
+
+        def select(self, timeout: float | None = None) -> list[Any]:
+            del timeout
+            self._calls += 1
+            if self._calls == 1:
+                return [(object(), 1)]
+            if self._calls == 2:
+                # Simulate macOS kqueue/poll returning no event after writer closes.
+                return []
+            raise AssertionError(
+                "stage_read_input spun on select() after missed hangup instead of polling read()"
+            )
+
+        def close(self) -> None:
+            return None
+
+        def __enter__(self) -> "_MissedHangupSelector":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class _ChunkedSource:
+        def __init__(self) -> None:
+            self._chunks: list[bytes | None] = [first, None, second, b""]
+
+        def read(self, size: int = -1) -> bytes | None:
+            del size
+            return self._chunks.pop(0) if self._chunks else b""
+
+        def close(self) -> None:
+            return None
+
+        def __enter__(self) -> "_ChunkedSource":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    real_open = fastq_mod.os.open
+    real_fdopen = fastq_mod.os.fdopen
+    sentinel_fd = 999999
+
+    def _fake_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == str(fifo):
+            return sentinel_fd
+        return real_open(path, flags, *args, **kwargs)
+
+    def _fake_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        if fd == sentinel_fd:
+            return _ChunkedSource()
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(fastq_mod.os, "open", _fake_open)
+    monkeypatch.setattr(fastq_mod.os, "fdopen", _fake_fdopen)
+    monkeypatch.setattr(fastq_mod.selectors, "DefaultSelector", _MissedHangupSelector)
+
+    with ExitStack() as stack:
+        staged = fastq_mod.stage_read_input(str(fifo), str(tmp_path), stack)
+        assert Path(staged).read_bytes() == first + second

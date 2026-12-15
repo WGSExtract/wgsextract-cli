@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -28,14 +27,17 @@ import (
 func encodeTestJPEG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	wDen := max(1, w-1)
+	hDen := max(1, h-1)
 	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		g := uint8((y * 255) / hDen)
 		for x := 0; x < w; x++ {
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8((x * 255) / max(1, w-1)),
-				G: uint8((y * 255) / max(1, h-1)),
-				B: uint8(((x ^ y) * 3) & 0xff),
-				A: 255,
-			})
+			off := x * 4
+			row[off] = uint8((x * 255) / wDen)
+			row[off+1] = g
+			row[off+2] = uint8(((x ^ y) * 3) & 0xff)
+			row[off+3] = 255
 		}
 	}
 	var buf bytes.Buffer
@@ -48,13 +50,19 @@ func encodeTestJPEG(t *testing.T, w, h int) []byte {
 func encodeTestAlphaPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	halfH := h / 2
 	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		alpha := uint8(255)
+		if y < halfH {
+			alpha = 120
+		}
 		for x := 0; x < w; x++ {
-			alpha := uint8(255)
-			if y < h/2 {
-				alpha = 120
-			}
-			img.SetNRGBA(x, y, color.NRGBA{R: 30, G: 180, B: 90, A: alpha})
+			off := x * 4
+			row[off] = 30
+			row[off+1] = 180
+			row[off+2] = 90
+			row[off+3] = alpha
 		}
 	}
 	var buf bytes.Buffer
@@ -65,6 +73,7 @@ func encodeTestAlphaPNG(t *testing.T, w, h int) []byte {
 }
 
 func TestNativePersonPhotoSiblingTrailingSpaceHTTP(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows strips trailing spaces from directory names")
 	}
@@ -171,6 +180,7 @@ func TestNativePersonPhotoSiblingTrailingSpaceHTTP(t *testing.T) {
 }
 
 func TestNativePersonPhotoMutationsReturn403LibraryReadOnly(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	genomes := filepath.Join(base, "genomes")
 	browseRoot := filepath.Join(base, "browse")
@@ -228,6 +238,7 @@ func TestNativePersonPhotoMutationsReturn403LibraryReadOnly(t *testing.T) {
 }
 
 func TestNativeBatchWorkersReceiveOnlyMemberOnlineOnlyApprovals(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowed := filepath.Join(tmp, "genomes")
 	out1 := filepath.Join(allowed, "out1")
@@ -388,6 +399,7 @@ func (w *blockingDeadlineResponseWriter) Write(p []byte) (int, error) {
 }
 
 func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
@@ -453,6 +465,7 @@ func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.
 }
 
 func TestNativePersonPhotoThumbnailsETagCachingAndInvalidation(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")

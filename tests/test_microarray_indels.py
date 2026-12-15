@@ -1,14 +1,25 @@
 import csv
 import gzip
+import os
+import shutil
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.microarray_helpers import microarray_params
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_vcf_basic import sample
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry, utils
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray.indel_probes import (
     IndelProbe,
     IndelSite,
@@ -22,9 +33,31 @@ from wgsextract_cli.core.microarray.indels import (
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 LEFT = "AGCTTGAGTACGATCGCTAGTCAGTACGTC"
 RIGHT = "CTGATCGTACGTAGCTAGTCGATCGTAGCT"
 CONTEXT = LEFT + "[GT/-]" + RIGHT
+
+
+@pytest.fixture(autouse=True)
+def _fast_indel_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate_trees)
+    install_fast_htslib_queries(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
 def _manifest(path, rows):
@@ -150,6 +183,50 @@ def probe_inputs(tmp_path, alignment):
     )
 
 
+def _cached_filtered_bam(
+    tmp_path_factory: pytest.TempPathFactory,
+    alignment_bam: str,
+    kind: str,
+    dst: Path,
+) -> str:
+    if kind == "het":
+        shutil.copy2(alignment_bam, dst)
+        shutil.copy2(f"{alignment_bam}.bai", f"{dst}.bai")
+        return str(dst)
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "microarray-indels-r41")
+    seed = cache_dir / f"bam-{kind}"
+    complete = seed / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(seed) + ".lock"):
+            if not complete.is_file():
+                staging = cache_dir / f"bam-{kind}.{os.getpid()}.staging"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    source = run_command(
+                        ["samtools", "view", "-h", alignment_bam], capture_output=True
+                    ).stdout.splitlines()
+                    lines = [
+                        line
+                        for line in source
+                        if line.startswith("@")
+                        or ("D" in line.split("\t")[5]) == (kind == "homalt")
+                    ]
+                    sam_to_bam(lines, staging / "sample.bam")
+                    (staging / "complete").touch()
+                    if seed.exists():
+                        shutil.rmtree(seed)
+                    staging.rename(seed)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
+    shutil.copy2(seed / "sample.bam", dst)
+    shutil.copy2(seed / "sample.bam.bai", f"{dst}.bai")
+    return str(dst)
+
+
 @needs_tools("bcftools", "samtools", "bgzip", "tabix")
 @pytest.mark.parametrize(
     "kind,policy,expected",
@@ -161,20 +238,12 @@ def probe_inputs(tmp_path, alignment):
     ],
 )
 def test_force_genotype_known_indel_alleles_with_real_native_caller(
-    tmp_path, alignment, probe_inputs, kind, policy, expected
+    tmp_path, tmp_path_factory, alignment, probe_inputs, kind, policy, expected
 ):
     manifest, lib = probe_inputs
-    source = run_command(
-        ["samtools", "view", "-h", alignment["bam"]], capture_output=True
-    ).stdout.splitlines()
-    lines = [
-        line
-        for line in source
-        if line.startswith("@")
-        or kind == "het"
-        or ("D" in line.split("\t")[5]) == (kind == "homalt")
-    ]
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    bam = _cached_filtered_bam(
+        tmp_path_factory, alignment["bam"], kind, tmp_path / "sample.bam"
+    )
     args = microarray_params(input=bam, region="chr1:650-780", **policy)
     calls = call_manifest_indels(
         {"23andMe_V4": manifest},
@@ -204,22 +273,24 @@ def test_vcf_aliases_and_region_limits_never_call_absent_contigs(
     tmp_path, probe_inputs, chrom, region, genotype, expected, input_kind
 ):
     manifest, lib = probe_inputs
-    source = tmp_path / "input.vcf"
-    source.write_text(
+    vcf_text = (
         f"##fileformat=VCFv4.2\n##contig=<ID={chrom},length=1000>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        f"{chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{genotype}:30:60\n",
-        encoding="utf-8",
+        f"{chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{genotype}:30:60\n"
     )
     if input_kind == "indexed_vcf":
-        prepared = bgzip_index(source)
+        prepared = fast_bgzip_index_text(tmp_path / "input.vcf.gz", vcf_text)
     elif input_kind == "unindexed_bcf":
+        source = tmp_path / "input.vcf"
+        source.write_text(vcf_text, encoding="utf-8")
         prepared = str(source.with_suffix(".bcf"))
         run_command(["bcftools", "view", "-Ob", "-o", prepared, str(source)])
     else:
+        source = tmp_path / "input.vcf"
+        source.write_text(vcf_text, encoding="utf-8")
         prepared = str(source)
     calls = call_manifest_indels(
         {"23andMe_V4": manifest},
@@ -401,20 +472,19 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
     (bodies / "MyHeritage_V3.csv").write_text(
         f'"rsProbe","{chrom}","700",\n', encoding="utf-8"
     )
-    source = tmp_path / "input.vcf"
-    source.write_text(
+    vcf_gz = fast_bgzip_index_text(
+        tmp_path / "input.vcf.gz",
         f"##fileformat=VCFv4.2\n##contig=<ID={reference_chrom},length=1000>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         f"{reference_chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
-        encoding="utf-8",
     )
     calls = call_manifest_indels(
         dict.fromkeys(("23andMe_V4", "Ancestry_V2cd", "MyHeritage_V3"), manifest),
         [str(tmp_path)],
-        params=microarray_params(input=bgzip_index(source), region=reference_chrom),
+        params=microarray_params(input=vcf_gz, region=reference_chrom),
         lib=SimpleNamespace(fasta=str(ref), build=build, root=None),
         outdir=str(tmp_path),
         ploidy_args=["--ploidy", "GRCh37"],
@@ -642,8 +712,8 @@ def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
         f"1\t{pos}\t.\t{ref.format(b690=sequence[689])}\t{alt}\t.\tPASS\t{info}\t{fmt}\t{call}\n"
         for pos, ref, alt, info, fmt, call in record_specs
     ]
-    source = tmp_path / "homref.vcf"
-    source.write_text(
+    vcf_gz = fast_bgzip_index_text(
+        tmp_path / "homref.vcf.gz",
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=1,length=1000>\n"
         '##ALT=<ID=NON_REF,Description="Any other allele">\n'
@@ -655,14 +725,11 @@ def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         + "".join(rows),
-        encoding="utf-8",
     )
     calls = call_manifest_indels(
         {"23andMe_V4": manifest},
         [str(tmp_path)],
-        params=microarray_params(
-            input=bgzip_index(source), region="chr1:650-780", **policy
-        ),
+        params=microarray_params(input=vcf_gz, region="chr1:650-780", **policy),
         lib=lib,
         outdir=str(tmp_path),
         ploidy_args=["--ploidy", "2"],
@@ -700,8 +767,8 @@ def test_2638_padded_multiallelic_indels_normalize_and_reject_other_alts(
         else ""
     )
     # Padded multiallelic: REF=CGT+pad, ALT1=C+pad (manifest CGT->C), ALT2=C.
-    source = tmp_path / "multiallelic.vcf"
-    source.write_text(
+    vcf_gz = fast_bgzip_index_text(
+        tmp_path / "multiallelic.vcf.gz",
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=1,length=1000>\n"
         '##ALT=<ID=NON_REF,Description="Any other allele">\n'
@@ -713,12 +780,11 @@ def test_2638_padded_multiallelic_indels_normalize_and_reject_other_alts(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         + block_row
         + f"1\t700\t.\tCGT{pad}\tC{pad},C{extra_alt}\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
-        encoding="utf-8",
     )
     calls = call_manifest_indels(
         {"23andMe_V4": manifest},
         [str(tmp_path)],
-        params=microarray_params(input=bgzip_index(source), region="chr1:650-780"),
+        params=microarray_params(input=vcf_gz, region="chr1:650-780"),
         lib=lib,
         outdir=str(tmp_path),
         ploidy_args=["--ploidy", "2"],

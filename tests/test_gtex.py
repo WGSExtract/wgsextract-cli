@@ -19,7 +19,7 @@ import pytest
 from tests.cli_helpers import run_cli
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
-from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
+from tests.vcf_annotation_helpers import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.annotate.gtex import grch38_reference
 from wgsextract_cli.commands.ref.needs import check_command
@@ -1273,3 +1273,21 @@ def test_2639_gtex_compressed_cache_shares_forward_window(
         metrics = gtex_matches.write_matches(str(vcf), out, out, db, reference=bgzf_fa)
     assert metrics["gtex_associations"] == len(sites)
     assert faidx_calls == 1
+
+
+def test_2606_resolver_honors_patched_gtex_data_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patching gtex_data.installed still intercepts ReferenceLibrary.gtex_file."""
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    called: list[Path] = []
+
+    def fake_installed(table: Path, **_kwargs: object) -> bool:
+        called.append(table)
+        return True
+
+    monkeypatch.setattr(gtex_data, "installed", fake_installed)
+    lib = ReferenceLibrary(str(tmp_path))
+    assert lib.gtex_file == str(gtex_data.path(str(tmp_path)))
+    assert called == [gtex_data.path(str(tmp_path))]

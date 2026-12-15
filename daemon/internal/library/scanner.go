@@ -104,6 +104,10 @@ type Service struct {
 	opts     Options
 	scanMu   sync.Mutex
 	cache    *scanCache
+
+	// Optional white-box test hooks (nil in production).
+	onBeforePolicyLock   func(op string)
+	onPolicyLockAcquired func(op string)
 }
 
 // NewService constructs a native Go library scanning service.
@@ -152,8 +156,14 @@ func NewService(opts Options) *Service {
 // Serializes against in-flight mutations via policyMu so root revocation cannot complete while
 // a mutation is still operating on a previously captured root set.
 func (s *Service) SetAllowedRoots(roots []string) {
+	if s.onBeforePolicyLock != nil {
+		s.onBeforePolicyLock("roots")
+	}
 	s.policyMu.Lock()
 	defer s.policyMu.Unlock()
+	if s.onPolicyLockAcquired != nil {
+		s.onPolicyLockAcquired("roots")
+	}
 	s.cfgMu.Lock()
 	s.opts.AllowedRoots = append([]string(nil), roots...)
 	s.cache.invalidate()
@@ -177,8 +187,14 @@ func (s *Service) AllowDestructive() bool {
 // SetAllowDestructive updates whether confirmed generated output deletion is permitted.
 // Serializes against in-flight destructive mutations via policyMu.
 func (s *Service) SetAllowDestructive(allowed bool) {
+	if s.onBeforePolicyLock != nil {
+		s.onBeforePolicyLock("destructive")
+	}
 	s.policyMu.Lock()
 	defer s.policyMu.Unlock()
+	if s.onPolicyLockAcquired != nil {
+		s.onPolicyLockAcquired("destructive")
+	}
 	s.cfgMu.Lock()
 	s.opts.AllowDestructive = allowed
 	s.cache.invalidate()

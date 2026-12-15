@@ -22,6 +22,7 @@ import (
 )
 
 func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	appSettingsFile := filepath.Join(tmp, "settings.json")
 	classicDist := filepath.Join(tmp, "dist")
@@ -219,6 +220,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 }
 
 func TestP5S3_GenePagePrerequisitesProblemReportAndJobsResultCard(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")
 	}
@@ -461,6 +463,7 @@ exit 2
 }
 
 func TestP5S3_NextReferencesNativeParity(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "ws")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {

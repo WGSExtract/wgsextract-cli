@@ -461,12 +461,13 @@ export function createJobsApi(
             clearTimeout(heartbeatTimer);
             heartbeatTimer = undefined;
             if (stalledError) throw stalledError;
-            if (done) return;
+            if (done || streamController.signal.aborted) return;
             buffer += value;
             const blocks = buffer.split(/\r?\n\r?\n/);
             buffer = blocks.pop() ?? "";
             if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
             for (const block of blocks) {
+              if (streamController.signal.aborted) return;
               const event = decodeEvent(block);
               if (event) update(event);
             }

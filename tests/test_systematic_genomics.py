@@ -10,20 +10,18 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.microarray_helpers import kit_text
 from tests.prepared_data import cacheable_tool
 from tests.server_helpers import DAEMON_DIR, _serve
 from tests.smoke_utils import verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_tabix_tsv
+from tests.vcf_pipeline_helpers import fast_tabix_tsv, install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -37,19 +35,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    key = tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
 
 
 _GO_ENV_KEYS = (
@@ -417,13 +402,7 @@ def _fast_systematic_runtime(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cache lazy CLI parser and accelerate read-only htslib/samtools queries."""
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
     # Preserve real samtools view -H execution for bam identify header tests.
     _install_pysam_spawn_hook(
         monkeypatch, allow_samtools_header="test_bam_identify" not in request.node.name

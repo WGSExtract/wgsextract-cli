@@ -18,7 +18,8 @@ import pytest
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
-from tests.test_vcf_annotations import (
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_annotation_helpers import (
     REVEL_HEADER,
     SAMPLE_ROWS,
     _bgzip,
@@ -27,7 +28,6 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
-from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract as run_wgsextract
 from tests.vcf_pipeline_helpers import fast_tabix_tsv
 from tests.vcf_pipeline_helpers import (

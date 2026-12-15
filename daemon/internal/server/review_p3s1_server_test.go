@@ -52,6 +52,7 @@ func enableAndLoginRemote(t *testing.T, client *http.Client, desktopURL string) 
 
 // Findings 2 (P0), 3 (P0), 10 (P1), and P2 wire keys tested over real HTTP responses.
 func TestRemoteHTTPResponseRedactsEmbeddedPathsExclusionsAndNativeOnlyKeys(t *testing.T) {
+	t.Parallel()
 	libRoot := realServerTempDir(t)
 	aliceDir := filepath.Join(libRoot, "alice_folder")
 	bobDir := filepath.Join(libRoot, "bob_folder")
@@ -257,6 +258,7 @@ version = 7
 
 // Finding 4 (P0): Unavailable registry (online-only or corrupt JSON) fails closed with HTTP 503 on remote.
 func TestRemoteHTTPFailsClosedWhenRegistryUnavailable(t *testing.T) {
+	t.Parallel()
 	libRoot := realServerTempDir(t)
 	wsDir := realServerTempDir(t)
 	regPath := filepath.Join(wsDir, "server", "library.json")
@@ -330,6 +332,7 @@ func TestRemoteHTTPFailsClosedWhenRegistryUnavailable(t *testing.T) {
 // Finding 5 (P1): Retrying a deferred root removal (alreadyPending=true, changed=false) applies
 // authoritative roots to nativeLibrary; workspace move detaches nativeLibrary.
 func TestDeferredRootRemovalRetryAndWorkspaceMove(t *testing.T) {
+	t.Parallel()
 	t.Run("DeferredRemovalRetryUpdatesNativeLibrary", func(t *testing.T) {
 		root1 := realServerTempDir(t)
 		root2 := realServerTempDir(t)
@@ -489,6 +492,7 @@ func TestDeferredRootRemovalRetryAndWorkspaceMove(t *testing.T) {
 // Finding 9 (P1): Representation ETag is distinct from pre-enrichment mutation Version:
 // adding a .bai sidecar changes the HTTP ETag (no stale 304!) while keeping lib.Version unchanged.
 func TestRepresentationETagDistinctFromMutationVersion(t *testing.T) {
+	t.Parallel()
 	libRoot := realServerTempDir(t)
 	pdir := filepath.Join(libRoot, "ivan")
 	bamPath := filepath.Join(pdir, "sample.bam")

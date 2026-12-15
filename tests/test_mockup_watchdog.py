@@ -43,10 +43,10 @@ class Watchdog:
     def run(
         self, *, now: int, first: str = "down", retry: str = "down", ssh: int = 0
     ) -> int:
-        (self.root / "first").write_text(first, encoding="utf-8")
-        (self.root / "retry").write_text(retry, encoding="utf-8")
-        (self.root / "ssh-status").write_text(str(ssh), encoding="utf-8")
-        (self.root / "phase").write_text("first", encoding="utf-8")
+        (self.root / "first").write_text(f"{first}\n", encoding="utf-8")
+        (self.root / "retry").write_text(f"{retry}\n", encoding="utf-8")
+        (self.root / "ssh-status").write_text(f"{ssh}\n", encoding="utf-8")
+        (self.root / "phase").write_text("first\n", encoding="utf-8")
         bin_dir = self.root / "bin"
         result = subprocess.run(
             self.command(now),
@@ -72,12 +72,13 @@ def watchdog(tmp_path: Path) -> Watchdog:
     bin_dir.mkdir()
     root = shlex.quote(str(tmp_path))
     commands = {
-        "ssh": f'exit "$(cat {root}/ssh-status)"\n',
+        "ssh": f'read -r code < {root}/ssh-status\nexit "$code"\n',
         "curl": (
-            f"phase=$(cat {root}/phase)\n"
-            f'[ "$phase" = first ] && printf retry > {root}/phase\n'
-            f'[ "$(cat {root}/"$phase")" = up ] || exit 22\n'
-            "echo '{\"ok\": true}'\n"
+            f"read -r phase < {root}/phase\n"
+            f"[ \"$phase\" = first ] && printf 'retry\\n' > {root}/phase\n"
+            f'read -r status < {root}/"$phase"\n'
+            '[ "$status" = up ] || exit 22\n'
+            "printf '{\"ok\": true}\\n'\n"
         ),
         "coordinator": f"printf '%s\\n' \"$4\" >> {root}/alerts\n",
     }
@@ -92,10 +93,8 @@ def watchdog(tmp_path: Path) -> Watchdog:
     "args",
     [[], ["--host", "unreachable.invalid"], ["--url", "http://127.0.0.1:1/api/health"]],
 )
-def test_watchdog_requires_both_destinations(
-    watchdog: Watchdog, args: list[str]
-) -> None:
-    state = watchdog.root / "state"
+def test_watchdog_requires_both_destinations(tmp_path: Path, args: list[str]) -> None:
+    state = tmp_path / "state"
     result = subprocess.run(
         [str(SCRIPT), "--state-file", str(state / "watchdog"), *args],
         capture_output=True,

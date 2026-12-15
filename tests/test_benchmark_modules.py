@@ -1655,3 +1655,22 @@ def test_unknown_platform_has_no_drive_info(monkeypatch):
     monkeypatch.setattr(machine.platform, "system", lambda: "Linux")
     monkeypatch.setattr(machine, "_linux_sys_block_name", lambda _p: None)
     assert machine._drive_speed(Path("/")) is None
+
+
+def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.commands.benchmark import _subprocess
+
+    monkeypatch.setattr(execution.platform, "system", lambda: "Darwin")
+    assert (
+        _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is False
+    )
+    assert (
+        execution._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is False
+    )
+
+    monkeypatch.setattr(execution.platform, "system", lambda: "Linux")
+    assert (
+        _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is True
+    )
