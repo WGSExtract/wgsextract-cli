@@ -129,7 +129,7 @@ def _pacbio_template_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
 
     _PACBIO_CACHE_DIR = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "pacbio-realign"),
-        b"v1:388:8000",
+        b"v2:388:8000",
         source_files=[Path(__file__)],
         tools=[samtools],
         names=(
@@ -138,6 +138,7 @@ def _pacbio_template_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
             "hifi_aligned.bam",
             "hifi_aligned.bam.bai",
             "hifi_ubam.bam",
+            "hifi_ubam.bam.bai",
             "hifi_subread.bam",
             "hifi_subread.bam.bai",
             "hifi_paired.bam",
@@ -163,20 +164,20 @@ def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=Fal
     output (all unmapped, unsorted, no @SQ)."""
     reads = _pacbio_reads(genome)
     cache_key = (
-        ("hifi_ubam.bam", False)
+        "hifi_ubam.bam"
         if kind == "ubam" and read_type == "CCS" and not paired
-        else ("hifi_aligned.bam", True)
+        else "hifi_aligned.bam"
         if kind in {"aligned", "cram"} and read_type == "CCS" and not paired
-        else ("hifi_subread.bam", True)
+        else "hifi_subread.bam"
         if kind == "aligned" and read_type == "SUBREAD" and not paired
-        else ("hifi_paired.bam", True)
+        else "hifi_paired.bam"
         if kind == "aligned" and read_type == "CCS" and paired
         else None
     )
     bam_path = tmp_path / "hifi.bam"
     if _PACBIO_CACHE_DIR is not None and genome == _PACBIO_GENOME and cache_key:
-        src_name, has_index = cache_key
-        shutil.copy2(_PACBIO_CACHE_DIR / src_name, bam_path)
+        shutil.copy2(_PACBIO_CACHE_DIR / cache_key, bam_path)
+        shutil.copy2(_PACBIO_CACHE_DIR / f"{cache_key}.bai", tmp_path / "hifi.bam.bai")
         if kind == "cram":
             cram = tmp_path / "hifi.cram"
             ref = tmp_path / "ref.fa"
@@ -184,10 +185,6 @@ def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=Fal
             run_command(["samtools", "index", cram])
             os.unlink(bam_path)
             return str(cram), reads
-        if has_index:
-            shutil.copy2(
-                _PACBIO_CACHE_DIR / f"{src_name}.bai", tmp_path / "hifi.bam.bai"
-            )
         return str(bam_path), reads
 
     _build_pacbio_bam_file(

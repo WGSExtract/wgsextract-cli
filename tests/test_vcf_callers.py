@@ -20,7 +20,6 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
@@ -50,7 +49,6 @@ _REF_COPY_CACHE_DIR: Path | None = None
 @pytest.fixture(autouse=True)
 def _fast_vcf_callers_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
-    install_in_process_caller_fakes(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
     cached_lazy_parser()
     orig_build_parser = cli_parser.build_parser

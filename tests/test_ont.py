@@ -30,7 +30,6 @@ from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 UUID = "a18d071b-8bb9-42fe-b929-1f24cfe1d052"
-_BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 
 
 @pytest.fixture(autouse=True)
@@ -95,20 +94,12 @@ def _genome_ref_cache(
 ) -> tuple[str, Path, bool]:
     genome = "".join(random.Random(3).choices("ACGT", k=3000))
     samtools = get_tool_path("samtools")
-    bwa = get_tool_path("bwa")
     if not samtools:
         return genome, shared_basetemp_cache(tmp_path_factory, "ont-genome-ref"), False
     seq = genome[500:2500]
-    tools: list[str] = [samtools]
-    names: list[str] = ["ref.fa", "ref.fa.fai", "ont.bam", "ont_norg.bam"]
-    if bwa:
-        tools.append(bwa)
-        names.extend(f"ref.fa{suffix}" for suffix in _BWA_INDEX_SUFFIXES)
 
     def build(root: Path) -> None:
-        ref = write_fasta(root / "ref.fa", {"chr1": genome})
-        if bwa:
-            run_command([bwa, "index", str(ref)])
+        write_fasta(root / "ref.fa", {"chr1": genome})
         sam_to_bam(
             [
                 "@RG\tID:r\tPL:ONT\tSM:s",
@@ -123,10 +114,17 @@ def _genome_ref_cache(
 
     cached = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "ont-genome-ref"),
-        f"v1:{UUID}:3000:{bool(bwa)}".encode(),
+        f"v2:{UUID}:3000".encode(),
         source_files=[Path(__file__)],
-        tools=tools,
-        names=tuple(names),
+        tools=[samtools],
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "ont.bam",
+            "ont.bam.bai",
+            "ont_norg.bam",
+            "ont_norg.bam.bai",
+        ),
         build=build,
     )
     return genome, cached, True
@@ -140,10 +138,6 @@ def genome_ref(tmp_path: Path, _genome_ref_cache: tuple[str, Path, bool]):
     ref = tmp_path / "ref.fa"
     shutil.copy2(cached / "ref.fa", ref)
     shutil.copy2(cached / "ref.fa.fai", tmp_path / "ref.fa.fai")
-    for suffix in _BWA_INDEX_SUFFIXES:
-        src = cached / f"ref.fa{suffix}"
-        if src.is_file():
-            shutil.copy2(src, tmp_path / f"ref.fa{suffix}")
     return genome, ref
 
 
@@ -153,8 +147,9 @@ def _copy_ont_bam(
     genome, cached, ready = _genome_ref_cache
     dest = tmp_path / "ont.bam"
     if ready:
-        src = cached / ("ont.bam" if with_rg else "ont_norg.bam")
-        shutil.copy2(src, dest)
+        src_name = "ont.bam" if with_rg else "ont_norg.bam"
+        shutil.copy2(cached / src_name, dest)
+        shutil.copy2(cached / f"{src_name}.bai", tmp_path / "ont.bam.bai")
         return str(dest)
     seq = genome[500:2500]
     lines = [f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"]
@@ -450,17 +445,7 @@ def _mod_tags_cache(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path
             ]
             fields[9] = genome[4000:6000] if i else genome[500:2500]
             mapped.append("\t".join(fields))
-        mapped_bam = sam_to_bam(["@SQ\tSN:chr1\tLN:8000", *mapped], root / "mapped.bam")
-        # Encode library.cram against a temporary encoding.fa that is deleted
-        # before publishing so its embedded UR points to a missing path.
-        encoding_fa = write_fasta(root / "encoding.fa", {"chr1": genome})
-        lib_cram = root / "library.cram"
-        run_command(
-            [samtools, "view", "-C", "-T", encoding_fa, "-o", lib_cram, mapped_bam]
-        )
-        run_command([samtools, "index", lib_cram])
-        for leftover in root.glob("encoding.fa*"):
-            leftover.unlink()
+        sam_to_bam(["@SQ\tSN:chr1\tLN:8000", *mapped], root / "mapped.bam")
         original = run_command(
             [samtools, "fastq", "-T", "MM,ML,MN", bam], capture_output=True
         ).stdout
@@ -468,7 +453,7 @@ def _mod_tags_cache(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path
 
     cached = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "ont-mod-tags"),
-        f"v1:{UUID}:8000".encode(),
+        f"v2:{UUID}:8000".encode(),
         source_files=[Path(__file__)],
         tools=[samtools],
         names=(
@@ -477,10 +462,10 @@ def _mod_tags_cache(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path
             "masked.fa",
             "masked.fa.fai",
             "ont.bam",
+            "ont.bam.bai",
             "ont.fq",
             "mapped.bam",
-            "library.cram",
-            "library.cram.crai",
+            "mapped.bam.bai",
             "original.fq",
         ),
         build=build,
@@ -515,6 +500,7 @@ def test_ont_modification_tags_survive_alignment_and_sort(
     shutil.copy2(cached / "ref.fa.fai", tmp_path / "ref.fa.fai")
     bam_path = tmp_path / "ont.bam"
     shutil.copy2(cached / "ont.bam", bam_path)
+    shutil.copy2(cached / "ont.bam.bai", tmp_path / "ont.bam.bai")
     bam = str(bam_path)
     assert sequencing.input_platform(bam) == "ont"
     reads = bam
@@ -523,20 +509,28 @@ def test_ont_modification_tags_survive_alignment_and_sort(
         shutil.copy2(cached / "ont.fq", path)
         reads = str(path)
     elif source_kind.startswith("cram"):
+        mapped_bam = tmp_path / "mapped.bam"
+        shutil.copy2(cached / "mapped.bam", mapped_bam)
+        shutil.copy2(cached / "mapped.bam.bai", tmp_path / "mapped.bam.bai")
         cram = tmp_path / "ont.cram"
+        encoded_with = ref
         if source_kind in {"cram-library", "cram-masked-target"}:
-            shutil.copy2(cached / "library.cram", cram)
-            shutil.copy2(cached / "library.cram.crai", tmp_path / "ont.cram.crai")
+            encoded_with = tmp_path / "encoding.fa"
+            shutil.copy2(cached / "ref.fa", encoded_with)
+            shutil.copy2(cached / "ref.fa.fai", tmp_path / "encoding.fa.fai")
+        run_command(
+            ["samtools", "view", "-C", "-T", encoded_with, "-o", cram, mapped_bam]
+        )
+        run_command(["samtools", "index", cram])
+        if source_kind in {"cram-library", "cram-masked-target"}:
+            for path in tmp_path.glob("encoding.fa*"):
+                path.unlink()
             library = tmp_path / "library"
             (library / "genomes").mkdir(parents=True)
             shutil.copy2(cached / "ref.fa", library / "genomes" / "original.fa")
             shutil.copy2(cached / "ref.fa.fai", library / "genomes" / "original.fa.fai")
             monkeypatch.setitem(settings, "reference_library", str(library))
         else:
-            mapped_bam = tmp_path / "mapped.bam"
-            shutil.copy2(cached / "mapped.bam", mapped_bam)
-            run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, mapped_bam])
-            run_command(["samtools", "index", cram])
             # #299: re-mapping to the encoding build needs no --input-ref.
             (tmp_path / "empty-library").mkdir()
             monkeypatch.setitem(
