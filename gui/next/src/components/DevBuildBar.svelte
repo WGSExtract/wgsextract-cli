@@ -3,14 +3,14 @@
 
   const AGE_REFRESH_MS = 30_000;
 
-  let { info = __WGSE_DEV_BUILD__ }: { info?: DevBuildInfo | null } = $props();
+  let { info }: { info: DevBuildInfo } = $props();
   let nowMs = $state(Date.now());
 
-  const label = $derived(info ? formatDevBuildLabel(info, nowMs) : "");
-  const tooltip = $derived(info ? formatDevBuildTooltip(info) : "");
+  const label = $derived(formatDevBuildLabel(info, nowMs));
+  const tooltip = $derived(formatDevBuildTooltip(info));
 
   $effect(() => {
-    if (!info) return;
+    void info;
     nowMs = Date.now();
     const timer = setInterval(() => {
       nowMs = Date.now();
@@ -19,17 +19,15 @@
   });
 </script>
 
-{#if info}
-  <div
-    class="dev-build-bar"
-    data-testid="dev-build-bar"
-    role="status"
-    aria-label="Development build info"
-    title={tooltip}
-  >
-    <span class="dev-build-bar-text">{label}</span>
-  </div>
-{/if}
+<div
+  class="dev-build-bar"
+  data-testid="dev-build-bar"
+  role="status"
+  aria-label="Development build info"
+  title={tooltip}
+>
+  <span class="dev-build-bar-text">{label}</span>
+</div>
 
 <style>
   .dev-build-bar {

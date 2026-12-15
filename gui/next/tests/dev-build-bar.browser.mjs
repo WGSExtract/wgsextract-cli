@@ -1,18 +1,50 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
+const nextRoot = fileURLToPath(new URL("..", import.meta.url));
+const viteBin = path.join(nextRoot, "node_modules", "vite", "bin", "vite.js");
+
+async function buildBundle(t, outDir, env) {
+  const child = spawn(process.execPath, [viteBin, "build", "--outDir", outDir, "--logLevel", "error"], {
+    cwd: nextRoot,
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let logs = "";
+  child.stdout.on("data", (chunk) => {
+    logs += String(chunk);
+  });
+  child.stderr.on("data", (chunk) => {
+    logs += String(chunk);
+  });
+  const onAbort = () => child.kill("SIGTERM");
+  t.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const [code, signal] = await once(child, "exit");
+    assert.equal(signal, null, `vite build killed by ${signal}:\n${logs}`);
+    assert.equal(code, 0, `vite build exited ${code}:\n${logs}`);
+  } finally {
+    t.signal.removeEventListener("abort", onAbort);
+  }
+}
+
 test(
-  "dev build bar renders pinned yellow strip, ticks age live under fake clock, reserves bottom padding, and shows on remote sign-in",
-  { timeout: 60_000 },
+  "real dev vite build renders pinned yellow bar, preserves build-time timestamp across restarts, ticks live under fake clock, reserves bottom padding, and shows on remote sign-in",
+  { timeout: 90_000 },
   async (t) => {
-    const url = await startPreview(
-      t,
-      ["--mock-speed", "10"],
-      {},
-      { env: { WGSE_DEV_BUILD: "1", WGSE_BUILD_BRANCH: "topic/test-dev-bar" } }
-    );
+    const devDir = mkdtempSync(path.join(os.tmpdir(), "wgse-dev-build-bar-"));
+    t.after(() => rmSync(devDir, { recursive: true, force: true }));
+    await buildBundle(t, devDir, { WGSE_DEV_BUILD: "1", WGSE_BUILD_BRANCH: "topic/test-dev-bar" });
+
+    const url = await startPreview(t, ["--bundle-dir", devDir, "--mock-speed", "10"]);
     const browser = await launchBrowser(t);
     const viewport = { width: 1280, height: 800 };
 
@@ -68,6 +100,19 @@ test(
     );
     await assertMainFits(page);
     await page.close();
+
+    // Serving the same prebuilt bundle from a fresh server instance keeps the original build-time timestamp.
+    const secondUrl = await startPreview(t, ["--bundle-dir", devDir, "--mock-speed", "10"]);
+    const secondPage = await browser.newPage({ viewport });
+    await secondPage.goto(`${secondUrl}/next/`);
+    const secondBar = secondPage.getByTestId("dev-build-bar");
+    await secondBar.waitFor();
+    assert.equal(
+      await secondBar.getAttribute("title"),
+      title,
+      "Static --bundle-dir server must preserve build-time metadata rather than re-synthesizing at serve time"
+    );
+    await secondPage.close();
 
     // Live age ticking under Playwright fake clock (pauseAt -> fastForward -> resume).
     const clockPage = await browser.newPage({ viewport });
@@ -125,6 +170,40 @@ test(
 );
 
 test(
+  "real release vite build (WGSE_RELEASE_BUILD=1) dead-code-eliminates dev build bar from emitted JS and renders zero bar or padding",
+  { timeout: 90_000 },
+  async (t) => {
+    const releaseDir = mkdtempSync(path.join(os.tmpdir(), "wgse-release-build-bar-"));
+    t.after(() => rmSync(releaseDir, { recursive: true, force: true }));
+    await buildBundle(t, releaseDir, { WGSE_RELEASE_BUILD: "1" });
+
+    const assetsDir = path.join(releaseDir, "assets");
+    const jsFiles = readdirSync(assetsDir).filter((name) => name.endsWith(".js"));
+    assert.ok(jsFiles.length > 0, "Expected emitted JS bundles in release build");
+    const forbidden = /dev-build-bar|Development build info|formatDevBuildLabel|formatBuildAge|formatBuildDatetime/;
+    for (const file of jsFiles) {
+      const code = readFileSync(path.join(assetsDir, file), "utf8");
+      assert.equal(forbidden.test(code), false, `Release JS bundle ${file} must not contain dev build bar code`);
+    }
+
+    const url = await startPreview(t, ["--bundle-dir", releaseDir, "--mock-speed", "10"]);
+    const browser = await launchBrowser(t);
+    const viewport = { width: 1280, height: 800 };
+    const page = await browser.newPage({ viewport });
+    await page.goto(`${url}/next/`);
+    await page.getByRole("main").waitFor();
+
+    assert.equal(await page.getByTestId("dev-build-bar").count(), 0);
+    const bodyPaddingBottom = await page.evaluate(() => globalThis.getComputedStyle(document.body).paddingBottom);
+    assert.equal(bodyPaddingBottom, "0px");
+    const appBox = await page.locator(".app").boundingBox();
+    assert.ok(appBox);
+    assert.equal(Math.round(appBox.height), viewport.height);
+    await page.close();
+  }
+);
+
+test(
   "Vite dev server mode renders dev build bar directly from vite.config.js define",
   { timeout: 60_000 },
   async (t) => {
@@ -143,20 +222,3 @@ test(
     await page.close();
   }
 );
-
-test("disabled mode (WGSE_DEV_BUILD=0) renders no bar and zero bottom padding", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t);
-  const browser = await launchBrowser(t);
-  const viewport = { width: 1280, height: 800 };
-  const page = await browser.newPage({ viewport });
-  await page.goto(`${url}/next/`);
-  await page.getByRole("main").waitFor();
-
-  assert.equal(await page.getByTestId("dev-build-bar").count(), 0);
-  const bodyPaddingBottom = await page.evaluate(() => globalThis.getComputedStyle(document.body).paddingBottom);
-  assert.equal(bodyPaddingBottom, "0px");
-  const appBox = await page.locator(".app").boundingBox();
-  assert.ok(appBox);
-  assert.equal(Math.round(appBox.height), viewport.height);
-  await page.close();
-});

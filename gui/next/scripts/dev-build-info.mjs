@@ -15,6 +15,15 @@ function defaultRunGit(args, cwd) {
   }
 }
 
+function listHeadTags(runGit) {
+  const output = runGit(["tag", "--points-at", "HEAD"]);
+  if (!output) return [];
+  return output
+    .split(/\r?\n/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
 export function resolveDevBuildInfo({
   command = "build",
   mode = "production",
@@ -28,13 +37,14 @@ export function resolveDevBuildInfo({
     return null;
   }
 
-  const explicitEnable = env.WGSE_DEV_BUILD === "1";
-  const exactTag = runGit(["describe", "--exact-match", "--tags", "HEAD"]);
+  const headTags = listHeadTags(runGit);
+  const hasReleaseTag = headTags.some((tag) => RELEASE_TAG_PATTERN.test(tag));
 
-  if (!explicitEnable && command === "build" && exactTag && RELEASE_TAG_PATTERN.test(exactTag)) {
+  if (command === "build" && hasReleaseTag) {
     return null;
   }
 
+  const explicitEnable = env.WGSE_DEV_BUILD === "1";
   const sha = runGit(["rev-parse", "HEAD"]);
   if (!sha && !explicitEnable) {
     return null;
@@ -46,7 +56,7 @@ export function resolveDevBuildInfo({
   const envBranch = env.WGSE_BUILD_BRANCH?.trim();
   let branch = envBranch || runGit(["rev-parse", "--abbrev-ref", "HEAD"]);
   if (!branch || branch === "HEAD") {
-    branch = exactTag || "detached";
+    branch = headTags[0] || "detached";
   }
 
   return {

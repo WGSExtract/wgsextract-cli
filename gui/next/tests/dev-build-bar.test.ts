@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { resolveDevBuildInfo } from "../scripts/dev-build-info.mjs";
+import { injectPreviewFlagsHtml, serializeInlineScriptJson } from "../scripts/preview-html.mjs";
 import {
   formatBuildAge,
   formatBuildDatetime,
@@ -78,32 +80,51 @@ test("formatDevBuildLabel and formatDevBuildTooltip follow the branch - sha - da
   );
 });
 
-test("resolveDevBuildInfo disables bar on release tags and explicit disable flags", () => {
+test("resolveDevBuildInfo disables bar on any release tag pointing at HEAD (even with WGSE_DEV_BUILD=1) and explicit disable flags", () => {
   const fullSha = "a".repeat(40);
-  const taggedGit = makeGit({
-    "describe --exact-match --tags HEAD": "v0.17.0",
+  const singleReleaseTagGit = makeGit({
+    "tag --points-at HEAD": "v0.17.0",
+    "rev-parse HEAD": fullSha,
+    "rev-parse --short HEAD": "aaaaaaa",
+    "rev-parse --abbrev-ref HEAD": "HEAD",
+  });
+  const multiTagWithReleaseGit = makeGit({
+    "tag --points-at HEAD": "snapshot-2026\nv0.17.0\nrc-note",
     "rev-parse HEAD": fullSha,
     "rev-parse --short HEAD": "aaaaaaa",
     "rev-parse --abbrev-ref HEAD": "HEAD",
   });
 
-  assert.equal(resolveDevBuildInfo({ command: "build", env: {}, runGit: taggedGit, now: fixedNow }), null);
+  assert.equal(resolveDevBuildInfo({ command: "build", env: {}, runGit: singleReleaseTagGit, now: fixedNow }), null);
   assert.equal(
-    resolveDevBuildInfo({ command: "serve", env: { WGSE_DEV_BUILD: "0" }, runGit: taggedGit, now: fixedNow }),
+    resolveDevBuildInfo({ command: "build", env: { WGSE_DEV_BUILD: "1" }, runGit: singleReleaseTagGit, now: fixedNow }),
+    null
+  );
+  assert.equal(
+    resolveDevBuildInfo({
+      command: "build",
+      env: { WGSE_DEV_BUILD: "1" },
+      runGit: multiTagWithReleaseGit,
+      now: fixedNow,
+    }),
+    null
+  );
+  assert.equal(
+    resolveDevBuildInfo({ command: "serve", env: { WGSE_DEV_BUILD: "0" }, runGit: singleReleaseTagGit, now: fixedNow }),
     null
   );
   assert.equal(
     resolveDevBuildInfo({
       command: "build",
       env: { WGSE_RELEASE_BUILD: "1", WGSE_DEV_BUILD: "1" },
-      runGit: taggedGit,
+      runGit: singleReleaseTagGit,
       now: fixedNow,
     }),
     null
   );
 });
 
-test("resolveDevBuildInfo populates metadata for dev builds, serve mode, explicit enable, and detached HEAD", () => {
+test("resolveDevBuildInfo populates metadata for dev builds, non-release tags, serve mode, explicit enable, and detached HEAD", () => {
   const fullSha = "5de7ef49f0123456789abcdef0123456789abcde";
   const devGit = makeGit({
     "rev-parse HEAD": fullSha,
@@ -112,6 +133,19 @@ test("resolveDevBuildInfo populates metadata for dev builds, serve mode, explici
   });
   assert.deepEqual(resolveDevBuildInfo({ command: "build", env: {}, runGit: devGit, now: fixedNow }), {
     branch: "topic/gui-dev-build-bar",
+    sha: fullSha,
+    shortSha: "5de7ef49f",
+    builtAt: "2026-12-15T04:55:12.000Z",
+  });
+
+  const nonReleaseTagGit = makeGit({
+    "tag --points-at HEAD": "snapshot-2026",
+    "rev-parse HEAD": fullSha,
+    "rev-parse --short HEAD": "5de7ef49f",
+    "rev-parse --abbrev-ref HEAD": "HEAD",
+  });
+  assert.deepEqual(resolveDevBuildInfo({ command: "build", env: {}, runGit: nonReleaseTagGit, now: fixedNow }), {
+    branch: "snapshot-2026",
     sha: fullSha,
     shortSha: "5de7ef49f",
     builtAt: "2026-12-15T04:55:12.000Z",
@@ -152,7 +186,7 @@ test("resolveDevBuildInfo populates metadata for dev builds, serve mode, explici
   );
 
   const taggedGit = makeGit({
-    "describe --exact-match --tags HEAD": "v0.17.0",
+    "tag --points-at HEAD": "v0.17.0",
     "rev-parse HEAD": fullSha,
     "rev-parse --short HEAD": "5de7ef49f",
     "rev-parse --abbrev-ref HEAD": "HEAD",
@@ -163,15 +197,6 @@ test("resolveDevBuildInfo populates metadata for dev builds, serve mode, explici
     shortSha: "5de7ef49f",
     builtAt: "2026-12-15T04:55:12.000Z",
   });
-  assert.deepEqual(
-    resolveDevBuildInfo({ command: "build", env: { WGSE_DEV_BUILD: "1" }, runGit: taggedGit, now: fixedNow }),
-    {
-      branch: "v0.17.0",
-      sha: fullSha,
-      shortSha: "5de7ef49f",
-      builtAt: "2026-12-15T04:55:12.000Z",
-    }
-  );
 
   const noGit = makeGit({});
   assert.equal(resolveDevBuildInfo({ command: "build", env: {}, runGit: noGit, now: fixedNow }), null);
@@ -184,4 +209,40 @@ test("resolveDevBuildInfo reads real git metadata from this checkout", () => {
   assert.match(info.sha, /^[0-9a-f]{40}$/);
   assert.ok(info.sha.startsWith(info.shortSha));
   assert.equal(info.builtAt, "2026-12-15T04:55:12.000Z");
+});
+
+test("injectPreviewFlagsHtml safely escapes script breakout and preserves String.replace $ patterns literally", () => {
+  const hostileBranch = "</script><img src=x>$&$'\u2028\u2029";
+  const flags = {
+    libraryEdits: false,
+    realPreview: false,
+    mockGuided: false,
+    devBuild: {
+      branch: hostileBranch,
+      sha: "5de7ef49f0123456789abcdef0123456789abcde",
+      shortSha: "5de7ef49f",
+      builtAt: "2026-12-15T04:55:12.000Z",
+    },
+  };
+
+  const escaped = serializeInlineScriptJson(flags);
+  assert.equal(escaped.includes("</script>"), false);
+  assert.equal(escaped.includes("<"), false);
+  assert.equal(escaped.includes(">"), false);
+  assert.equal(escaped.includes("&"), false);
+  assert.equal(escaped.includes("\u2028"), false);
+  assert.equal(escaped.includes("\u2029"), false);
+
+  const html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+  const injected = injectPreviewFlagsHtml(html, flags);
+  const scriptMatches = [...injected.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scriptMatches.length, 1, `Expected exactly one <script> block, got ${scriptMatches.length}`);
+  assert.equal(injected.includes("<img src=x>"), false);
+
+  const sandbox: { __WGSE_PREVIEW_FLAGS__?: unknown; globalThis?: unknown } = {};
+  sandbox.globalThis = sandbox;
+  const scriptBody = scriptMatches[0]?.[1];
+  assert.ok(scriptBody);
+  vm.runInNewContext(scriptBody, sandbox);
+  assert.deepEqual(structuredClone(sandbox.__WGSE_PREVIEW_FLAGS__), flags);
 });

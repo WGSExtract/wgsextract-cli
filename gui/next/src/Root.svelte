@@ -128,4 +128,6 @@
 {:else}
   <RemoteSignIn {hostName} {reason} onSignedIn={signedIn} />
 {/if}
-<DevBuildBar />
+{#if __WGSE_DEV_BUILD__}
+  <DevBuildBar info={__WGSE_DEV_BUILD__} />
+{/if}
