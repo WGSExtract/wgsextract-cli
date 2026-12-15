@@ -322,8 +322,24 @@ async function advanceUntilCount(page, getCount, target, tickMs, maxBudgetMs) {
   );
 }
 
-async function advanceDeepPoll(page, state, count = 1) {
-  await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + count, 250, count * 500 + 1_000);
+async function advanceDeepPoll(page, state, count = 1, { awaitResponse = !state.race } = {}) {
+  if (!awaitResponse) {
+    await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + count, 250, count * 500 + 1_000);
+    return;
+  }
+  for (let poll = 0; poll < count; poll++) {
+    const progress = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/v1/library/scan/${scanId}` && response.request().method() === "GET"
+    );
+    try {
+      await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + 1, 250, 1_500);
+      await (await progress).finished();
+    } catch (error) {
+      void progress.catch(() => undefined);
+      throw error;
+    }
+  }
 }
 
 async function startDeepAndPoll(page, state, trigger) {
@@ -494,7 +510,7 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   async function driveTwoLibraryPolls() {
     for (let poll = 0; poll < 2; poll++) {
       const response = page.waitForResponse(
-        (res) => res.url().includes("/v1/library") && res.request().method() === "GET"
+        (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET"
       );
       try {
         await advanceUntilCount(page, () => libraryReads, libraryReads + 1, 500, 4_000);
