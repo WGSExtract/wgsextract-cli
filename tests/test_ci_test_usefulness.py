@@ -6,8 +6,8 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
-import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +22,8 @@ from scripts.ci_github import GitHub, gh_api_bytes
 from scripts.ci_test_usefulness import summarize
 from scripts.ci_test_usefulness_inputs import Case, Report, artifact_rows, junit
 from scripts.ci_test_usefulness_report import measure, publish
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
 
@@ -170,7 +172,9 @@ class FixtureGitHub(GitHub):
         extra_members: dict[str, bytes] | None = None,
     ) -> None:
         raw = io.BytesIO()
-        with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+        with zipfile.ZipFile(
+            raw, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+        ) as zipped:
             zipped.writestr(member, data)
             for path, content in (extra_members or {}).items():
                 zipped.writestr(path, content)
@@ -219,34 +223,94 @@ def observation_map(run: int) -> bytes:
     )
 
 
+@pytest.fixture(scope="module")
+def _git_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "ci-test-usefulness-git")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    ready = cache_root / ".ready"
+    if not ready.is_file():
+        with build_lock(str(cache_root / ".build.lock")):
+            if not ready.is_file():
+                empty = cache_root / "empty"
+                empty.mkdir(exist_ok=True)
+                git(empty, "init", "-q")
+
+                staged = cache_root / "staged"
+                shutil.copytree(empty, staged, dirs_exist_ok=True)
+                (staged / TEST_FILE).parent.mkdir(parents=True, exist_ok=True)
+                (staged / TEST_FILE).write_text(
+                    "def test_case():\n    pass\n", encoding="utf-8"
+                )
+                git(staged, "add", TEST_FILE)
+
+                committed = cache_root / "committed"
+                shutil.copytree(staged, committed, dirs_exist_ok=True)
+                git(committed, "commit", "-qm", "Initial tests")
+
+                ready.write_text("ok\n", encoding="utf-8")
+    return cache_root
+
+
+def _copy_git_template(templates: Path, name: str, dest: Path) -> None:
+    shutil.copytree(templates / name, dest, dirs_exist_ok=True)
+
+
 @pytest.fixture
 def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     if os.name == "nt":
         pytest.skip("Fake gh executable uses a POSIX launcher")
     gh = tmp_path / "gh"
-    script = tmp_path / "fake_gh.py"
-    script.write_text(
-        """\
-import sys
-from pathlib import Path
-
-root = Path(__file__).parent
-artifact = sys.argv[2].split("/")[-2]
-attempts = root / (artifact + ".attempts")
-attempt = (int(attempts.read_text()) if attempts.exists() else 0) + 1
-attempts.write_text(str(attempt))
-diagnostics = root / (artifact + ".errors")
-errors = diagnostics.read_text().splitlines() if diagnostics.exists() else []
-if attempt <= len(errors):
-    sys.exit(errors[attempt - 1])
-sys.stdout.buffer.write((root / (artifact + ".zip")).read_bytes())
-""",
-        encoding="utf-8",
+    quoted_root = shlex.quote(str(tmp_path))
+    script = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'if [ "$#" -ne 2 ] || [ "$1" != "api" ]; then\n'
+        '    printf "unexpected gh args\\n" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        'case "$2" in\n'
+        f"    repos/{REPOSITORY}/actions/artifacts/*/zip)\n"
+        '        rest="${2%/zip}"\n'
+        '        artifact="${rest##*/}"\n'
+        '        case "$artifact" in\n'
+        "            ''|*[!0-9]*)\n"
+        '                printf "invalid artifact id\\n" >&2\n'
+        "                exit 2\n"
+        "                ;;\n"
+        "        esac\n"
+        "        ;;\n"
+        "    *)\n"
+        '        printf "unexpected gh endpoint: %s\\n" "$2" >&2\n'
+        "        exit 2\n"
+        "        ;;\n"
+        "esac\n"
+        f"root={quoted_root}\n"
+        'attempts_file="$root/$artifact.attempts"\n'
+        "prev=0\n"
+        'if [ -f "$attempts_file" ]; then\n'
+        '    IFS= read -r prev < "$attempts_file" || true\n'
+        "fi\n"
+        "attempt=$((prev + 1))\n"
+        'printf "%s" "$attempt" > "$attempts_file"\n'
+        'errors_file="$root/$artifact.errors"\n'
+        'if [ -f "$errors_file" ]; then\n'
+        "    idx=0\n"
+        '    while IFS= read -r line || [ -n "$line" ]; do\n'
+        "        idx=$((idx + 1))\n"
+        '        if [ "$idx" -eq "$attempt" ]; then\n'
+        '            printf "%s\\n" "$line" >&2\n'
+        "            exit 1\n"
+        "        fi\n"
+        '    done < "$errors_file"\n'
+        "fi\n"
+        'zip_file="$root/$artifact.zip"\n'
+        'if [ ! -f "$zip_file" ]; then\n'
+        '    printf "missing artifact zip: %s\\n" "$zip_file" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        'exec cat "$zip_file"\n'
     )
-    gh.write_text(
-        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n',
-        encoding="utf-8",
-    )
+    gh.write_bytes(script.encode("utf-8"))
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     return tmp_path
@@ -305,13 +369,13 @@ def test_gh_artifact_download_does_not_retry_past_the_shared_deadline(
     "kind", ["junit", "coverage", "coverage-deadline", "all-junit", "all-coverage"]
 )
 def test_weekly_review_records_artifact_download_failures_without_counting_a_pass(
-    tmp_path: Path, fake_gh: Path, kind: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    fake_gh: Path,
+    kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+    _git_templates: Path,
 ) -> None:
-    git(tmp_path, "init", "-q")
-    (tmp_path / TEST_FILE).parent.mkdir()
-    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
-    git(tmp_path, "add", TEST_FILE)
-    git(tmp_path, "commit", "-qm", "Initial tests")
+    _copy_git_template(_git_templates, "committed", tmp_path)
     api = FixtureGitHub()
     created = "2026-11-18T10:00:00Z"
     api.run(10, created, pytest_xml({"test_case": ""}), nightly=True)
@@ -385,7 +449,11 @@ def test_weekly_review_records_artifact_download_failures_without_counting_a_pas
 
 @pytest.mark.parametrize("lookup", ["junit", "coverage"])
 def test_weekly_review_bounds_evidence_discovery(
-    tmp_path: Path, fake_gh: Path, monkeypatch: pytest.MonkeyPatch, lookup: str
+    tmp_path: Path,
+    fake_gh: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lookup: str,
+    _git_templates: Path,
 ) -> None:
     endpoint = (
         "actions/artifacts?"
@@ -404,10 +472,7 @@ def test_weekly_review_bounds_evidence_discovery(
                 return GitHub.api(self, method, path, data)
             return super().api(method, path, data)
 
-    git(tmp_path, "init", "-q")
-    (tmp_path / TEST_FILE).parent.mkdir()
-    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
-    git(tmp_path, "add", TEST_FILE)
+    _copy_git_template(_git_templates, "staged", tmp_path)
     api = SlowDiscovery()
     api.run(10, "2026-11-18T10:00:00Z", pytest_xml({"test_case": ""}))
     (fake_gh / "1.zip").write_bytes(api.downloads[1])
@@ -427,12 +492,9 @@ def test_weekly_review_bounds_evidence_discovery(
 
 @pytest.mark.parametrize("invalid", ["oversized", "duplicate"])
 def test_weekly_review_excludes_unsafe_windows_junit_artifact(
-    tmp_path: Path, invalid: str
+    tmp_path: Path, invalid: str, _git_templates: Path
 ) -> None:
-    git(tmp_path, "init", "-q")
-    (tmp_path / TEST_FILE).parent.mkdir()
-    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
-    git(tmp_path, "add", TEST_FILE)
+    _copy_git_template(_git_templates, "staged", tmp_path)
     api = FixtureGitHub()
     created = "2026-11-18T10:00:00Z"
     xml = pytest_xml({"test_case": ""})
@@ -471,9 +533,9 @@ def test_weekly_review_excludes_unsafe_windows_junit_artifact(
 
 
 def test_weekly_review_links_cost_and_candidates_to_observed_code_changes(
-    tmp_path: Path,
+    tmp_path: Path, _git_templates: Path
 ) -> None:
-    git(tmp_path, "init", "-q")
+    _copy_git_template(_git_templates, "empty", tmp_path)
     (tmp_path / TEST_FILE).parent.mkdir()
     (tmp_path / SOURCE).parent.mkdir(parents=True)
     (tmp_path / SOURCE).write_text("value = 1\n", encoding="utf-8")
@@ -668,12 +730,9 @@ def test_passing_different_code_or_os_does_not_make_a_flake() -> None:
 
 
 def test_busy_lane_retains_same_sha_failure_and_pass_in_the_sample(
-    tmp_path: Path,
+    tmp_path: Path, _git_templates: Path
 ) -> None:
-    git(tmp_path, "init", "-q")
-    (tmp_path / TEST_FILE).parent.mkdir()
-    (tmp_path / TEST_FILE).write_text("def test_case():\n    pass\n", encoding="utf-8")
-    git(tmp_path, "add", ".")
+    _copy_git_template(_git_templates, "staged", tmp_path)
     api = FixtureGitHub()
     for minute in range(50):
         api.run(
@@ -697,9 +756,9 @@ def test_busy_lane_retains_same_sha_failure_and_pass_in_the_sample(
 
 
 def test_duplicate_candidates_need_distinct_runs_not_several_platforms(
-    tmp_path: Path,
+    tmp_path: Path, _git_templates: Path
 ) -> None:
-    git(tmp_path, "init", "-q")
+    _copy_git_template(_git_templates, "empty", tmp_path)
     (tmp_path / TEST_FILE).parent.mkdir()
     (tmp_path / TEST_FILE).write_text(
         "def test_first():\n    assert check()\n\n"
@@ -725,8 +784,10 @@ def test_duplicate_candidates_need_distinct_runs_not_several_platforms(
     assert report["similar_tests"] == []
 
 
-def test_corrupt_artifact_does_not_publish_a_false_clean_week(tmp_path: Path) -> None:
-    git(tmp_path, "init", "-q")
+def test_corrupt_artifact_does_not_publish_a_false_clean_week(
+    tmp_path: Path, _git_templates: Path
+) -> None:
+    _copy_git_template(_git_templates, "empty", tmp_path)
     api = FixtureGitHub()
     api.run(1, "2026-11-18T10:00:00Z", pytest_xml({}), zip_digest=False)
     output = tmp_path / "report.json"
