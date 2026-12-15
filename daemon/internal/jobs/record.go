@@ -1832,6 +1832,13 @@ func readRecordInRoot(root *os.Root, filename string) (*JobRecord, error) {
 	if err := dec.Decode(&rec); err != nil {
 		return nil, err
 	}
+	var trailing struct{}
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("job record %q contains trailing JSON data", filename)
+		}
+		return nil, err
+	}
 	if rec.ID == "" || rec.ID != stem {
 		return nil, fmt.Errorf("job record ID %q does not match filename %q", rec.ID, stem)
 	}

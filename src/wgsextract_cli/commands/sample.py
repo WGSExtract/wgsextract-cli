@@ -1,7 +1,10 @@
 """`sample show|set|unset|detect-sex`: a sample's workspace, wgsextract.sample.toml."""
 
+import os
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from wgsextract_cli.api._specs.sample import (
     SampleDetectSexParams,
@@ -10,15 +13,23 @@ from wgsextract_cli.api._specs.sample import (
     SampleUnsetParams,
 )
 from wgsextract_cli.core import online_only, read_scope
-from wgsextract_cli.core.alignment.info_cache import input_signature
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.quick_sex import SexEvidence, file_sex
+from wgsextract_cli.core.paths import is_cloud_offline_path, stat_identity_time_ns
+from wgsextract_cli.core.quick_sex import (
+    MULTISAMPLE_REASON,
+    SexEvidence,
+    verified_single_sample_variant,
+)
+from wgsextract_cli.core.quick_sex import (
+    detect_sex as screen_file_sex,
+)
 from wgsextract_cli.core.raw.reader import is_dfasta_path
-from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.results import current_result, fingerprint, human_output
+from wgsextract_cli.core.sample_context import current_workspace
 from wgsextract_cli.core.sample_types import OverrideChanges
 from wgsextract_cli.core.sample_workspace import (
     FACTS,
@@ -175,61 +186,114 @@ def _has_online_only_sidecar_index(path: Path, *, is_raw: bool) -> bool:
     return any(is_cloud_offline_path(Path(idx)) for idx in index_paths(path, kind))
 
 
-def _resolve_local_cram_ref(input_path: Path, ref: Path | None) -> Path | None:
-    if input_path.suffix.lower() != ".cram":
+def _portable_input_signature(path: Path) -> dict[str, int | str] | None:
+    """File identity matching Go daemon's FileStamp.PythonTuple() across Unix
+    (ctime_ns) and Windows (CreationTime via stat_identity_time_ns)."""
+    try:
+        st = os.stat(path)
+    except OSError:
         return None
+    digest = fingerprint(str(path))
+    if digest is None:
+        return None
+    return {
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "ctime_ns": stat_identity_time_ns(st),
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "fingerprint": digest,
+    }
+
+
+def _cram_header_has_online_only_ref(input_path: Path) -> bool:
+    """Fail closed if any local @SQ UR: reference or its .fai/.gzi is online-only."""
+    with online_only.local_reads_only():
+        try:
+            header = read_cram_header(input_path) or ""
+        except (OnlineOnlyError, OSError):
+            return True
+    for uri in re.findall(r"^@SQ\t[^\n]*\tUR:([^\t\n]+)", header, re.MULTILINE):
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", uri) and not uri.startswith(
+            "file://"
+        ):
+            continue
+        local = Path(unquote(uri.removeprefix("file://")))
+        if not read_scope.may_follow(local):
+            continue
+        if is_cloud_offline_path(local) or _has_online_only_fasta_index(local):
+            return True
+    return False
+
+
+def _resolve_local_cram_ref(
+    input_path: Path, ref: Path | None
+) -> tuple[Path | None, bool]:
+    """Return ``(local_ref, blocked_online_only)``.
+
+    Distinguishes an explicitly or header-referenced online-only FASTA / sidecar
+    from no reference supplied so callers fail closed instead of dropping ``ref``.
+    """
+    if input_path.suffix.lower() != ".cram":
+        return None, False
     if ref is not None:
         ref = ref.expanduser().absolute()
-        if (
-            not read_scope.may_follow(ref)
-            or is_cloud_offline_path(ref)
-            or _has_online_only_fasta_index(ref)
-        ):
-            return None
+        if not read_scope.may_follow(ref):
+            return None, False
+        if is_cloud_offline_path(ref) or _has_online_only_fasta_index(ref):
+            return None, True
         if ref.is_file():
-            return ref
+            return ref, False
         if not ref.is_dir():
-            return None
+            return None, False
     with online_only.local_reads_only():
         try:
             resolved = resolve_y_lineage_reference(input_path, ref).fasta
-        except (OnlineOnlyError, OSError, WGSExtractError):
-            return None
-    if not resolved:
-        return None
-    candidate = Path(resolved)
-    if (
-        not read_scope.may_follow(candidate)
-        or is_cloud_offline_path(candidate)
-        or _has_online_only_fasta_index(candidate)
-    ):
-        return None
-    return candidate
+        except OnlineOnlyError:
+            return None, True
+        except (OSError, WGSExtractError):
+            resolved = None
+    if resolved:
+        candidate = Path(resolved)
+        if not read_scope.may_follow(candidate):
+            return None, False
+        if is_cloud_offline_path(candidate) or _has_online_only_fasta_index(candidate):
+            return None, True
+        return candidate, False
+    if _cram_header_has_online_only_ref(input_path):
+        return None, True
+    return None, False
 
 
 def _resolve_workspace_for_input(input_path: Path) -> SampleWorkspace | None:
-    """Resolve the sample workspace owning ``input_path``, including registered
-    My Genomes entries whose files live in a different directory."""
-    ws = workspace_for(input_path)
-    if ws is not None:
-        return ws
+    """Resolve the sample workspace owning ``input_path`` in strict precedence:
+    1. explicit active workspace (e.g. --genome),
+    2. registered My Genomes owning entry,
+    3. adjacent workspace in ``input_path``'s folder.
+    """
+    active = current_workspace()
+    if (
+        active is not None
+        and read_scope.may_follow(active.folder)
+        and read_scope.may_follow(active.path)
+    ):
+        return active
     from wgsextract_cli.core.mygenomes.catalog import library_root
     from wgsextract_cli.core.mygenomes.outputs import owning_entry
 
     root = library_root()
-    if not read_scope.may_follow(root):
-        return None
-    try:
-        entry = owning_entry(input_path, root=root)
-    except Exception:  # noqa: BLE001 - best-effort owning-genome lookup
-        return None
-    if (
-        entry is not None
-        and read_scope.may_follow(entry.folder)
-        and read_scope.may_follow(entry.folder / WORKSPACE_FILE)
-    ):
-        return SampleWorkspace(entry.folder)
-    return None
+    if read_scope.may_follow(root):
+        try:
+            entry = owning_entry(input_path, root=root)
+        except Exception:  # noqa: BLE001 - best-effort owning-genome lookup
+            entry = None
+        if (
+            entry is not None
+            and read_scope.may_follow(entry.folder)
+            and read_scope.may_follow(entry.folder / WORKSPACE_FILE)
+        ):
+            return SampleWorkspace(entry.folder)
+    return workspace_for(input_path)
 
 
 def run_detect_sex(params: SampleDetectSexParams) -> None:
@@ -245,25 +309,44 @@ def run_detect_sex(params: SampleDetectSexParams) -> None:
         effective = SexEvidence(method="the file is online-only; sex was not checked")
         observed: SexEvidence | None = effective
     else:
-        before_sig = input_signature(str(input_path))
-        ref = _resolve_local_cram_ref(input_path, params.ref)
-        workspace = _resolve_workspace_for_input(input_path)
-        with online_only.local_reads_only():
-            # Strictly receipt-only (record=False): never acquires locks or
-            # writes wgsextract.sample.toml into input or NAS folders.
-            effective, observed = file_sex(
-                input_path,
-                ref=ref,
-                raw=is_raw,
-                workspace=workspace,
-                record=False,
+        ref, ref_online_only = _resolve_local_cram_ref(input_path, params.ref)
+        if ref_online_only:
+            effective = SexEvidence(
+                method="the file is online-only; sex was not checked"
             )
-        after_sig = input_signature(str(input_path))
-        if before_sig is None or after_sig != before_sig:
-            effective = SexEvidence(method="the input changed while screening sex")
             observed = effective
         else:
-            signature = before_sig
+            before_sig = _portable_input_signature(input_path)
+            workspace = _resolve_workspace_for_input(input_path)
+            with online_only.local_reads_only():
+                # Always measure fresh bytes via detect_sex (never reusing
+                # fingerprint-only workspace.detected or cached_sex_call) so
+                # input_signature binds directly to what was screened.
+                if is_vcf_path(input_path) and not verified_single_sample_variant(
+                    input_path
+                ):
+                    observed = SexEvidence(method=MULTISAMPLE_REASON)
+                else:
+                    observed = screen_file_sex(input_path, ref=ref, raw=is_raw)
+            after_sig = _portable_input_signature(input_path)
+            if before_sig is None or after_sig != before_sig:
+                effective = SexEvidence(method="the input changed while screening sex")
+                observed = effective
+            else:
+                signature = before_sig
+                effective = observed
+                if (
+                    workspace is not None
+                    and read_scope.may_follow(workspace.path)
+                    and read_scope.may_follow(input_path)
+                ):
+                    overrides = (
+                        workspace.file_overrides(input_path)
+                        if observed.method == MULTISAMPLE_REASON
+                        else workspace.overrides(input_path)
+                    )
+                    if (declared := overrides.get("sex")) is not None:
+                        effective = SexEvidence(declared, "declared", "high", True)
 
     fingerprint = str(signature["fingerprint"]) if signature is not None else None
     observed_ev = observed if observed is not None else effective

@@ -13,13 +13,16 @@ import {
 } from "../src/routes/library/person-sex-detect.ts";
 
 function file(overrides: Partial<GenomeFile> = {}): GenomeFile {
+  const tag = overrides.tag ?? "CRAM";
+  const needsIdx = tag === "BAM" || tag === "CRAM" || tag === "VCF" || tag === "gVCF" || tag === "BCF";
   return {
     id: overrides.id ?? "f1",
     name: overrides.name ?? "sample.cram",
     path: overrides.path ?? "/data/byron/sample.cram",
-    tag: overrides.tag ?? "CRAM",
+    tag,
     size_gb: overrides.size_gb ?? 12,
     status: overrides.status ?? "ready",
+    ...(needsIdx && !("readiness" in overrides) ? { readiness: { index: "present" } } : {}),
     ...overrides,
   };
 }
@@ -34,7 +37,13 @@ function person(files: GenomeFile[], overrides: Partial<Person> = {}): Person {
 }
 
 test("#2730: bestSexDetectionSource prefers indexed BAM/CRAM > microarray RAW > indexed VCF > dFASTA", () => {
-  const dfasta = file({ id: "df", name: "byron.dfna.gz", path: "/data/byron/byron.dfna.gz", tag: "dFASTA" });
+  const dfasta = file({
+    id: "df",
+    name: "byron.dfna.gz",
+    path: "/data/byron/byron.dfna.gz",
+    tag: "dFASTA",
+    readiness: { index: "present" },
+  });
   const vcf = file({ id: "v", name: "byron.vcf.gz", path: "/data/byron/byron.vcf.gz", tag: "VCF" });
   const raw = file({ id: "r", name: "byron_23andme.txt", path: "/data/byron/byron_23andme.txt", tag: "RAW" });
   const cram = file({ id: "c", name: "byron.cram", path: "/data/byron/byron.cram", tag: "CRAM" });
@@ -45,10 +54,18 @@ test("#2730: bestSexDetectionSource prefers indexed BAM/CRAM > microarray RAW > 
   assert.equal(bestSexDetectionSource(person([dfasta]))?.id, "df");
 });
 
-test("#2730: bestSexDetectionSource checks detector index prerequisites directly (including generated files)", () => {
+test("#2730: bestSexDetectionSource requires affirmative index readiness (skipping uBAMs, generated unindexed files, and unindexed compressed dFASTA)", () => {
   const online = file({ id: "o", status: "online_only" });
   const making = file({ id: "m", status: "being_made" });
   const fastq = file({ id: "fq", name: "r1.fastq.gz", path: "/data/r1.fastq.gz", tag: "FASTQ" });
+  // Unaligned BAM (uBAM) omits readiness.index completely — must NOT be treated as indexed!
+  const unalignedBam = file({
+    id: "ubam",
+    name: "unaligned.bam",
+    path: "/data/unaligned.bam",
+    tag: "BAM",
+    readiness: undefined,
+  });
   const unindexedBam = file({
     id: "ub",
     name: "a.bam",
@@ -86,7 +103,23 @@ test("#2730: bestSexDetectionSource checks detector index prerequisites directly
     name: "a.cram",
     path: "/data/a.cram",
     tag: "CRAM",
-    readiness: { catalog_reference: "missing" },
+    readiness: { index: "present", catalog_reference: "missing" },
+  });
+  const unindexedCompressedDfasta = file({
+    id: "ucdf",
+    name: "big.dfna.gz",
+    path: "/data/big.dfna.gz",
+    tag: "dFASTA",
+    size_gb: 0.0005,
+    readiness: undefined,
+  });
+  const largeUnindexedDfasta = file({
+    id: "ludf",
+    name: "big.dfna",
+    path: "/data/big.dfna",
+    tag: "dFASTA",
+    size_gb: 0.05,
+    readiness: undefined,
   });
 
   assert.equal(
@@ -95,19 +128,36 @@ test("#2730: bestSexDetectionSource checks detector index prerequisites directly
         online,
         making,
         fastq,
+        unalignedBam,
         unindexedBam,
         generatedUnindexedBam,
         generatedUnindexedVcf,
         plainVcf,
         missingRefCram,
+        unindexedCompressedDfasta,
+        largeUnindexedDfasta,
       ])
     ),
     undefined
   );
 
-  // Generated unindexed BAM must NOT outrank a ready microarray RAW file.
+  // Small uncompressed dFASTA (<= 2 MiB) qualifies without an index.
+  const smallUncompressedDfasta = file({
+    id: "sudf",
+    name: "tiny.dfna",
+    path: "/data/tiny.dfna",
+    tag: "dFASTA",
+    size_gb: 0.001,
+    readiness: undefined,
+  });
+  assert.equal(bestSexDetectionSource(person([unindexedCompressedDfasta, smallUncompressedDfasta]))?.id, "sudf");
+
+  // Generated unindexed BAM or uBAM must NOT outrank a ready microarray RAW file.
   const raw = file({ id: "r", name: "kit.txt", path: "/data/kit.txt", tag: "RAW" });
-  assert.equal(bestSexDetectionSource(person([generatedUnindexedBam, unindexedBam, missingRefCram, raw]))?.id, "r");
+  assert.equal(
+    bestSexDetectionSource(person([unalignedBam, generatedUnindexedBam, unindexedBam, missingRefCram, raw]))?.id,
+    "r"
+  );
 });
 
 test("#2730: needsAutoSexDetection triggers ONLY when displayed effective sex is Unknown", () => {
@@ -171,7 +221,6 @@ test("#2730: sexDetectAttemptKey deduplicates via sessionStorage + in-memory fal
     markAutoSexDetectAttempted(key1);
     assert.equal(hasAttemptedAutoSexDetect(key1), true);
     assert.equal(hasAttemptedAutoSexDetect(key2), false);
-    // Persisted to sessionStorage so reloads won't re-submit automatically
     assert.ok(store.get("wgse.next.autoSexDetectAttempts")?.includes("gen-1"));
 
     assert.deepEqual(sexDetectParams(bam), { input: "/data/a.bam" });

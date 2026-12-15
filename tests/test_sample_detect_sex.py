@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli import api
+from wgsextract_cli.core.paths import stat_identity_time_ns
 from wgsextract_cli.core.sample_workspace import FACTS, WORKSPACE_FILE, SampleWorkspace
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.server import coverage_results
@@ -21,7 +23,6 @@ from wgsextract_cli.server.transport import (
     Job,
     LibraryFile,
     LibraryPerson,
-    LibrarySex,
 )
 
 
@@ -32,15 +33,10 @@ def _write_microarray_raw(path: Path, *, male: bool) -> Path:
         "# rsid\tchromosome\tposition\tgenotype",
         "# build 37",
     ]
-    # Non-PAR chrX on GRCh37 starts after 2,699,520 and ends before 154,931,044.
     for idx in range(70):
         pos = 10_000_000 + idx * 1000
-        if male:
-            gt = "A"
-        else:
-            gt = "AG" if idx % 3 == 0 else "AA"
+        gt = "A" if male else ("AG" if idx % 3 == 0 else "AA")
         lines.append(f"rsx{idx}\tX\t{pos}\t{gt}")
-    # Non-PAR chrY markers
     for idx in range(25):
         pos = 14_000_000 + idx * 1000
         gt = "G" if male else "--"
@@ -49,9 +45,24 @@ def _write_microarray_raw(path: Path, *, male: bool) -> Path:
     return path
 
 
+def _signature_for(path: Path) -> dict[str, int | str]:
+    st = os.stat(path)
+    digest = file_fingerprint(path)
+    assert digest is not None
+    return {
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "ctime_ns": stat_identity_time_ns(st),
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "fingerprint": digest,
+    }
+
+
 def _job_for_input(
     path: Path,
     *,
+    job_id: str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
     op: str = coverage_results.EXACT,
     kind: str = "cram",
     params: dict[str, object] | None = None,
@@ -66,7 +77,7 @@ def _job_for_input(
     if params:
         req_params.update(params)
     return {
-        "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "id": job_id,
         "op": op,
         "kind": "job",
         "status": "succeeded",
@@ -131,7 +142,6 @@ def test_coverage_receipt_extracts_verified_sex_evidence(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("metrics", "details", "region"),
     [
-        # Unknown sex ignored
         (
             {
                 "ard_mapped": 30.0,
@@ -142,7 +152,6 @@ def test_coverage_receipt_extracts_verified_sex_evidence(tmp_path: Path) -> None
             {"sex_call": ["Unknown", "thin", "high"], "sex_inference_version": 8},
             None,
         ),
-        # Low confidence ignored
         (
             {
                 "ard_mapped": 30.0,
@@ -156,7 +165,6 @@ def test_coverage_receipt_extracts_verified_sex_evidence(tmp_path: Path) -> None
             },
             None,
         ),
-        # Stale pre-v7 inference ignored
         (
             {
                 "ard_mapped": 30.0,
@@ -167,7 +175,6 @@ def test_coverage_receipt_extracts_verified_sex_evidence(tmp_path: Path) -> None
             {"sex_call": ["Female", "legacy", "high"], "sex_inference_version": 6},
             None,
         ),
-        # Conflicting metrics vs details.sex_call ignored
         (
             {"ard_mapped": 30.0, "sex": "Male", "sex_confidence": "high"},
             {
@@ -176,7 +183,6 @@ def test_coverage_receipt_extracts_verified_sex_evidence(tmp_path: Path) -> None
             },
             None,
         ),
-        # Scoped regional job never hydrates whole-file sex
         (
             {"ard_mapped": 30.0, "sex": "Male", "sex_confidence": "high"},
             {
@@ -207,75 +213,86 @@ def test_coverage_receipt_rejects_unverified_or_stale_sex(
     assert "sex_evidence" not in summary
 
 
-def test_python_sex_receipt_requires_chip_y_corroboration(tmp_path: Path) -> None:
-    raw = _write_microarray_raw(tmp_path / "chip.txt", male=True)
+def test_python_sex_receipt_requires_full_signature_and_never_promotes_chip(
+    tmp_path: Path,
+) -> None:
+    raw = _write_microarray_raw(tmp_path / "toni.txt", male=False)
 
-    # Corroborated Male (>= 10 called Y probes) -> accepted
-    ok_male = _job_for_input(
+    # Unsigned sample/detect-sex receipt must NOT be promoted.
+    unsigned = _job_for_input(
         raw,
-        op=coverage_results.CHIP_INFO,
+        op=coverage_results.DETECT_SEX,
         kind="txt",
-        params={"detailed": True},
-        metrics={"inferred_sex": "Male (XY)"},
+        params={"raw": True},
+        metrics={
+            "sex": "Female",
+            "sex_method": "microarray sex-chromosome markers",
+            "sex_confidence": "medium",
+            "declared": False,
+        },
         details={
-            "inferred_sex": "Male (XY)",
-            "sequences": [{"name": "Y", "num_probes": 25, "nocalls": 2, "called": 23}],
+            "sex_inference_version": 8,
+            "observed": {
+                "value": "Female",
+                "method": "microarray sex-chromosome markers",
+                "confidence": "medium",
+            },
         },
     )
-    parsed = coverage_results.sex_receipt(ok_male, _resolve_exact)
-    assert parsed is not None
-    assert parsed[1]["value"] == "Male"
+    assert coverage_results.sex_receipt(unsigned, _resolve_exact) is None
 
-    # Uncorroborated Male (< 10 called Y probes) -> rejected
-    weak_male = _job_for_input(
+    # info/chip --detailed must NOT be promoted (even with sequences/signature).
+    chip = _job_for_input(
         raw,
-        op=coverage_results.CHIP_INFO,
-        kind="txt",
-        params={"detailed": True},
-        metrics={"inferred_sex": "Male (XY)"},
-        details={
-            "inferred_sex": "Male (XY)",
-            "sequences": [{"name": "Y", "num_probes": 25, "nocalls": 20, "called": 5}],
-        },
-    )
-    assert coverage_results.sex_receipt(weak_male, _resolve_exact) is None
-
-    # Female with non-zero called Y probes -> rejected
-    bad_female = _job_for_input(
-        raw,
-        op=coverage_results.CHIP_INFO,
+        op="info/chip",
         kind="txt",
         params={"detailed": True},
         metrics={"inferred_sex": "Female (XX)"},
         details={
             "inferred_sex": "Female (XX)",
-            "sequences": [{"name": "Y", "num_probes": 25, "nocalls": 24, "called": 1}],
-        },
-    )
-    assert coverage_results.sex_receipt(bad_female, _resolve_exact) is None
-
-    # Female with Y probes present and 0 called Y -> accepted
-    ok_female = _job_for_input(
-        raw,
-        op=coverage_results.CHIP_INFO,
-        kind="txt",
-        params={"detailed": True},
-        metrics={"inferred_sex": "Female (XX)"},
-        details={
-            "inferred_sex": "Female (XX)",
+            "input_signature": _signature_for(raw),
             "sequences": [{"name": "Y", "num_probes": 25, "nocalls": 25, "called": 0}],
         },
     )
-    parsed_f = coverage_results.sex_receipt(ok_female, _resolve_exact)
-    assert parsed_f is not None
-    assert parsed_f[1]["value"] == "Female"
+    assert coverage_results.sex_receipt(chip, _resolve_exact) is None
+
+    # Signed sample/detect-sex receipt IS promoted.
+    signed = _job_for_input(
+        raw,
+        op=coverage_results.DETECT_SEX,
+        kind="txt",
+        params={"raw": True},
+        metrics={
+            "sex": "Female",
+            "sex_method": "microarray sex-chromosome markers",
+            "sex_confidence": "medium",
+            "declared": False,
+        },
+        details={
+            "sex_inference_version": 8,
+            "input_signature": _signature_for(raw),
+            "observed": {
+                "value": "Female",
+                "method": "microarray sex-chromosome markers",
+                "confidence": "medium",
+            },
+        },
+    )
+    parsed = coverage_results.sex_receipt(signed, _resolve_exact)
+    assert parsed is not None
+    assert parsed.evidence["value"] == "Female"
 
 
-def test_python_scan_library_wires_coverage_and_sex_enrichment(tmp_path: Path) -> None:
-    byron_dir = tmp_path / "byron"
-    toni_dir = tmp_path / "toni-li"
-    byron_dir.mkdir()
-    toni_dir.mkdir()
+def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale(
+    tmp_path: Path,
+) -> None:
+    lib_root = tmp_path / "library"
+    jobs_root = tmp_path / "jobs"
+    byron_dir = lib_root / "byron"
+    toni_dir = lib_root / "toni-li"
+    for d in (jobs_root, byron_dir, toni_dir):
+        d.mkdir(parents=True)
+
     byron_cram = byron_dir / "byron.cram"
     byron_cram.write_bytes(b"CRAM\x03\x00byron-scan-library-test")
     toni_raw = _write_microarray_raw(toni_dir / "toni_23andme.txt", male=False)
@@ -298,6 +315,7 @@ def test_python_scan_library_wires_coverage_and_sex_enrichment(tmp_path: Path) -
 
     sex_job = _job_for_input(
         toni_raw,
+        job_id="bbbbbbbb-1111-4222-8333-444444444444",
         op=coverage_results.DETECT_SEX,
         kind="txt",
         params={"raw": True},
@@ -309,6 +327,7 @@ def test_python_scan_library_wires_coverage_and_sex_enrichment(tmp_path: Path) -
         },
         details={
             "sex_inference_version": 8,
+            "input_signature": _signature_for(toni_raw),
             "observed": {
                 "value": "Female",
                 "method": "microarray sex-chromosome markers",
@@ -316,8 +335,9 @@ def test_python_scan_library_wires_coverage_and_sex_enrichment(tmp_path: Path) -
             },
         },
     )
-    s_receipt = coverage_results.sex_receipt(sex_job, _resolve_exact)
-    assert s_receipt is not None
+    (jobs_root / f"{sex_job['id']}.json").write_text(
+        json.dumps(sex_job), encoding="utf-8"
+    )
 
     def cov_lookup(
         _people: list[LibraryPerson],
@@ -329,36 +349,46 @@ def test_python_scan_library_wires_coverage_and_sex_enrichment(tmp_path: Path) -
             fid: cov_receipt[1] for fid, path in locations.items() if path == byron_cram
         }
 
-    def sex_lookup(
-        _people: list[LibraryPerson],
-        _unassigned: list[LibraryFile],
-        locations: dict[str, Path],
-        _stamps: dict[str, tuple[int, ...]],
-    ) -> dict[str, LibrarySex]:
-        return {
-            fid: s_receipt[1] for fid, path in locations.items() if path == toni_raw
-        }
+    reusable_sex_lookup = coverage_results.build_sex_lookup(jobs_root, _resolve_exact)
 
+    # 1. Valid file matches signature -> hydrated!
     scan = server_library.scan_library(
-        PathGuard([tmp_path]),
+        PathGuard([lib_root]),
         coverage_lookup=cov_lookup,
-        sex_lookup=sex_lookup,
+        sex_lookup=reusable_sex_lookup,
     )
     by_file = {
         file["name"]: (person, file)
         for person in scan.people
         for file in person["files"]
     }
-
     byron_person, byron_file = by_file["byron.cram"]
     assert byron_file["sex"] == "Male"
-    assert byron_file["observed_sex"]["value"] == "Male"
     assert byron_person["sex_evidence"]["value"] == "Male"
-
     toni_person, toni_file = by_file["toni_23andme.txt"]
     assert toni_file["sex"] == "Female"
-    assert toni_file["observed_sex"]["value"] == "Female"
     assert toni_person["sex_evidence"]["value"] == "Female"
+
+    # 2. Atomically replace toni_23andme.txt at the same path (new inode/ctime,
+    #    even preserving mtime) -> reusable matcher MUST reject stale receipt!
+    orig_st = os.stat(toni_raw)
+    replacement = tmp_path / "replacement.txt"
+    replacement.write_bytes(toni_raw.read_bytes())
+    os.utime(replacement, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
+    replacement.replace(toni_raw)
+
+    scan2 = server_library.scan_library(
+        PathGuard([lib_root]),
+        sex_lookup=reusable_sex_lookup,
+    )
+    by_file2 = {
+        file["name"]: (person, file)
+        for person in scan2.people
+        for file in person["files"]
+    }
+    toni_person2, toni_file2 = by_file2["toni_23andme.txt"]
+    assert "sex" not in toni_file2
+    assert toni_person2["sex_evidence"]["value"] == "Unknown"
 
 
 def test_python_library_coverage_enrichment_respects_declared() -> None:
@@ -428,7 +458,7 @@ def test_sample_detect_sex_plain_folder_writes_nothing_and_records_signature(
     assert isinstance(sig, dict)
     assert sig["size"] == st.st_size
     assert sig["mtime_ns"] == st.st_mtime_ns
-    assert sig["ctime_ns"] == st.st_ctime_ns
+    assert sig["ctime_ns"] == stat_identity_time_ns(st)
     assert sig["device"] == st.st_dev
     assert sig["inode"] == st.st_ino
     assert sig["fingerprint"] == file_fingerprint(raw)
@@ -439,12 +469,39 @@ def test_sample_detect_sex_plain_folder_writes_nothing_and_records_signature(
     assert sorted(p.name for p in folder.iterdir()) == before
 
 
+def test_sample_detect_sex_bypasses_cached_workspace_detected_sex(
+    tmp_path: Path,
+) -> None:
+    """sample/detect-sex MUST always measure fresh bytes rather than reusing a
+    fingerprint-only cached workspace.detected sex fact."""
+    folder = tmp_path / "byron"
+    folder.mkdir()
+    raw = _write_microarray_raw(folder / "byron_23andme.txt", male=True)
+    ws = SampleWorkspace(folder)
+    # Poison workspace.detected with a conflicting Female fact under the exact
+    # same sampled fingerprint!
+    ws.record(
+        "sex",
+        raw,
+        "Female",
+        method="chrX/chrY depth",
+        confidence="high",
+    )
+    assert ws.detected("sex", raw) is not None
+    ws_before = (folder / WORKSPACE_FILE).read_bytes()
+
+    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw, raw=True))
+
+    assert res.status == "ok"
+    # Freshly measured Male from file bytes, NOT the cached Female!
+    assert res.metrics["sex"] == "Male"
+    assert res.metrics["declared"] is False
+    assert (folder / WORKSPACE_FILE).read_bytes() == ws_before
+
+
 def test_sample_detect_sex_writable_workspace_untouched_and_preserves_declaration(
     tmp_path: Path,
 ) -> None:
-    """sample/detect-sex is strictly receipt-only (record=False): even inside a
-    writable My Genomes workspace it never writes wgsextract.sample.toml, while
-    still honoring manual declarations."""
     folder = tmp_path / "toni"
     folder.mkdir()
     raw = _write_microarray_raw(folder / "toni_23andme.txt", male=False)
@@ -463,13 +520,11 @@ def test_sample_detect_sex_writable_workspace_untouched_and_preserves_declaratio
     assert res.status == "ok"
     assert res.metrics["sex"] == "Female"
     assert res.metrics["declared"] is False
-    # Workspace files are completely untouched (no write, no lock mutation)
     assert ws_path.read_bytes() == ws_bytes_before
     assert ws_path.stat().st_mtime_ns == ws_mtime_before
     assert genome_cfg.read_bytes() == cfg_bytes_before
     assert ws.detected("sex", raw) is None
 
-    # Set a manual declaration; detect-sex honors it without modifying workspace
     ws.set_overrides({"sex": "Male"}, raw)
     ws_bytes_declared = ws_path.read_bytes()
     ws_mtime_declared = ws_path.stat().st_mtime_ns
@@ -488,12 +543,11 @@ def test_sample_detect_sex_writable_workspace_untouched_and_preserves_declaratio
     assert ws_path.stat().st_mtime_ns == ws_mtime_declared
 
 
-def test_sample_detect_sex_resolves_owning_genome_workspace_in_different_dir(
+def test_sample_detect_sex_registered_owning_workspace_beats_adjacent_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When a registered genome folder holds a manual sex declaration and its
-    input file lives in another directory, sample/detect-sex must find the
-    owning workspace and honor the declaration without writing."""
+    """Registered My Genomes owning workspace takes precedence over an adjacent
+    wgsextract.sample.toml beside an external input file."""
     lib_root = tmp_path / "mygenomes"
     genome_dir = lib_root / "claire"
     external_dir = tmp_path / "nas_raw"
@@ -501,6 +555,11 @@ def test_sample_detect_sex_resolves_owning_genome_workspace_in_different_dir(
     external_dir.mkdir(parents=True)
 
     raw = _write_microarray_raw(external_dir / "claire_23andme.txt", male=True)
+    # Adjacent workspace beside external file declares Male
+    adjacent_ws = SampleWorkspace(external_dir)
+    adjacent_ws.set_overrides({"sex": "Male"}, raw)
+
+    # Registered owning genome folder declares Female -> MUST win!
     (genome_dir / "genome-config.toml").write_text(
         'schema = "wgsextract.genome/1"\n\n'
         '[entry]\nname = "Claire"\n\n'
@@ -509,9 +568,10 @@ def test_sample_detect_sex_resolves_owning_genome_workspace_in_different_dir(
         'role = "microarray"\n',
         encoding="utf-8",
     )
-    ws = SampleWorkspace(genome_dir)
-    ws.set_overrides({"sex": "Female"})
-    ws_before = (genome_dir / WORKSPACE_FILE).read_bytes()
+    owner_ws = SampleWorkspace(genome_dir)
+    owner_ws.set_overrides({"sex": "Female"})
+    owner_ws_before = (genome_dir / WORKSPACE_FILE).read_bytes()
+    adj_ws_before = (external_dir / WORKSPACE_FILE).read_bytes()
 
     monkeypatch.setattr(
         "wgsextract_cli.core.mygenomes.catalog.library_root",
@@ -523,11 +583,8 @@ def test_sample_detect_sex_resolves_owning_genome_workspace_in_different_dir(
     assert res.metrics["sex"] == "Female"
     assert res.metrics["declared"] is True
     assert res.metrics["observed_sex"] == "Male"
-    assert res.details is not None
-    observed = res.details["observed"]
-    assert isinstance(observed, dict)
-    assert observed["value"] == "Male"
-    assert (genome_dir / WORKSPACE_FILE).read_bytes() == ws_before
+    assert (genome_dir / WORKSPACE_FILE).read_bytes() == owner_ws_before
+    assert (external_dir / WORKSPACE_FILE).read_bytes() == adj_ws_before
 
 
 def test_sample_detect_sex_skips_online_only_file(
@@ -561,8 +618,6 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
     data_name: str,
     index_name: str,
 ) -> None:
-    """A local BAM or VCF whose sidecar index is online-only must NOT invoke
-    samtools/bcftools or materialize the index."""
     data_file = tmp_path / data_name
     index_file = tmp_path / index_name
     data_file.write_bytes(b"local-data")
@@ -573,10 +628,14 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
         lambda path, **_kw: Path(path).absolute() == index_file.absolute(),
     )
 
-    def _forbid_file_sex(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("file_sex must not run when sidecar index is online-only")
+    def _forbid_screen(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError(
+            "screen_file_sex must not run when sidecar index is online-only"
+        )
 
-    monkeypatch.setattr("wgsextract_cli.commands.sample.file_sex", _forbid_file_sex)
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+    )
 
     res = api.sample.detect_sex(api.SampleDetectSexParams(input=data_file))
     assert res.status == "ok"
@@ -584,6 +643,54 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
     assert "online-only" in str(res.metrics["sex_method"])
     assert res.details is not None
     assert res.details["input_signature"] is None
+
+
+def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cram = tmp_path / "sample.cram"
+    crai = tmp_path / "sample.cram.crai"
+    ref = tmp_path / "hs38.fa"
+    fai = tmp_path / "hs38.fa.fai"
+    for p in (cram, crai, ref, fai):
+        p.write_bytes(b"placeholder")
+
+    def _forbid_screen(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError(
+            "screen_file_sex must not run when CRAM reference or .fai is online-only"
+        )
+
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+    )
+
+    # 1. Explicit --ref whose .fai sidecar is online-only -> fail closed!
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        lambda path, **_kw: Path(path).absolute() == fai.absolute(),
+    )
+    res1 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram, ref=ref))
+    assert res1.status == "ok"
+    assert res1.metrics["sex"] == "Unknown"
+    assert "online-only" in str(res1.metrics["sex_method"])
+    assert res1.details is not None
+    assert res1.details["input_signature"] is None
+
+    # 2. No explicit --ref, CRAM @SQ UR: points to local FASTA whose .fai is online-only -> fail closed!
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.resolve_y_lineage_reference",
+        lambda *_a, **_kw: type("_R", (), {"fasta": None})(),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.read_cram_header",
+        lambda _p: f"@SQ\tSN:chr1\tLN:1000\tUR:file://{ref.as_posix()}\n",
+    )
+    res2 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram))
+    assert res2.status == "ok"
+    assert res2.metrics["sex"] == "Unknown"
+    assert "online-only" in str(res2.metrics["sex_method"])
+    assert res2.details is not None
+    assert res2.details["input_signature"] is None
 
 
 def test_sample_detect_sex_unindexed_bam_graceful_unknown_no_index_created(

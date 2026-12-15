@@ -378,7 +378,7 @@ func (m *Manager) setUnsavedLocked(rec *JobRecord) {
 			}
 		}
 	}
-	if rec.Op == DetectSexOp || rec.Op == ChipInfoOp {
+	if rec.Op == DetectSexOp {
 		receipt := ExtractSexReceipt(rec, 0, true)
 		if receipt != nil {
 			if key, ok := sexReceiptIndexKey(receipt); ok {

@@ -10,7 +10,11 @@ const inconclusiveId = "4".repeat(32);
 const raceAId = "5".repeat(32);
 const raceBId = "6".repeat(32);
 
-async function withSexDetectApp(browser, { remote = false, initialPeople, initialJobs = [] }, fn) {
+async function withSexDetectApp(
+  browser,
+  { remote = false, initialPeople, initialJobs = [], failJobsList = false },
+  fn
+) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   let page;
   const detectRequests = [];
@@ -71,7 +75,12 @@ async function withSexDetectApp(browser, { remote = false, initialPeople, initia
       route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
     );
     // Real Go daemon /api/next/jobs?detail=1 returns JobDetail WITHOUT `result`!
-    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs?detail=1*", (route) => {
+      if (failJobsList) {
+        return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Jobs unavailable." } } });
+      }
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
     await page.route(/\/v1\/jobs\/[^/?]+$/, (route) => {
       const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
@@ -88,7 +97,30 @@ async function withSexDetectApp(browser, { remote = false, initialPeople, initia
       detectRequests.push({ id: jobId, params: body });
 
       if (customPostHandler) {
-        await customPostHandler(route, { id: jobId, params: body, jobList, jobDetailsById });
+        await customPostHandler(route, {
+          id: jobId,
+          params: body,
+          jobList,
+          jobDetailsById,
+          applyObserved(targetPath, sex, method, confidence) {
+            const evidence = { value: sex, method, confidence, declared: false };
+            for (const p of currentPeople) {
+              for (const f of p.files) {
+                if (f.location === targetPath || f.path === targetPath) {
+                  f.observed_sex = evidence;
+                  if (!f.sex_evidence?.declared) {
+                    f.sex = sex;
+                    f.sex_evidence = evidence;
+                  }
+                  if (!p.sex_evidence?.declared) {
+                    p.sex_evidence = evidence;
+                  }
+                }
+              }
+            }
+            libraryVersion += 1;
+          },
+        });
         return;
       }
 
@@ -187,7 +219,7 @@ async function withSexDetectApp(browser, { remote = false, initialPeople, initia
   }
 }
 
-test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorage reload dedup, reversed-response safety, declared precedence, and remote hiding", async (t) => {
+test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorage reload dedup, disconnected guard, reversed-response safety, declared precedence, and remote hiding", async (t) => {
   const [url, browser] = await Promise.all([startPreview(t), openBrowser(t)]);
   const initialPeople = [
     {
@@ -201,6 +233,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           size_bytes: 20_000_000_000,
           status: "ready",
           location: "/data/byron/byron.cram",
+          readiness: { index: "present" },
         },
       ],
     },
@@ -248,6 +281,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           size_bytes: 12_000_000_000,
           status: "ready",
           location: "/data/claire/claire.bam",
+          readiness: { index: "present" },
           sex: "Female",
           sex_evidence: {
             value: "Female",
@@ -269,6 +303,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           size_bytes: 500_000,
           status: "ready",
           location: "/data/inconclusive/inconclusive.bam",
+          readiness: { index: "present" },
         },
       ],
     },
@@ -306,8 +341,8 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.equal(ctrl.detectRequests.length, 3);
     assert.deepEqual(ctrl.detectRequests[2].params, { input: "/data/toni/toni_23andme.txt", raw: true });
 
-    // 4. Inconclusive person: auto-detect runs once, stays silent, reload does NOT re-auto-submit (sessionStorage),
-    //    and manual click fetches GET /v1/jobs/<id> to show inconclusive message even though list omits `result`!
+    // 4. Inconclusive person: auto-detect runs once, reload does NOT re-auto-submit (sessionStorage),
+    //    and manual click fetches GET /v1/jobs/<id> to show inconclusive message!
     await page.goto(`${url}/next/people/${slugFor(inconclusiveId)}`);
     await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
     await page.waitForFunction(() =>
@@ -317,7 +352,6 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
 
     await page.reload();
     await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
-    // Wait a tick to ensure no duplicate auto-submission fires after reload.
     await page.waitForTimeout(250);
     assert.equal(ctrl.detectRequests.length, 4);
 
@@ -351,7 +385,20 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     }
   );
 
-  // 6. Reversed-response-order race: Person A's late POST response must NOT overwrite Person B's active run!
+  // 6. Disconnected/failed initial jobs snapshot prevents auto-submission!
+  await withSexDetectApp(
+    browser,
+    { remote: false, initialPeople: [initialPeople[0]], failJobsList: true },
+    async (page, ctrl) => {
+      await page.goto(`${url}/next/people/${slugFor(byronId)}`);
+      await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+      await page.waitForTimeout(250);
+      assert.equal(ctrl.detectRequests.length, 0);
+    }
+  );
+
+  // 7. Reversed-response-order race: Run B completes FIRST before Run A's delayed POST resolves —
+  //    Run A's late response/failure must NOT overwrite Run B's completed state or messages!
   const racePeople = [
     {
       id: raceAId,
@@ -364,6 +411,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           size_bytes: 1_000_000,
           status: "ready",
           location: "/data/race-a/race_a.cram",
+          readiness: { index: "present" },
         },
       ],
     },
@@ -378,13 +426,13 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           size_bytes: 1_000_000,
           status: "ready",
           location: "/data/race-b/race_b.cram",
+          readiness: { index: "present" },
         },
       ],
     },
   ];
   await withSexDetectApp(browser, { remote: false, initialPeople: racePeople }, async (page, ctrl) => {
     let releaseA;
-    let releaseB;
     const seenA = new Promise((resolve) => {
       ctrl.setCustomPostHandler(async (route, ctx) => {
         if (ctx.params?.input === "/data/race-a/race_a.cram") {
@@ -392,50 +440,50 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           await new Promise((r) => {
             releaseA = r;
           });
-          ctx.jobList.push({
-            id: ctx.id,
-            op: "sample/detect-sex",
-            kind: "job",
-            status: "running",
-            created: "2026-04-12T00:00:00+00:00",
-            inputs: { paths: ["/data/race-a/race_a.cram"] },
-          });
-          await route.fulfill({ json: { id: ctx.id } });
+          // Delayed failure for Run A after Run B has already completed!
+          await route.fulfill({ status: 500, json: { error: { code: "internal", message: "Late A failure" } } });
           return;
         }
-        await new Promise((r) => {
-          releaseB = r;
-        });
-        ctx.jobList.push({
+        // Run B completes immediately as Male!
+        const item = {
           id: ctx.id,
           op: "sample/detect-sex",
           kind: "job",
-          status: "running",
+          status: "succeeded",
           created: "2026-04-12T00:00:00+00:00",
+          finished: "2026-04-12T00:00:01+00:00",
           inputs: { paths: ["/data/race-b/race_b.cram"] },
+        };
+        ctx.jobList.push(item);
+        ctx.jobDetailsById.set(ctx.id, {
+          ...item,
+          result: {
+            status: "ok",
+            metrics: { sex: "Male", sex_method: "chrX/chrY depth", sex_confidence: "high", declared: false },
+            details: { observed: { value: "Male", method: "chrX/chrY depth", confidence: "high", declared: false } },
+          },
         });
+        ctx.applyObserved("/data/race-b/race_b.cram", "Male", "chrX/chrY depth", "high");
         await route.fulfill({ json: { id: ctx.id } });
       });
     });
 
     await page.goto(`${url}/next/people/${slugFor(raceAId)}`);
     await seenA;
-    // Navigate via sidebar link to Race B while Race A's POST is still in flight (same mounted PersonSex!).
     await page.getByRole("link", { name: /Race B/i }).click();
     await page.getByRole("heading", { name: "Race B" }).waitFor({ state: "visible" }); // locator-guard: dynamic fixture person name
-    await page.waitForFunction(() => Boolean(document.body.innerText.includes("Determining sample sex…")));
+    await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 2);
 
-    // Resolve Race A's late response FIRST while Race B is still in flight -> Race B must stay busy!
+    // Now release Race A's delayed failing response -> must NOT corrupt Race B's state or show any error!
     releaseA();
-    await page.waitForTimeout(150);
-    await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
-    assert.equal(await page.getByRole("button", { name: "Determine sample sex" }).isDisabled(), true);
-
-    releaseB();
+    await page.waitForTimeout(200);
+    await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByText("Late A failure").count(), 0); // locator-guard: dynamic mock error text
+    assert.equal(await page.getByText("Determining sample sex…").count(), 0);
   });
 
-  // 7. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
+  // 8. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
     await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });

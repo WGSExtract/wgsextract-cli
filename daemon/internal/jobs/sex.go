@@ -10,8 +10,6 @@ import (
 const (
 	// DetectSexOp is the fast, bounded sample sex screening operation.
 	DetectSexOp = "sample/detect-sex"
-	// ChipInfoOp is the microarray chip identification / detailed inspection operation.
-	ChipInfoOp = "info/chip"
 
 	minValidSexInferenceVersion = 7
 	alignmentSexDefaultMethod   = "chrX/chrY depth"
@@ -166,7 +164,7 @@ func (s *sexTopDigests) consider(cand SexCandidate) {
 }
 
 func sexReceiptIndexKey(r *SexReceipt) (coverageIndexKey, bool) {
-	if r == nil || !r.Evidence.Supported() || r.Evidence.Declared {
+	if r == nil || r.InputSignature == nil || !r.Evidence.Supported() || r.Evidence.Declared {
 		return coverageIndexKey{}, false
 	}
 	if !isLocalAbsCoveragePath(r.InputPath) || !isLocalAbsCoveragePath(r.RequestedInput) {
@@ -189,9 +187,9 @@ func sexReceiptMatchesTarget(
 	r *SexReceipt,
 	t CoverageQueryTarget,
 	authPaths map[string]struct{},
-	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	_ func(fileMtimeNs, receiptMtimeNs int64) bool,
 ) bool {
-	if r == nil || !r.Evidence.Supported() || r.Evidence.Declared {
+	if r == nil || r.InputSignature == nil || !t.HasStampIdentity || !r.Evidence.Supported() || r.Evidence.Declared {
 		return false
 	}
 	if r.SizeBytes != t.SizeBytes {
@@ -216,15 +214,11 @@ func sexReceiptMatchesTarget(
 	if _, ok := authPaths[normCoveragePath(r.RequestedInput)]; !ok {
 		return false
 	}
-	if r.InputSignature != nil && t.HasStampIdentity {
-		if r.InputSignature.Size != t.SizeBytes ||
-			r.InputSignature.MtimeNs != t.MtimeNs ||
-			r.InputSignature.CtimeNs != t.CtimeNs ||
-			r.InputSignature.Device != t.Device ||
-			r.InputSignature.Inode != t.Inode {
-			return false
-		}
-	} else if mtimeMatches != nil && !mtimeMatches(t.MtimeNs, r.MtimeNs) {
+	if r.InputSignature.Size != t.SizeBytes ||
+		r.InputSignature.MtimeNs != t.MtimeNs ||
+		r.InputSignature.CtimeNs != t.CtimeNs ||
+		r.InputSignature.Device != t.Device ||
+		r.InputSignature.Inode != t.Inode {
 		return false
 	}
 	return true
@@ -333,9 +327,7 @@ func extractCoverageSexEvidence(
 }
 
 type sexJobParams struct {
-	Input         json.RawMessage `json:"input"`
-	Detailed      json.RawMessage `json:"detailed"`
-	ListRevisions json.RawMessage `json:"list_revisions"`
+	Input json.RawMessage `json:"input"`
 }
 
 type sexObservedPayload struct {
@@ -352,14 +344,6 @@ type sexMetricsPayload struct {
 	ObservedSex           json.RawMessage `json:"observed_sex"`
 	ObservedSexMethod     json.RawMessage `json:"observed_sex_method"`
 	ObservedSexConfidence json.RawMessage `json:"observed_sex_confidence"`
-	InferredSex           json.RawMessage `json:"inferred_sex"`
-}
-
-type chipSequencePayload struct {
-	Name      string `json:"name"`
-	NumProbes *int64 `json:"num_probes"`
-	Nocalls   *int64 `json:"nocalls"`
-	Called    *int64 `json:"called"`
 }
 
 type rawInputSignaturePayload struct {
@@ -372,11 +356,9 @@ type rawInputSignaturePayload struct {
 }
 
 type sexDetailsPayload struct {
-	SexInferenceVersion json.RawMessage       `json:"sex_inference_version"`
-	InputSignature      json.RawMessage       `json:"input_signature"`
-	Observed            *sexObservedPayload   `json:"observed"`
-	InferredSex         json.RawMessage       `json:"inferred_sex"`
-	Sequences           []chipSequencePayload `json:"sequences"`
+	SexInferenceVersion json.RawMessage     `json:"sex_inference_version"`
+	InputSignature      json.RawMessage     `json:"input_signature"`
+	Observed            *sexObservedPayload `json:"observed"`
 }
 
 type sexJobResult struct {
@@ -386,21 +368,21 @@ type sexJobResult struct {
 	Details *sexDetailsPayload    `json:"details"`
 }
 
-func parseReceiptInputSignature(raw json.RawMessage, expectedSize int64, expectedFP string) (sig *ReceiptFileIdentity, valid bool) {
+func parseRequiredInputSignature(raw json.RawMessage, expectedSize int64, expectedFP string) *ReceiptFileIdentity {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, true
+		return nil
 	}
 	var payload rawInputSignaturePayload
 	if err := json.Unmarshal(trimmed, &payload); err != nil {
-		return nil, false
+		return nil
 	}
 	if payload.Size == nil || payload.MtimeNs == nil || payload.CtimeNs == nil ||
 		payload.Device == nil || payload.Inode == nil {
-		return nil, false
+		return nil
 	}
-	if *payload.Size != expectedSize || payload.Fingerprint != expectedFP {
-		return nil, false
+	if *payload.Size != expectedSize || payload.Fingerprint == "" || payload.Fingerprint != expectedFP {
+		return nil
 	}
 	return &ReceiptFileIdentity{
 		Size:        *payload.Size,
@@ -409,68 +391,17 @@ func parseReceiptInputSignature(raw json.RawMessage, expectedSize int64, expecte
 		Device:      *payload.Device,
 		Inode:       *payload.Inode,
 		Fingerprint: payload.Fingerprint,
-	}, true
-}
-
-func chipYCorroborated(sex string, sequences []chipSequencePayload) bool {
-	for _, seq := range sequences {
-		name := strings.ToUpper(strings.TrimSpace(seq.Name))
-		if name != "Y" && name != "CHRY" {
-			continue
-		}
-		if seq.NumProbes == nil || seq.Nocalls == nil {
-			return false
-		}
-		probes := *seq.NumProbes
-		nocalls := *seq.Nocalls
-		if probes <= 0 || nocalls < 0 || nocalls > probes {
-			return false
-		}
-		called := probes - nocalls
-		if seq.Called != nil && *seq.Called != called {
-			return false
-		}
-		switch sex {
-		case "Male":
-			return called >= 10
-		case "Female":
-			return called == 0
-		default:
-			return false
-		}
-	}
-	return false
-}
-
-func parseInferredChipSex(raw json.RawMessage, sequences []chipSequencePayload) *SexEvidence {
-	s, ok := parseJSONString(raw)
-	if !ok {
-		return nil
-	}
-	trimmed := strings.TrimSpace(s)
-	switch {
-	case trimmed == "Male" || trimmed == "Male (XY)":
-		if !chipYCorroborated("Male", sequences) {
-			return nil
-		}
-		return normalizeObservedSex("Male", microarraySexMethod, "medium", microarraySexMethod)
-	case trimmed == "Female" || trimmed == "Female (XX)":
-		if !chipYCorroborated("Female", sequences) {
-			return nil
-		}
-		return normalizeObservedSex("Female", microarraySexMethod, "medium", microarraySexMethod)
-	default:
-		return nil
 	}
 }
 
-// ExtractSexReceipt normalizes a succeeded sample/detect-sex or detailed info/chip
-// job's structured result without touching the filesystem.
+// ExtractSexReceipt normalizes a succeeded sample/detect-sex job with a full
+// verified input_signature without touching the filesystem. Unsigned or legacy
+// receipts remain readable in job history but are not promoted to library sex.
 func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexReceipt {
 	if rec == nil || rec.Status != StatusSucceeded {
 		return nil
 	}
-	if rec.Op != DetectSexOp && rec.Op != ChipInfoOp {
+	if rec.Op != DetectSexOp {
 		return nil
 	}
 	if rec.Result == nil || rec.Params == nil {
@@ -485,11 +416,6 @@ func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexRece
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil
 	}
-	if rec.Op == ChipInfoOp {
-		if !isJSONTrue(params.Detailed) || isJSONTrue(params.ListRevisions) {
-			return nil
-		}
-	}
 	requestedInput, ok := parseJSONString(params.Input)
 	if !ok || requestedInput == "" {
 		return nil
@@ -503,7 +429,7 @@ func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexRece
 	if err := json.Unmarshal(rawResult, &result); err != nil {
 		return nil
 	}
-	if result.Status != "ok" {
+	if result.Status != "ok" || result.Details == nil {
 		return nil
 	}
 
@@ -530,52 +456,33 @@ func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexRece
 		return nil
 	}
 
-	var inputSig *ReceiptFileIdentity
-	if result.Details != nil {
-		var sigValid bool
-		inputSig, sigValid = parseReceiptInputSignature(result.Details.InputSignature, *source.SizeBytes, source.Fingerprint)
-		if !sigValid {
-			return nil
-		}
+	inputSig := parseRequiredInputSignature(result.Details.InputSignature, *source.SizeBytes, source.Fingerprint)
+	if inputSig == nil {
+		return nil
+	}
+
+	if ver, present, valid := parseSexInferenceVersion(result.Details.SexInferenceVersion); present && (!valid || ver < minValidSexInferenceVersion) {
+		return nil
 	}
 
 	var ev *SexEvidence
-	switch rec.Op {
-	case DetectSexOp:
-		if result.Details != nil {
-			if ver, present, valid := parseSexInferenceVersion(result.Details.SexInferenceVersion); present && (!valid || ver < minValidSexInferenceVersion) {
-				return nil
-			}
-			if result.Details.Observed != nil {
-				val, _ := parseJSONString(result.Details.Observed.Value)
-				method, _ := parseJSONString(result.Details.Observed.Method)
-				conf, _ := parseJSONString(result.Details.Observed.Confidence)
-				ev = normalizeObservedSex(val, method, conf, "recorded evidence")
-			}
-		}
-		if ev == nil && result.Metrics != nil {
-			if isJSONTrue(result.Metrics.Declared) {
-				val, _ := parseJSONString(result.Metrics.ObservedSex)
-				method, _ := parseJSONString(result.Metrics.ObservedSexMethod)
-				conf, _ := parseJSONString(result.Metrics.ObservedSexConfidence)
-				ev = normalizeObservedSex(val, method, conf, "recorded evidence")
-			} else {
-				val, _ := parseJSONString(result.Metrics.Sex)
-				method, _ := parseJSONString(result.Metrics.SexMethod)
-				conf, _ := parseJSONString(result.Metrics.SexConfidence)
-				ev = normalizeObservedSex(val, method, conf, "recorded evidence")
-			}
-		}
-	case ChipInfoOp:
-		var seqs []chipSequencePayload
-		if result.Details != nil {
-			seqs = result.Details.Sequences
-		}
-		if result.Metrics != nil {
-			ev = parseInferredChipSex(result.Metrics.InferredSex, seqs)
-		}
-		if ev == nil && result.Details != nil {
-			ev = parseInferredChipSex(result.Details.InferredSex, seqs)
+	if result.Details.Observed != nil {
+		val, _ := parseJSONString(result.Details.Observed.Value)
+		method, _ := parseJSONString(result.Details.Observed.Method)
+		conf, _ := parseJSONString(result.Details.Observed.Confidence)
+		ev = normalizeObservedSex(val, method, conf, "recorded evidence")
+	}
+	if ev == nil && result.Metrics != nil {
+		if isJSONTrue(result.Metrics.Declared) {
+			val, _ := parseJSONString(result.Metrics.ObservedSex)
+			method, _ := parseJSONString(result.Metrics.ObservedSexMethod)
+			conf, _ := parseJSONString(result.Metrics.ObservedSexConfidence)
+			ev = normalizeObservedSex(val, method, conf, "recorded evidence")
+		} else {
+			val, _ := parseJSONString(result.Metrics.Sex)
+			method, _ := parseJSONString(result.Metrics.SexMethod)
+			conf, _ := parseJSONString(result.Metrics.SexConfidence)
+			ev = normalizeObservedSex(val, method, conf, "recorded evidence")
 		}
 	}
 

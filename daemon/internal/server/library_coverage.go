@@ -36,7 +36,7 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 				Aliases:          t.Aliases,
 				SizeBytes:        t.Stamp.Size,
 				MtimeNs:          t.Stamp.MtimeNs,
-				CtimeNs:          t.Stamp.CtimeNs,
+				CtimeNs:          t.Stamp.PythonTuple()[4],
 				Device:           t.Stamp.Dev,
 				Inode:            t.Stamp.Ino,
 				HasStampIdentity: true,
@@ -179,7 +179,7 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 				Aliases:          t.Aliases,
 				SizeBytes:        t.Stamp.Size,
 				MtimeNs:          t.Stamp.MtimeNs,
-				CtimeNs:          t.Stamp.CtimeNs,
+				CtimeNs:          t.Stamp.PythonTuple()[4],
 				Device:           t.Stamp.Dev,
 				Inode:            t.Stamp.Ino,
 				HasStampIdentity: true,
@@ -210,7 +210,7 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 				continue
 			}
 			for _, cand := range cands {
-				if cand.Fingerprint == fp && (cand.InputSignature == nil || cand.InputSignature.Fingerprint == fp) {
+				if cand.InputSignature != nil && cand.Fingerprint == fp && cand.InputSignature.Fingerprint == fp {
 					winningJobByFile[fileID] = cand.JobID
 					winningJobIDs = append(winningJobIDs, cand.JobID)
 					break

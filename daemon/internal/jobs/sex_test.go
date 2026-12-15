@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -10,7 +11,6 @@ func TestExtractCoverageReceiptSexEvidence(t *testing.T) {
 	t.Parallel()
 	const fp = "wgse-fp1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	// 1. Valid whole-file coverage receipt with Male/high sex evidence (v7).
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
@@ -47,7 +47,6 @@ func TestExtractCoverageReceiptSexEvidence(t *testing.T) {
 		t.Fatalf("unexpected SexEvidence: %+v", receipt.Summary.SexEvidence)
 	}
 
-	// 2. Reject Unknown, low confidence, stale version (<7), and conflicting metrics vs details.sex_call.
 	cases := []struct {
 		name    string
 		metrics string
@@ -104,11 +103,11 @@ func TestExtractCoverageReceiptSexEvidence(t *testing.T) {
 	}
 }
 
-func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
+func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 	t.Parallel()
 	const fp = "wgse-fp1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 
-	// 1. sample/detect-sex with observed Female (even when manual declaration was Male).
+	// 1. Signed sample/detect-sex with observed Female (even when manual declaration was Male).
 	detectRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-1111-4222-8333-444444444444",
@@ -131,84 +130,47 @@ func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
 			},
 			"details": {
 				"sex_inference_version": 8,
+				"input_signature": {"size": 2048, "mtime_ns": 1775908800000000000, "ctime_ns": 1775908800000000000, "device": 1, "inode": 42, "fingerprint": "`+fp+`"},
 				"observed": {"value": "Female", "method": "microarray sex-chromosome markers", "confidence": "medium", "declared": false}
 			}
 		}
 	}`)
 	r := ExtractSexReceipt(detectRec, 0, false)
-	if r == nil {
-		t.Fatalf("expected valid SexReceipt for sample/detect-sex")
+	if r == nil || r.InputSignature == nil {
+		t.Fatalf("expected valid signed SexReceipt, got %+v", r)
 	}
 	if r.Evidence.Value != "Female" || r.Evidence.Confidence != "medium" || r.Evidence.Declared {
 		t.Fatalf("unexpected evidence: %+v", r.Evidence)
 	}
 
-	// 2. info/chip --detailed with inferred_sex "Male (XY)" AND Y-probe corroboration.
-	chipRec := decodeJobRecordFromJSON(t, `{
+	// 2. Unsigned/legacy sample/detect-sex receipt MUST NOT be promoted.
+	unsignedRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
-		"id": "bbbbbbbb-1111-4222-8333-444444444444",
-		"op": "info/chip",
+		"id": "aaaaaaaa-2222-4222-8333-444444444444",
+		"op": "sample/detect-sex",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
-		"finished": "2026-04-12T00:00:02+00:00",
-		"params": {"input": "/data/byron_23andme.txt", "detailed": true},
+		"params": {"input": "/data/toni.txt"},
 		"result": {
 			"status": "ok",
 			"inputs": [{
-				"role": "input", "kind": "txt", "path": "/data/byron_23andme.txt",
+				"role": "input", "kind": "txt", "path": "/data/toni.txt",
 				"exists": true, "size_bytes": 2048,
 				"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
 			}],
-			"metrics": {"inferred_sex": "Male (XY)"},
+			"metrics": {"sex": "Female", "sex_method": "microarray sex-chromosome markers", "sex_confidence": "medium", "declared": false},
 			"details": {
-				"inferred_sex": "Male (XY)",
-				"sequences": [{"name": "Y", "num_probes": 25, "nocalls": 2, "called": 23}]
+				"sex_inference_version": 8,
+				"observed": {"value": "Female", "method": "microarray sex-chromosome markers", "confidence": "medium"}
 			}
 		}
 	}`)
-	cr := ExtractSexReceipt(chipRec, 0, false)
-	if cr == nil || cr.Evidence.Value != "Male" || cr.Evidence.Method != microarraySexMethod || cr.Evidence.Confidence != "medium" {
-		t.Fatalf("unexpected chip SexReceipt: %+v", cr)
+	if ExtractSexReceipt(unsignedRec, 0, false) != nil {
+		t.Fatalf("expected nil receipt when input_signature is missing")
 	}
 
-	// 2b. info/chip --detailed WITHOUT Y-probe corroboration must be rejected!
-	uncorroboratedCases := []struct {
-		name     string
-		inferred string
-		seqs     string
-	}{
-		{"missing-sequences", "Male (XY)", `[]`},
-		{"zero-y-probes", "Female (XX)", `[{"name": "Y", "num_probes": 0, "nocalls": 0, "called": 0}]`},
-		{"male-too-few-y", "Male (XY)", `[{"name": "Y", "num_probes": 25, "nocalls": 16, "called": 9}]`},
-		{"female-has-y-calls", "Female (XX)", `[{"name": "Y", "num_probes": 25, "nocalls": 24, "called": 1}]`},
-	}
-	for _, tc := range uncorroboratedCases {
-		badChip := decodeJobRecordFromJSON(t, `{
-			"schema": "wgsextract.job/1",
-			"id": "bbbbbbbb-2222-4222-8333-444444444444",
-			"op": "info/chip",
-			"kind": "job",
-			"status": "succeeded",
-			"created": "2026-04-12T00:00:00+00:00",
-			"params": {"input": "/data/byron_23andme.txt", "detailed": true},
-			"result": {
-				"status": "ok",
-				"inputs": [{
-					"role": "input", "kind": "txt", "path": "/data/byron_23andme.txt",
-					"exists": true, "size_bytes": 2048,
-					"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
-				}],
-				"metrics": {"inferred_sex": "`+tc.inferred+`"},
-				"details": {"inferred_sex": "`+tc.inferred+`", "sequences": `+tc.seqs+`}
-			}
-		}`)
-		if ExtractSexReceipt(badChip, 0, false) != nil {
-			t.Fatalf("%s: expected nil receipt without Y-probe corroboration", tc.name)
-		}
-	}
-
-	// 2c. sample/detect-sex with mismatched input_signature fingerprint or size is rejected!
+	// 3. Mismatched input_signature size is rejected.
 	badSig := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "eeeeeeee-1111-4222-8333-444444444444",
@@ -236,15 +198,15 @@ func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
 		t.Fatalf("expected nil receipt when input_signature size mismatches source")
 	}
 
-	// 3. Non-detailed info/chip is ignored.
-	chipSimple := decodeJobRecordFromJSON(t, `{
+	// 4. info/chip --detailed is NEVER promoted to library sex evidence.
+	chipRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
-		"id": "cccccccc-1111-4222-8333-444444444444",
+		"id": "bbbbbbbb-1111-4222-8333-444444444444",
 		"op": "info/chip",
-		"kind": "query",
+		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
-		"params": {"input": "/data/byron_23andme.txt"},
+		"params": {"input": "/data/byron_23andme.txt", "detailed": true},
 		"result": {
 			"status": "ok",
 			"inputs": [{
@@ -252,11 +214,16 @@ func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
 				"exists": true, "size_bytes": 2048,
 				"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
 			}],
-			"metrics": {"inferred_sex": "Male (XY)"}
+			"metrics": {"inferred_sex": "Male (XY)"},
+			"details": {
+				"inferred_sex": "Male (XY)",
+				"input_signature": {"size": 2048, "mtime_ns": 1775908800000000000, "ctime_ns": 1775908800000000000, "device": 1, "inode": 42, "fingerprint": "`+fp+`"},
+				"sequences": [{"name": "Y", "num_probes": 25, "nocalls": 0, "called": 25}]
+			}
 		}
 	}`)
-	if ExtractSexReceipt(chipSimple, 0, false) != nil {
-		t.Fatalf("expected nil receipt for non-detailed info/chip")
+	if ExtractSexReceipt(chipRec, 0, false) != nil {
+		t.Fatalf("expected nil receipt for info/chip --detailed (never promoted)")
 	}
 }
 
@@ -270,6 +237,7 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 	}
 
 	inputPath := filepath.Join(t.TempDir(), "toni.txt")
+	mtimeNs, _ := parseCoverageTimestampNs("2026-04-11T12:00:00+00:00")
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "dddddddd-1111-4222-8333-444444444444",
@@ -287,22 +255,59 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 				"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
 			}],
 			"metrics": {"sex": "Female", "sex_method": "microarray sex-chromosome markers", "sex_confidence": "medium", "declared": false},
-			"details": {"sex_inference_version": 8, "observed": {"value": "Female", "method": "microarray sex-chromosome markers", "confidence": "medium"}}
+			"details": {
+				"sex_inference_version": 8,
+				"input_signature": {"size": 512, "mtime_ns": `+mustJSON(t, mtimeNs)+`, "ctime_ns": `+mustJSON(t, mtimeNs)+`, "device": 7, "inode": 99, "fingerprint": "`+fp+`"},
+				"observed": {"value": "Female", "method": "microarray sex-chromosome markers", "confidence": "medium"}
+			}
 		}
 	}`)
 	if err := store.Save(rec); err != nil {
 		t.Fatalf("store.Save: %v", err)
 	}
 
-	mtimeNs, _ := parseCoverageTimestampNs("2026-04-11T12:00:00+00:00")
-	targets := []CoverageQueryTarget{{Key: "file-1", Path: inputPath, SizeBytes: 512, MtimeNs: mtimeNs}}
-	cands := store.MatchSexCandidates(targets, func(a, b int64) bool { return a == b }, 8)
+	targets := []CoverageQueryTarget{{
+		Key:              "file-1",
+		Path:             inputPath,
+		SizeBytes:        512,
+		MtimeNs:          mtimeNs,
+		CtimeNs:          mtimeNs,
+		Device:           7,
+		Inode:            99,
+		HasStampIdentity: true,
+	}}
+	cands := store.MatchSexCandidates(targets, nil, 8)
 	if len(cands["file-1"]) != 1 || cands["file-1"][0].JobID != rec.ID || cands["file-1"][0].Fingerprint != fp {
 		t.Fatalf("unexpected candidates: %+v", cands)
 	}
 	evs := store.SexEvidences([]string{rec.ID})
 	if evs[rec.ID].Value != "Female" || evs[rec.ID].Confidence != "medium" {
 		t.Fatalf("unexpected SexEvidences: %+v", evs)
+	}
+
+	// Mismatched inode must not match!
+	wrongInode := targets
+	wrongInode[0].Inode = 100
+	if got := store.MatchSexCandidates(wrongInode, nil, 8); len(got) != 0 {
+		t.Fatalf("expected no match on mismatched inode, got %+v", got)
+	}
+}
+
+func TestReadRecordInRootRejectsTrailingJSON(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	jobID := "eeeeeeee-2222-4333-8444-555555555555"
+	valid := `{"schema":"wgsextract.job/1","id":"` + jobID + `","op":"sample/detect-sex","kind":"job","status":"succeeded","created":"2026-04-12T00:00:00+00:00"}`
+	if err := os.WriteFile(filepath.Join(dir, jobID+".json"), []byte(valid+` {"trailing": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := readRecordInRoot(root, jobID+".json"); err == nil {
+		t.Fatalf("expected readRecordInRoot to reject trailing JSON data")
 	}
 }
 

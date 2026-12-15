@@ -95,7 +95,7 @@
       }
     }
     const observed = observedSexFromJobResult(result);
-    if (mounted && person.id === run.personId && observed === "Unknown") {
+    if (mounted && person.id === run.personId && run.token === runSeq && observed === "Unknown") {
       statusMessage = message("next.ui.routes.personSex.determine-inconclusive");
     }
   }
@@ -111,7 +111,7 @@
       }
       return;
     }
-    if (mounted && run.manual && person.id === run.personId) {
+    if (mounted && run.manual && person.id === run.personId && run.token === runSeq) {
       errorMessage = failureMessage || message("next.ui.routes.personSex.determine-failed");
     }
   }
@@ -166,7 +166,7 @@
       }
     } catch (reason) {
       if (activeRun?.token === token) activeRun = null;
-      if (mounted && manual && person.id === personId) {
+      if (mounted && manual && person.id === personId && token === runSeq) {
         errorMessage =
           reason instanceof ApiError && reason.message
             ? reason.message
@@ -177,7 +177,7 @@
 
   $effect(() => {
     if (!canDetect || !candidate || !needsAutoSexDetection(person)) return;
-    if (jobs && jobs.loading) return;
+    if (jobs && (jobs.loading || jobs.disconnected || jobs.updated === undefined)) return;
     if (busy) return;
     const key = sexDetectAttemptKey(person.id, candidate);
     if (hasAttemptedAutoSexDetect(key)) return;

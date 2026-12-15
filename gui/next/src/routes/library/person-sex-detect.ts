@@ -38,11 +38,11 @@ function writeStoredAttempts(keys: Set<string>): void {
   }
 }
 
-function hasIndexReady(file: GenomeFile): boolean {
+const DFASTA_MAX_UNINDEXED_BYTES = 2 * 1024 * 1024;
+
+function hasConfirmedIndex(file: GenomeFile): boolean {
   const r = file.readiness;
-  if (!r) return true;
-  if (r.index === "missing" || r.index === "stale" || r.index_blocker) return false;
-  return true;
+  return r?.index === "present" && !r.index_blocker;
 }
 
 function candidateTier(file: GenomeFile): number | undefined {
@@ -51,7 +51,7 @@ function candidateTier(file: GenomeFile): number | undefined {
   if (file.tag === "FASTQ" || file.tag === "unknown") return undefined;
 
   if (isAlignment(file)) {
-    if (!hasIndexReady(file)) return undefined;
+    if (!hasConfirmedIndex(file)) return undefined;
     if (file.readiness?.coordinate_sorted === false) return undefined;
     if (file.readiness?.catalog_reference === "missing") return undefined;
     return 0;
@@ -60,7 +60,7 @@ function candidateTier(file: GenomeFile): number | undefined {
     return 1;
   }
   if (isVariant(file)) {
-    if (!hasIndexReady(file)) return undefined;
+    if (!hasConfirmedIndex(file)) return undefined;
     if (
       file.readiness?.plain_vcf ||
       file.readiness?.quick_compress ||
@@ -72,7 +72,12 @@ function candidateTier(file: GenomeFile): number | undefined {
     return 2;
   }
   if (isDfasta(file)) {
-    return 3;
+    if (hasConfirmedIndex(file)) return 3;
+    const compressed = /\.(?:gz|bgz)$/i.test(file.name);
+    if (!compressed && file.size_gb * 1e9 <= DFASTA_MAX_UNINDEXED_BYTES) {
+      return 3;
+    }
+    return undefined;
   }
   return undefined;
 }
