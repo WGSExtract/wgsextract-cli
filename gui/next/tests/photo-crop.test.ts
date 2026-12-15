@@ -8,8 +8,10 @@ import {
   computeSourceRect,
   coverScale,
   croppedFileName,
+  decodePhotoForCrop,
   DEFAULT_CROP_OUTPUT_SIZE,
   INITIAL_CROP_STATE,
+  isAnimatedImageBlob,
   isAnimatedImageHeader,
   isDefaultCrop,
   isLikelySvgFile,
@@ -272,6 +274,95 @@ test("#2732: output size floors fractional source sizes (7px at 4x -> 1px), and 
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x04, 0x49, 0x44, 0x41, 0x54,
   ]);
   assert.equal(isAnimatedImageHeader(staticPng, "image/png", "static.png"), false);
+});
+
+function makePngChunk(type: string, dataLength: number): Uint8Array<ArrayBuffer> {
+  const chunk = new Uint8Array(12 + dataLength);
+  chunk[0] = (dataLength >>> 24) & 0xff;
+  chunk[1] = (dataLength >>> 16) & 0xff;
+  chunk[2] = (dataLength >>> 8) & 0xff;
+  chunk[3] = dataLength & 0xff;
+  chunk.set(new TextEncoder().encode(type), 4);
+  return chunk;
+}
+
+test("#2732: isAnimatedImageBlob walks PNG chunks past 4 KiB metadata to detect APNG acTL and ignores static PNGs", async () => {
+  const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = makePngChunk("IHDR", 13);
+  const largeMetadata = makePngChunk("tEXt", 6 * 1024); // > 4 KiB before acTL
+  const actl = makePngChunk("acTL", 8);
+  const idat = makePngChunk("IDAT", 4);
+  const iend = makePngChunk("IEND", 0);
+
+  const apngAfter6K = new Blob([signature, ihdr, largeMetadata, actl, idat, iend], { type: "image/png" });
+  assert.equal(await isAnimatedImageBlob(apngAfter6K, "large-meta.png"), true);
+
+  const staticAfter6K = new Blob([signature, ihdr, largeMetadata, idat, iend], { type: "image/png" });
+  assert.equal(await isAnimatedImageBlob(staticAfter6K, "large-meta-static.png"), false);
+
+  // Animated AVIF (`avis` compatible brand in ftyp box) is also detected.
+  const avifBytes = new Uint8Array(24);
+  avifBytes[3] = 24;
+  avifBytes.set(new TextEncoder().encode("ftypavif"), 4);
+  avifBytes.set(new TextEncoder().encode("avis"), 16);
+  assert.equal(await isAnimatedImageBlob(new Blob([avifBytes], { type: "image/avif" }), "anim.avif"), true);
+});
+
+test("#2732: decodePhotoForCrop fails closed and revokes the animated URL if first-frame freezing fails", async (t) => {
+  const prevImage = Object.getOwnPropertyDescriptor(globalThis, "Image");
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const prevCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+  const prevRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+
+  const created: string[] = [];
+  const revoked: string[] = [];
+  class StubImage {
+    decoding = "async";
+    naturalWidth = 32;
+    naturalHeight = 32;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  Object.defineProperty(globalThis, "Image", { configurable: true, writable: true, value: StubImage });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    writable: true,
+    value: {
+      createElement: () => ({ width: 0, height: 0, getContext: () => null }),
+    },
+  });
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: () => {
+      const next = `blob:stub-anim-${created.length + 1}`;
+      created.push(next);
+      return next;
+    },
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: (url: string) => {
+      revoked.push(url);
+    },
+  });
+  t.after(() => {
+    if (prevImage) Object.defineProperty(globalThis, "Image", prevImage);
+    else Reflect.deleteProperty(globalThis, "Image");
+    if (prevDocument) Object.defineProperty(globalThis, "document", prevDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+    if (prevCreate) Object.defineProperty(URL, "createObjectURL", prevCreate);
+    if (prevRevoke) Object.defineProperty(URL, "revokeObjectURL", prevRevoke);
+  });
+
+  const gifBlob = new Blob([new TextEncoder().encode("GIF89a")], { type: "image/gif" });
+  const result = await decodePhotoForCrop(gifBlob, "animated.gif");
+  assert.equal(result, null, "must fail closed instead of returning an unfrozen animated URL");
+  assert.deepEqual(revoked, created, "must revoke the animated object URL on freeze failure");
 });
 
 test("#2732: createLinkedTimeoutSignal forwards caller abort even when AbortSignal.any is unavailable", (t) => {

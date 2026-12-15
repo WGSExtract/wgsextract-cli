@@ -285,7 +285,28 @@ function bytesMatchAscii(bytes: Uint8Array, offset: number, ascii: string): bool
   return true;
 }
 
-/** Inspect header bytes to detect GIFs, animated WebPs (VP8X animation flag), and APNGs (acTL before IDAT). */
+function readUint32BE(bytes: Uint8Array, offset: number): number {
+  return (
+    (((bytes[offset] ?? 0) << 24) |
+      ((bytes[offset + 1] ?? 0) << 16) |
+      ((bytes[offset + 2] ?? 0) << 8) |
+      (bytes[offset + 3] ?? 0)) >>>
+    0
+  );
+}
+
+function isAnimatedAvifHeader(bytes: Uint8Array): boolean {
+  if (bytes.length < 16 || !bytesMatchAscii(bytes, 4, "ftyp")) return false;
+  const boxSize = Math.min(bytes.length, readUint32BE(bytes, 0));
+  if (boxSize < 16) return false;
+  if (bytesMatchAscii(bytes, 8, "avis")) return true;
+  for (let offset = 16; offset + 4 <= boxSize; offset += 4) {
+    if (bytesMatchAscii(bytes, offset, "avis")) return true;
+  }
+  return false;
+}
+
+/** Inspect bytes to detect GIFs, animated WebPs (VP8X animation flag), animated AVIFs (`avis`), and APNGs (`acTL` before `IDAT`). */
 export function isAnimatedImageHeader(bytes: Uint8Array, mediaType: string, fileName: string): boolean {
   if (mediaType === "image/gif" || /\.gif$/i.test(fileName)) return true;
   if (bytesMatchAscii(bytes, 0, "GIF87a") || bytesMatchAscii(bytes, 0, "GIF89a")) return true;
@@ -298,20 +319,40 @@ export function isAnimatedImageHeader(bytes: Uint8Array, mediaType: string, file
   ) {
     return true;
   }
+  if (isAnimatedAvifHeader(bytes)) return true;
   // APNG: PNG signature followed by an `acTL` chunk before `IDAT`.
   if (bytes.length >= 16 && bytes[0] === 0x89 && bytesMatchAscii(bytes, 1, "PNG")) {
     let offset = 8;
     while (offset + 8 <= bytes.length) {
-      const length =
-        (((bytes[offset] ?? 0) << 24) |
-          ((bytes[offset + 1] ?? 0) << 16) |
-          ((bytes[offset + 2] ?? 0) << 8) |
-          (bytes[offset + 3] ?? 0)) >>>
-        0;
+      const length = readUint32BE(bytes, offset);
       if (bytesMatchAscii(bytes, offset + 4, "acTL")) return true;
       if (bytesMatchAscii(bytes, offset + 4, "IDAT") || bytesMatchAscii(bytes, offset + 4, "IEND")) break;
       offset += 12 + length;
     }
+  }
+  return false;
+}
+
+/**
+ * Inspect an image `Blob` for animation without truncating PNG chunk scanning at a fixed prefix size.
+ * Walks PNG chunk headers (8 bytes per chunk) through `IDAT`/`IEND`, catching APNG `acTL` even after large metadata chunks.
+ */
+export async function isAnimatedImageBlob(blob: Blob, fileName: string): Promise<boolean> {
+  if (blob.type === "image/gif" || /\.gif$/i.test(fileName)) return true;
+  const prefix = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  if (isAnimatedImageHeader(prefix, blob.type, fileName)) return true;
+  if (prefix.length < 8 || prefix[0] !== 0x89 || !bytesMatchAscii(prefix, 1, "PNG")) return false;
+
+  let offset = 8;
+  while (offset + 8 <= blob.size) {
+    const header = new Uint8Array(await blob.slice(offset, offset + 8).arrayBuffer());
+    if (header.length < 8) break;
+    const length = readUint32BE(header, 0);
+    if (bytesMatchAscii(header, 4, "acTL")) return true;
+    if (bytesMatchAscii(header, 4, "IDAT") || bytesMatchAscii(header, 4, "IEND")) return false;
+    const nextOffset = offset + 12 + length;
+    if (nextOffset <= offset) break;
+    offset = nextOffset;
   }
   return false;
 }
@@ -349,21 +390,19 @@ async function freezeFirstFrame(
 
 /**
  * Decode a local image `Blob` into an `HTMLImageElement` backed by an object URL.
- * Animated formats (GIF, animated WebP, APNG) are frozen to their first frame so the preview matches canvas export.
+ * Animated formats (GIF, animated WebP, animated AVIF, APNG) are frozen to their first frame so preview and
+ * canvas export always use the exact same static frame; fails closed (`null`) if freezing fails.
  * Returns `null` (and revokes any created URL immediately) when the browser cannot decode the format (e.g. HEIC on Linux).
  */
 export async function decodePhotoForCrop(blob: Blob, fileName: string): Promise<DecodedCropPhoto | null> {
   if (typeof Image === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
     return null;
   }
-  let animated = blob.type === "image/gif" || /\.gif$/i.test(fileName);
-  if (!animated && typeof blob.slice === "function") {
-    try {
-      const header = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
-      animated = isAnimatedImageHeader(header, blob.type, fileName);
-    } catch {
-      // Ignore header inspection failures and proceed with normal decode.
-    }
+  let animated: boolean;
+  try {
+    animated = await isAnimatedImageBlob(blob, fileName);
+  } catch {
+    return null;
   }
 
   let objectUrl = URL.createObjectURL(blob);
@@ -375,11 +414,10 @@ export async function decodePhotoForCrop(blob: Blob, fileName: string): Promise<
 
   if (animated) {
     const frozen = await freezeFirstFrame(img);
-    if (frozen) {
-      URL.revokeObjectURL(objectUrl);
-      objectUrl = frozen.objectUrl;
-      img = frozen.image;
-    }
+    URL.revokeObjectURL(objectUrl);
+    if (!frozen) return null;
+    objectUrl = frozen.objectUrl;
+    img = frozen.image;
   }
 
   let revoked = false;
