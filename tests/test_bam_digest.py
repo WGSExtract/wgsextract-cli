@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -41,24 +42,98 @@ from wgsextract_cli.core.utils import run_command
 pytestmark = needs_htslib
 
 
+def _optional_pysam() -> Any:
+    try:
+        import pysam
+    except ImportError:
+        return None
+    return pysam
+
+
+def _write_indexed_fasta(path: Path, contig: str, bases: str) -> Path:
+    if _optional_pysam() is None:
+        return write_fasta(path, {contig: bases})
+    header = f">{contig}\n".encode("ascii")
+    seq = bases.encode("ascii")
+    path.write_bytes(header + seq + b"\n")
+    Path(f"{path}.fai").write_bytes(
+        f"{contig}\t{len(seq)}\t{len(header)}\t{len(seq)}\t{len(seq) + 1}\n".encode(
+            "ascii"
+        )
+    )
+    return path
+
+
+def _write_bam(lines: list[str], bam_path: Path, *, index: bool = True) -> Path:
+    pysam_mod = _optional_pysam()
+    if pysam_mod is None:
+        if index:
+            return Path(sam_to_bam(lines, bam_path))
+        sam = bam_path.with_suffix(".sam")
+        sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+        run_command(["samtools", "view", "-bh", "-o", str(bam_path), str(sam)])
+        return bam_path
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    with (
+        pysam_mod.AlignmentFile(str(sam), "r") as src,
+        pysam_mod.AlignmentFile(str(bam_path), "wb", template=src) as dst,
+    ):
+        for record in src:
+            dst.write(record)
+    if index:
+        pysam_mod.index(str(bam_path))
+    return bam_path
+
+
+def _bam_to_cram(
+    bam: Path,
+    ref: Path,
+    cram: Path,
+    *,
+    write_index: bool = False,
+    version: str | None = None,
+    store_tags: bool = False,
+) -> None:
+    args = ["-Ch" if write_index else "-C"]
+    if write_index:
+        args.append("--write-index")
+    if version is not None:
+        args.extend(["--output-fmt-option", f"version={version}"])
+    if store_tags:
+        args.extend(
+            [
+                "--output-fmt-option",
+                "store_md=1",
+                "--output-fmt-option",
+                "store_nm=1",
+            ]
+        )
+    output_arg = f"{cram}##idx##{cram}.crai" if write_index else str(cram)
+    args.extend(["-T", str(ref), "-o", output_arg, str(bam)])
+    pysam_mod = _optional_pysam()
+    if pysam_mod is not None:
+        pysam_mod.view(*args, catch_stdout=False)
+        return
+    run_command(["samtools", "view", *args])
+
+
 def _make_alignment(
     root: Path, records: list[str], name: str = "reads"
 ) -> tuple[Path, Path]:
     bases = "ACGT" * 100
     ref = root / "ref.fa"
     if not ref.exists():
-        write_fasta(ref, {"chr1": bases})
+        _write_indexed_fasta(ref, "chr1", bases)
     m5 = hashlib.md5(bases.encode(), usedforsecurity=False).hexdigest()
-    bam = Path(
-        sam_to_bam(
-            [
-                "@HD\tVN:1.6\tSO:coordinate",
-                f"@SQ\tSN:chr1\tLN:400\tM5:{m5}",
-                "@RG\tID:g1\tSM:sample\tPL:ILLUMINA",
-                *records,
-            ],
-            root / f"{name}.bam",
-        )
+    bam = _write_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            f"@SQ\tSN:chr1\tLN:400\tM5:{m5}",
+            "@RG\tID:g1\tSM:sample\tPL:ILLUMINA",
+            *records,
+        ],
+        root / f"{name}.bam",
     )
     return bam, ref
 
@@ -75,24 +150,7 @@ def test_2641_native_digest_preserves_float_precision_order_and_stored_tags(
     r3 = "r3\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tHHHH\tRG:Z:g1"
     bam, ref = _make_alignment(root, [r1, r2, r3], "base")
     cram = root / "base.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C",
-            "--output-fmt-option",
-            "version=3.0",
-            "--output-fmt-option",
-            "store_md=1",
-            "--output-fmt-option",
-            "store_nm=1",
-            "-T",
-            str(ref),
-            "-o",
-            str(cram),
-            str(bam),
-        ]
-    )
+    _bam_to_cram(bam, ref, cram, version="3.0", store_tags=True)
 
     bam_dig, bam_counts = bam_digest.decoded_bam_digest(bam, None, threads=2)
     cram_dig, cram_counts = bam_digest.decoded_bam_digest(
@@ -124,22 +182,7 @@ def test_2641_native_digest_preserves_float_precision_order_and_stored_tags(
         root, ["r1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:g1"], "nomd"
     )
     no_md_cram = root / "nomd.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C",
-            "--output-fmt-option",
-            "store_md=1",
-            "--output-fmt-option",
-            "store_nm=1",
-            "-T",
-            str(ref),
-            "-o",
-            str(no_md_cram),
-            str(no_md_bam),
-        ]
-    )
+    _bam_to_cram(no_md_bam, ref, no_md_cram, store_tags=True)
     assert (
         bam_digest.decoded_bam_digest(no_md_bam, None)[0]
         == bam_digest.decoded_bam_digest(no_md_cram, ref, stored_tags=True)[0]
@@ -152,18 +195,7 @@ def test_2641_native_digest_preserves_float_precision_order_and_stored_tags(
     # Empty alignment file verifies cleanly with zero records.
     empty_bam, _ = _make_alignment(root, [], "empty")
     empty_cram = root / "empty.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C",
-            "-T",
-            str(ref),
-            "-o",
-            str(empty_cram),
-            str(empty_bam),
-        ]
-    )
+    _bam_to_cram(empty_bam, ref, empty_cram)
     assert bam_digest.decoded_bam_digest(empty_bam, None) == (
         bam_digest.decoded_bam_digest(empty_cram, ref, stored_tags=True)[0],
         {},
@@ -177,7 +209,9 @@ def test_2641_windowed_fingerprint_matches_result_files_across_boundaries(
     small.write_bytes(b"abcdefghij" * 100)
     large = tmp_path / "large.bin"
     # Exceed 3 MiB so all three non-overlapping 1 MiB windows are exercised.
-    payload = bytes((i * 37) & 0xFF for i in range(FULL_FINGERPRINT_LIMIT + 131_077))
+    large_size = FULL_FINGERPRINT_LIMIT + 131_077
+    cycle = bytes((i * 37) & 0xFF for i in range(256))
+    payload = (cycle * (large_size // 256 + 1))[:large_size]
     large.write_bytes(payload)
 
     for sample in (small, large):
@@ -350,7 +384,7 @@ def test_2641_reads_index_passes_threads_to_indexer(
         root, ["r1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:g1"]
     )
     cram = root / "reads.cram"
-    run_command(["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)])
+    _bam_to_cram(bam, ref, cram)
     Path(f"{bam}.bai").unlink()
 
     commands: list[list[str]] = []
@@ -395,8 +429,17 @@ def test_2641_reads_index_passes_threads_to_indexer(
     assert Path(f"{cram}.crai").is_file()
 
 
-def _write_fake_tool(root: Path, name: str, python_body: str) -> str:
-    """Create a cross-platform executable wrapper script invoking Python."""
+def _write_fake_tool(
+    root: Path, name: str, python_body: str, *, shell_body: str | None = None
+) -> str:
+    """Create a cross-platform executable wrapper script (POSIX sh with win32 Python fallback)."""
+    if sys.platform != "win32" and shell_body is not None:
+        wrapper = root / name
+        wrapper.write_text(f"#!/bin/sh\n{shell_body}", encoding="utf-8")
+        wrapper.chmod(
+            wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+        )
+        return str(wrapper)
     py_script = root / f"{name}.py"
     py_script.write_text(python_body, encoding="utf-8")
     if sys.platform == "win32":
@@ -458,25 +501,7 @@ def test_2641_ordered_16bit_flag_shift_fails_verification(tmp_path: Path) -> Non
 
     # End-to-end conversion_verification.verify() MUST fail when CRAM has shifted 0x400.
     cram_b = root / "dup_second.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-Ch",
-            "--write-index",
-            "--output-fmt-option",
-            "version=3.0",
-            "--output-fmt-option",
-            "store_md=1",
-            "--output-fmt-option",
-            "store_nm=1",
-            "-T",
-            str(ref),
-            "-o",
-            f"{cram_b}##idx##{cram_b}.crai",
-            str(bam_b),
-        ]
-    )
+    _bam_to_cram(bam_b, ref, cram_b, write_index=True, version="3.0", store_tags=True)
     with read_scope.limited_to_folders([root]):
         evidence: conversion_evidence.ConversionEvidence = {
             "source": [conversion_evidence.fast_identity(bam_a)],
@@ -516,8 +541,8 @@ def test_2641_two_read_group_same_coordinate_swap_detected(tmp_path: Path) -> No
     ]
     r1 = "r1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:g1"
     r2 = "r2\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tHHHH\tRG:Z:g2"
-    bam_a = Path(sam_to_bam([*header, r1, r2], root / "two_rg_a.bam"))
-    bam_b = Path(sam_to_bam([*header, r2, r1], root / "two_rg_b.bam"))
+    bam_a = _write_bam([*header, r1, r2], root / "two_rg_a.bam")
+    bam_b = _write_bam([*header, r2, r1], root / "two_rg_b.bam")
 
     assert (
         bam_digest.decoded_bam_digest(bam_a, None)[0]
@@ -656,6 +681,17 @@ def test_2641_samtools_without_checksum_subcommand_falls_back_to_python_decoder(
             f"res = subprocess.run([{real_samtools!r}, *sys.argv[1:]])\n"
             "sys.exit(res.returncode)\n"
         ),
+        shell_body=(
+            'if [ "$#" -lt 1 ]; then\n'
+            "  printf 'missing samtools subcommand\\n' >&2\n"
+            "  exit 2\n"
+            "fi\n"
+            'if [ "$1" = "checksum" ]; then\n'
+            "  printf \"[main] unrecognized command 'checksum'\\n\" >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            f'exec {shlex.quote(real_samtools)} "$@"\n'
+        ),
     )
 
     bam, ref = _make_alignment(
@@ -668,25 +704,7 @@ def test_2641_samtools_without_checksum_subcommand_falls_back_to_python_decoder(
         "legacy",
     )
     cram = root / "legacy.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-Ch",
-            "--write-index",
-            "--output-fmt-option",
-            "version=3.0",
-            "--output-fmt-option",
-            "store_md=1",
-            "--output-fmt-option",
-            "store_nm=1",
-            "-T",
-            str(ref),
-            "-o",
-            f"{cram}##idx##{cram}.crai",
-            str(bam),
-        ]
-    )
+    _bam_to_cram(bam, ref, cram, write_index=True, version="3.0", store_tags=True)
     mismatch_bam, _ = _make_alignment(
         root,
         [
@@ -802,17 +820,17 @@ def test_2641_validate_crai_order_rejects_descending_same_ref_containers(
 
     # End-to-end: run_to_cram must abort publication when inline CRAI is unsorted.
     bases = "ACGT" * 250
-    ref = write_fasta(root / "ref.fa", {"chr1": bases})
-    unsorted_sam = root / "unsorted.sam"
-    unsorted_sam.write_text(
-        "@HD\tVN:1.6\tSO:unsorted\n"
-        "@SQ\tSN:chr1\tLN:1000\n"
-        "r1\t0\tchr1\t200\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
-        "r2\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
-        encoding="ascii",
+    ref = _write_indexed_fasta(root / "ref.fa", "chr1", bases)
+    unsorted_bam = _write_bam(
+        [
+            "@HD\tVN:1.6\tSO:unsorted",
+            "@SQ\tSN:chr1\tLN:1000",
+            "r1\t0\tchr1\t200\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            "r2\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII",
+        ],
+        root / "unsorted.bam",
+        index=False,
     )
-    unsorted_bam = root / "unsorted.bam"
-    run_command(["samtools", "view", "-bh", "-o", str(unsorted_bam), str(unsorted_sam)])
 
     real_run_command = bam_module.run_command
 
@@ -856,20 +874,44 @@ def test_2641_stream_checksum_aborts_immediately_on_broken_pipe(
     if exit_code == 1:
         body = (
             "import sys\n"
+            "if len(sys.argv) < 2 or sys.argv[1] != 'checksum':\n"
+            "    sys.exit(2)\n"
             "sys.stdin.close()\n"
             "sys.stderr.write('synthetic checksum failure\\n')\n"
             "sys.stderr.flush()\n"
             "sys.exit(1)\n"
         )
+        shell_body = (
+            'if [ "$1" != "checksum" ]; then\n'
+            "  printf 'unexpected samtools subcommand: %s\\n' \"$1\" >&2\n"
+            "  exit 2\n"
+            "fi\n"
+            "exec 0<&-\n"
+            "printf 'synthetic checksum failure\\n' >&2\n"
+            "exit 1\n"
+        )
     else:
         body = (
             "import sys\n"
+            "if len(sys.argv) < 2 or sys.argv[1] != 'checksum':\n"
+            "    sys.exit(2)\n"
             "sys.stdin.close()\n"
             "sys.stdout.write('all\\tall\\t0\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\n')\n"
             "sys.stdout.flush()\n"
             "sys.exit(0)\n"
         )
-    fake_tool = _write_fake_tool(root, f"fake_samtools_{exit_code}", body)
+        shell_body = (
+            'if [ "$1" != "checksum" ]; then\n'
+            "  printf 'unexpected samtools subcommand: %s\\n' \"$1\" >&2\n"
+            "  exit 2\n"
+            "fi\n"
+            "exec 0<&-\n"
+            "printf 'all\\tall\\t0\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\n'\n"
+            "exit 0\n"
+        )
+    fake_tool = _write_fake_tool(
+        root, f"fake_samtools_{exit_code}", body, shell_body=shell_body
+    )
 
     monkeypatch.setattr(bam_digest, "samtools_checksum_supported", lambda _t=None: True)
     monkeypatch.setattr(

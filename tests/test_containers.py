@@ -28,20 +28,21 @@ case "$1" in
     else
       printf '%s\\n' "$2" > "$state/running"
     fi
-    printf '%s\\n' $$ > "$state/run.pid"
+    printf '%s\\n' $$ > "$state/run.pid.tmp" && mv "$state/run.pid.tmp" "$state/run.pid"
     exec sleep 60 ;;
   events)
     [ -e "$state/no-oom" ] && exec sleep 60
     if [ -e "$state/oom-on-shutdown" ]; then
-      trap 'echo oom; exit' TERM
+      sleep 60 & spid=$!
+      trap 'kill "$spid" 2>/dev/null; echo oom; exit 0' TERM
       touch "$state/events-ready"
-      while :; do sleep 0.05; done
+      wait "$spid"
+      exit 0
     fi
-    while [ ! -e "$state/run.pid" ]; do sleep 0.05; done
+    while [ ! -e "$state/run.pid" ]; do sleep 0.005; done
     echo oom
     exec sleep 60 ;;
   kill)
-    sleep 0.1
     [ -e "$state/running" ] || exit 1
     [ "$2" = "$(cat "$state/running")" ] || exit 1
     mv "$state/running" "$state/killed"
@@ -54,6 +55,9 @@ case "$1" in
       exit 1
     fi
     mv "$state/created" "$state/removed" ;;
+  *)
+    printf 'unexpected docker subcommand: %s\\n' "$1" >&2
+    exit 2 ;;
 esac
 """
 
@@ -80,12 +84,11 @@ def test_oom_kill_stops_a_hung_container_with_the_given_error(docker):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
 def test_other_failures_keep_their_error(docker, monkeypatch):
-    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.1)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.02)
     (docker / "no-oom").touch()
 
     def stop_run():
-        while not (docker / "run.pid").exists():
-            time.sleep(0.05)
+        wait_for_file(docker / "run.pid")
         from wgsextract_cli.core.process_registry import safe_kill_pid
 
         safe_kill_pid(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
@@ -173,7 +176,7 @@ def test_issue_1207_oom_stops_container_with_refusing_registry(docker):
 def wait_for_file(path):
     deadline = time.monotonic() + 10
     while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
+        time.sleep(0.002)
     assert path.exists(), path
 
 
