@@ -143,6 +143,7 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
         mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
         mp.setattr(ci_moves, "selection_context", fresh_ctx)
         mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+        mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
         # Rebind ROOT-defaulted repository arguments on ci_changes calls.
         for name in (
             "ci_path",

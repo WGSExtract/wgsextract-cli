@@ -432,31 +432,40 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
             base_env = {
                 k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")
             }
+            base_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
             base_env["PYTHONPYCACHEPREFIX"] = str(staging)
-            # Compile stdlib + pytest + xdist + execnet + autoloaded plugins in one pass.
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    "-q",
-                    "--no-header",
-                    "-p",
-                    "no:cacheprovider",
-                    "-p",
-                    "xdist",
-                    "-n",
-                    "2",
-                    "--dist",
-                    "loadgroup",
-                    *dummy_files,
-                ],
-                cwd=work,
-                env=base_env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
+            # Compile stdlib + pytest (and xdist when available) with plugin
+            # autoload disabled; fall back cleanly to unseeded execution on any
+            # timeout or failure so unit tests never abort in setup.
+            warm_cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--no-header",
+                "-p",
+                "no:cacheprovider",
+            ]
+            if bugfix_red_green_mod._python_has_xdist(sys.executable):
+                warm_cmd.extend(
+                    ["-p", "xdist", "-n", "2", "--dist", "loadgroup", *dummy_files]
+                )
+            else:
+                warm_cmd.append(dummy_files[0])
+            try:
+                completed = subprocess.run(
+                    warm_cmd,
+                    cwd=work,
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            if completed.returncode != 0:
+                return None
             marker_staging = staging / "complete"
             marker_staging.touch()
             if warm_dir.exists():
