@@ -1,6 +1,5 @@
 """Focused personal_report clinvar regressions."""
 
-import functools
 import hashlib
 import json
 import os
@@ -66,9 +65,11 @@ from tests.tool_version_cache import (
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+)
 from wgsextract_cli import api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import gene_lists, process_registry
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core import utils as core_utils
@@ -77,7 +78,6 @@ from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_REAL_BUILD_PARSER = cli_parser.build_parser
 _HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
 _PHASED_MUTYH_FILES = (
     "HG002.vcf.gz",
@@ -201,25 +201,6 @@ def _session_cached_files(
     return root
 
 
-@functools.lru_cache(maxsize=16)
-def _cached_parser(
-    snapshot: tuple[tuple[str, str], ...], lazy: bool
-) -> tuple[Any, Any]:
-    del snapshot
-    return _REAL_BUILD_PARSER(lazy=lazy)
-
-
-def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-    snapshot = tuple(
-        sorted(
-            (key, repr(value))
-            for key, value in settings.items()
-            if key != "state_directory"
-        )
-    )
-    return _cached_parser(snapshot, lazy)
-
-
 def _fast_bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
     text = (
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
@@ -266,7 +247,7 @@ def _share_normalized_resource_cache(
     monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
     _install_safe_terminate(monkeypatch)
     _install_guarded_fast_htslib_queries(monkeypatch)
-    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
@@ -336,7 +317,7 @@ def _phased_mutyh_runs(
         install_tool_version_cache(mp)
         _install_safe_terminate(mp)
         _install_guarded_fast_htslib_queries(mp)
-        mp.setattr(cli_parser, "build_parser", _fast_build_parser)
+        install_cached_build_parser(mp)
         for second in ("0|1", "1|0"):
             case_dir = root / second.replace("|", "_")
             case_dir.mkdir()

@@ -19,7 +19,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests import fast_htslib_queries
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.prepared_data import cacheable_tool

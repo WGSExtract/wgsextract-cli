@@ -2986,3 +2986,320 @@ def test_2292_packaged_asset_deleted_file_fails_open(tmp_path: Path) -> None:
         select_tests(["src/wgsextract_cli/core/haplogrep_trees.json"], repository=root)
         == "all"
     )
+
+
+def test_2606_real_repo_lazy_cli_verified() -> None:
+    """Guard against silent drift breaking lazy CLI verification on the live repo."""
+    assert import_graph(ROOT).lazy_cli_verified
+
+
+def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
+    tmp_path: Path,
+) -> None:
+    """Verified _vcf_cli_helpers + install_cached_build_parser preserves narrowing."""
+    verified_helper = (
+        "import functools\n"
+        "@functools.lru_cache(maxsize=8)\n"
+        "def _cached_parser_for(snapshot, command_names, lazy):\n"
+        "    del snapshot, command_names\n"
+        "    return _real_build_parser()(lazy=lazy)\n"
+        "@functools.cache\n"
+        "def _real_build_parser():\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    return cli_parser.build_parser\n"
+        "def cached_lazy_parser():\n"
+        "    return _cached_parser_for((), (), True)\n"
+        "def cached_eager_parser():\n"
+        "    return _cached_parser_for((), (), False)\n"
+        "def install_cached_build_parser(monkeypatch):\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    _real_build_parser()\n"
+        "    def _cached(*, lazy: bool = False):\n"
+        "        return cached_lazy_parser() if lazy else cached_eager_parser()\n"
+        '    monkeypatch.setattr(cli_parser, "build_parser", _cached)\n'
+        "def fast_run_wgsextract(*argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    args.func(args)\n"
+        "def fast_parse_and_dispatch(argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    return args, explicit\n"
+    )
+    root, app = _lazy_cli_repo(
+        tmp_path / "good",
+        {
+            "tests/_vcf_cli_helpers.py": verified_helper,
+            "tests/test_reads_cached.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_r(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_reads_ctx_cached.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_ctx():\n"
+                "    with pytest.MonkeyPatch.context() as mp:\n"
+                "        install_cached_build_parser(mp)\n"
+                '        fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_escaped_installer.py": (
+                "from tests._vcf_cli_helpers import install_cached_build_parser\n"
+                "HELPER = install_cached_build_parser\n"
+            ),
+            "tests/test_fake_monkeypatch_double.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "class _FakeMP:\n"
+                "    def setattr(self, obj, name, fn):\n"
+                "        fn()\n"
+                "def test_double():\n"
+                "    install_cached_build_parser(_FakeMP())\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_rebound_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_rebound(monkeypatch):\n"
+                "    monkeypatch = object()\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_default_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_default(monkeypatch=None):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_helper_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def _helper(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                "def test_via_helper():\n"
+                "    _helper(object())\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_aliased_fixture_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+                "def test_aliased(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_dynamic_fixture_name_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                'FIXTURE_NAME = "monkeypatch"\n'
+                "@pytest.fixture(name=FIXTURE_NAME)\n"
+                "def dyn_patch():\n"
+                "    return object()\n"
+                "def test_dyn(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+        },
+    )
+    assert import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
+        "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
+        "tests/test_escaped_installer.py",
+        "tests/test_fake_monkeypatch_double.py",
+        "tests/test_helper_monkeypatch.py",
+        "tests/test_rebound_monkeypatch.py",
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
+        "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
+        "tests/test_escaped_installer.py",
+        "tests/test_fake_monkeypatch_double.py",
+        "tests/test_helper_monkeypatch.py",
+        "tests/test_reads_cached.py",
+        "tests/test_reads_ctx_cached.py",
+        "tests/test_rebound_monkeypatch.py",
+    ]
+
+    # An ancestor conftest.py aliasing `monkeypatch` via @pytest.fixture(name="monkeypatch"),
+    # imported alias @fx(name="monkeypatch"), or @fx(**kwargs) must fail closed.
+    for cf_name, cf_src in (
+        (
+            "conftest_alias",
+            (
+                "import pytest\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+        (
+            "conftest_imported_fx_name",
+            (
+                "from pytest import fixture as fx\n"
+                '@fx(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+        (
+            "conftest_imported_fx_kwargs",
+            (
+                "from _pytest.fixtures import fixture as fx\n"
+                'OPTS = {"name": "monkeypatch"}\n'
+                "@fx(**OPTS)\n"
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+    ):
+        root_conftest, app_cf = _lazy_cli_repo(
+            tmp_path / cf_name,
+            {
+                "tests/_vcf_cli_helpers.py": verified_helper,
+                "tests/conftest.py": cf_src,
+                "tests/test_reads_cached.py": (
+                    "import pytest\n"
+                    "from tests._vcf_cli_helpers import (\n"
+                    "    fast_run_wgsextract,\n"
+                    "    install_cached_build_parser,\n"
+                    ")\n"
+                    "def test_r(monkeypatch):\n"
+                    "    install_cached_build_parser(monkeypatch)\n"
+                    '    fast_run_wgsextract("reads", "align")\n'
+                ),
+            },
+        )
+        assert select_tests(
+            [f"{app_cf}/commands/vcf.py"], repository=root_conftest
+        ) == ["tests/test_reads_cached.py"], cf_name
+
+    # Drifted install_cached_build_parser (forces eager) must disable lazy CLI narrowing.
+    drifted_helper = verified_helper.replace(
+        "return cached_lazy_parser() if lazy else cached_eager_parser()",
+        "return cached_eager_parser()",
+    )
+    root_drift, _ = _lazy_cli_repo(
+        tmp_path / "drift",
+        {"tests/_vcf_cli_helpers.py": drifted_helper},
+    )
+    assert not import_graph(root_drift).lazy_cli_verified
+
+
+@pytest.mark.parametrize(
+    ("case_name", "mutate"),
+    [
+        (
+            "rebind_cached_lazy_to_eager",
+            lambda src: src + "\ncached_lazy_parser = cached_eager_parser\n",
+        ),
+        (
+            "wildcard_import",
+            lambda src: src + "\nfrom other_helpers import *\n",
+        ),
+        (
+            "unverified_decorator",
+            lambda src: src.replace(
+                "@functools.lru_cache(maxsize=8)",
+                "@custom_wrapper",
+            ),
+        ),
+        (
+            "dead_import_after_return",
+            lambda src: src.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return _real_build_parser()(lazy=lazy)\n    from wgsextract_cli.cli import parser as _unused\n",
+            ),
+        ),
+        (
+            "unverified_other_build_parser",
+            lambda src: src.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return other.build_parser(lazy=lazy)\n",
+            ),
+        ),
+        (
+            "partial_arg_binding",
+            lambda src: src.replace(
+                "    return _cached_parser_for((), (), True)\n",
+                "    return _cached_parser_for((), True)\n",
+            ),
+        ),
+        (
+            "executable_param_default",
+            lambda src: src.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, command_names, lazy=other.build_parser()):\n",
+            ),
+        ),
+    ],
+)
+def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_registration(
+    tmp_path: Path, case_name: str, mutate: object
+) -> None:
+    """Any _vcf_cli_helpers tamper disables narrowing so fast_run_wgsextract fails open."""
+    verified_helper = (
+        "import functools\n"
+        "@functools.lru_cache(maxsize=8)\n"
+        "def _cached_parser_for(snapshot, command_names, lazy):\n"
+        "    del snapshot, command_names\n"
+        "    return _real_build_parser()(lazy=lazy)\n"
+        "@functools.cache\n"
+        "def _real_build_parser():\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    return cli_parser.build_parser\n"
+        "def cached_lazy_parser():\n"
+        "    return _cached_parser_for((), (), True)\n"
+        "def cached_eager_parser():\n"
+        "    return _cached_parser_for((), (), False)\n"
+        "def fast_run_wgsextract(*argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    args.func(args)\n"
+        "def fast_parse_and_dispatch(argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    return args, explicit\n"
+    )
+    tampered = mutate(verified_helper)  # type: ignore[operator]
+    root, app = _lazy_cli_repo(
+        tmp_path / case_name,
+        {
+            "tests/_vcf_cli_helpers.py": tampered,
+            "tests/test_reads_only.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_r(): fast_run_wgsextract("reads", "align")\n'
+            ),
+        },
+    )
+    assert not import_graph(root).lazy_cli_verified
+    assert "tests/test_reads_only.py" in select_tests(
+        [f"{app}/cli/registration/vcf.py"], repository=root
+    )

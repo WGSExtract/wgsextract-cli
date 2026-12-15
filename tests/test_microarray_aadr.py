@@ -13,7 +13,7 @@ import pytest
 from pyliftover import LiftOver
 
 from scripts.microarray_aadr_markers import build_markers
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import (
     _configured_cacheable_path,
     _matches_resolved_tool,

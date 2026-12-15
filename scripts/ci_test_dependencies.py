@@ -210,6 +210,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
         "src/wgsextract_cli/core/ref_library/catalog.py",
     ),
     "src/wgsextract_cli/assets/resource_mirrors.json": (
+        "src/wgsextract_cli/core/_resource_mirror_catalog.py",
         "src/wgsextract_cli/core/resource_mirrors.py",
         "scripts/check_remote_resources.py",
         "scripts/mirror_download_resources.py",

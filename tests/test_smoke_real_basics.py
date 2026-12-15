@@ -7,7 +7,10 @@ import subprocess
 import pytest
 
 from tests.cli_helpers import get_cli_command
-from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
@@ -22,11 +25,10 @@ from tests.smoke_utils import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
     fast_bgzip,
     fast_bgzip_index_text,
     fast_tabix_tsv,
+    install_cached_build_parser,
 )
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -72,18 +74,7 @@ def run_cli(
 def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
     install_spawn_hooks(monkeypatch, cache_bwa_index=True)
     install_fast_htslib_queries(monkeypatch)
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False):
-        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
-        try:
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-        finally:
-            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="session")

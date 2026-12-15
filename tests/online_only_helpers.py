@@ -239,3 +239,16 @@ def _write_minimal_bam(path: Path) -> Path:
     eof = b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     path.write_bytes(bgzf_header + cdata + trailer + eof)
     return path
+
+
+def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            _cloud_stat_key(path.stat()): (
+                FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
+            for path in paths
+        },
+    )

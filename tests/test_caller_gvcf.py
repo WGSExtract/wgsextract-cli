@@ -20,11 +20,11 @@ import pytest
 
 from tests import fast_htslib_queries
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fakes.in_process_callers import (
     _CompletedProcess as _CallerCompletedProcess,
 )
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
-from tests.fakes.in_process_cli import _CompletedProcess
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,

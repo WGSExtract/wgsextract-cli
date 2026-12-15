@@ -45,7 +45,7 @@ from wgsextract_cli.core.command_migration import (
 from wgsextract_cli.core.last_run import SCHEMA_ID as LAST_RUN_SCHEMA
 from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
-from wgsextract_cli.server import job_record, operations, queries
+from wgsextract_cli.server import job_record, operation_specs, path_guard, queries
 
 REPOSITORY_GUARD = True
 
@@ -214,8 +214,8 @@ def test_retired_cli_commands_are_rejected_without_aliases(
 
 @pytest.mark.parametrize("old_op", sorted(RENAMED_OPS))
 def test_retired_server_ops_are_not_registered(old_op: str) -> None:
-    with pytest.raises(operations.RequestError) as exc:
-        operations.find(old_op)
+    with pytest.raises(path_guard.RequestError) as exc:
+        operation_specs.find_spec(old_op)
     assert exc.value.status == 404
     assert exc.value.code == "unknown_op"
 
@@ -236,7 +236,7 @@ def test_readers_have_no_read_time_fallback(tmp_path: Path) -> None:
     assert docs[0][1]["command"] == "lineage mt-haplogroup"
     assert not multiqc.build_sections([docs[0][1]])
 
-    guard = operations.PathGuard([tmp_path])
+    guard = path_guard.PathGuard([tmp_path])
     served = queries.read_manifest(
         guard, queries.ManifestInputs(path=str(old_manifest), full=False)
     )

@@ -8,8 +8,7 @@ import os
 import pytest
 
 from tests.http_server import RangeServer
-from tests.online_only_helpers import _forbid_reads
-from tests.test_online_only_approvals import _offline
+from tests.online_only_helpers import _forbid_reads, _offline
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.dataless_io import OnlineOnlyError

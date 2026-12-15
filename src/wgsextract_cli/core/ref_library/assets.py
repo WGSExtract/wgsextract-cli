@@ -507,12 +507,15 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
 
 def sequence_signature(contig_lengths: dict[str, int]) -> str:
     """WGS Extract SN/LN signature, the same value calculate_bam_md5 gives a BAM header."""
-    from wgsextract_cli.core.variant_files import calculate_bam_md5
-
-    header = "".join(
-        f"@SQ\tSN:{name}\tLN:{length}\n" for name, length in contig_lengths.items()
+    if not contig_lengths:
+        return "00000000000000000000000000000000"
+    bamsq_header = {
+        name.upper(): str(length) for name, length in contig_lengths.items() if name
+    }
+    pseudo_header = "".join(
+        f"SN:{key}\tLN:{bamsq_header[key]}\n" for key in sorted(bamsq_header)
     )
-    return calculate_bam_md5("", header=header)
+    return hashlib.md5(pseudo_header.encode()).hexdigest()
 
 
 def verify_sequence_signature(

@@ -13,8 +13,10 @@ import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
 from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,

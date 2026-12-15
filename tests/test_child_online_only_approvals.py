@@ -8,8 +8,8 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
-from tests.test_online_only_approvals import _offline
-from tests.test_vcf_annotations import _query, _sample, _tsv
+from tests.online_only_helpers import _offline
+from tests.vcf_annotation_helpers import _query, _sample, _tsv
 from wgsextract_cli.api import use_config
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
 from wgsextract_cli.commands._analyze_types import AnalyzeJob
@@ -49,8 +49,7 @@ def child_placeholder(
             'if sys.orig_argv[1:3] == ["-m", "wgsextract_cli.main"]:\n'
             "    from pathlib import Path\n"
             "    from pytest import MonkeyPatch\n"
-            "    from tests.test_online_only_approvals import _offline\n"
-            "    from tests.online_only_helpers import _forbid_reads\n"
+            "    from tests.online_only_helpers import _forbid_reads, _offline\n"
             f"    file = Path({str(path)!r})\n"
             "    patch = MonkeyPatch()\n"
             "    _offline(patch, file)\n"

@@ -18,11 +18,8 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    _CompletedProcess,
-    _deliver_stream,
-    run_cli_in_process,
-)
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -31,16 +28,22 @@ from tests.htslib_helpers import (
 )
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_bgzip_bytes
+from tests.vcf_pipeline_helpers import (
+    cached_lazy_parser,
+    fast_bgzip_bytes,
+    install_cached_build_parser,
+)
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
 )
 from tests.vcf_pipeline_helpers import (
     read_vcf_calls as vcf_calls,
 )
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.vcf import basic
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -61,24 +64,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    key = tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
-
-
-def run_wgsextract(*argv: str) -> None:
-    args, _ = cli_parser.parse_args(*_cached_lazy_parser(), list(argv))
-    args.func(args)
 
 
 def _resolve_regular_tool(tool_name: str) -> Path | None:
@@ -276,13 +261,7 @@ def _fast_vcf_basic_runtime(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reuse lazy parser and accelerate read-only htslib/samtools queries."""
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None:
         return
@@ -549,7 +528,7 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
         for extra in ((), (flag,)):
             output = tmp_path / f"{configured}-{bool(extra)}"
             args, explicit = parse_args(
-                *_cached_lazy_parser(),
+                *cached_lazy_parser(),
                 [
                     "call", "small", "--variants", kind, "--input", sample["bam"], "--ref", sample["ref"],
                     "--outdir", str(output), "--ploidy", "GRCh38",
