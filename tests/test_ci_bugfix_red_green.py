@@ -2202,7 +2202,7 @@ def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     # Subcase A: 5 distinct files with 1 collection error + 1 assertion red -> red-green via xdist.
     repo, base = _make_fixture_repo(tmp_path / "mixed")
@@ -2302,7 +2302,7 @@ def test_2290_fixture_repo_parallel_falls_back_to_serial_without_xdist(
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
     orig_import_module = importlib.import_module
     monkeypatch.setattr(
         importlib,
@@ -2356,7 +2356,7 @@ def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     repo, _ = _make_fixture_repo(tmp_path)
     _write_files(
@@ -2476,7 +2476,7 @@ def test_2290_fixture_repo_parallel_respects_pytest_addopts_and_repo_addopts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     def build_serial_assert_files() -> dict[str, str | None]:
         files: dict[str, str | None] = {
@@ -2574,7 +2574,7 @@ def test_2290_fixture_repo_parallel_broken_xdist_autoload_falls_back_with_no_xdi
     _clear_outer_xdist_env(monkeypatch)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     # A broken execnet on child PYTHONPATH crashes pytest11 xdist autoload unless -p no:xdist is passed.
     repo, _ = _make_fixture_repo(tmp_path / "broken-autoload")
@@ -2654,7 +2654,7 @@ def test_2290_fixture_repo_parallel_collection_mismatch_falls_back_to_serial(
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     repo, base = _make_fixture_repo(tmp_path)
     files: dict[str, str | None] = {
