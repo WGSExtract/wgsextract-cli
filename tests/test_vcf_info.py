@@ -74,8 +74,8 @@ def _executable_stem(program: str) -> str:
     return name
 
 
-def _env_allows_intercept(executable: str, env: Any) -> bool:
-    if "\x00" in executable:
+def _env_allows_intercept(executable: object, env: Any) -> bool:
+    if not isinstance(executable, str) or "\x00" in executable:
         return False
     if env is None:
         return True
