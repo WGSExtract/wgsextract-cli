@@ -19,12 +19,13 @@ GIT = shutil.which("git")
 posix_only = pytest.mark.skipif(
     sys.platform == "win32", reason="the lab runs `ps` by name"
 )
+_MISSING = object()
 
 
 @pytest.fixture(scope="module")
 def _hk_template(
     tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[tuple[Any, Path, Path, Path]]:
+) -> Iterator[tuple[Any, Path, Path, Path, Path, Path, tuple[Path, ...]]]:
     root = tmp_path_factory.mktemp("hk-template")
     script = root / "repo" / "scripts" / "installlab" / "housekeeping.py"
     script.parent.mkdir(parents=True)
@@ -34,39 +35,54 @@ def _hk_template(
     spec = importlib.util.spec_from_file_location("housekeeping", script)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
-    saved = sys.modules.get("housekeeping")
+    saved = sys.modules.get("housekeeping", _MISSING)
     sys.modules["housekeeping"] = module
     try:
         spec.loader.exec_module(module)
-        assert module.LAB == root / "repo" / "out" / "installlab"
+        orig_lab = module.LAB
+        assert orig_lab == root / "repo" / "out" / "installlab"
+        orig_win_dirs = tuple(module.WIN_DIRS)
         bindir = root / "bin"
-        fake_ps = python_tool(
-            bindir, "ps", f"print(open({str(bindir / 'ps.txt')!r}).read())"
-        )
+        ps_file = bindir / "ps.txt"
+        fake_ps = python_tool(bindir, "ps", f"print(open({str(ps_file)!r}).read())")
+        ps_file.write_text("", encoding="utf-8")
         # Shadows the OrbStack fallback, so a developer's daemon is never reached.
         fake_docker = python_tool(bindir, "docker", "import sys; sys.exit(1)")
-        yield module, bindir, fake_ps.resolve(), fake_docker.resolve()
+        yield (
+            module,
+            bindir,
+            ps_file,
+            fake_ps.resolve(),
+            fake_docker.resolve(),
+            orig_lab,
+            orig_win_dirs,
+        )
     finally:
-        if saved is None:
+        if saved is _MISSING:
             sys.modules.pop("housekeeping", None)
         else:
-            sys.modules["housekeeping"] = saved
+            sys.modules["housekeeping"] = saved  # type: ignore[assignment]
 
 
 @pytest.fixture
 def hk(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    _hk_template: tuple[Any, Path, Path, Path],
-) -> Any:
+    _hk_template: tuple[Any, Path, Path, Path, Path, Path, tuple[Path, ...]],
+) -> Iterator[Any]:
     """housekeeping.py as run from a checkout in tmp_path, so its lab is that
     checkout's out/installlab, on a host with none of the tools it manages
     (Tart, Docker, Pixi, Homebrew) and no running QEMU: only `bin` is on PATH,
     and its `ps` lists ``bin/ps.txt``."""
-    module, bindir, fake_ps, fake_docker = _hk_template
+    module, bindir, ps_lines, fake_ps, fake_docker, orig_lab, orig_win_dirs = (
+        _hk_template
+    )
     repo = tmp_path / "repo"
     lab = repo / "out" / "installlab"
-    win_dirs = (lab / "windows", lab / "windows-x64")
+    win_dirs = tuple(
+        lab / d.relative_to(orig_lab) if d.is_relative_to(orig_lab) else d
+        for d in orig_win_dirs
+    )
     monkeypatch.setitem(sys.modules, "housekeeping", module)
     monkeypatch.setattr(module, "REPO", repo)
     monkeypatch.setattr(module, "LAB", lab)
@@ -75,7 +91,6 @@ def hk(
         module, "WIN", win_dirs[0], raising=False
     )  # the ARM64 images, which most tests use
     monkeypatch.setattr(module, "LEDGER", lab / "last-used.json")
-    ps_lines = tmp_path / "ps.txt"
     ps_lines.write_text("", encoding="utf-8")
     monkeypatch.setattr(module, "ps_lines", ps_lines, raising=False)
     monkeypatch.setenv("PATH", str(bindir))
@@ -128,7 +143,10 @@ def hk(
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(module.subprocess, "run", _run)
-    return module
+    try:
+        yield module
+    finally:
+        ps_lines.write_text("", encoding="utf-8")
 
 
 def make(path: Path, age_days: float, size: int = 10) -> Path:

@@ -20,27 +20,17 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 _THIS_FILE = Path(__file__).resolve()
 
 
-def _bam(
-    tmp_path: Path,
-    n: int,
-    dup_every: int = 0,
-    length: int = 100,
-    *,
-    omit_quals: bool = False,
-) -> str:
+def _bam(tmp_path: Path, n: int, dup_every: int = 0, length: int = 100) -> str:
     """n reads near chr1:20 Mb; every dup_every-th is flagged a duplicate."""
     seq = "ACGT" * (length // 4)
-    bam_path = tmp_path / f"s{n}_{dup_every}_{length}_{int(omit_quals)}.bam"
+    quals_str = "I#5?" * (length // 4)
+    bam_path = tmp_path / f"s{n}_{dup_every}_{length}.bam"
     if _pysam is not None:
         header = {
             "HD": {"VN": "1.6", "SO": "coordinate"},
             "SQ": [{"SN": "chr1", "LN": 248956422}],
         }
-        quals = (
-            None
-            if omit_quals
-            else _pysam.qualitystring_to_array("I#5?" * (length // 4))
-        )
+        quals = _pysam.qualitystring_to_array(quals_str)
         cigar = [(0, length)]
         with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
             for i in range(n):
@@ -56,7 +46,6 @@ def _bam(
                 out.write(seg)
         _pysam.index(str(bam_path))
         return str(bam_path)
-    quals_str = "*" if omit_quals else "I#5?" * (length // 4)
     reads = [
         f"r{i}\t{1024 if dup_every and i % dup_every == 0 else 0}\tchr1\t"
         f"{20_000_001 + 50 * i}\t60\t{length}M\t*\t0\t0\t{seq}\t{quals_str}"
@@ -68,33 +57,33 @@ def _bam(
 @pytest.fixture(scope="session")
 def _health_bams(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     specs = {
-        "marked": (2500, 20, 100, False),
-        "unmarked": (2500, 0, 100, False),
-        "too_few": (100, 0, 100, False),
-        "long_reads": (2500, 0, 2000, True),
+        "marked": (2500, 20, 100),
+        "unmarked": (2500, 0, 100),
+        "too_few": (100, 0, 100),
+        "long_reads": (2500, 0, 2000),
     }
     names = tuple(
         name
-        for n, dup, length, omit in specs.values()
-        for base in (f"s{n}_{dup}_{length}_{int(omit)}.bam",)
+        for n, dup, length in specs.values()
+        for base in (f"s{n}_{dup}_{length}.bam",)
         for name in (base, f"{base}.bai")
     )
 
     def build(root: Path) -> None:
-        for n, dup, length, omit in specs.values():
-            _bam(root, n, dup_every=dup, length=length, omit_quals=omit)
+        for n, dup, length in specs.values():
+            _bam(root, n, dup_every=dup, length=length)
 
     cached = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "alignment-health"),
-        b"alignment-health-bams-v1",
+        b"alignment-health-bams-v2",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
         names=names,
         build=build,
     )
     return {
-        key: str(cached / f"s{n}_{dup}_{length}_{int(omit)}.bam")
-        for key, (n, dup, length, omit) in specs.items()
+        key: str(cached / f"s{n}_{dup}_{length}.bam")
+        for key, (n, dup, length) in specs.items()
     }
 
 

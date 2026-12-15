@@ -8,7 +8,8 @@ import subprocess
 import sys
 import threading
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,20 +17,18 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_cli import (
     _CompletedProcess,
     _deliver_stream,
     run_cli_in_process,
 )
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import require_runnable, sam_to_bam, vcf_calls, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core import native_pairhmm, native_support, process_registry, utils
+from wgsextract_cli.core import native_pairhmm, native_support, process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.native_pairhmm import neon_pairhmm_command
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -51,17 +50,6 @@ _NEON_ASSETS_CACHE: dict[Path, Path] = {}
 
 @pytest.fixture(autouse=True)
 def _fast_neon_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    prev_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            prev_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
-    install_in_process_caller_fakes(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
     cached_lazy_parser()
 
     def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
@@ -76,6 +64,35 @@ def _fast_neon_env(monkeypatch: pytest.MonkeyPatch) -> None:
                 cli_parser.build_parser = saved
 
     monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+
+@contextmanager
+def _guard_terminate_trees() -> Iterator[None]:
+    """Filter synthetic pid <= 0 handles across all wgsextract_cli.* aliases."""
+    orig = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            orig(real)
+
+    def _project_modules() -> list[Any]:
+        return [
+            mod
+            for name, mod in list(sys.modules.items())
+            if mod is not None
+            and (name == "wgsextract_cli" or name.startswith("wgsextract_cli."))
+        ]
+
+    for mod in _project_modules():
+        if getattr(mod, "terminate_trees", None) is orig:
+            mod.terminate_trees = _safe_terminate
+    try:
+        yield
+    finally:
+        for mod in _project_modules():
+            if getattr(mod, "terminate_trees", None) is _safe_terminate:
+                mod.terminate_trees = orig
 
 
 @pytest.fixture
@@ -270,32 +287,19 @@ def _ensure_neon_assets(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "ref.fa.fai",
         "reads.bam",
         "reads.bam.bai",
-        "reads.cram",
         "ultima.bam",
         "ultima.bam.bai",
     )
 
     def build(root: Path) -> None:
         if _pysam is not None:
-            ref = _write_indexed_fasta_direct(root / "ref.fa", {"chr1": "A" * 200})
+            _write_indexed_fasta_direct(root / "ref.fa", {"chr1": "A" * 200})
         else:
-            ref = write_fasta(root / "ref.fa", {"chr1": "A" * 200})
-        bam = _write_single_read_bam(
+            write_fasta(root / "ref.fa", {"chr1": "A" * 200})
+        _write_single_read_bam(
             root / "reads.bam",
             platform="ILLUMINA",
             seq=f"{'A' * 49}C{'A' * 50}",
-        )
-        run_command(
-            [
-                "samtools",
-                "view",
-                "-C",
-                "-T",
-                str(ref),
-                "-o",
-                str(root / "reads.cram"),
-                str(bam),
-            ]
         )
         _write_single_read_bam(
             root / "ultima.bam",
@@ -307,7 +311,7 @@ def _ensure_neon_assets(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     result = atomic_fixture_cache(
         cache_dir,
-        b"gatk-neon-assets-v1",
+        b"gatk-neon-assets-v2",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
         names=names,
@@ -351,7 +355,6 @@ def neon_input(
 def test_1117_cli_keeps_double_precision_threads_and_neon_classpath(
     tmp_path: Path,
     neon_input: tuple[Path, Path],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ref, bam = neon_input
     args_file = tmp_path / "jvm-args.json"
@@ -377,100 +380,105 @@ subprocess.run(["bcftools", "view", "-Oz", "-o", output, str(vcf)], check=True)
 vcf.unlink()
 """,
     )
-    if _pysam is not None:
-        java_resolved = java.resolve()
-        prev_spawn = process_registry.ProcessRegistry.spawn
-
-        def _spawn(
-            self: process_registry.ProcessRegistry,
-            name: str,
-            cmd: Sequence[Any],
-            *,
-            factory: Any = None,
-            **kwargs: Any,
-        ) -> Any:
-            if (
-                not kwargs.get("shell")
-                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
-                and isinstance(cmd, (list, tuple))
-                and cmd
-                and isinstance(cmd[0], str)
-            ):
-                env = kwargs.get("env")
-                if env is None or isinstance(env, Mapping):
-                    executable = cmd[0]
-                    if os.path.isabs(executable):
-                        try:
-                            matched = Path(executable).resolve() == java_resolved
-                        except OSError:
-                            matched = False
-                        cmd_list = [str(part) for part in cmd]
-                        if (
-                            matched
-                            and "-O" in cmd_list
-                            and cmd_list.index("-O") + 1 < len(cmd_list)
-                        ):
-                            argv = cmd_list[1:]
-                            args_file.write_text(json.dumps(argv), encoding="utf-8")
-                            output = argv[argv.index("-O") + 1]
-                            with _PYSAM_LOCK:
-                                with _pysam.BGZFile(output, "wb") as sink:
-                                    sink.write(vcf_text.encode("utf-8"))
-                            text_mode = bool(
-                                kwargs.get("text")
-                                or kwargs.get("encoding")
-                                or kwargs.get("universal_newlines")
-                            )
-                            out_stream, out_data = _deliver_stream(
-                                kwargs.get("stdout"),
-                                "",
-                                text=text_mode,
-                                fallback_stream=None,
-                            )
-                            err_stream, err_data = _deliver_stream(
-                                None
-                                if kwargs.get("stderr") == subprocess.STDOUT
-                                else kwargs.get("stderr"),
-                                "",
-                                text=text_mode,
-                                fallback_stream=None,
-                            )
-                            return _CompletedProcess(
-                                cmd_list,
-                                0,
-                                out_stream,
-                                err_stream,
-                                stdout_data=out_data,
-                                stderr_data=err_data,
-                            )
-            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-
-        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     jar = sidecar(tmp_path, java=str(java))
     out = tmp_path / "out"
-    code, stdout, stderr = run_cli_in_process(
-        [
-            "call",
-            "small",
-            "--caller",
-            "gatk",
-            "--input",
-            str(bam),
-            "--ref",
-            str(ref),
-            "--outdir",
-            str(out),
-            "--pair-hmm-neon",
-            str(jar),
-            "--threads",
-            "3",
-            "--reference-evidence",
-            "none",
-            "--qc-min-depth",
-            "0",
-            "--json",
-        ]
-    )
+    with ExitStack() as stack:
+        if _pysam is not None:
+            stack.enter_context(_guard_terminate_trees())
+            java_resolved = java.resolve()
+            prev_spawn = process_registry.ProcessRegistry.spawn
+
+            def _spawn(
+                self: process_registry.ProcessRegistry,
+                name: str,
+                cmd: Sequence[Any],
+                *,
+                factory: Any = None,
+                **kwargs: Any,
+            ) -> Any:
+                if (
+                    not kwargs.get("shell")
+                    and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                    and isinstance(cmd, (list, tuple))
+                    and cmd
+                    and isinstance(cmd[0], str)
+                ):
+                    env = kwargs.get("env")
+                    if env is None or isinstance(env, Mapping):
+                        executable = cmd[0]
+                        if os.path.isabs(executable):
+                            try:
+                                matched = Path(executable).resolve() == java_resolved
+                            except OSError:
+                                matched = False
+                            cmd_list = [str(part) for part in cmd]
+                            if (
+                                matched
+                                and "-O" in cmd_list
+                                and cmd_list.index("-O") + 1 < len(cmd_list)
+                            ):
+                                argv = cmd_list[1:]
+                                args_file.write_text(json.dumps(argv), encoding="utf-8")
+                                output = argv[argv.index("-O") + 1]
+                                with _PYSAM_LOCK:
+                                    with _pysam.BGZFile(output, "wb") as sink:
+                                        sink.write(vcf_text.encode("utf-8"))
+                                text_mode = bool(
+                                    kwargs.get("text")
+                                    or kwargs.get("encoding")
+                                    or kwargs.get("universal_newlines")
+                                )
+                                out_stream, out_data = _deliver_stream(
+                                    kwargs.get("stdout"),
+                                    "",
+                                    text=text_mode,
+                                    fallback_stream=None,
+                                )
+                                err_stream, err_data = _deliver_stream(
+                                    None
+                                    if kwargs.get("stderr") == subprocess.STDOUT
+                                    else kwargs.get("stderr"),
+                                    "",
+                                    text=text_mode,
+                                    fallback_stream=None,
+                                )
+                                return _CompletedProcess(
+                                    cmd_list,
+                                    0,
+                                    out_stream,
+                                    err_stream,
+                                    stdout_data=out_data,
+                                    stderr_data=err_data,
+                                )
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+            process_registry.ProcessRegistry.spawn = _spawn  # type: ignore[method-assign]
+            stack.callback(
+                setattr, process_registry.ProcessRegistry, "spawn", prev_spawn
+            )
+        code, stdout, stderr = run_cli_in_process(
+            [
+                "call",
+                "small",
+                "--caller",
+                "gatk",
+                "--input",
+                str(bam),
+                "--ref",
+                str(ref),
+                "--outdir",
+                str(out),
+                "--pair-hmm-neon",
+                str(jar),
+                "--threads",
+                "3",
+                "--reference-evidence",
+                "none",
+                "--qc-min-depth",
+                "0",
+                "--json",
+            ]
+        )
     assert code == 0, stderr
     result = json.loads(stdout)
     assert result["status"] == "ok"
@@ -493,12 +501,10 @@ vcf.unlink()
 def test_1117_invalid_sidecar_fails_before_cram_reindex(
     tmp_path: Path,
     neon_input: tuple[Path, Path],
-    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    ref, _bam = neon_input
-    assets = _ensure_neon_assets(tmp_path_factory)
+    ref, bam = neon_input
     cram = tmp_path / "reads.cram"
-    shutil.copy2(assets / "reads.cram", cram)
+    run_command(["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)])
     index = Path(str(cram) + ".crai")
     index.write_text("-1\t0\t100\t0\t0\t100\n", encoding="utf-8")
     jar = tmp_path / "invalid.jar"

@@ -3,18 +3,13 @@ import shlex
 import stat
 import subprocess
 import sys
-import threading
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
-from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
-from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands._extract_helpers import cleanup_files, derive_output_path
 from wgsextract_cli.core import config, paths, tool_commands
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
@@ -35,10 +30,6 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, verify_paths_exist
-
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-_PARSER_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
 
 
 def test_is_cloud_offline_treats_unavailable_windows_attributes_as_clear() -> None:
@@ -304,9 +295,7 @@ def test_expansion_preserves_command_syntax_and_empty_settings() -> None:
     assert expand_path("~/reference") == str(Path.home() / "reference")
 
 
-def test_unresolved_config_home_does_not_block_cli_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_unresolved_config_home_does_not_block_cli_startup(tmp_path: Path) -> None:
     missing = "~wgsextract-no-such-user-101/reference"
     settings_file = config.get_config_path()
     settings_file.parent.mkdir(parents=True, exist_ok=True)
@@ -314,24 +303,14 @@ def test_unresolved_config_home_does_not_block_cli_startup(
         state_directory_setting(tmp_path) + f'reference_library = "{missing}"\n',
         encoding="utf-8",
     )
-    cached_lazy_parser()
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        with _PARSER_LOCK:
-            saved = cli_parser.build_parser
-            cli_parser.build_parser = _REAL_BUILD_PARSER
-            try:
-                return cached_lazy_parser()
-            finally:
-                cli_parser.build_parser = saved
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
-    returncode, stdout, stderr = run_cli_in_process(["config"])
-    assert returncode == 0, stderr
-    assert missing in stdout
-    assert "Could not expand home directory" in stderr
+    result = run_command(
+        [sys.executable, "-m", "wgsextract_cli.main", "config"],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert missing in result.stdout
+    assert "Could not expand home directory" in result.stderr
 
 
 def test_absolute_path_normalizes_parents_without_following_links(
