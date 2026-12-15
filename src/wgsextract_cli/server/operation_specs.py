@@ -241,6 +241,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "sample/show",
     "sample/set",
     "sample/unset",
+    "sample/detect-sex",
     "sign/create",
     "sign/verify",
     "vcf/filter",

@@ -1,4 +1,5 @@
 import { formatNumber, message } from "../locale.ts";
+import type { SexEvidence } from "../sample-sex.ts";
 
 export interface CoverageChromosome {
   name: string;
@@ -18,6 +19,7 @@ export interface CoverageSummary {
   mapped_pct?: number;
   read_length?: number;
   paired?: boolean;
+  sex_evidence?: SexEvidence;
   chromosomes: CoverageChromosome[];
 }
 

@@ -2,6 +2,9 @@
 
 from .. import sample as sample
 from ..sample import (
+    SampleDetectSexParams as SampleDetectSexParams,
+)
+from ..sample import (
     SampleSetParams as SampleSetParams,
 )
 from ..sample import (

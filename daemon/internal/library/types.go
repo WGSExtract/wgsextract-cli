@@ -171,6 +171,7 @@ type CoverageSummary struct {
 	MappedPct     *float64             `json:"mapped_pct,omitempty"`
 	ReadLength    *float64             `json:"read_length,omitempty"`
 	Paired        *bool                `json:"paired,omitempty"`
+	SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`
 	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
@@ -200,6 +201,7 @@ func (s *CoverageSummary) Clone() *CoverageSummary {
 		v := *s.Paired
 		cp.Paired = &v
 	}
+	cp.SexEvidence = s.SexEvidence.Clone()
 	cp.Chromosomes = make([]CoverageChromosome, len(s.Chromosomes))
 	for i, row := range s.Chromosomes {
 		cp.Chromosomes[i] = row.Clone()
@@ -382,6 +384,42 @@ var (
 		"Male": true, "Female": true, "Other": true, "Unknown": true,
 		"XY": true, "XX": true, "XXY": true, "X0": true, "XXX": true, "XYY": true,
 	}
+	allowedRemoteSexMethods = map[string]string{
+		"declared":                                                              "declared",
+		"recorded evidence":                                                     "recorded evidence",
+		"chrX/chrY depth":                                                       "chrX/chrY depth",
+		"chrX/chrY ratio":                                                       "chrX/chrY ratio",
+		"non-PAR chrX/chrY genotypes":                                           "non-PAR chrX/chrY genotypes",
+		"non-PAR chrX/chrY consensus calls":                                     "non-PAR chrX/chrY consensus calls",
+		"microarray sex-chromosome markers":                                     "microarray sex-chromosome markers",
+		"GRCh37/38 sampled non-PAR depth / autosomal depth (screening)":         "GRCh37/38 sampled non-PAR depth / autosomal depth (screening)",
+		"CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)":         "CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)",
+		"GRCh37/38 sampled non-PAR read density / autosomal density (low-pass screening)": "GRCh37/38 sampled non-PAR read density / autosomal density (low-pass screening)",
+		"CHM13v2.0 sampled non-PAR read density / autosomal density (low-pass screening)": "CHM13v2.0 sampled non-PAR read density / autosomal density (low-pass screening)",
+		"no sex-chromosome evidence":                                            "no sex-chromosome evidence",
+		"no conclusive sex evidence across files":                               "no conclusive sex evidence across files",
+		"files disagree about sample sex":                                       "files disagree about sample sex",
+		"insufficient or conflicting non-PAR genotypes":                         "insufficient or conflicting non-PAR genotypes",
+		"insufficient or conflicting non-PAR consensus calls":                   "insufficient or conflicting non-PAR consensus calls",
+		"insufficient microarray sex-chromosome markers":                        "insufficient microarray sex-chromosome markers",
+		"insufficient non-PAR depth or assay scope":                             "insufficient non-PAR depth or assay scope",
+		"thin evidence in the quick non-PAR depth screen":                       "thin evidence in the quick non-PAR depth screen",
+		"non-PAR measurement unavailable":                                       "non-PAR measurement unavailable",
+		"non-PAR sampling or autosomal baseline unavailable":                    "non-PAR sampling or autosomal baseline unavailable",
+		"no local index; sex was not checked":                                   "no local index; sex was not checked",
+		"this file type has no quick sex detector":                              "this file type has no quick sex detector",
+		"the file could not be confirmed to describe exactly one sample":        "the file could not be confirmed to describe exactly one sample",
+		"missing recognised chrX/chrY assembly coordinates":                     "missing recognised chrX/chrY assembly coordinates",
+		"reference-filled dFASTA cannot infer sex from callability":             "reference-filled dFASTA cannot infer sex from callability",
+		"the file is online-only; sex was not checked":                          "the file is online-only; sex was not checked",
+		"local sex-chromosome evidence could not be read":                       "local sex-chromosome evidence could not be read",
+		"the input is unavailable for sex screening":                            "the input is unavailable for sex screening",
+		"the input changed while screening sex":                                 "the input changed while screening sex",
+		"the CRAM reference is not indexed":                                     "the CRAM reference is not indexed",
+		"the CRAM reference is outside the allowed folders":                     "the CRAM reference is outside the allowed folders",
+		"the CRAM reference is not indexed or is outside the allowed folders":   "the CRAM reference is not indexed or is outside the allowed folders",
+		"the supplied FASTA does not match all CRAM contigs":                    "the supplied FASTA does not match all CRAM contigs",
+	}
 )
 
 // containsPathLikeText reports whether s appears to embed a Unix or Windows filesystem path.
@@ -449,8 +487,8 @@ func sanitizeRemoteSex(s *LibrarySex) *LibrarySex {
 	if val == "" {
 		return nil
 	}
-	method := strings.TrimSpace(s.Method)
-	if method == "" || containsPathLikeText(method) || strings.ContainsAny(method, `\:~`) {
+	method, ok := allowedRemoteSexMethods[strings.TrimSpace(s.Method)]
+	if !ok {
 		if s.Declared {
 			method = "declared"
 		} else {
@@ -533,6 +571,7 @@ func sanitizeRemoteCoverage(c *CoverageSummary) *CoverageSummary {
 	if cp.Region != "" && containsPathLikeText(cp.Region) {
 		cp.Region = ""
 	}
+	cp.SexEvidence = sanitizeRemoteSex(cp.SexEvidence)
 	kept := make([]CoverageChromosome, 0, len(cp.Chromosomes))
 	for _, row := range cp.Chromosomes {
 		if row.Name == "" || strings.ContainsAny(row.Name, `/\:~`) || containsPathLikeText(row.Name) {

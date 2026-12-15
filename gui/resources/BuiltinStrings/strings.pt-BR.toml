@@ -1305,6 +1305,8 @@
 "next.data.field.microarray-formats-help" = "Escolha os formatos de microarray a gerar."  # i18n-source-hash:7c34b226
 "next.data.field.microarray-min-gq-help" = "Deixar em branco genótipos de baixa confiança. Um marcador sem qualidade de genótipo também fica em branco; 0 desativa isso."  # i18n-source-hash:54d52cd8
 "next.data.field.microarray-ploidy-file-help" = "Usado ao chamar a partir de um BAM ou CRAM. Builds diferentes de GRCh37 e GRCh38 precisam de um, exceto o CHM13, que usa o próprio e não aceita outro."  # i18n-source-hash:91b229d1
+"next.data.field.microarray-raw" = "Arquivo bruto de microarray"  # i18n-source-hash:b5cdd61f
+"next.data.field.microarray-raw-help" = "Lê o arquivo escolhido como um export bruto de microarray em vez de um alinhamento ou VCF."  # i18n-source-hash:6dcc8a4d
 "next.data.field.mimalloc" = "Alocador CRAM do Windows"  # i18n-source-hash:c27ee926
 "next.data.field.mimalloc-bcftools" = "Alocador do bcftools no Apple Silicon"  # i18n-source-hash:04735462
 "next.data.field.mimalloc-bcftools-help" = "Automático usa o wgse-mimalloc para o bcftools no Apple Silicon quando está instalado."  # i18n-source-hash:6b3f21bb
@@ -2309,6 +2311,9 @@
 "next.data.run.report-delta.lesson" = "Destaca achados adicionados, removidos ou reclassificados, mudanças de genótipo ou confiança, seções com falha e versões atualizadas de referência, ignorando datas e ordem das linhas."  # i18n-source-hash:9b1e468b
 "next.data.run.report-delta.output" = "Resumo da comparação de relatórios"  # i18n-source-hash:29c51c50
 "next.data.run.report-delta.summary" = "Compara dois manifestos salvos de relatórios pessoais para ver o que mudou entre execuções."  # i18n-source-hash:57fb8616
+"next.data.run.sample-detect-sex.action" = "Determinar sexo da amostra"  # i18n-source-hash:66721fc4
+"next.data.run.sample-detect-sex.lesson" = "Lê evidências limitadas de chrX e chrY fora das regiões PAR em um alinhamento indexado, VCF indexado de amostra única, arquivo bruto de microarray ou FASTA diploide, sem criar índices nem sobrescrever uma declaração manual."  # i18n-source-hash:5409f02b
+"next.data.run.sample-detect-sex.output" = "Sexo da amostra obtido de evidências locais"  # i18n-source-hash:1bcc1977
 "next.data.run.sample-set.action" = "Gravar os factos da amostra"  # i18n-source-hash:6bdaf1cd
 "next.data.run.sample-set.lesson" = "Defina um fato explícito apenas quando você tiver melhor evidência do que o valor inferido."  # i18n-source-hash:06e7b96f
 "next.data.run.sample-set.output" = "Factos de amostragem actualizados"  # i18n-source-hash:b23db766
@@ -5971,6 +5976,10 @@
 "next.ui.routes.personSex.confidence" = "confiança"  # i18n-source-hash:01656883
 "next.ui.routes.personSex.correct-sample-sex" = "Sexo da amostra correcta"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.declared" = "Declarado"  # i18n-source-hash:8df7435b
+"next.ui.routes.personSex.determine-failed" = "Não foi possível determinar o sexo da amostra."  # i18n-source-hash:722a12d0
+"next.ui.routes.personSex.determine-inconclusive" = "O sexo da amostra não pôde ser determinado a partir deste arquivo."  # i18n-source-hash:79f0d56c
+"next.ui.routes.personSex.determine-sample-sex" = "Determinar sexo da amostra"  # i18n-source-hash:66721fc4
+"next.ui.routes.personSex.determining-sample-sex" = "Determinando o sexo da amostra…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.sample-sex" = "Sexo da amostra:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Provas sexuais por arquivo"  # i18n-source-hash:66b31bd2
 "next.ui.routes.personSources.a-kit-and-a-genome-what" = "Um microarray e um genoma: qual é a diferença?"  # i18n-source-hash:e3a573f8

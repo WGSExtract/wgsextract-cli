@@ -1305,6 +1305,8 @@
 "next.data.field.microarray-formats-help" = "Choisir les formats de puce à ADN à générer."  # i18n-source-hash:7c34b226
 "next.data.field.microarray-min-gq-help" = "Laisser vides les génotypes peu fiables. Un marqueur sans qualité de génotype est aussi laissé vide. 0 désactive ce filtre."  # i18n-source-hash:54d52cd8
 "next.data.field.microarray-ploidy-file-help" = "Utilisé lors de l’appel depuis un BAM ou un CRAM. Les builds autres que GRCh37 et GRCh38 en ont besoin, sauf CHM13, qui utilise le sien et n’en accepte pas."  # i18n-source-hash:91b229d1
+"next.data.field.microarray-raw" = "Fichier brut de microarray"  # i18n-source-hash:b5cdd61f
+"next.data.field.microarray-raw-help" = "Lit le fichier choisi comme un export brut de microarray plutôt que comme un alignement ou un VCF."  # i18n-source-hash:6dcc8a4d
 "next.data.field.mimalloc" = "Allocateur CRAM Windows"  # i18n-source-hash:c27ee926
 "next.data.field.mimalloc-bcftools" = "Allocateur bcftools pour Apple Silicon"  # i18n-source-hash:04735462
 "next.data.field.mimalloc-bcftools-help" = "Automatique utilise wgse-mimalloc pour bcftools sur Apple Silicon s’il est installé."  # i18n-source-hash:6b3f21bb
@@ -2309,6 +2311,9 @@
 "next.data.run.report-delta.lesson" = "Met en évidence les résultats ajoutés, retirés ou reclassés, les changements de génotype ou de confiance, les sections en échec et les mises à jour de références tout en ignorant l’horodatage et l’ordre."  # i18n-source-hash:9b1e468b
 "next.data.run.report-delta.output" = "Résumé de comparaison des rapports"  # i18n-source-hash:29c51c50
 "next.data.run.report-delta.summary" = "Compare deux manifestes de rapports personnels enregistrés pour voir ce qui a changé entre deux exécutions."  # i18n-source-hash:57fb8616
+"next.data.run.sample-detect-sex.action" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
+"next.data.run.sample-detect-sex.lesson" = "Lit des indices chrX et chrY hors PAR bornés depuis un alignement indexé, un VCF mono-échantillon indexé, un fichier brut de microarray ou un FASTA diploïde, sans créer d’index ni remplacer une déclaration manuelle."  # i18n-source-hash:5409f02b
+"next.data.run.sample-detect-sex.output" = "Sexe de l’échantillon issu des indices locaux"  # i18n-source-hash:1bcc1977
 "next.data.run.sample-set.action" = "Enregistrer des exemples de faits"  # i18n-source-hash:6bdaf1cd
 "next.data.run.sample-set.lesson" = "Définir un fait explicite seulement lorsque vous avez de meilleures preuves que la valeur inférée."  # i18n-source-hash:06e7b96f
 "next.data.run.sample-set.output" = "Exemples de faits actualisés"  # i18n-source-hash:b23db766
@@ -5971,6 +5976,10 @@
 "next.ui.routes.personSex.confidence" = "confiance"  # i18n-source-hash:01656883
 "next.ui.routes.personSex.correct-sample-sex" = "Sexe de l'échantillon"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.declared" = "Déclaré"  # i18n-source-hash:8df7435b
+"next.ui.routes.personSex.determine-failed" = "Impossible de déterminer le sexe de l’échantillon."  # i18n-source-hash:722a12d0
+"next.ui.routes.personSex.determine-inconclusive" = "Le sexe de l’échantillon n’a pas pu être déterminé à partir de ce fichier."  # i18n-source-hash:79f0d56c
+"next.ui.routes.personSex.determine-sample-sex" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
+"next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Preuves de sexe par dossier"  # i18n-source-hash:66b31bd2
 "next.ui.routes.personSources.a-kit-and-a-genome-what" = "Un microarray et un génome : quelle est la différence ?"  # i18n-source-hash:e3a573f8

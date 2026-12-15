@@ -144,6 +144,14 @@ const recipes: Readonly<Record<string, Reader>> = {
   "sample/show": { inspection: true },
   "sample/set": { inspection: true },
   "sample/unset": { inspection: true },
+  "sample/detect-sex": {
+    inspection: true,
+    metrics: [
+      ["sex", "text"],
+      ["sex_method", "text"],
+      ["sex_confidence", "text"],
+    ],
+  },
   "lineage/mt": {
     metrics: [
       ["haplogroup", "text"],

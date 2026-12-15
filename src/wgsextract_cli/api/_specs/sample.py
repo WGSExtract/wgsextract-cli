@@ -10,7 +10,7 @@ from wgsextract_cli.core.sample_workspace import FACTS, PLATFORMS, SEXES
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
-from .._shared import optional_input_param, sample_fact_choice
+from .._shared import input_param, optional_input_param, ref_param, sample_fact_choice
 
 _INPUT = (
     "BAM, CRAM or VCF of the sample; its folder is the workspace unless "
@@ -112,3 +112,24 @@ class SampleUnsetParams(_SampleParams):
         super().__post_init__()
         if not (self.sex or self.platform):
             raise UsageError("Give --sex and/or --platform to unset.")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SampleDetectSexParams(Params):
+    """Detect sample sex quickly from an indexed BAM or CRAM, indexed
+    single-sample VCF, microarray raw file or diploid FASTA within a bounded
+    budget. Never builds indexes, never touches online-only files and never
+    overrides manual declarations."""
+
+    COMMAND = "sample detect-sex"
+
+    input: Path = input_param(
+        "Indexed BAM, CRAM, single-sample VCF, microarray raw file or diploid "
+        "FASTA to screen for sample sex."
+    )
+    ref: Path | None = ref_param()
+    raw: bool = param(
+        False,
+        help="Treat --input as a microarray raw file (.txt, .csv, .tsv or .zip).",
+        action="store_true",
+    )

@@ -35,7 +35,7 @@ const (
 	fingerprintBlock    = 1 << 20 // 1 MiB
 	fullFingerprintMax  = 3 * fingerprintBlock
 	depthSampledMethod  = "sampled_windows"
-	sexDetectorVersion  = 7
+	sexDetectorVersion  = 8
 	buildDetectorVer    = 4
 	coverageDetectorVer = 2
 )

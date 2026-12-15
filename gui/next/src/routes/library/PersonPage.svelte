@@ -531,7 +531,14 @@
     <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
     {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
-    <PersonSex {person} editable={Boolean(edit)} />
+    <PersonSex
+      {person}
+      editable={Boolean(edit)}
+      canDetect={installed && !remote()}
+      jobs={store}
+      {refreshLibrary}
+      {onSubmitted}
+    />
     {#if heicUndisplayable}
       <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
     {/if}
