@@ -85,7 +85,9 @@
           <thead>
             <tr>
               {#each ["exon", "position", "meanDepth", "lowestDepth", "callable", "status"] as column (column)}
-                <th scope="col">{t(`col.${column}`, { threshold })}</th>
+                <th scope="col" class:num={column === "meanDepth" || column === "lowestDepth" || column === "callable"}>
+                  {t(`col.${column}`, { threshold })}
+                </th>
               {/each}
             </tr>
           </thead>
@@ -93,8 +95,9 @@
             {#each ordered as { number: exon, start, end, stats, key } (key)}
               <tr>
                 <th scope="row">{exon}</th><td dir="ltr">{result.gene.chrom}:{number(start)}–{number(end)}</td>
-                <td>{stats ? number(stats.mean) : "—"}</td><td>{stats ? number(stats.min) : "—"}</td>
-                <td>{stats ? percent(stats.callableFraction) : "—"}</td>
+                <td class="num">{stats ? number(stats.mean) : "—"}</td>
+                <td class="num">{stats ? number(stats.min) : "—"}</td>
+                <td class="num">{stats ? percent(stats.callableFraction) : "—"}</td>
                 <td>{t(!stats ? "legendUnknown" : stats.below ? "below" : "callable")}</td>
               </tr>
             {/each}

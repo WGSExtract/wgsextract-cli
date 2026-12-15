@@ -564,7 +564,6 @@
   }
   .person-summary p {
     margin: 3px 0 0;
-    max-width: 62ch;
   }
   .person-summary .person-warning {
     color: var(--c-warn);

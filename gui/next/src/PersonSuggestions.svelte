@@ -121,7 +121,6 @@
 <style>
   .comparison {
     min-inline-size: 0;
-    max-inline-size: 65ch;
     color: var(--c-text-2);
   }
   .comparison p {

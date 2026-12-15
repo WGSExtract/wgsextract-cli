@@ -6,7 +6,7 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import { cachedReferences, clearReferencesCache, readReferences, type Inventory } from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
-import { buildDataRows, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
+import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
@@ -321,8 +321,8 @@ test("#2247: buildDataRows reports gnomAD state for each release and build", () 
   assert.equal(gnomad.installedRelease, "2.1.1");
   const states = (release: "2.1.1" | "4.1") => gnomad.releases?.[release].map((item) => [item.buildKey, item.state]);
   assert.deepEqual(states("2.1.1"), [
-    ["hg38", "installed"],
     ["hg19", "missing"],
+    ["hg38", "installed"],
   ]);
   assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
 });
@@ -654,4 +654,39 @@ test("#2224: racing readReferences snapshots, clearReferencesCache, and token sw
     };
   });
   assert.ok(tokenSchedules > 1);
+});
+
+test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38, CHM13v2.0 / T2T)", () => {
+  assert.deepEqual(["t2t", "hg38", "hg19"].sort(compareBuildKey), ["hg19", "hg38", "t2t"]);
+  assert.deepEqual(["CHM13v2.0", "GRCh38", "GRCh37"].sort(compareBuildKey), ["GRCh37", "GRCh38", "CHM13v2.0"]);
+
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        clinvar: { hg38: { installed: true }, hg19: { installed: false } },
+        custom: { t2t: { installed: false }, hg38: { installed: true }, hg19: { installed: true } },
+      },
+      managedResources: {
+        hg38: { "gene-map": "installed", "microarray-targets": "missing", ybrowse: "missing" },
+        hg19: { "gene-map": "missing", "microarray-targets": "missing", ybrowse: "missing" },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildDataRows(inventory, []);
+  const byId = (id: string) => rows.find((row) => row.id === id);
+
+  assert.equal(byId("gene-map")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("microarray-targets")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("ybrowse")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("vep")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("annotation-clinvar")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("annotation-custom")?.build, "GRCh37 / GRCh38 / T2T");
 });

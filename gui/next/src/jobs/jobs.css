@@ -1,9 +1,6 @@
 .jobs-page {
   overflow-wrap: anywhere;
 }
-.jobs-page .heading p {
-  max-width: 51ch;
-}
 .job-section {
   margin-block: var(--section-gap);
 }

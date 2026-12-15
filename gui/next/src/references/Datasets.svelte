@@ -201,6 +201,9 @@
   .example-table {
     border-block-start: 1px solid var(--c-border);
   }
+  .example-table :global(.data-table :is(th, td)) {
+    vertical-align: top;
+  }
   .example-table .example-action {
     text-align: end;
   }

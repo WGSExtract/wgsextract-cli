@@ -185,7 +185,6 @@
   margin-block-start: var(--sp-2);
 }
 .guided-source-change .guided-choices {
-  max-width: 56ch;
   margin-block: 8px;
 }
 .guided-source-change .guided-choice {

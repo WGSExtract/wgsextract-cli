@@ -10,16 +10,16 @@
   const headers = $derived(
     chromosomes.length
       ? [
-          message("next.coverage.chromosome"),
-          message("next.coverage.mapped"),
-          message("next.coverage.meanDepth"),
-          message("next.coverage.breadth"),
+          { label: message("next.coverage.chromosome"), num: false },
+          { label: message("next.coverage.mapped"), num: true },
+          { label: message("next.coverage.meanDepth"), num: true },
+          { label: message("next.coverage.breadth"), num: true },
         ]
       : [
-          message("next.recipe.marker"),
-          message("next.recipe.repeatValue"),
-          message("next.recipe.markerSupport"),
-          message("next.recipe.markerStatus"),
+          { label: message("next.recipe.marker"), num: false },
+          { label: message("next.recipe.repeatValue"), num: false },
+          { label: message("next.recipe.markerSupport"), num: true },
+          { label: message("next.recipe.markerStatus"), num: false },
         ]
   );
 </script>
@@ -31,16 +31,16 @@
       <caption>{caption}</caption>
       <thead>
         <tr>
-          {#each headers as label (label)}<th scope="col">{label}</th>{/each}
+          {#each headers as { label, num } (label)}<th scope="col" class:num>{label}</th>{/each}
         </tr>
       </thead>
       <tbody>
         {#each chromosomes as row, index (index)}
           <tr>
             <th scope="row">{row.name}</th>
-            <td>{row.mapped === undefined ? unknown : formatNumber(row.mapped)}</td>
-            <td>{row.depth === undefined ? unknown : `${formatNumber(row.depth)}×`}</td>
-            <td>
+            <td class="num">{row.mapped === undefined ? unknown : formatNumber(row.mapped)}</td>
+            <td class="num">{row.depth === undefined ? unknown : `${formatNumber(row.depth)}×`}</td>
+            <td class="num">
               {row.breadth === undefined
                 ? unknown
                 : formatNumber(row.breadth / 100, { style: "percent", maximumFractionDigits: 2 })}
@@ -56,7 +56,7 @@
                   {message("next.recipe.unverifiedRepeat")}
                 </small>{/if}
             </td>
-            <td>{row.support === undefined ? unknown : formatNumber(row.support)}</td>
+            <td class="num">{row.support === undefined ? unknown : formatNumber(row.support)}</td>
             <td>{row.status}</td>
           </tr>
         {/each}

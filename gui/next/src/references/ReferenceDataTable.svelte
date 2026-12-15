@@ -116,7 +116,7 @@
             <SortableHeader column="build" label={t.build} {sort} onSort={toggleSort} />
             <SortableHeader column="size" label={t.size} align="end" {sort} onSort={toggleSort} />
             <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
-            <th scope="col">{t.action}</th>
+            <th scope="col" class="actions-col">{t.action}</th>
           </tr>
         </thead>
         <tbody>
@@ -204,7 +204,7 @@
                       <span class="tag">{part}</span>
                     {/each}
                   </div>
-                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19}
+                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19 || row.build === t.buildLabel.t2t}
                   <span class="tag">{row.build}</span>
                 {:else}
                   <span class="build-label">{row.build}</span>
@@ -351,8 +351,12 @@
     display: inline-flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     white-space: nowrap;
+  }
+  .build-cell :global(.tag) {
+    border-color: var(--c-border);
+    background: var(--c-surface-2);
   }
   .build-label {
     white-space: nowrap;

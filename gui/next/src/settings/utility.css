@@ -200,7 +200,6 @@
 }
 .workspace-location .storage-warning {
   color: var(--c-text);
-  max-width: 46ch;
 }
 .utility-list {
   list-style: none;
@@ -299,14 +298,16 @@
   white-space: nowrap;
 }
 .inventory-filter select {
+  min-block-size: calc(var(--v2-h) - 4px);
   border-radius: var(--v2-r);
-  padding: 5px 8px;
+  padding: 4px 8px;
 }
 .inventory-search {
   inline-size: 16rem;
   max-inline-size: 100%;
   min-inline-size: 0;
-  padding: 5px 10px;
+  min-block-size: calc(var(--v2-h) - 4px);
+  padding: 4px 10px;
   border: 1px solid var(--c-border-strong);
   border-radius: var(--v2-r);
   background: var(--c-surface);
@@ -314,12 +315,21 @@
   font: inherit;
   font-size: var(--fs-sm);
 }
+.inventory-controls .table-reset-order {
+  min-block-size: calc(var(--v2-h) - 4px);
+}
 .inventory-table {
   min-inline-size: 38rem;
 }
-.inventory-table :is(th, td) {
+.data-table.inventory-table :is(th, td) {
   vertical-align: top;
-  padding-block: 10px;
+  padding-block: 11px;
+}
+.data-table.inventory-table thead th {
+  padding-block: 9px;
+}
+.data-table.inventory-table :is(th.actions-col, td[data-actions]) {
+  text-align: end;
 }
 .inventory-table .num {
   white-space: nowrap;
@@ -341,18 +351,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 .ref-action-stack {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 5px;
 }
 .action-primary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 .action-primary :is(.utility-button, button) {
@@ -362,7 +374,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  justify-content: flex-end;
+  gap: 2px 8px;
 }
 .action-quiet {
   display: inline-flex;
@@ -497,6 +510,15 @@
     display: block;
     padding-block-start: 8px;
     border-top: 1px solid var(--c-border);
+    text-align: start;
+  }
+  .data-table.inventory-table .inventory-row-actions,
+  .data-table.inventory-table .action-primary,
+  .data-table.inventory-table .action-secondary {
+    justify-content: flex-start;
+  }
+  .data-table.inventory-table .ref-action-stack {
+    align-items: flex-start;
   }
   .data-table.inventory-table td[data-actions][data-empty],
   .data-table.inventory-table td[data-actions]:has(> .inventory-row-actions:empty) {

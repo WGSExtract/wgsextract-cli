@@ -146,7 +146,7 @@
             <SortableHeader column="name" label={t.name} {sort} onSort={toggleSort} />
             <SortableHeader column="size" label={t.size} align="end" {sort} onSort={toggleSort} />
             <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
-            <th scope="col">{t.action}</th>
+            <th scope="col" class="actions-col">{t.action}</th>
           </tr>
         </thead>
         <tbody>
@@ -444,7 +444,7 @@
       width: 1%;
     }
     td[data-actions] {
-      min-inline-size: 12rem;
+      min-inline-size: 14rem;
     }
     .state-col:not(.has-transfer) :global(.status) {
       white-space: nowrap;
