@@ -93,7 +93,11 @@ class _Server:
 
         self.httpd = DownloadHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_port}{self.path}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.httpd.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        ).start()
 
 
 @pytest.fixture
@@ -263,8 +267,10 @@ def test_a_server_that_ignores_ranges_gets_one_connection(server, tmp_path):
 
 
 def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
-    tmp_path, monkeypatch, caplog
+    server, tmp_path, monkeypatch, caplog
 ):
+    del server
+    monkeypatch.setattr(segmented, "SEGMENT_SIZE", len(DATA))
     with serving(DATA) as srv:
         srv.etags = True
         srv.get_errors["hs38.fa.gz"] = [503, 503]
