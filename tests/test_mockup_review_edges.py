@@ -270,10 +270,9 @@ def test_776_hosted_ideas_are_not_limited_to_pages_preview_count(
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"],
         cwd=source,
-        input=updates,
+        input=updates.encode("utf-8"),
         check=True,
         capture_output=True,
-        text=True,
     )
     with _running(
         tmp_path, "--db", str(tmp_path / "notes.db"), "--repo", str(bare_repo)

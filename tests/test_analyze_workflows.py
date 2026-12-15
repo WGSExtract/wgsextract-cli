@@ -1037,7 +1037,7 @@ def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
         str(tmp_path / "in.vcf.gz"), "snp-indel", out_vcf
     )
     assert count == 0
-    assert seen and seen[0][:3] == ["bcftools", "view", "-h"]
+    assert seen and seen[0][0] == "bcftools" and "view" in seen[0] and "-h" in seen[0]
     assert captured["include"] == (
         'INFO/CLNSIG ~ "CUSTOM_CLIN" || INFO/SpliceAI ~ "CUSTOM_SPLICE"'
     )

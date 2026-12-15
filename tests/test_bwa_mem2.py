@@ -1,3 +1,4 @@
+import functools
 import gzip
 import hashlib
 import logging
@@ -14,8 +15,8 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import (
@@ -26,12 +27,8 @@ from tests.prepared_data import (
 )
 from tests.test_native_aligners import _copy_reference_index
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import (
-    fast_run_wgsextract as run_wgsextract,
-)
-from tests.vcf_pipeline_helpers import (
-    install_cached_build_parser,
-)
+from tests.vcf_pipeline_helpers import _command_names_snapshot
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.core import bwa_mem2, process_registry
@@ -43,6 +40,32 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_lazy_parser(
+    settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_key, command_names
+    return _REAL_BUILD_PARSER(lazy=True)
+
+
+def _parser_settings_key() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+    )
+
+
+def run_wgsextract(*argv: str) -> None:
+    """Parse and run a CLI command using the module-cached lazy parser."""
+    args, _ = cli_parser.parse_args(
+        *_cached_lazy_parser(_parser_settings_key(), _command_names_snapshot()),
+        list(argv),
+    )
+    args.func(args)
 
 
 def _install_cached_mem2_index(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +140,13 @@ def _install_cached_mem2_index(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
-    install_cached_build_parser(monkeypatch)
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=False)
+        return _cached_lazy_parser(_parser_settings_key(), _command_names_snapshot())
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 GB = 1024**3
@@ -469,6 +498,7 @@ def _fastqs(folder):
 def test_realign_refuses_mem2_memory_before_extracting(
     tmp_path, monkeypatch, ram, reference_source, _big_bam_template
 ):
+    from wgsextract_cli.core.config import settings
 
     library = tmp_path / "library"
     library.mkdir()

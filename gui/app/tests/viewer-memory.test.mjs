@@ -12,7 +12,7 @@ const systemChromium = process.platform === "linux" && existsSync("/usr/bin/chro
 const available = existsSync(systemChromium)
   && ["samtools", "bcftools", "bgzip", "tabix"].every(name => existsSync(path.join(tools, `${name}${process.platform === "win32" ? ".exe" : ""}`)));
 
-describe("#1158 viewer memory and process-group shutdown", { concurrency: true }, () => {
+describe("#1158 viewer memory and process-group shutdown", () => {
   test("#1158: offline Chromium heap stays bounded across repeated BAM/CRAM locus jumps", {
     skip: !available ? "Local browser regression needs installed Chromium and the locked default Pixi fixture tools." : false,
     timeout: 190000,
