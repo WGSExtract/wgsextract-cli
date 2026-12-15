@@ -2,14 +2,12 @@
 
 import json
 import shutil
-from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests import test_panel_spec as _panel_spec_mod
-from tests import test_personal_report as _pr_mod
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.test_panel_spec import _audit_inputs
 from tests.test_personal_report import (
@@ -40,67 +38,21 @@ from tests.test_personal_report import (
     served_lists as served_lists,
 )
 from tests.vcf_pipeline_helpers import (
-    _command_names_snapshot,
     fast_bgzip_index,
+    install_cached_build_parser,
 )
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.utils import run_command
 
-_PARSER_IGNORED_SETTINGS = frozenset(
-    {"state_directory", "reference_library", "genome_library"}
-)
-
-
-@cache
-def _real_build_parser() -> Any:
-    from wgsextract_cli.cli import parser as cli_parser
-
-    return cli_parser.build_parser
-
-
-def _parser_settings_snapshot() -> tuple[tuple[str, str], ...]:
-    return tuple(
-        sorted(
-            (key, repr(value))
-            for key, value in settings.items()
-            if key not in _PARSER_IGNORED_SETTINGS
-        )
-    )
-
-
-@lru_cache(maxsize=16)
-def _cached_parser_for(
-    settings_snapshot: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
-    lazy: bool,
-) -> tuple[Any, Any]:
-    del settings_snapshot, command_names
-    return _real_build_parser()(lazy=lazy)
-
 
 @pytest.fixture(autouse=True)
 def _fast_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
-    _real_build_parser()
-    monkeypatch.setattr(
-        _pr_mod,
-        "cached_lazy_parser",
-        lambda: _cached_parser_for(
-            _parser_settings_snapshot(), _command_names_snapshot(), True
-        ),
-    )
-    monkeypatch.setattr(
-        _pr_mod,
-        "cached_eager_parser",
-        lambda: _cached_parser_for(
-            _parser_settings_snapshot(), _command_names_snapshot(), False
-        ),
-    )
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
