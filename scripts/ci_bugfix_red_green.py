@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -57,6 +58,8 @@ from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 # policy code after rollout. Keep it even if the policy's CLI changes.
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
+PARALLEL_MIN_FILES = 4
+MAX_PARALLEL_WORKERS = 4
 DEFAULT_TIMEOUT_SECONDS = 120.0
 BROWSER_TIMEOUT_PER_FILE_SECONDS = 90.0
 MAX_BROWSER_TIMEOUT_SECONDS = 420.0
@@ -369,6 +372,7 @@ def run_pytest(
         f"--rootdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
+        *_parallel_pytest_args(targets, extra_args, python_executable),
         *extra_args,
         *targets,
     ]
@@ -411,6 +415,75 @@ def run_pytest(
         stdout=stdout,
         stderr=stderr,
     )
+
+
+def _extra_args_control_xdist(extra_args: Sequence[str]) -> bool:
+    """Return whether caller-supplied pytest args already configure or disable xdist."""
+    for index, arg in enumerate(extra_args):
+        if (
+            arg.startswith("-n")
+            or arg == "--numprocesses"
+            or arg.startswith("--numprocesses=")
+            or arg == "--dist"
+            or arg.startswith("--dist=")
+            or arg == "--tx"
+            or arg.startswith("--tx=")
+            or arg == "-d"
+            or arg == "-pno:xdist"
+        ):
+            return True
+        if (
+            arg == "-p"
+            and index + 1 < len(extra_args)
+            and extra_args[index + 1] == "no:xdist"
+        ):
+            return True
+    return False
+
+
+def _python_has_xdist(python_executable: str) -> bool:
+    """Return whether `python_executable` can load the `pytest-xdist` plugin."""
+    if python_executable == sys.executable:
+        try:
+            return (
+                importlib.util.find_spec("xdist") is not None
+                and importlib.util.find_spec("xdist.plugin") is not None
+            )
+        except (ImportError, ValueError):
+            return False
+    probe = (
+        "import importlib.util, sys; "
+        "sys.exit(0 if importlib.util.find_spec('xdist') "
+        "and importlib.util.find_spec('xdist.plugin') else 1)"
+    )
+    try:
+        completed = subprocess.run(
+            [python_executable, "-c", probe],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0
+
+
+def _parallel_pytest_args(
+    targets: Sequence[str],
+    extra_args: Sequence[str],
+    python_executable: str,
+) -> tuple[str, ...]:
+    """Return pytest-xdist flags for multi-file replays, or `()` for serial."""
+    if _extra_args_control_xdist(extra_args):
+        return ()
+    distinct_files = {target.partition("::")[0] for target in targets if target}
+    if len(distinct_files) < PARALLEL_MIN_FILES:
+        return ()
+    workers = min(len(distinct_files), os.cpu_count() or 1, MAX_PARALLEL_WORKERS)
+    if workers < 2 or not _python_has_xdist(python_executable):
+        return ()
+    return ("-p", "xdist", "-n", str(workers), "--dist", "loadfile")
 
 
 def _is_clean_head(repo: Path, head_sha: str) -> bool:

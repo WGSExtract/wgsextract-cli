@@ -131,6 +131,126 @@ def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) ->
     assert result.passed == {("tests.test_sample", "test_sample")}
 
 
+def test_2290_run_pytest_parallel_selection_and_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    commands: list[list[str]] = []
+
+    def fake_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", fake_run)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.importlib.util.find_spec",
+        lambda name: object() if name in {"xdist", "xdist.plugin"} else None,
+    )
+
+    def capture(
+        targets: list[str],
+        *,
+        extra_args: tuple[str, ...] = (),
+        python_executable: str = sys.executable,
+    ) -> list[str]:
+        commands.clear()
+        run_pytest(
+            tree,
+            targets,
+            junit_path=tmp_path / "out.xml",
+            basetemp=tmp_path / "bt",
+            python_executable=python_executable,
+            extra_args=extra_args,
+        )
+        return commands[-1]
+
+    # Small batches (< 4 targets) stay serial with zero xdist overhead.
+    for small_targets in (
+        ["tests/test_a.py"],
+        ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"],
+        [f"tests/test_a.py::test_{i}" for i in range(4)],
+        [
+            "tests/test_a.py::test_1",
+            "tests/test_a.py::test_2",
+            "tests/test_b.py::test_1",
+            "tests/test_c.py::test_1",
+        ],
+    ):
+        cmd = capture(small_targets)
+        assert "-n" not in cmd
+        assert "--dist" not in cmd
+        assert "xdist" not in cmd
+
+    five_files = [f"tests/test_m{i}.py" for i in range(5)]
+
+    # >= 4 distinct files enable bounded xdist loadfile parallelism.
+    parallel_cmd = capture(five_files)
+    idx = parallel_cmd.index("-p")
+    assert parallel_cmd[idx : idx + 6] == [
+        "-p",
+        "xdist",
+        "-n",
+        "4",
+        "--dist",
+        "loadfile",
+    ]
+
+    # Worker count respects available CPUs and stays serial on 1-CPU hosts.
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    two_cpu_cmd = capture(five_files)
+    assert two_cpu_cmd[two_cpu_cmd.index("-n") + 1] == "2"
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)
+    assert "-n" not in capture(five_files)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+
+    # Caller-supplied xdist flags always take precedence.
+    for override in (
+        ("-n", "0"),
+        ("-n2",),
+        ("--numprocesses=2",),
+        ("--dist=load",),
+        ("-p", "no:xdist"),
+    ):
+        override_cmd = capture(five_files, extra_args=override)
+        assert override_cmd.count("--dist") <= 1
+        assert "loadfile" not in override_cmd
+
+    # Missing xdist falls back cleanly to serial.
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.importlib.util.find_spec",
+        lambda _name: None,
+    )
+    serial_cmd = capture(five_files)
+    assert "-n" not in serial_cmd
+    assert "--dist" not in serial_cmd
+    assert "xdist" not in serial_cmd
+
+    # Non-default python_executable probes subprocess and falls back cleanly when missing.
+    probe_rc = [1]
+
+    def fake_probe_and_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        if "-c" in command:
+            return subprocess.CompletedProcess(command, probe_rc[0], "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.subprocess.run", fake_probe_and_run
+    )
+    missing_other = capture(five_files, python_executable="/fake/python-no-xdist")
+    assert "-n" not in missing_other
+    probe_rc[0] = 0
+    present_other = capture(five_files, python_executable="/fake/python-with-xdist")
+    assert present_other[present_other.index("-n") + 1] == "4"
+
+
 _FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
 
 
@@ -1943,6 +2063,161 @@ def test_2290_fixture_repo_skipped_tests_on_runner_fail(
         "fail",
         "green-green-skipped",
     )
+
+
+def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+
+    # Subcase A: 5 distinct files with 1 collection error + 1 assertion red -> red-green via xdist.
+    repo, base = _make_fixture_repo(tmp_path / "mixed")
+    files_mixed: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+            "\n"
+            "def mul(a: int, b: int) -> int:\n"
+            "    return a * b\n"
+        ),
+        "tests/test_m0_import.py": (
+            "import os\n"
+            "from demo.calc import mul\n"
+            "\n"
+            "def test_mul_parallel():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert mul(3, 4) == 12\n"
+        ),
+        "tests/test_m1_red.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_parallel():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(2, 5):
+        files_mixed[f"tests/test_m{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx + 5}, 0) == {idx + 5}\n"
+        )
+    _write_files(repo, files_mixed)
+    head_mixed = _commit(repo, "fix add, add mul, and add 5 test files")
+    mixed_verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head_mixed,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert mixed_verdict.passed is True, mixed_verdict.summary
+    assert mixed_verdict.classification == "red-green", mixed_verdict.summary
+    assert mixed_verdict.red_tests == ("tests.test_m1_red::test_positive_sum_parallel",)
+    assert _worktree_count(repo) == 1
+
+    # Subcase B: 4 distinct files where only collection/import errors fail on parent -> red-green-collection.
+    repo_col, base_col = _make_fixture_repo(tmp_path / "collection")
+    files_col: dict[str, str | None] = {
+        "src/demo/calc.py": (
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+            "\n"
+            "def mul(a: int, b: int) -> int:\n"
+            "    return a * b\n"
+        ),
+        "tests/test_c0_import.py": (
+            "import os\n"
+            "from demo.calc import mul\n"
+            "\n"
+            "def test_mul_only():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            "    assert mul(3, 4) == 12\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files_col[f"tests/test_c{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+            f"    assert add({idx + 2}, 0) == {idx + 2}\n"
+        )
+    _write_files(repo_col, files_col)
+    head_col = _commit(repo_col, "add mul with 4 test files and no assertion red")
+    col_verdict = verify_red_green(
+        repo=repo_col,
+        base=base_col,
+        head=head_col,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert col_verdict.passed is False, col_verdict.summary
+    assert col_verdict.classification == "red-green-collection", col_verdict.summary
+    assert "no assertion ran" in col_verdict.summary
+    assert _worktree_count(repo_col) == 1
+
+
+def test_2290_fixture_repo_parallel_falls_back_to_serial_without_xdist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_red_green.importlib.util.find_spec",
+        lambda _name: None,
+    )
+
+    repo, base = _make_fixture_repo(tmp_path)
+    files: dict[str, str | None] = {
+        "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+        "tests/test_s0_red.py": (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            "def test_positive_sum_serial():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            "    assert add(2, 3) == 5\n"
+        ),
+    }
+    for idx in range(1, 4):
+        files[f"tests/test_s{idx}_ok.py"] = (
+            "import os\n"
+            "from demo.calc import add\n"
+            "\n"
+            f"def test_zero_{idx}():\n"
+            "    assert 'PYTEST_XDIST_WORKER' not in os.environ\n"
+            f"    assert add({idx + 1}, 0) == {idx + 1}\n"
+        )
+    _write_files(repo, files)
+    head = _commit(repo, "fix add across 4 files without xdist")
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2290],
+    )
+    assert verdict.passed is True, verdict.summary
+    assert verdict.classification == "red-green", verdict.summary
+    assert verdict.red_tests == ("tests.test_s0_red::test_positive_sum_serial",)
+    assert _worktree_count(repo) == 1
 
 
 def test_2290_cli_verify_and_classify_outputs(
