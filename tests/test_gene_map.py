@@ -208,12 +208,29 @@ def _valid_env_and_cwd(
     cwd = kwargs.get("cwd")
     if cwd is None:
         return env, None
-    if not isinstance(cwd, (str, os.PathLike)):
+    if not (isinstance(cwd, str) and bool(cwd) and Path(cwd).is_dir()):
         return None
-    raw_cwd = os.fspath(cwd)
-    if not (isinstance(raw_cwd, str) and bool(raw_cwd) and Path(raw_cwd).is_dir()):
-        return None
-    return env, Path(raw_cwd)
+    return env, Path(cwd)
+
+
+def _resolve_executable(
+    exe: str, env_path: str, resolved_cwd: Path | None
+) -> str | None:
+    cwd_differs = (
+        resolved_cwd is not None and resolved_cwd.resolve() != Path.cwd().resolve()
+    )
+    if cwd_differs and not os.path.isabs(exe):
+        if os.name == "nt" or os.path.dirname(exe):
+            return None
+        entries = env_path.split(os.pathsep) if env_path else [""]
+        if any(not entry or not os.path.isabs(entry) for entry in entries):
+            return None
+    located = shutil.which(exe, path=env_path)
+    return os.path.realpath(located) if located else None
+
+
+def _is_positive_ascii_int(value: str) -> bool:
+    return value.isascii() and value.isdigit() and int(value) >= 1
 
 
 def _is_bgzip_compress_args(args: Sequence[str]) -> bool:
@@ -223,15 +240,13 @@ def _is_bgzip_compress_args(args: Sequence[str]) -> bool:
         len(args) == 3
         and args[0] == "-c"
         and args[1] == "-@"
-        and args[2].isdigit()
-        and int(args[2]) >= 1
+        and _is_positive_ascii_int(args[2])
     ):
         return True
     return (
         len(args) == 3
         and args[0] == "-@"
-        and args[1].isdigit()
-        and int(args[1]) >= 1
+        and _is_positive_ascii_int(args[1])
         and args[2] == "-c"
     )
 
@@ -283,9 +298,9 @@ def _in_process_gene_map_htslib(
             checked = _valid_env_and_cwd(kwargs)
             if checked is not None:
                 env, resolved_cwd = checked
-                exe = command[0]
-                located = shutil.which(exe, path=env["PATH"])
-                resolved_exe = os.path.realpath(located) if located else None
+                resolved_exe = _resolve_executable(
+                    command[0], env["PATH"], resolved_cwd
+                )
                 args = list(command[1:])
                 if (
                     real_bgzip_path is not None

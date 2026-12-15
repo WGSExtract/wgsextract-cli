@@ -135,7 +135,9 @@ def _reference_store_template(
                     "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                 }
                 (assets / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-                ready.write_bytes(b"ok\n")
+                tmp_ready = cache_root / f".ready.{os.getpid()}.tmp"
+                tmp_ready.write_bytes(b"ok\n")
+                tmp_ready.replace(ready)
 
     meta = json.loads((cache_root / "assets/meta.json").read_text(encoding="utf-8"))
     return (
@@ -157,10 +159,10 @@ def shared_reference(
         shutil.copytree(template / name, tmp_path / name)
     for name in ("first", "second"):
         (tmp_path / "primary/.git/worktrees" / name / "gitdir").write_bytes(
-            f"{tmp_path / name / '.git'}\n".encode()
+            f"{(tmp_path / name / '.git').as_posix()}\n".encode()
         )
         (tmp_path / name / ".git").write_bytes(
-            f"gitdir: {tmp_path / 'primary/.git/worktrees' / name}\n".encode()
+            f"gitdir: {(tmp_path / 'primary/.git/worktrees' / name).as_posix()}\n".encode()
         )
 
     monkeypatch.setattr(
@@ -182,16 +184,19 @@ def shared_reference(
     monkeypatch.setattr(constants, "BOOTSTRAP_SHA256", archive_sha256)
 
     assets = template / "assets"
-    store = ReferenceStore.for_checkout(tmp_path / "first")
     real_registered_worktrees = ci_reference_store.registered_worktrees
-    known_trees = {tree.resolve() for tree in store.trees}
+    worktrees_by_checkout: dict[Path, list[Path]] = {}
 
     def _cached_worktrees(checkout: Path) -> list[Path]:
-        if checkout.resolve() in known_trees:
-            return list(store.trees)
-        return real_registered_worktrees(checkout)
+        resolved = checkout.resolve()
+        cached = worktrees_by_checkout.get(resolved)
+        if cached is None:
+            cached = real_registered_worktrees(checkout)
+            worktrees_by_checkout[resolved] = cached
+        return list(cached)
 
     monkeypatch.setattr(ci_reference_store, "registered_worktrees", _cached_worktrees)
+    store = ReferenceStore.for_checkout(tmp_path / "first")
     (store.library / "genomes").mkdir(parents=True)
     shutil.copy2(
         assets / constants.BOOTSTRAP_FILENAME,

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -64,9 +65,10 @@ def _impact_fetch_repo(
                 source = git("rev-parse", "HEAD")
                 git("commit", "--allow-empty", "-qm", "Tested base")
                 base = git("rev-parse", "HEAD")
-                ready.write_text(
-                    json.dumps({"source": source, "base": base}), encoding="utf-8"
-                )
+                tmp_ready = cache_root / f".ready.{os.getpid()}.tmp"
+                with tmp_ready.open("w", encoding="utf-8") as stream:
+                    json.dump({"source": source, "base": base}, stream)
+                tmp_ready.replace(ready)
 
     meta = json.loads(ready.read_text(encoding="utf-8"))
     return repo, meta["source"], meta["base"]
