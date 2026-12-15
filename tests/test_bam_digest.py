@@ -679,9 +679,18 @@ def test_2641_samtools_without_checksum_subcommand_falls_back_to_python_decoder(
             "if args == ['checksum', '-h']:\n"
             "    sys.stderr.write(\"[main] unrecognized command 'checksum'\\n\")\n"
             "    sys.exit(1)\n"
-            "if len(args) >= 2 and args[0] == 'view' and args[1] == '-u':\n"
-            f"    res = subprocess.run([{real_samtools!r}, *args])\n"
-            "    sys.exit(res.returncode)\n"
+            "if len(args) >= 3 and args[0] == 'view' and args[1] == '-u':\n"
+            "    i = 2\n"
+            "    valid = True\n"
+            "    while i < len(args) and args[i] in ('-@', '-T', '--input-fmt-option'):\n"
+            "        if i + 1 >= len(args) or not args[i + 1]:\n"
+            "            valid = False\n"
+            "            break\n"
+            "        i += 2\n"
+            "    rest = args[i:]\n"
+            "    if valid and (rest == ['-'] or (len(rest) == 2 and rest[0] == '--' and bool(rest[1]))):\n"
+            f"        res = subprocess.run([{real_samtools!r}, *args])\n"
+            "        sys.exit(res.returncode)\n"
             "sys.stderr.write(f'unexpected samtools invocation: {args!r}\\n')\n"
             "sys.exit(2)\n"
         ),
@@ -690,7 +699,34 @@ def test_2641_samtools_without_checksum_subcommand_falls_back_to_python_decoder(
             "  printf \"[main] unrecognized command 'checksum'\\n\" >&2\n"
             "  exit 1\n"
             "fi\n"
-            'if [ "$#" -ge 2 ] && [ "$1" = "view" ] && [ "$2" = "-u" ]; then\n'
+            "validate_view() {\n"
+            '  [ "$#" -ge 3 ] && [ "$1" = "view" ] && [ "$2" = "-u" ] || return 1\n'
+            "  shift 2\n"
+            "  seen_target=0\n"
+            '  while [ "$#" -gt 0 ]; do\n'
+            '    case "$1" in\n'
+            "      -@|-T|--input-fmt-option)\n"
+            '        [ "$#" -ge 2 ] && [ -n "$2" ] || return 1\n'
+            "        shift 2\n"
+            "        ;;\n"
+            "      --)\n"
+            '        [ "$#" -eq 2 ] && [ -n "$2" ] || return 1\n'
+            "        seen_target=1\n"
+            "        return 0\n"
+            "        ;;\n"
+            "      -)\n"
+            '        [ "$#" -eq 1 ] || return 1\n'
+            "        seen_target=1\n"
+            "        return 0\n"
+            "        ;;\n"
+            "      *)\n"
+            "        return 1\n"
+            "        ;;\n"
+            "    esac\n"
+            "  done\n"
+            '  [ "$seen_target" -eq 1 ]\n'
+            "}\n"
+            'if validate_view "$@"; then\n'
             f'  exec {shlex.quote(real_samtools)} "$@"\n'
             "fi\n"
             "printf 'unexpected samtools invocation: %s\\n' \"$*\" >&2\n"

@@ -22,7 +22,7 @@ FAKE_DOCKER = """#!/bin/sh
 state="$(dirname "$0")"
 check_pid() {
   case "$1" in ""|*[!0-9]*) exit 2;; esac
-  if [ "$1" -lt 2 ] || [ "$1" -gt 2147483647 ]; then exit 2; fi
+  [ "$1" -ge 2 ] 2>/dev/null && [ "$1" -le 2147483647 ] 2>/dev/null || exit 2
 }
 case "$1" in
   run)
