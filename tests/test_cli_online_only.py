@@ -944,7 +944,9 @@ def dense_sa_wgse_bwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             'if not "%~4"=="-t" exit /b 2\n'
             'if "%~5"=="" exit /b 2\n'
             'for /f "delims=0123456789" %%A in ("%~5") do exit /b 2\n'
-            'if "%~5"=="0" exit /b 2\n'
+            'for /f "delims=0" %%A in ("%~5") do goto densify_t_ok\n'
+            "exit /b 2\n"
+            ":densify_t_ok\n"
             'if "%~6"=="" exit /b 2\n'
             'set "IDX=%~6"\n'
             'if "%IDX:~0,1%"=="-" exit /b 2\n'
@@ -993,6 +995,21 @@ def test_ref_dense_sa_build_requires_exact_sa_approval(
     main([*args, "--allow-online-only", str(sa)])
 
     assert target.read_bytes() == b"built"
+
+    bad_target = tmp_path / "bad_ref.fa"
+    bad_out = Path(f"{bad_target}.wgse-sa16")
+    import shutil
+    import subprocess
+
+    wgse_bwa = shutil.which("wgse-bwa")
+    assert wgse_bwa is not None
+    bad_run = subprocess.run(
+        [wgse_bwa, "densify-sa", "-i", "16", "-t", "00", str(bad_target)],
+        check=False,
+        capture_output=True,
+    )
+    assert bad_run.returncode == 2
+    assert not bad_out.exists()
 
 
 def test_ref_dense_sa_list_estimate_guards_online_only_sa_at_runtime(
