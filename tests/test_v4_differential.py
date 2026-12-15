@@ -10,13 +10,18 @@ CombinedKit calling ``program/microarray.py:643-644,683-692`` and mtDNA VCF
 ``program/mainwindow.py:1779-1783``.
 """
 
+import copy
 import gzip
 import hashlib
 import itertools
 import json
+import os
 import random
 import re
 import shlex
+import subprocess
+import sys
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -24,12 +29,21 @@ import pytest
 from pyliftover import LiftOver
 
 from tests.cli_helpers import run_wgsextract
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_eager_parser, install_cached_build_parser
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command, run_pipeline
 
 pytestmark = needs_htslib
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 CORPUS = Path(__file__).parent / "fixtures" / "v4_differential" / "corpus.json"
 LENGTH = 5000
@@ -38,11 +52,39 @@ LENGTH = 5000
 V44_2_PLOIDY = "* * * F 2\n* * * M 2"
 
 
-def _cases() -> dict[str, dict[str, Any]]:
+@pytest.fixture(autouse=True)
+def _fast_v4_differential_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
+
+def _vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
+    if _pysam is not None:
+        rows: list[tuple[str, ...]] = []
+        with _pysam.VariantFile(str(vcf)) as vf:
+            for rec in vf:
+                alt = ",".join(rec.alts) if rec.alts else "."
+                sample = rec.samples[0]
+                sep = "|" if sample.phased else "/"
+                gt = sep.join(
+                    "." if a is None else str(a) for a in sample.allele_indices
+                )
+                rows.append((rec.chrom, str(rec.pos), rec.ref, alt, gt))
+        return rows
+    return vcf_calls(vcf)
+
+
+@cache
+def _cached_cases() -> dict[str, dict[str, Any]]:
     return {
         case["id"]: case
         for case in json.loads(CORPUS.read_text(encoding="utf-8"))["cases"]
     }
+
+
+def _cases() -> dict[str, dict[str, Any]]:
+    return copy.deepcopy(_cached_cases())
 
 
 def _tuple(value: Any) -> Any:
@@ -101,9 +143,15 @@ def _targets(path: Path, markers: dict[str, tuple[str, int]]) -> str:
         + "".join(f"{c}\t{p}\t{rsid}\n" for rsid, (c, p) in markers.items()),
         encoding="utf-8",
     )
+    out = f"{path}.gz"
+    if _pysam is not None:
+        _pysam.tabix_compress(str(path), out, force=True)
+        path.unlink(missing_ok=True)
+        _pysam.tabix_index(out, seq_col=0, start_col=1, end_col=1, force=True)
+        return out
     run_command([get_tool_path("bgzip"), "-f", str(path)])
-    run_command([get_tool_path("tabix"), "-f", "-s1", "-b2", "-e2", f"{path}.gz"])
-    return f"{path}.gz"
+    run_command([get_tool_path("tabix"), "-f", "-s1", "-b2", "-e2", out])
+    return out
 
 
 def _templates(root: Path, rows: dict[str, tuple[str, int]]) -> None:
@@ -180,8 +228,17 @@ def _v44_2_combined_kit(
         [bcftools, "annotate", "-Oz", "-a", targets, "-c", "CHROM,POS,ID"]
         + ["-o", str(annotated), str(called)]
     )
-    query = [bcftools, "query", "-f", "%ID\t%CHROM\t%POS[\t%TGT]\n", str(annotated)]
     rows = {}
+    if _pysam is not None:
+        with _pysam.VariantFile(str(annotated)) as vf:
+            for rec in vf:
+                rsid = rec.id if rec.id is not None else "."
+                alleles = rec.samples[0].alleles
+                genotype = "".join("." if a is None else a for a in alleles)
+                genotype = "--" if genotype == ".." else "".join(sorted(genotype))
+                rows[rsid] = (rec.chrom.removeprefix("chr"), str(rec.pos), genotype)
+        return rows
+    query = [bcftools, "query", "-f", "%ID\t%CHROM\t%POS[\t%TGT]\n", str(annotated)]
     for line in run_command(query, capture_output=True).stdout.splitlines():
         rsid, chrom, pos, tgt = line.split("\t")
         genotype = tgt.replace("/", "", 1)
@@ -323,8 +380,8 @@ def test_mt_vcf_homoplasmic_and_low_depth_variants(tmp_path):
     call = [bcftools, "call", "--ploidy", "1", "-mv", "-P", "0"]
     run_pipeline([pileup, [*call, "-Oz", "-o", str(v44_2_vcf)]])
     run_command([get_tool_path("tabix"), str(v44_2_vcf)])
-    v44_2 = {int(c[1]): c[2:] for c in vcf_calls(v44_2_vcf)}
-    current = {int(c[1]): c[2:] for c in vcf_calls(tmp_path / "out" / "s_MT.vcf.gz")}
+    v44_2 = {int(c[1]): c[2:] for c in _vcf_calls(v44_2_vcf)}
+    current = {int(c[1]): c[2:] for c in _vcf_calls(tmp_path / "out" / "s_MT.vcf.gz")}
     for case_id, (_, pos) in MT_MARKERS.items():
         _assert_case(case_id, v44_2.get(pos), current.get(pos))
 
@@ -371,8 +428,8 @@ def test_indel_export_keeps_the_indels_v44_2_skipped(tmp_path):
     run_command([get_tool_path("tabix"), "-p", "vcf", str(v44_2_vcf)])
     _assert_case(
         "indel-export",
-        tuple(vcf_calls(v44_2_vcf)),
-        tuple(vcf_calls(out / f"{Path(bam).stem}_indel.vcf.gz")),
+        tuple(_vcf_calls(v44_2_vcf)),
+        tuple(_vcf_calls(out / f"{Path(bam).stem}_indel.vcf.gz")),
     )
 
 
@@ -421,9 +478,9 @@ def test_migration_guide_names_current_commands_and_parseable_examples():
     """docs/migrating-from-v4.md: every example parses and every command the
     button map names exists, so the guide fails here when the CLI changes."""
     from wgsextract_cli.cli.help import command_index
-    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.cli.parser import parse_args
 
-    parser, base = build_parser()
+    parser, base = cached_eager_parser()
     guide = (Path(__file__).parent.parent / "docs" / "migrating-from-v4.md").read_text(
         encoding="utf-8"
     )
@@ -536,6 +593,33 @@ def test_synthetic_corpus_fails_when_a_completed_fix_did_not_run(
         encoding="utf-8",
     )
     monkeypatch.setattr(corpus, "CORPUS", record)
+    real_run = subprocess.run
+
+    def _fast_pytest_run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        if (
+            isinstance(cmd, list)
+            and len(cmd) >= 3
+            and cmd[:3] == [sys.executable, "-m", "pytest"]
+            and any(tests in str(part) for part in cmd)
+        ):
+            trimmed: list[Any] = []
+            i = 0
+            while i < len(cmd):
+                if cmd[i] == "-n" and i + 1 < len(cmd):
+                    i += 2
+                    continue
+                trimmed.append(cmd[i])
+                i += 1
+            trimmed[3:3] = ["--noconftest", "-o", "addopts="]
+            env = {
+                **os.environ,
+                **(kwargs.get("env") or {}),
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            }
+            return real_run(trimmed, *args, **{**kwargs, "env": env})
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(corpus.subprocess, "run", _fast_pytest_run)
 
     assert corpus.synthetic(tmp_path / "out") == 1
     evidence = json.loads(
