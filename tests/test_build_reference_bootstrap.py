@@ -1,13 +1,17 @@
 """scripts/build_reference_bootstrap.py drops YBrowse (#509) and adds CombinedKit v5 templates (#1107)."""
 
+import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 import pytest
+
+from scripts import build_reference_bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "build_reference_bootstrap.py"
@@ -98,16 +102,45 @@ def _source(path: Path, members: dict[str, bytes] | None = None) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _build_in_process(
+    cmd: list[str], argv: list[str]
+) -> subprocess.CompletedProcess[str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    saved_argv = list(sys.argv)
+    saved_path = list(sys.path)
+    saved_cwd = os.getcwd()
+    returncode = 0
+    try:
+        sys.argv = [str(SCRIPT), *argv]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                build_reference_bootstrap.main(argv)
+            except SystemExit as exc:
+                if exc.code is None:
+                    returncode = 0
+                elif isinstance(exc.code, int):
+                    returncode = int(exc.code)
+                else:
+                    err.write(f"{exc.code}\n")
+                    returncode = 1
+    finally:
+        sys.argv[:] = saved_argv
+        sys.path[:] = saved_path
+        if os.getcwd() != saved_cwd:
+            os.chdir(saved_cwd)
+    return subprocess.CompletedProcess(cmd, returncode, out.getvalue(), err.getvalue())
+
+
 def _build(
     source: Path,
     sha: str,
     output: Path,
     *,
     templates: Path | None = None,
-) -> subprocess.CompletedProcess:
-    cmd = [
-        sys.executable,
-        str(SCRIPT),
+    subprocess_entrypoint: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    argv = [
         "--source",
         str(source),
         "--source-sha256",
@@ -118,16 +151,21 @@ def _build(
         str(output),
     ]
     if templates is None:
-        cmd.append("--no-templates")
+        argv.append("--no-templates")
     else:
-        cmd.extend(["--templates", str(templates)])
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        argv.extend(["--templates", str(templates)])
+    cmd = [sys.executable, str(SCRIPT), *argv]
+    if subprocess_entrypoint:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    return _build_in_process(cmd, argv)
 
 
 def test_bootstrap_build_drops_ybrowse_files_and_is_reproducible(tmp_path):
     source = tmp_path / "old.tar.gz"
     sha = _source(source)
-    assert _build(source, sha, tmp_path / "a").returncode == 0
+    assert (
+        _build(source, sha, tmp_path / "a", subprocess_entrypoint=True).returncode == 0
+    )
     assert _build(source, sha, tmp_path / "b").returncode == 0
     name = "wgsextract-reference-bootstrap-9.9.9.tar.gz"
     built = (tmp_path / "a" / name).read_bytes()
