@@ -13,9 +13,30 @@ from typing import Any
 import pytest
 import tomllib
 
-from wgsextract_cli.core import config
+from wgsextract_cli.core import config, file_lock
 from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.utils import WGSExtractError
+
+
+class _FastFileLockTime:
+    """Module proxy for ``file_lock.time`` that advances its monotonic clock on
+    ``sleep`` without wall-clock delays in deterministic timeout tests."""
+
+    def __init__(self) -> None:
+        self._now = time.monotonic()
+
+    def monotonic(self) -> float:
+        return self._now
+
+    def sleep(self, seconds: float) -> None:
+        self._now += max(0.0, float(seconds))
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(time, name)
+
+
+def _use_fast_lock_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_lock, "time", _FastFileLockTime())
 
 
 @pytest.fixture
@@ -115,7 +136,7 @@ def test_1230_concurrent_saves_keep_both_changes(
 def test_1230_a_crashed_savers_lock_does_not_block_saves(temp_config):
     # Issue #1230: a save interrupted by a crash leaves its lock behind.
     dead = subprocess.run(
-        [sys.executable, "-c", "import os; print(os.getpid())"],
+        [sys.executable, "-S", "-c", "import os; print(os.getpid())"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -178,20 +199,22 @@ def test_1230_a_lock_windows_would_not_let_its_maker_check_does_not_block(
     assert not lock.exists()
 
 
-def test_1230_a_lock_still_being_written_is_not_taken(temp_config):
+def test_1230_a_lock_still_being_written_is_not_taken(temp_config, monkeypatch):
+    _use_fast_lock_clock(monkeypatch)
     temp_config.with_name(".config.toml.lock").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Timed out waiting"):
         with shared_file_lock(temp_config, timeout=0.2):
             pytest.fail("took a lock its maker is still writing")
 
 
-def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config):
+def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config, monkeypatch):
     # Issue #1230: a save must fail rather than overwrite a concurrent one.
     temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
     child = _start_app_save(temp_config)
     # However long the save has taken, its owner is alive: never overtake it.
     hour_ago = time.time() - 3600
     os.utime(temp_config.with_name(".config.toml.lock"), (hour_ago, hour_ago))
+    _use_fast_lock_clock(monkeypatch)
     try:
         with pytest.raises(WGSExtractError, match="Timed out waiting"):
             with shared_file_lock(temp_config, timeout=0.2):

@@ -1,20 +1,57 @@
 """Exercise both site source checks in a fixture checkout."""
 
+from __future__ import annotations
+
+import importlib
+import io
 import json
+import os
+import runpy
 import shutil
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
 
-from tests.ci_routing_helpers import run_router
+from tests.ci_routing_helpers import stage_router
 
 CI_POLICY = True
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = Path("scripts/validate_site_sources.py")
 PAGE = "---\ntitle: 'It''s a site: example'\n---\nBody\n"
+_STAGED_MODULE_KEYS = (
+    "scripts",
+    "scripts.site_source_validation",
+    "site_source_validation",
+)
+
+
+def _env_without_pythonpath() -> dict[str, str]:
+    """Return a child environment stripped of ``PYTHONPATH`` for staged script runs."""
+    return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+
+def _run_staged_router(root: Path, base: str, *args: str) -> str:
+    """Run staged ``scripts/ci_changes.py`` as a subprocess without ``PYTHONPATH``."""
+    script = stage_router(root)
+    return subprocess.check_output(
+        [
+            sys.executable,
+            str(script),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            *args,
+        ],
+        cwd=root,
+        env=_env_without_pythonpath(),
+        text=True,
+        encoding="utf-8",
+    )
 
 
 @pytest.fixture
@@ -38,14 +75,54 @@ def sites(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run_validator(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(root / VALIDATOR)],
-        cwd=root / "site_src",
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        check=False,
+def run_validator(
+    root: Path, *, in_process: bool = True
+) -> subprocess.CompletedProcess[str]:
+    script = root / VALIDATOR
+    argv = [sys.executable, str(script)]
+    if not in_process:
+        return subprocess.run(
+            argv,
+            cwd=root / "site_src",
+            env=_env_without_pythonpath(),
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+        )
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    saved_modules = {
+        key: sys.modules[key] for key in _STAGED_MODULE_KEYS if key in sys.modules
+    }
+    returncode = 0
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(root / "site_src")
+        mp.setattr(sys, "argv", [str(script)])
+        mp.setattr(sys, "path", [str(script.parent), *sys.path])
+        for key in _STAGED_MODULE_KEYS:
+            sys.modules.pop(key, None)
+        importlib.invalidate_caches()
+        try:
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                try:
+                    runpy.run_path(str(script), run_name="__main__")
+                except SystemExit as exc:
+                    if exc.code is None:
+                        returncode = 0
+                    elif isinstance(exc.code, int):
+                        returncode = exc.code
+                    else:
+                        stderr_buf.write(f"{exc.code}\n")
+                        returncode = 1
+        finally:
+            for key in _STAGED_MODULE_KEYS:
+                if key in saved_modules:
+                    sys.modules[key] = saved_modules[key]
+                else:
+                    sys.modules.pop(key, None)
+    return subprocess.CompletedProcess(
+        argv, returncode, stdout_buf.getvalue(), stderr_buf.getvalue()
     )
 
 
@@ -63,7 +140,10 @@ def test_1707_both_site_source_gates_report_invalid_markdown(
 ) -> None:
     for root in (sites, sites / "gui"):
         (root / "site_src" / "page.md").write_text(page, encoding="utf-8")
-        result = run_validator(root)
+        # Keep one real subprocess smoke check for the CLI script entrypoint;
+        # the desktop entrypoint is subprocess-tested by test_1781_desktop_validation_still_runs_as_module.
+        use_in_process = not (error == "" and root == sites)
+        result = run_validator(root, in_process=use_in_process)
         if error:
             assert result.returncode == 1
             assert error in result.stderr
@@ -108,6 +188,7 @@ def test_1781_desktop_validation_still_runs_as_module(sites: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "scripts.validate_site_sources"],
         cwd=sites / "gui",
+        env=_env_without_pythonpath(),
         text=True,
         encoding="utf-8",
         capture_output=True,
@@ -130,6 +211,10 @@ def test_1781_shared_site_validator_runs_pages_and_policy_not_product_suites(
                 "user.email=ci@example.invalid",
                 "-c",
                 "commit.gpgsign=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
                 *args,
             ],
             cwd=sites,
@@ -148,7 +233,7 @@ def test_1781_shared_site_validator_runs_pages_and_policy_not_product_suites(
     git("add", str(validator))
     git("commit", "-qm", "Change validator")
 
-    output = run_router(sites, "HEAD^", "--ready")
+    output = _run_staged_router(sites, "HEAD^", "--ready")
     selected = dict(line.split("=", 1) for line in output.splitlines())
     assert selected["site"] == "true"
     assert selected["cli"] == "false"

@@ -1,5 +1,6 @@
 """The agent-text check keeps instruction aliases intact and their links live."""
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,44 @@ def instructions_tree(root: Path, agents: str, *, git_symlinks: bool = True) -> 
     return root
 
 
+@pytest.fixture(scope="module")
+def _git_instructions_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    tpl = tmp_path_factory.mktemp("agent-text-git-template")
+    return instructions_tree(tpl, "# Rules\n", git_symlinks=True)
+
+
+@pytest.fixture(scope="module")
+def _core_symlinks_false_clone_template(
+    tmp_path_factory: pytest.TempPathFactory, _git_instructions_template: Path
+) -> Path:
+    work = tmp_path_factory.mktemp("agent-text-clone-template")
+    origin = work / "origin"
+    shutil.copytree(_git_instructions_template, origin)
+    git(origin, "config", "user.name", "Test")
+    git(origin, "config", "user.email", "test@example.com")
+    git(
+        origin,
+        "add",
+        "AGENTS.md",
+        "gui/AGENTS.md",
+        "docs/guide.md",
+        ".agents/skills/example/SKILL.md",
+    )
+    git(origin, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial")
+    clone = work / "clone"
+    subprocess.run(
+        ["git", "-c", "core.symlinks=false", "clone", "-q", str(origin), str(clone)],
+        check=True,
+    )
+    return clone
+
+
+def _copy_instructions_tree(root: Path, template: Path, agents: str) -> Path:
+    shutil.copytree(template, root, dirs_exist_ok=True)
+    (root / "AGENTS.md").write_text(agents, encoding="utf-8")
+    return root
+
+
 def test_agent_text_check_passes_on_this_checkout() -> None:
     assert main([]) == 0
 
@@ -63,13 +102,16 @@ def test_agent_text_hook_always_runs() -> None:
     assert "files" not in hooks[0]
 
 
-def test_agent_text_check_accepts_live_links_and_aliases(tmp_path: Path) -> None:
+def test_agent_text_check_accepts_live_links_and_aliases(
+    tmp_path: Path, _git_instructions_template: Path
+) -> None:
     agents = (
         "# Rules\n\n"
         'See the [guide](docs/guide.md#long-runs "Long runs"), '
         "[again](docs/guide.md#long-runs 'Long runs') and [#1](#rules).\n"
     )
-    assert main(["--root", str(instructions_tree(tmp_path, agents))]) == 0
+    root = _copy_instructions_tree(tmp_path, _git_instructions_template, agents)
+    assert main(["--root", str(root)]) == 0
 
 
 @pytest.mark.parametrize(
@@ -91,17 +133,25 @@ def test_agent_text_check_accepts_live_links_and_aliases(tmp_path: Path) -> None
     ],
 )
 def test_agent_text_check_rejects_dead_links(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], link: str, diagnostic: str
+    tmp_path: Path,
+    _git_instructions_template: Path,
+    capsys: pytest.CaptureFixture[str],
+    link: str,
+    diagnostic: str,
 ) -> None:
-    root = instructions_tree(tmp_path, f"# Rules\n\n{link}\n")
+    root = _copy_instructions_tree(
+        tmp_path, _git_instructions_template, f"# Rules\n\n{link}\n"
+    )
     assert main(["--root", str(root)]) == 1
     assert diagnostic in capsys.readouterr().err
 
 
 def test_agent_text_check_rejects_a_copied_alias(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    _git_instructions_template: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root = instructions_tree(tmp_path, "# Rules\n")
+    root = _copy_instructions_tree(tmp_path, _git_instructions_template, "# Rules\n")
     (root / "CLAUDE.md").write_text("# Rules\n", encoding="utf-8")
     assert main(["--root", str(root)]) == 1
     assert "CLAUDE.md: must be a symlink to AGENTS.md" in capsys.readouterr().err
@@ -116,12 +166,13 @@ def test_agent_text_check_rejects_a_copied_alias(
 )
 def test_agent_text_check_rejects_missing_instruction_file_and_dangling_alias(
     tmp_path: Path,
+    _git_instructions_template: Path,
     capsys: pytest.CaptureFixture[str],
     missing: str,
     alias: str,
     target: str,
 ) -> None:
-    root = instructions_tree(tmp_path, "# Rules\n")
+    root = _copy_instructions_tree(tmp_path, _git_instructions_template, "# Rules\n")
     (root / missing).unlink()
     assert main(["--root", str(root)]) == 1
     err = capsys.readouterr().err
@@ -168,28 +219,10 @@ def test_agent_text_check_normalizes_windows_symlink_separators(
 
 @pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
 def test_agent_text_check_accepts_core_symlinks_false_clone(
-    tmp_path: Path, ending: str
+    tmp_path: Path, _core_symlinks_false_clone_template: Path, ending: str
 ) -> None:
-    origin_dir = tmp_path / "origin"
-    origin_dir.mkdir()
-    origin = instructions_tree(origin_dir, "# Rules\n")
-    git(origin, "config", "user.name", "Test")
-    git(origin, "config", "user.email", "test@example.com")
-    git(
-        origin,
-        "add",
-        "AGENTS.md",
-        "gui/AGENTS.md",
-        "docs/guide.md",
-        ".agents/skills/example/SKILL.md",
-    )
-    git(origin, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial")
-
     clone = tmp_path / "clone"
-    subprocess.run(
-        ["git", "-c", "core.symlinks=false", "clone", "-q", str(origin), str(clone)],
-        check=True,
-    )
+    shutil.copytree(_core_symlinks_false_clone_template, clone)
     for alias, target in ALIASES.items():
         alias_path = clone / alias
         assert not alias_path.is_symlink()
@@ -201,9 +234,11 @@ def test_agent_text_check_accepts_core_symlinks_false_clone(
 
 
 def test_agent_text_check_rejects_extra_lines_in_core_symlinks_false_alias(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    _git_instructions_template: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root = instructions_tree(tmp_path, "# Rules\n")
+    root = _copy_instructions_tree(tmp_path, _git_instructions_template, "# Rules\n")
     (root / ".github/copilot-instructions.md").write_bytes(b"../AGENTS.md\r\n\r\n")
     assert main(["--root", str(root)]) == 1
     assert (
@@ -213,9 +248,11 @@ def test_agent_text_check_rejects_extra_lines_in_core_symlinks_false_alias(
 
 
 def test_agent_text_check_rejects_regular_file_alias_with_target_text(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    _git_instructions_template: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root = instructions_tree(tmp_path, "# Rules\n")
+    root = _copy_instructions_tree(tmp_path, _git_instructions_template, "# Rules\n")
     git(root, "rm", "-qf", "--cached", "CLAUDE.md")
     git(root, "add", "CLAUDE.md")
     assert git(root, "ls-files", "-s", "--", "CLAUDE.md").startswith("100644 ")
