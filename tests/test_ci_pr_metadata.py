@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,84 @@ PR_EVENT = {"pull_request": {"number": 27, "head": {"sha": HEAD}}}
 QUEUE_EVENT = {
     "merge_group": {"head_ref": "refs/heads/gh-readonly-queue/main/pr-27-test"}
 }
+_QUEUE_SQUASH_CASES = (
+    (
+        "Fix loading (#27)",
+        "No prefix or issue reference needed in the queue.",
+        "",
+        False,
+    ),
+    (
+        "Generated with Claude Code (#27)",
+        "(AI): Fix loading.\n\nRefs #17",
+        "queued squash commit, line 1",
+        False,
+    ),
+    (
+        "Fix loading (#27)",
+        "(AI): Generated with Claude Code\n\nRefs #17",
+        "queued squash commit, line 3",
+        False,
+    ),
+    (
+        "Fix loading (#27)",
+        "Fix loading.\n\n---------\n\nCo-authored-by: Copilot <copilot@github.com>",
+        "queued squash commit, line 7",
+        True,
+    ),
+)
+
+
+def _fast_import_empty_commits(
+    repo: Path, entries: list[tuple[str, str, str | None]]
+) -> None:
+    """Create empty commits in ``repo`` with a single ``git fast-import`` call."""
+    chunks: list[bytes] = []
+    for index, (ref, message, parent_mark) in enumerate(entries, start=1):
+        encoded = message.encode()
+        chunks.append(
+            f"commit {ref}\n"
+            f"mark :{index}\n"
+            f"committer CI <ci@example.invalid> 1700000000 +0000\n"
+            f"data {len(encoded)}\n".encode()
+            + encoded
+            + b"\n"
+        )
+        if parent_mark is not None:
+            chunks.append(f"from {parent_mark}\n".encode())
+    chunks.append(b"done\n")
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "fast-import",
+            "--quiet",
+            "--done",
+        ],
+        cwd=repo,
+        input=b"".join(chunks),
+        check=True,
+    )
+
+
+@pytest.fixture(scope="module")
+def _queue_git_repo(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    repo = tmp_path_factory.mktemp("ci-pr-metadata-queue")
+    subprocess.run(["git", "init", "-q", "--template="], cwd=repo, check=True)
+    messages = [f"{title}\n\n{body}" for title, body, _, _ in _QUEUE_SQUASH_CASES]
+    refs = [f"refs/heads/case-{i}" for i in range(len(messages))]
+    _fast_import_empty_commits(
+        repo, [(ref, msg, None) for ref, msg in zip(refs, messages, strict=True)]
+    )
+    shas = subprocess.check_output(
+        ["git", "rev-parse", *refs], cwd=repo, text=True
+    ).splitlines()
+    return repo, dict(zip(messages, shas, strict=True))
 
 
 @pytest.mark.parametrize(
@@ -213,63 +292,21 @@ def test_2068_strip_attribution_keeps_human_trailers(
 
 @pytest.mark.parametrize(
     ("title", "body", "error", "trailer_hint"),
-    [
-        (
-            "Fix loading (#27)",
-            "No prefix or issue reference needed in the queue.",
-            "",
-            False,
-        ),
-        (
-            "Generated with Claude Code (#27)",
-            "(AI): Fix loading.\n\nRefs #17",
-            "queued squash commit, line 1",
-            False,
-        ),
-        (
-            "Fix loading (#27)",
-            "(AI): Generated with Claude Code\n\nRefs #17",
-            "queued squash commit, line 3",
-            False,
-        ),
-        (
-            "Fix loading (#27)",
-            "Fix loading.\n\n---------\n\nCo-authored-by: Copilot <copilot@github.com>",
-            "queued squash commit, line 7",
-            True,
-        ),
-    ],
+    _QUEUE_SQUASH_CASES,
 )
 def test_2068_queue_validates_squash_text_immutable_after_enqueue(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    _queue_git_repo: tuple[Path, dict[str, str]],
     title: str,
     body: str,
     error: str,
     trailer_hint: bool,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    subprocess.run(["git", "init", "-q"], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=CI",
-            "-c",
-            "user.email=ci@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=unused-hooks",
-            "commit",
-            "-qm",
-            f"{title}\n\n{body}",
-            "--allow-empty",
-        ],
-        check=True,
-    )
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    repo, shas = _queue_git_repo
+    monkeypatch.chdir(repo)
+    head = shas[f"{title}\n\n{body}"]
     queue = {"merge_group": {**QUEUE_EVENT["merge_group"], "head_sha": head}}
     event = tmp_path / "queue.json"
     event.write_text(json.dumps(queue), encoding="utf-8")
@@ -290,7 +327,7 @@ def test_2068_verbose_commit_ignores_scissors_and_git_comments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "init", "-q", "--template="], check=True)
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
     git = [
@@ -301,6 +338,10 @@ def test_2068_verbose_commit_ignores_scissors_and_git_comments(
         "user.email=ci@example.invalid",
         "-c",
         "commit.gpgsign=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
         "-c",
         f"core.hooksPath={hook_dir.as_posix()}",
         "-c",
@@ -319,23 +360,40 @@ def test_2068_verbose_commit_ignores_scissors_and_git_comments(
     path = tmp_path / "fixture.txt"
     path.write_text("https://claude.ai/chat/private-example\n", encoding="utf-8")
     subprocess.run([*git, "add", "--", path.name], check=True)
-    editor = tmp_path / "editor.py"
-    editor.write_text(
-        "from pathlib import Path\n"
-        "import sys\n"
-        "path = Path(sys.argv[1])\n"
-        "raw = path.read_text(encoding='utf-8')\n"
-        "assert '; ------------------------ >8 ------------------------' in raw\n"
-        "assert '+https://claude.ai/chat/private-example' in raw\n"
-        "path.write_text('Record fixture\\n\\n; https://claude.ai/chat/comment\\n' + raw, encoding='utf-8')\n",
-        encoding="utf-8",
-    )
+    if os.name != "nt" and shutil.which("sh") and shutil.which("grep"):
+        editor_sh = tmp_path / "editor.sh"
+        editor_sh.write_bytes(
+            b"#!/bin/sh\n"
+            b"set -eu\n"
+            b'if [ "$#" -ne 1 ]; then exit 2; fi\n'
+            b"grep -Fq -- '; ------------------------ >8 ------------------------' \"$1\" || exit 2\n"
+            b"grep -Fq -- '+https://claude.ai/chat/private-example' \"$1\" || exit 2\n"
+            b'tmp="$1.tmp.$$"\n'
+            b"printf 'Record fixture\\n\\n; https://claude.ai/chat/comment\\n' > \"$tmp\"\n"
+            b'cat "$1" >> "$tmp"\n'
+            b'mv "$tmp" "$1"\n'
+        )
+        editor_sh.chmod(0o755)
+        git_editor = shlex.quote(editor_sh.as_posix())
+    else:
+        editor = tmp_path / "editor.py"
+        editor.write_text(
+            "from pathlib import Path\n"
+            "import sys\n"
+            "path = Path(sys.argv[1])\n"
+            "raw = path.read_text(encoding='utf-8')\n"
+            "assert '; ------------------------ >8 ------------------------' in raw\n"
+            "assert '+https://claude.ai/chat/private-example' in raw\n"
+            "path.write_text('Record fixture\\n\\n; https://claude.ai/chat/comment\\n' + raw, encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        git_editor = shlex.join([Path(sys.executable).as_posix(), editor.as_posix()])
     subprocess.run(
         [*git, "commit", "-qv"],
         env=dict(
             os.environ,
             PYTHONPATH=str(Path(__file__).resolve().parents[1]),
-            GIT_EDITOR=shlex.join([Path(sys.executable).as_posix(), editor.as_posix()]),
+            GIT_EDITOR=git_editor,
         ),
         check=True,
     )
@@ -372,15 +430,19 @@ def test_pr_body_command_checks_branch_commits_since_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    git = ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid"]
-    git += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-    subprocess.run(["git", "init", "-q"], check=True)
-    subprocess.run([*git, "commit", "-qm", "Base", "--allow-empty"], check=True)
+    subprocess.run(
+        ["git", "init", "-q", "--template=", "--initial-branch=main"], check=True
+    )
+    credit = "Co-authored-by: Copilot <copilot@github.com>"
+    _fast_import_empty_commits(
+        tmp_path,
+        [
+            ("refs/heads/main", "Base", None),
+            ("refs/heads/main", f"Prepare loader\n\n{credit}", ":1"),
+        ],
+    )
     draft = tmp_path / "body.md"
     draft.write_text("(AI): Correct file loading.\n\nFixes #17\n", encoding="utf-8")
     assert main(["pr-body", str(draft), "--base", "HEAD"]) == 0
-    credit = "Co-authored-by: Copilot <copilot@github.com>"
-    message = f"Prepare loader\n\n{credit}"
-    subprocess.run([*git, "commit", "-qm", message, "--allow-empty"], check=True)
     assert main(["pr-body", str(draft), "--base", "HEAD~1"]) == 1
     assert "line 3: remove AI-tool co-author" in capsys.readouterr().err
