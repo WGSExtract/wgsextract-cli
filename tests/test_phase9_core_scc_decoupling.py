@@ -216,7 +216,26 @@ def test_2606_p9_default_network_mode_matches_central_policy() -> None:
 
     central_default = load_default_policy().network_links.network_modes.default_cli_mode
     assert _network_mode.DEFAULT_NETWORK_MODE == central_default
-    assert _network_mode.DEFAULT_NETWORK_MODE == network_policy.DEFAULT_NETWORK_MODE
+    assert network_policy.DEFAULT_NETWORK_MODE is _network_mode.DEFAULT_NETWORK_MODE
+
+
+def test_2606_p9_require_network_rejects_non_string_path_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.core import execution_context, network_policy
+    from wgsextract_cli.core._context_state import ConfigState
+
+    with execution_context.bound(
+        config=ConfigState(values={"network_mode": Path("full")}, loaded=True)
+    ):
+        assert network_policy.network_mode() == "off"
+        with pytest.raises(network_policy.NetworkRestricted):
+            network_policy.require_network("test transfer")
+
+    fake_path_mode: Any = lambda: Path("full")  # noqa: E731
+    monkeypatch.setattr(network_policy, "network_mode", fake_path_mode)
+    with pytest.raises(network_policy.NetworkRestricted):
+        network_policy.require_network("test transfer")
 
 
 def test_2606_p9_ref_library_lookup_honors_live_network_policy_and_cold_fallback(

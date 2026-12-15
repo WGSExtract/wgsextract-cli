@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.ci_changes import queue_test_targets
-from scripts.ci_select_tests import import_graph
+from scripts.ci_select_tests import import_graph, select_tests
 
 REPOSITORY_GUARD = True
 
@@ -69,7 +69,11 @@ def test_2606_p9_core_leaf_modules_stay_decoupled() -> None:
         "wgsextract_cli",
         PKG_PREFIX + "core",
         PKG_PREFIX + "core.execution_context",
+        PKG_PREFIX + "core.network_options",
     }
+    assert (PKG_PREFIX + "core._network_mode") in graph.edges[
+        PKG_PREFIX + "core.network_policy"
+    ]
 
     lookup_edges = graph.edges[PKG_PREFIX + "core.ref_library.lookup"]
     for forbidden in (
@@ -147,3 +151,16 @@ def test_2606_p9_freed_modules_stay_outside_config_and_results_sccs() -> None:
 def test_2606_p9_guard_included_in_queue_targets_for_core_changes() -> None:
     targets = queue_test_targets(["src/wgsextract_cli/core/config.py"], repository=ROOT)
     assert "tests/test_phase9_core_scc_guard.py" in targets
+
+
+def test_2606_p9_atomic_write_leaf_selects_config_workspace_and_atomic_tests() -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/core/_atomic_write.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    for expected in (
+        "tests/test_config_concurrency.py",
+        "tests/test_users_workspace.py",
+        "tests/test_atomic_safety.py",
+    ):
+        assert expected in selected, f"Missing expected selector target: {expected}"
