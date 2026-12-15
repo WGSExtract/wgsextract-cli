@@ -341,6 +341,16 @@ export async function isAnimatedImageBlob(blob: Blob, fileName: string): Promise
   if (blob.type === "image/gif" || /\.gif$/i.test(fileName)) return true;
   const prefix = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
   if (isAnimatedImageHeader(prefix, blob.type, fileName)) return true;
+  // AVIF `ftyp` box may declare compatible brands beyond the initial 64-byte prefix.
+  if (prefix.length >= 16 && bytesMatchAscii(prefix, 4, "ftyp")) {
+    const declaredSize = readUint32BE(prefix, 0);
+    const boxEnd = declaredSize === 0 ? blob.size : Math.min(blob.size, declaredSize);
+    if (boxEnd > prefix.length) {
+      const ftypBytes = new Uint8Array(await blob.slice(0, boxEnd).arrayBuffer());
+      if (isAnimatedAvifHeader(ftypBytes)) return true;
+    }
+    return false;
+  }
   if (prefix.length < 8 || prefix[0] !== 0x89 || !bytesMatchAscii(prefix, 1, "PNG")) return false;
 
   let offset = 8;
@@ -413,8 +423,14 @@ export async function decodePhotoForCrop(blob: Blob, fileName: string): Promise<
   }
 
   if (animated) {
-    const frozen = await freezeFirstFrame(img);
-    URL.revokeObjectURL(objectUrl);
+    let frozen: { objectUrl: string; image: HTMLImageElement } | null;
+    try {
+      frozen = await freezeFirstFrame(img);
+    } catch {
+      return null;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
     if (!frozen) return null;
     objectUrl = frozen.objectUrl;
     img = frozen.image;

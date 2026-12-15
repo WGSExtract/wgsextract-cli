@@ -300,11 +300,14 @@ test("#2732: isAnimatedImageBlob walks PNG chunks past 4 KiB metadata to detect 
   const staticAfter6K = new Blob([signature, ihdr, largeMetadata, idat, iend], { type: "image/png" });
   assert.equal(await isAnimatedImageBlob(staticAfter6K, "large-meta-static.png"), false);
 
-  // Animated AVIF (`avis` compatible brand in ftyp box) is also detected.
-  const avifBytes = new Uint8Array(24);
-  avifBytes[3] = 24;
+  // Animated AVIF (`avis` compatible brand in ftyp box, including past 64 bytes) is detected.
+  const avifBytes = new Uint8Array(68);
+  avifBytes[3] = 68;
   avifBytes.set(new TextEncoder().encode("ftypavif"), 4);
-  avifBytes.set(new TextEncoder().encode("avis"), 16);
+  for (let offset = 16; offset < 64; offset += 4) {
+    avifBytes.set(new TextEncoder().encode("mif1"), offset);
+  }
+  avifBytes.set(new TextEncoder().encode("avis"), 64);
   assert.equal(await isAnimatedImageBlob(new Blob([avifBytes], { type: "image/avif" }), "anim.avif"), true);
 });
 
@@ -327,11 +330,23 @@ test("#2732: decodePhotoForCrop fails closed and revokes the animated URL if fir
     }
   }
   Object.defineProperty(globalThis, "Image", { configurable: true, writable: true, value: StubImage });
+  let mode: "null-ctx" | "throw-draw" = "null-ctx";
   Object.defineProperty(globalThis, "document", {
     configurable: true,
     writable: true,
     value: {
-      createElement: () => ({ width: 0, height: 0, getContext: () => null }),
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          mode === "null-ctx"
+            ? null
+            : {
+                drawImage: () => {
+                  throw new Error("canvas drawImage failed");
+                },
+              },
+      }),
     },
   });
   Object.defineProperty(URL, "createObjectURL", {
@@ -363,6 +378,11 @@ test("#2732: decodePhotoForCrop fails closed and revokes the animated URL if fir
   const result = await decodePhotoForCrop(gifBlob, "animated.gif");
   assert.equal(result, null, "must fail closed instead of returning an unfrozen animated URL");
   assert.deepEqual(revoked, created, "must revoke the animated object URL on freeze failure");
+
+  mode = "throw-draw";
+  const thrownResult = await decodePhotoForCrop(gifBlob, "animated.gif");
+  assert.equal(thrownResult, null, "must catch thrown freeze errors and fail closed");
+  assert.deepEqual(revoked, created, "must revoke the animated object URL when freeze throws");
 });
 
 test("#2732: createLinkedTimeoutSignal forwards caller abort even when AbortSignal.any is unavailable", (t) => {
