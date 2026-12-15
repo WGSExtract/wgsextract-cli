@@ -233,9 +233,14 @@ def _v44_2_combined_kit(
             assert len(vf.header.samples) == 1
             for rec in vf:
                 rsid = rec.id if rec.id is not None else "."
-                alleles = rec.samples[0].alleles
-                genotype = "".join("." if a is None else a for a in alleles)
-                genotype = "--" if genotype == ".." else "".join(sorted(genotype))
+                sample_genotypes = [
+                    "".join("." if a is None else a for a in sample.alleles)
+                    for sample in rec.samples.values()
+                ]
+                (raw_genotype,) = sample_genotypes
+                genotype = (
+                    "--" if raw_genotype == ".." else "".join(sorted(raw_genotype))
+                )
                 rows[rsid] = (rec.chrom.removeprefix("chr"), str(rec.pos), genotype)
         return rows
     query = [bcftools, "query", "-f", "%ID\t%CHROM\t%POS[\t%TGT]\n", str(annotated)]
