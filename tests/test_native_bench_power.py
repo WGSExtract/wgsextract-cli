@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import plistlib
 import shlex
 import subprocess
 import sys
@@ -47,8 +48,9 @@ def _run_power_in_process(*argv: str) -> subprocess.CompletedProcess[str]:
 # `-i` ms whose CPU power is 3 W while the marker file exists, and 1 W otherwise,
 # with a constant 0.5 W GPU. Options before powermetrics' own: "stop=N" exits
 # after N samples, "nogpu" leaves out the GPU fields, "pace=MS" paces wall-clock
-# sampling at MS ms while recording actual elapsed time, and "fast" emits `-n`
-# one-shot check samples without sleeping.
+# sampling at MS ms while recording actual elapsed time, "fast" emits `-n`
+# one-shot check samples without sleeping, and "ready=PATH" creates PATH once
+# after enough active samples have been flushed to dominate pre-active idle.
 FAKE_POWERMETRICS = textwrap.dedent(
     """
     import plistlib, sys, time, os
@@ -56,11 +58,17 @@ FAKE_POWERMETRICS = textwrap.dedent(
     options = sys.argv[2:sys.argv.index("--samplers")]
     stop = [int(o[5:]) for o in options if o.startswith("stop=")]
     pace = [int(o[5:]) / 1000 for o in options if o.startswith("pace=")]
+    ready = [o[6:] for o in options if o.startswith("ready=")]
+    ready_path = ready[0] if ready else None
+    ready_written = False
     interval = int(sys.argv[sys.argv.index("-i") + 1]) / 1000
     step = pace[0] if pace else interval
     count = int(sys.argv[sys.argv.index("-n") + 1]) if "-n" in sys.argv else None
     fast_oneshot = "fast" in options and count is not None and not stop
     last = time.monotonic()
+    idle_s = 0.0
+    post_first_active_s = 0.0
+    active_n = 0
     if stop:
         count = stop[0]
     while count is None or count > 0:
@@ -70,13 +78,30 @@ FAKE_POWERMETRICS = textwrap.dedent(
             time.sleep(step)
             now = time.monotonic()
             seconds, last = now - last, now
-        cpu_mw = 3000 if os.path.exists(marker) else 1000
-        processor = {"cpu_energy": round(cpu_mw * seconds), "ane_energy": 0}
+        elapsed_ns = int(seconds * 1e9)
+        elapsed_s = elapsed_ns / 1e9
+        active = os.path.exists(marker)
+        cpu_mw = 3000.0 if active else 1000.0
+        processor = {"cpu_energy": cpu_mw * elapsed_s, "ane_energy": 0.0}
         if "nogpu" not in options:
-            processor["gpu_energy"] = round(500 * seconds)
-        sample = {"elapsed_ns": int(seconds * 1e9), "processor": processor}
+            processor["gpu_energy"] = 500.0 * elapsed_s
+        sample = {"elapsed_ns": elapsed_ns, "processor": processor}
         sys.stdout.buffer.write(plistlib.dumps(sample) + b"\\0")
         sys.stdout.flush()
+        if active:
+            active_n += 1
+            if active_n > 1:
+                post_first_active_s += elapsed_s
+            if (
+                ready_path
+                and not ready_written
+                and active_n >= 4
+                and post_first_active_s >= max(0.3, 2.5 * idle_s)
+            ):
+                open(ready_path, "w", encoding="utf-8").close()
+                ready_written = True
+        else:
+            idle_s += elapsed_s
         count = None if count is None else count - 1
     """
 )
@@ -95,17 +120,93 @@ def read_report(path: Path) -> dict[str, str]:
     )
 
 
+def test_integrate_and_report_compute_exact_gross_and_net_energy() -> None:
+    module = _power_module()
+    raw_samples = [
+        # Idle baseline over [0.0, 1.0]: 1.0 W CPU, 0.5 W GPU.
+        (0.5, 0.5, 1000.0, 500.0),
+        # Straddles started=1.0 ([0.5, 1.5]): 0.5 s idle inside the run window.
+        (1.5, 1.0, 1000.0, 500.0),
+        # Long active interior ([1.5, 13.5]): 12.0 s at 3.0 W CPU, 0.5 W GPU.
+        (13.5, 12.0, 3000.0, 500.0),
+        # Straddles ended=15.0 ([13.5, 15.5]): 1.5 s active inside the run window.
+        (15.5, 2.0, 3000.0, 500.0),
+    ]
+    stream = module.PlistStream()
+    samples = []
+    for end, seconds, cpu_mw, gpu_mw in raw_samples:
+        elapsed_ns = int(seconds * 1e9)
+        elapsed_s = elapsed_ns / 1e9
+        plist_bytes = (
+            plistlib.dumps(
+                {
+                    "elapsed_ns": elapsed_ns,
+                    "processor": {
+                        "cpu_energy": cpu_mw * elapsed_s,
+                        "gpu_energy": gpu_mw * elapsed_s,
+                        "ane_energy": 0.0,
+                    },
+                }
+            )
+            + b"\0"
+        )
+        plists = stream.feed(plist_bytes)
+        assert len(plists) == 1
+        samples.append(module.to_sample(plists[0], end))
+
+    idle = module.integrate(samples, 0.0, 1.0)
+    run_energy = module.integrate(samples, 1.0, 15.0)
+    fields = module.report(run_energy, 14.0, idle)
+
+    assert float(fields["coverage"]) == pytest.approx(1.0, abs=1e-4)
+    assert float(fields["idle_cpu_w"]) == pytest.approx(1.0, abs=1e-3)
+    assert float(fields["idle_package_w"]) == pytest.approx(1.5, abs=1e-3)
+    assert float(fields["mean_package_w"]) == pytest.approx(48.0 / 14.0, abs=1e-3)
+    # 13.5 s of +2 W CPU above idle = 27.0 W*s; constant 0.5 W GPU nets to 0.0.
+    assert float(fields["net_cpu_wh"]) * 3600 == pytest.approx(27.0, abs=0.05)
+    assert float(fields["net_gpu_wh"]) * 3600 == pytest.approx(0.0, abs=1e-4)
+
+    # Uncovered gap [1.0, 1.5] scales active samples to full 14.0 s at mean power.
+    partial_energy = module.integrate(samples[2:], 1.0, 15.0)
+    partial_fields = module.report(partial_energy, 14.0, idle)
+    assert float(partial_fields["coverage"]) == pytest.approx(13.5 / 14.0, abs=1e-4)
+    assert float(partial_fields["net_cpu_wh"]) * 3600 == pytest.approx(28.0, abs=0.05)
+    assert float(partial_fields["net_gpu_wh"]) * 3600 == pytest.approx(0.0, abs=1e-4)
+
+
 def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
-    cmd, marker = fake_powermetrics(tmp_path, "pace=20")
-    # The command draws 2 W more CPU power for 0.25 s, prints, and fails with 3.
-    command = (
-        f"import pathlib, time; m = pathlib.Path({str(marker)!r}); m.touch(); "
-        "time.sleep(0.25); m.unlink(); print('alignments'); raise SystemExit(3)"
+    ready = tmp_path / "ready"
+    cmd, marker = fake_powermetrics(tmp_path, "pace=20", f"ready={ready}")
+    # Touch the marker immediately and wait until fake_powermetrics publishes
+    # the one-shot ready marker once active (3 W) samples dominate any startup
+    # idle delay, then hold active briefly so power.py's pipe reader drains the
+    # active window before exit. Leave the marker present through exit so the
+    # trailing sample covering `ended` also stays active.
+    workload = tmp_path / "workload.py"
+    workload.write_text(
+        textwrap.dedent(
+            """
+            import os, sys, time
+
+            marker, ready_path = sys.argv[1:3]
+            open(marker, "w", encoding="utf-8").close()
+            deadline = time.monotonic() + 30.0
+            while not os.path.exists(ready_path):
+                if time.monotonic() > deadline:
+                    raise SystemExit("timed out waiting for active power samples")
+                time.sleep(0.01)
+            time.sleep(0.1)
+            print("alignments")
+            raise SystemExit(3)
+            """
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "run"
     result = subprocess.run(
         [sys.executable, str(POWER), "run", "--cmd", cmd, "--interval", "100"]
-        + ["--idle", "0.12", "--out", str(out), "--", sys.executable, "-c", command],
+        + ["--idle", "0.12", "--out", str(out), "--"]
+        + [sys.executable, "-S", str(workload), str(marker), str(ready)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -122,7 +223,8 @@ def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
     # Gross energy is everything drawn during the run, net only the 2 W extra.
     gross_package_w = float(report["package_wh"]) * 3600 / run_s
     assert gross_package_w > 2.5
-    assert float(report["net_cpu_wh"]) * 3600 == pytest.approx(0.5, rel=0.3)
+    net_cpu_ws = float(report["net_cpu_wh"]) * 3600
+    assert run_s < net_cpu_ws <= 2.0 * run_s * 1.05 + 0.05
     assert float(report["net_gpu_wh"]) * 3600 == pytest.approx(0.0, abs=0.05)
 
 

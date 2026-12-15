@@ -225,6 +225,24 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                     orphan.kill()
 
 
+def _read_pid_pair(path: Path, deadline: float) -> tuple[int, int]:
+    """Read ``"<launcher_pid> <child_pid>"`` while tolerating transient Windows
+    sharing/antivirus ``PermissionError`` locks right after the writer closes
+    the file."""
+    while True:
+        try:
+            parts = path.read_text(encoding="utf-8").split()
+            if len(parts) == 2:
+                return int(parts[0]), int(parts[1])
+        except (FileNotFoundError, PermissionError, ValueError):
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Expected two PIDs in {path}, got {parts!r}")
+        time.sleep(0.01)
+
+
 @pytest.mark.parametrize(
     ("detached", "stream", "pool_wait"),
     [
@@ -248,23 +266,39 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
     ],
 )
 def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
-    tmp_path, detached, stream, pool_wait
-):
+    tmp_path: Path, detached: bool, stream: bool, pool_wait: str
+) -> None:
     pids = tmp_path / "pids"
+    ready = tmp_path / "ready"
+    stop = tmp_path / "stop"
     interrupt = tmp_path / "interrupt"
     closing_pool = tmp_path / "closing-pool"
+    # Write and close the PID file before touching a separate readiness marker
+    # (without MoveFileExW/replace on ``pids``) so Windows never observes a
+    # DELETE-access rename handle when the parent opens ``pids`` for reading.
     child = (
-        "import os, signal, sys, time; from pathlib import Path; "
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-        f"p = Path({str(pids)!r}); "
-        "p.with_suffix('.new').write_text(sys.argv[1] + ' ' + str(os.getpid())); "
-        "p.with_suffix('.new').replace(p); time.sleep(60)"
+        "import os, signal, sys, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "Path(sys.argv[2]).write_text("
+        "sys.argv[1] + ' ' + str(os.getpid()), encoding='utf-8')\n"
+        "Path(sys.argv[3]).write_text('1', encoding='utf-8')\n"
+        "stop = Path(sys.argv[4])\n"
+        "end = time.monotonic() + 60\n"
+        "while not stop.exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.05)\n"
     )
     launcher = (
-        "import os, subprocess, sys, time; "
-        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())], "
-        f"start_new_session={detached}); "
-        f"time.sleep({60 if detached else 0})"
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid()), "
+        "sys.argv[1], sys.argv[2], sys.argv[3]], "
+        f"start_new_session={detached})\n"
+        f"if {detached}:\n"
+        "    stop = Path(sys.argv[3])\n"
+        "    end = time.monotonic() + 60\n"
+        "    while not stop.exists() and time.monotonic() < end:\n"
+        "        time.sleep(0.05)\n"
     )
     script = textwrap.dedent(
         f"""
@@ -277,7 +311,14 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
         from wgsextract_cli.core.utils import popen, run_command
 
         def run_tool():
-            command = [sys.executable, "-c", {launcher!r}]
+            command = [
+                sys.executable,
+                "-c",
+                {launcher!r},
+                {str(pids)!r},
+                {str(ready)!r},
+                {str(stop)!r},
+            ]
             if {stream}:
                 tool = popen(command, stdout=subprocess.PIPE)
                 try:
@@ -326,11 +367,20 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
         try:
             deadline = time.monotonic() + 15
             while (
-                not pids.exists()
-                or (pool_wait == "shutdown" and not closing_pool.exists())
-            ) and time.monotonic() < deadline:
+                (
+                    not ready.exists()
+                    or (pool_wait == "shutdown" and not closing_pool.exists())
+                )
+                and time.monotonic() < deadline
+                and cli.poll() is None
+            ):
                 time.sleep(0.01)
-            launcher_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
+            if not ready.exists():
+                stderr = cli.communicate(timeout=2)[1] if cli.poll() is not None else ""
+                pytest.fail(
+                    f"descendant did not publish PIDs (cli poll={cli.poll()}): {stderr}"
+                )
+            launcher_pid, child_pid = _read_pid_pair(pids, deadline)
             if pool_wait == "shutdown":
                 assert closing_pool.exists()
             while (
@@ -356,13 +406,39 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
             assert not _process_live(child_pid)
             assert not _process_live(launcher_pid)
         finally:
+            with suppress(OSError):
+                stop.write_text("1", encoding="utf-8")
             if cli.poll() is None:
                 cli.kill()
-            if pids.exists():
-                for pid in map(int, pids.read_text(encoding="utf-8").split()):
-                    if _process_live(pid):
-                        with suppress(psutil.NoSuchProcess):
-                            psutil.Process(pid).kill()
+            with suppress(subprocess.TimeoutExpired):
+                cli.wait(timeout=5)
+
+
+def test_1746_read_pid_pair_retries_transient_windows_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pids = tmp_path / "pids"
+    pids.write_text("4242 4343", encoding="utf-8")
+    real_read_text = Path.read_text
+    attempts = 0
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        nonlocal attempts
+        if self == pids and attempts < 2:
+            attempts += 1
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert _read_pid_pair(pids, time.monotonic() + 2) == (4242, 4343)
+    assert attempts == 2
+
+    def always_locked(self: Path, *args: object, **kwargs: object) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", always_locked)
+    with pytest.raises(PermissionError):
+        _read_pid_pair(pids, time.monotonic() + 0.03)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")

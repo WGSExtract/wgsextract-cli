@@ -254,7 +254,7 @@ async function spawnPreview(
   signal,
   args,
   headers,
-  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false } = {}
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, env = {} } = {}
 ) {
   if (signal.aborted) throw createStartupError("Preview aborted before start");
   const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
@@ -370,6 +370,7 @@ async function spawnPreview(
       // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
       child = spawn(process.execPath, devArgs, {
         cwd: root,
+        env: { ...process.env, WGSE_DEV_BUILD: "0", ...env },
         detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe", "ipc"],
       });
@@ -439,10 +440,11 @@ export async function startPreview(
   t,
   args = ["--mock-speed", "10"],
   headers = {},
-  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, reuse = true } = {}
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, reuse = true, env } = {}
 ) {
   if (t.signal.aborted) throw createStartupError("Preview aborted before start");
   const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
+  const hasCustomEnv = Boolean(env && Object.keys(env).length > 0);
   const canReuse =
     reuse &&
     useBundle &&
@@ -451,6 +453,7 @@ export async function startPreview(
     !hasFixedPortArg(args) &&
     !pickPort &&
     !isRealApiArgs(args) &&
+    !hasCustomEnv &&
     Object.keys(headers).length === 0;
 
   if (canReuse) {
@@ -514,6 +517,7 @@ export async function startPreview(
     startRetries,
     pickPort,
     dev,
+    env,
   });
   const onAbort = () => {
     instance.abort();

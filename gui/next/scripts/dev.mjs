@@ -9,6 +9,7 @@ import { build, createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
 import { createHostAllowlist } from "./allowed-hosts.mjs";
 import { guidedAncestryBody } from "./mock-ancestry.mjs";
+import { injectPreviewFlagsHtml } from "./preview-html.mjs";
 import { formatToolResponse } from "./preview-tools.mjs";
 import { connectRealApi } from "./real-api.mjs";
 
@@ -146,6 +147,7 @@ if (values["warm-cache"]) {
     vite = await createServer({
       root,
       cacheDir: targetCacheDir,
+      define: { __WGSE_DEV_BUILD__: "null" },
       optimizeDeps: { holdUntilCrawlEnd: false },
       plugins: [{ name: "next-preview-api" }],
       server: { middlewareMode: true, ws: false, watch: null },
@@ -220,12 +222,7 @@ function loadStaticBundle(dir, flags) {
         const ext = path.extname(entry.name);
         let body = readFileSync(fullPath);
         if (urlPath === "/next/index.html") {
-          const script = `<script>globalThis.__WGSE_PREVIEW_FLAGS__=${JSON.stringify(flags)};</script>`;
-          const html = body.toString("utf8");
-          body = Buffer.from(
-            html.includes("<head>") ? html.replace("<head>", `<head>${script}`) : `${script}${html}`,
-            "utf8"
-          );
+          body = Buffer.from(injectPreviewFlagsHtml(body.toString("utf8"), flags), "utf8");
         }
         files.set(urlPath, {
           body,
