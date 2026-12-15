@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_EXCEPTION, Future
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from email.message import Message
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, IncompleteRead
@@ -109,6 +110,23 @@ class RemoteChanged(Exception):
 
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]+)-([0-9]+)/([0-9]+|\*)")
 _DIGITS = re.compile(r"[0-9]+")
+_MDTM_TOKEN = re.compile(r"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d+))?")
+
+
+def normalize_ftp_mdtm(value: str) -> str:
+    """Validate and normalize an RFC 3659 MDTM timestamp preserving subsecond digits."""
+    raw = value.strip()
+    match = _MDTM_TOKEN.fullmatch(raw)
+    if not match:
+        return ""
+    year, month, day, hour, minute, second = (int(p) for p in match.groups()[:6])
+    try:
+        datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    whole = "".join(match.groups()[:6])
+    frac = (match.group(7) or "").rstrip("0")
+    return f"{whole}.{frac}" if frac else whole
 
 
 def _strong_etag(value: str) -> str:
@@ -165,6 +183,7 @@ class Revision:
     size: int | None = None
     etag: str = ""
     last_modified: str = ""
+    mdtm: str = ""
     shown_etag: str = field(default="", compare=False, repr=False)
     shown_last_modified: str = field(default="", compare=False, repr=False)
 
@@ -182,6 +201,7 @@ class Revision:
             size,
             _strong_etag(etag),
             _strong_date(last_modified, headers.get("Date") or ""),
+            "",
             etag,
             last_modified,
         )
@@ -192,6 +212,7 @@ class Revision:
             return None
         size, etag = record.get("size"), record.get("etag", "")
         last_modified = record.get("last_modified", "")
+        mdtm = record.get("mdtm", "")
         if not (size is None or (type(size) is int and size >= 0)):
             return None
         # Only what from_headers keeps: these are sent back in If-Range.
@@ -201,18 +222,23 @@ class Revision:
             last_modified
         ):
             return None
-        return cls(size, etag, last_modified)
+        if not isinstance(mdtm, str) or (mdtm and normalize_ftp_mdtm(mdtm) != mdtm):
+            return None
+        return cls(size, etag, last_modified, mdtm)
 
     def to_json(self) -> dict[str, int | str | None]:
-        return {
+        out: dict[str, int | str | None] = {
             "size": self.size,
             "etag": self.etag,
             "last_modified": self.last_modified,
         }
+        if self.mdtm:
+            out["mdtm"] = self.mdtm
+        return out
 
     @property
     def validator(self) -> str:
-        return self.etag or self.last_modified
+        return self.etag or self.last_modified or self.mdtm
 
     def same_as(self, other: Revision) -> bool:
         """``other`` names this version by the same validator and size."""
@@ -233,6 +259,8 @@ class Revision:
         last_modified = other.shown_last_modified or other.last_modified
         if self.last_modified and last_modified:
             return self.last_modified != last_modified
+        if self.mdtm and other.mdtm:
+            return self.mdtm != other.mdtm
         return False
 
 
