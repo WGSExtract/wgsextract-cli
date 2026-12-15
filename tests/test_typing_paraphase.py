@@ -97,7 +97,10 @@ while [ $# -gt 0 ]; do
         -g) g="$2"; shift 2 ;;
         --samtools) st="$2"; shift 2 ;;
         -t|--genome|--minimap2) shift 2 ;;
-        *) shift ;;
+        *)
+            printf 'paraphase: error: unrecognized arguments: %s\\n' "$1" >&2
+            exit 2
+            ;;
     esac
 done
 "$st" view -c -T "$r" "$b" chr1:1-300 >/dev/null

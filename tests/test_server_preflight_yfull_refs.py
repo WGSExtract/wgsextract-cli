@@ -271,7 +271,7 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
     genomes.mkdir(parents=True)
     # Install a GRCh38 FASTA to prove preflight does not silently accept another build.
     other_fasta = genomes / "hs38.fa"
-    other_fasta.write_text(">chr1\n" + "A" * 100 + "\n", encoding="utf-8")
+    other_fasta.write_bytes(b">chr1\n" + b"A" * 100 + b"\n")
     _bind_default_library(ref_lib, monkeypatch)
 
     grch38_bam = _sam_to_bam(
@@ -341,11 +341,10 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
 
         # Installing T2T CHM13 v2.0 with .fai/.gzi but no .dict blocks preflight.
         plain_t2t = tmp_path / "chm13v2.0.fa"
-        plain_t2t.write_text(">chrY\n" + "A" * 100 + "\n", encoding="utf-8")
+        plain_t2t.write_bytes(b">chrY\n" + b"A" * 100 + b"\n")
         t2t_gz = genomes / "chm13v2.0.fa.gz"
-        with t2t_gz.open("wb") as out_fh:
-            run_command(["bgzip", "-c", str(plain_t2t)], stdout=out_fh)
-        run_command(["samtools", "faidx", str(t2t_gz)])
+        _bgzip_bytes(plain_t2t.read_bytes(), t2t_gz)
+        _faidx(t2t_gz)
         status, missing_dict_report = client.request(
             "POST",
             "/estimate",
@@ -546,7 +545,7 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
         assert "repair" not in errors[0] and "repair_op" not in errors[0]
 
         plain_t2t = tmp_path / "chm13v2.0.fa"
-        plain_t2t.write_text(">chrY\n" + "A" * 100 + "\n", encoding="utf-8")
+        plain_t2t.write_bytes(b">chrY\n" + b"A" * 100 + b"\n")
         _write_bgzf_fasta(plain_t2t, t2t_gz)
 
         def _unreadable(_path: str) -> bool:
@@ -893,7 +892,7 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
     genomes = ref_lib / "genomes"
     genomes.mkdir(parents=True)
     plain_t2t = tmp_path / "chm13v2.0.fa"
-    plain_t2t.write_text(">chrY\n" + "A" * 200 + "\n", encoding="utf-8")
+    plain_t2t.write_bytes(b">chrY\n" + b"A" * 200 + b"\n")
     _write_bgzf_fasta(plain_t2t, genomes / "chm13v2.0.fa.gz")
     _bind_default_library(ref_lib, monkeypatch)
 

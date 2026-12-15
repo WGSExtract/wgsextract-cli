@@ -99,28 +99,10 @@ class _Server:
             daemon=True,
         ).start()
 
-    def reset(self) -> None:
-        self.drop = {}
-        self.busy = {}
-        self.ignore_ranges = False
-        self.requests = []
-        self.path = f"/{secrets.token_hex(8)}/big.bin"
-        self.url = f"http://127.0.0.1:{self.httpd.server_port}{self.path}"
-
-
-@pytest.fixture(scope="module")
-def _shared_server():
-    srv = _Server()
-    try:
-        yield srv
-    finally:
-        srv.httpd.shutdown()
-        srv.httpd.server_close()
-
 
 @pytest.fixture
-def server(monkeypatch, _shared_server):
-    _shared_server.reset()
+def server(monkeypatch):
+    srv = _Server()
     monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
@@ -131,7 +113,9 @@ def server(monkeypatch, _shared_server):
     )
     monkeypatch.setattr(downloads, "restore_cached_download", lambda *a, **k: False)
     monkeypatch.setattr(downloads, "store_download_in_dev_cache", lambda *a, **k: None)
-    return _shared_server
+    yield srv
+    srv.httpd.shutdown()
+    srv.httpd.server_close()
 
 
 def test_large_file_comes_in_pieces(server, tmp_path):

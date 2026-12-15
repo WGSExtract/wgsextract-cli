@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import itertools
 import shutil
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,43 @@ def _shared_vcf_sort_server(
     work.mkdir()
     with _serve(root, [work]) as client:
         yield client, work
+
+
+def _drain_active_jobs(client: Client) -> None:
+    """Cancel and await any queued or running daemon jobs before folder cleanup."""
+    status, body = client.request("GET", "/jobs")
+    if status != 200 or not isinstance(body, dict):
+        return
+    active = [
+        job["id"]
+        for job in body.get("jobs", [])
+        if isinstance(job, dict)
+        and isinstance(job.get("id"), str)
+        and job.get("status") in {"queued", "running"}
+    ]
+    for job_id in active:
+        client.request("DELETE", f"/jobs/{job_id}")
+    deadline = time.monotonic() + 15.0
+    for job_id in active:
+        while time.monotonic() < deadline:
+            remaining = max(1, int(deadline - time.monotonic()))
+            st, rec = client.request("GET", f"/jobs/{job_id}?wait={remaining}")
+            if st != 200 or not isinstance(rec, dict):
+                break
+            if rec.get("status") not in {"queued", "running"}:
+                break
+
+
+@contextlib.contextmanager
+def _per_test_folder(client: Client, work: Path) -> Iterator[Path]:
+    folder = work / f"Ada{next(_FOLDER_SEQ)}"
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        _drain_active_jobs(client)
+        if folder.exists():
+            shutil.rmtree(folder)
 
 
 _HEADER = (
@@ -124,17 +163,6 @@ def _read_records(vcf_path: Path) -> list[tuple[str, int]]:
     return records
 
 
-def _index_record_count(vcf_path: Path) -> int:
-    if _pysam is not None and Path(f"{vcf_path}.tbi").is_file():
-        with _pysam.TabixFile(str(vcf_path)) as tbx:
-            return sum(sum(1 for _ in tbx.fetch(chrom)) for chrom in tbx.contigs)
-    return int(
-        run_command(
-            ["bcftools", "index", "-n", vcf_path], capture_output=True
-        ).stdout.strip()
-    )
-
-
 @needs_tools("bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize(
     ("kind", "filename"),
@@ -165,7 +193,12 @@ def test_vcf_sort_sorts_and_indexes_unsorted_inputs_without_modifying_source(
         ("chr2", 25),
         ("chr2", 50),
     ]
-    assert _index_record_count(sorted_vcf) == 4
+    assert (
+        run_command(
+            ["bcftools", "index", "-n", sorted_vcf], capture_output=True
+        ).stdout.strip()
+        == "4"
+    )
     vcf_record = next(r for r in result.outputs if r.role == "sorted_vcf")
     assert vcf_record.metrics["records"] == 4
 
@@ -227,7 +260,14 @@ def test_vcf_sort_handles_large_unsorted_vcf_with_bounded_memory_and_temp_dir(
     assert sorted_vcf.is_file()
     assert Path(f"{sorted_vcf}.tbi").is_file()
     assert is_bgzf(str(sorted_vcf))
-    assert _index_record_count(sorted_vcf) == count
+    assert (
+        int(
+            run_command(
+                ["bcftools", "index", "-n", sorted_vcf], capture_output=True
+            ).stdout.strip()
+        )
+        == count
+    )
     # Bounded scratch directory must not leak temporary sort files.
     assert list(scratch.iterdir()) == []
     records = _read_records(sorted_vcf)
@@ -275,9 +315,7 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
     _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
     client, work = _shared_vcf_sort_server
-    folder = work / f"Ada{next(_FOLDER_SEQ)}"
-    folder.mkdir()
-    try:
+    with _per_test_folder(client, work) as folder:
         source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
         before = source.read_bytes()
 
@@ -359,8 +397,6 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
         assert sorted_entry["sources_complete"] is True
         # Original no longer offers quick_sort now that the sorted copy exists.
         assert "quick_sort" not in files[filename]["readiness"]
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
 
 
 @needs_tools("bgzip")
@@ -370,13 +406,9 @@ def test_server_library_generated_name_vcf_gets_no_sort_fix(
     # A name matching a WGS Extract output pattern ("_bgzf") makes the file
     # generated, and generated files are not flagged for fixes.
     client, work = _shared_vcf_sort_server
-    folder = work / f"Ada{next(_FOLDER_SEQ)}"
-    folder.mkdir()
-    try:
+    with _per_test_folder(client, work) as folder:
         _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
         status, library = client.request("GET", "/library?include_unlisted=1")
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
 
     assert status == 200
     [entry] = library["people"][0]["files"]
@@ -460,9 +492,7 @@ def test_server_library_quick_sort_succeeds_without_contig_lines(
     _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
     client, work = _shared_vcf_sort_server
-    folder = work / f"Ada{next(_FOLDER_SEQ)}"
-    folder.mkdir()
-    try:
+    with _per_test_folder(client, work) as folder:
         source = _write_vcf(
             folder / filename, _HEADER_NO_CONTIGS + _UNSORTED_RECORDS, kind
         )
@@ -484,8 +514,6 @@ def test_server_library_quick_sort_succeeds_without_contig_lines(
         expected_name = "no_contigs_sorted.vcf.gz"
         assert files[expected_name]["status"] == "ready"
         assert files[expected_name]["readiness"]["index"] == "present"
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.mark.parametrize(
