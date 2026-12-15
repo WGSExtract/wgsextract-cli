@@ -157,7 +157,7 @@ def genome(tmp_path_factory):
     cache_dir = shared_basetemp_cache(tmp_path_factory, "bam-commands-genome")
 
     def _build(root: Path) -> None:
-        ref = _write_ref(root / "ref.fa", seqs)
+        _write_ref(root / "ref.fa", seqs)
 
         def at(contig: str, pos: int) -> str:
             return seqs[contig][pos - 1 : pos + 49]
@@ -188,9 +188,6 @@ def genome(tmp_path_factory):
             f"u0\t141\t*\t0\t0\t*\t*\t0\t0\t{'G' * 50}\t{QUAL}\t{rg}",
         ]  # fmt: skip
         bam = _write_bam(lines, root / "s.bam")
-        cram = root / "s.cram"
-        run_command(["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), bam])
-        run_command(["samtools", "index", str(cram)])
         run_command(["samtools", "sort", "-n", "-o", str(root / "n.bam"), bam])
         broken = root / "broken.bam"
         shutil.copy2(bam, broken)
@@ -200,7 +197,7 @@ def genome(tmp_path_factory):
 
     root = atomic_fixture_cache(
         cache_dir,
-        b"bam-commands-genome-v1",
+        b"bam-commands-genome-v2",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
         names=(
@@ -208,8 +205,6 @@ def genome(tmp_path_factory):
             "ref.fa.fai",
             "s.bam",
             "s.bam.bai",
-            "s.cram",
-            "s.cram.crai",
             "n.bam",
             "broken.bam",
             "split_rg/a.bam",
@@ -258,7 +253,14 @@ def _records(path, ref: str | None = None) -> list[tuple[str, ...]]:
         rows: list[tuple[str, ...]] = []
         with _pysam.AlignmentFile(str(path), mode, **kwargs) as aln:
             for read in aln.fetch(until_eof=True):
-                rg = f"RG:Z:{read.get_tag('RG')}" if read.has_tag("RG") else ""
+                rg = next(
+                    (
+                        f"{tag}:{vtype}:{val}"
+                        for tag, val, vtype in read.get_tags(with_value_type=True)
+                        if tag == "RG"
+                    ),
+                    "",
+                )
                 pos = (
                     str(read.reference_start + 1) if read.reference_start >= 0 else "0"
                 )
@@ -394,8 +396,10 @@ def _copy(genome, tmp_path: Path, *with_index: str) -> Path:
 
 def _cram(genome, tmp_path: Path) -> Path:
     cram = tmp_path / "s.cram"
-    shutil.copy2(genome["root"] / "s.cram", cram)
-    shutil.copy2(genome["root"] / "s.cram.crai", f"{cram}.crai")
+    run_command(
+        ["samtools", "view", "-C", "-T", genome["ref"], "-o", str(cram), genome["bam"]]
+    )
+    run_command(["samtools", "index", str(cram)])
     return cram
 
 
@@ -956,7 +960,9 @@ def test_to_bam_of_cram_without_its_reference_leaves_no_partial_bam(
     ref = Path(genome["ref"])
     for p in ref.parent.glob("ref.fa*"):
         shutil.copy(p, hidden / p.name)
-    header = _samtools("view", "-H", str(cram)).replace(str(ref), "/nonexistent/ref.fa")
+    raw_header = _samtools("view", "-H", str(cram))
+    assert str(ref) in raw_header
+    header = raw_header.replace(str(ref), "/nonexistent/ref.fa")
     (tmp_path / "h.sam").write_text(header, encoding="utf-8")
     moved = tmp_path / "m.cram"
     with open(moved, "wb") as f:

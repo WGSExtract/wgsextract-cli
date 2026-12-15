@@ -2,6 +2,7 @@ import io
 import json
 import os
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
 from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
+from scripts.ci_test_tiers import shared_fake_data
 
 CI_POLICY = True
 
@@ -18,9 +20,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def pytester(pytester: pytest.Pytester) -> pytest.Pytester:
+def pytester(pytester: pytest.Pytester) -> Iterator[pytest.Pytester]:
     pytester.makeini("[pytest]\naddopts = --disable-plugin-autoload")
-    return pytester
+    shared_fake_data.cache_clear()
+    try:
+        yield pytester
+    finally:
+        shared_fake_data.cache_clear()
 
 
 @pytest.fixture(autouse=True)

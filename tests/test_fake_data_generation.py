@@ -7,8 +7,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from argparse import Namespace
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -45,13 +47,50 @@ SCALED_HG38 = {f"chr{i}": 500000 + i * 1000 for i in range(1, 23)} | {
 }
 
 
-def _env_allows_intercept(env: object) -> bool:
+def _resolve_path_env(env: object) -> tuple[bool, str | None]:
     if env is None:
-        return True
+        return True, None
     if not isinstance(env, Mapping):
-        return False
-    env_path = env.get("PATH")
-    return env_path is None or env_path == os.environ.get("PATH")
+        return False, None
+    path_val = env.get("PATH")
+    if "PATH" not in env or not isinstance(path_val, str):
+        return False, None
+    return True, path_val
+
+
+@contextmanager
+def _guard_terminate_trees(fake_types: tuple[type, ...]) -> Iterator[None]:
+    """Handle synthetic in-process handles across all wgsextract_cli.* aliases."""
+    orig = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real: list[Any] = []
+        for proc in processes:
+            if isinstance(proc, fake_types):
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            orig(real)
+
+    def _project_modules() -> list[Any]:
+        return [
+            mod
+            for name, mod in list(sys.modules.items())
+            if mod is not None
+            and (name == "wgsextract_cli" or name.startswith("wgsextract_cli."))
+        ]
+
+    for mod in _project_modules():
+        if getattr(mod, "terminate_trees", None) is orig:
+            mod.terminate_trees = _safe_terminate
+    try:
+        yield
+    finally:
+        for mod in _project_modules():
+            if getattr(mod, "terminate_trees", None) is _safe_terminate:
+                mod.terminate_trees = orig
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -81,14 +120,15 @@ def _fast_faidx_region_queries() -> Iterator[None]:
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
+        env_ok, path_env = _resolve_path_env(kwargs.get("env"))
         if (
             factory is None
+            and env_ok
             and isinstance(cmd, Sequence)
             and not isinstance(cmd, (str, bytes))
             and len(cmd) == 4
             and isinstance(cmd[0], str)
             and "\x00" not in cmd[0]
-            and _env_allows_intercept(kwargs.get("env"))
             and kwargs.get("stdin") in (None, subprocess.DEVNULL)
             and kwargs.get("stdout") == subprocess.PIPE
             and kwargs.get("stderr") in (None, subprocess.PIPE, subprocess.DEVNULL)
@@ -96,7 +136,7 @@ def _fast_faidx_region_queries() -> Iterator[None]:
             cwd = kwargs.get("cwd")
             same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
             if same_cwd and str(cmd[1]) == "faidx":
-                exe_resolved = shutil.which(cmd[0])
+                exe_resolved = shutil.which(cmd[0], path=path_env)
                 if exe_resolved and Path(exe_resolved).resolve() == real_samtools:
                     ref = Path(str(cmd[2]))
                     region = str(cmd[3])
@@ -134,7 +174,10 @@ def _fast_faidx_region_queries() -> Iterator[None]:
                                 pass
         return orig_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    with pytest.MonkeyPatch.context() as mp:
+    with (
+        _guard_terminate_trees((_CompletedProcess,)),
+        pytest.MonkeyPatch.context() as mp,
+    ):
         mp.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
         yield
 
@@ -386,7 +429,8 @@ def test_vcf_is_indexed_with_variants_on_every_contig(scaled):
     assert set(counts) == set(SCALED_HG38)
     # The SNPs planted in the reads: homozygous, one every 2 kb.
     assert counts["chr1"] in (250, 251)
-    assert {row[9].split(":")[0] for row in body_rows} == {"1/1"}
+    gts = {row[9].split(":")[row[8].split(":").index("GT")] for row in body_rows}
+    assert gts == {"1/1"}
     assert all(row[3] != row[4] for row in body_rows)
 
 
@@ -460,9 +504,18 @@ def test_cli_writes_reference_to_requested_missing_ref_path(tmp_path):
     assert ref.exists() and Path(f"{ref}.fai").exists()
     assert (tmp_path / "fake.bam.bai").exists()
     assert not list(tmp_path.glob("fake_ref_*"))
-    assert _read_fasta_contig(ref, "chr1")[:50] == _samtools(
-        "faidx", str(ref), "chr1:1-50"
-    ).split("\n", 1)[1].replace("\n", "")
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    real_faidx = subprocess.run(
+        [samtools, "faidx", str(ref), "chr1:1-50"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+    assert _read_fasta(ref)["chr1"][:50] == real_faidx.split("\n", 1)[1].replace(
+        "\n", ""
+    )
 
 
 @needs_htslib

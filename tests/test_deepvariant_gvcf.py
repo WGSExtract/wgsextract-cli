@@ -7,10 +7,11 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import zlib
-from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -172,25 +173,62 @@ class _PipeThreadProcess:
         self.terminate()
 
 
-def _env_allows_intercept(env: object) -> bool:
+def _resolve_path_env(env: object) -> tuple[bool, str | None]:
     if env is None:
-        return True
+        return True, None
     if not isinstance(env, Mapping):
-        return False
-    env_path = env.get("PATH")
-    return env_path is None or env_path == os.environ.get("PATH")
+        return False, None
+    path_val = env.get("PATH")
+    if "PATH" not in env or not isinstance(path_val, str):
+        return False, None
+    return True, path_val
 
 
-def _resolved_matches(exe: object, expected: Path | None) -> bool:
+def _resolved_matches(exe: object, expected: Path | None, path_env: str | None) -> bool:
     if expected is None or not isinstance(exe, str) or "\x00" in exe:
         return False
-    located = shutil.which(exe)
+    located = shutil.which(exe, path=path_env)
     if not located:
         return False
     try:
         return Path(located).resolve() == expected
     except OSError:
         return False
+
+
+@contextmanager
+def _guard_terminate_trees(fake_types: tuple[type, ...]) -> Iterator[None]:
+    """Handle synthetic in-process handles across all wgsextract_cli.* aliases."""
+    orig = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real: list[Any] = []
+        for proc in processes:
+            if isinstance(proc, fake_types):
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            orig(real)
+
+    def _project_modules() -> list[Any]:
+        return [
+            mod
+            for name, mod in list(sys.modules.items())
+            if mod is not None
+            and (name == "wgsextract_cli" or name.startswith("wgsextract_cli."))
+        ]
+
+    for mod in _project_modules():
+        if getattr(mod, "terminate_trees", None) is orig:
+            mod.terminate_trees = _safe_terminate
+    try:
+        yield
+    finally:
+        for mod in _project_modules():
+            if getattr(mod, "terminate_trees", None) is _safe_terminate:
+                mod.terminate_trees = orig
 
 
 def _read_vcf_header_lines(vcf_path: str) -> str:
@@ -272,10 +310,11 @@ def _completed_output(
 
 
 @pytest.fixture(autouse=True)
-def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Serve verified read-only gVCF queries and reheader/bgzip-dc pipe stages
     in-process while keeping real subprocesses for everything else."""
     if _pysam is None:
+        yield
         return
     orig_spawn = process_registry.ProcessRegistry.spawn
 
@@ -287,14 +326,15 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
+        env_ok, path_env = _resolve_path_env(kwargs.get("env"))
         if (
             factory is None
+            and env_ok
             and isinstance(cmd, Sequence)
             and not isinstance(cmd, (str, bytes))
             and cmd
             and isinstance(cmd[0], str)
             and "\x00" not in cmd[0]
-            and _env_allows_intercept(kwargs.get("env"))
         ):
             cwd = kwargs.get("cwd")
             same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
@@ -311,7 +351,7 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                     and stdin in (None, subprocess.DEVNULL)
                     and stdout == subprocess.PIPE
                     and stderr in (None, subprocess.PIPE, subprocess.DEVNULL)
-                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS)
+                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS, path_env)
                     and Path(cmd_list[4]).is_file()
                 ):
                     with suppress(OSError, EOFError, zlib.error):
@@ -325,7 +365,7 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                     and cmd_list[1:4] == ["view", "-H", "-R"]
                     and stdin in (None, subprocess.DEVNULL)
                     and stdout == subprocess.PIPE
-                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS)
+                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS, path_env)
                 ):
                     body = _query_vcf_regions_tsv(cmd_list[4], cmd_list[5])
                     if body is not None:
@@ -352,7 +392,7 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                     and stdin in (None, subprocess.DEVNULL)
                     and stdout == subprocess.PIPE
                     and stderr in (None, subprocess.PIPE, subprocess.DEVNULL)
-                    and _resolved_matches(cmd[0], _REAL_SAMTOOLS)
+                    and _resolved_matches(cmd[0], _REAL_SAMTOOLS, path_env)
                 ):
                     stats = _samtools_idxstats_text(cmd_list[2])
                     if stats is not None:
@@ -365,7 +405,7 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                     and stdin in (None, subprocess.DEVNULL)
                     and stdout == subprocess.PIPE
                     and not (kwargs.get("text") or kwargs.get("encoding"))
-                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS)
+                    and _resolved_matches(cmd[0], _REAL_BCFTOOLS, path_env)
                     and Path(cmd_list[3]).is_file()
                     and Path(cmd_list[4]).is_file()
                 ):
@@ -396,7 +436,7 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                     and hasattr(stdin, "fileno")
                     and stdout == subprocess.PIPE
                     and not (kwargs.get("text") or kwargs.get("encoding"))
-                    and _resolved_matches(cmd[0], _REAL_BGZIP)
+                    and _resolved_matches(cmd[0], _REAL_BGZIP, path_env)
                 ):
                     dup_fd = os.dup(stdin.fileno())
 
@@ -410,7 +450,9 @@ def _fast_gvcf_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
         return orig_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    with _guard_terminate_trees((_CompletedProcess, _PipeThreadProcess)):
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        yield
 
 
 def _write_bam(lines: list[str], bam_path: Path) -> str:
