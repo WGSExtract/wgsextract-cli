@@ -68,9 +68,6 @@ export const referenceText = {
   get unmatchedTitle() {
     return message("next.references.unmatchedTitle");
   },
-  get basics() {
-    return message("next.references.basics");
-  },
   get coordinateMap() {
     return message("next.references.coordinateMap");
   },

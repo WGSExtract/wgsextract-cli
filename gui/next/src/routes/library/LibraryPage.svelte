@@ -17,6 +17,7 @@
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
+  import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
   import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
@@ -256,8 +257,17 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="/next/learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
-    {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
+    <TermLink mode="tooltip" term="bam" /><span aria-hidden="true"> · </span><TermLink
+      mode="tooltip"
+      term="cram"
+    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="fastq" /><span aria-hidden="true">
+      ·
+    </span><TermLink mode="tooltip" term="vcf" /><span aria-hidden="true"> · </span><TermLink
+      mode="tooltip"
+      term="kit"
+    /><span aria-hidden="true"> · </span><a href="/next/learn/files">
+      {message("next.learn.lesson.files.title")}
+    </a>
   </p>
 {/if}
 {#if restore && unlisted.length}

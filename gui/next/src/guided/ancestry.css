@@ -101,8 +101,19 @@
 .ancestry-heading {
   margin-block-end: var(--section-heading-gap);
 }
-.guided .ancestry-heading h2 {
+.lineage-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin-block-end: var(--section-heading-gap);
+}
+.guided .ancestry-heading h2,
+.guided .lineage-heading h2 {
   margin: 0;
+}
+.lineage-term {
+  font-size: var(--fs-sm);
 }
 .guided-proportions th[scope="row"] {
   text-transform: capitalize;

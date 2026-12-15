@@ -7,6 +7,7 @@
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
   import { activeLocale, message } from "../locale.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import { text } from "../strings.ts";
   import type { CatalogGenome, Inventory, ReferenceAligner, ReferenceCheck } from "./api.ts";
   import {
@@ -366,11 +367,14 @@
     {#if inventory.status.referenceLibrary.exists}
       <p class="utility-caption">{inventory.removalAllowed ? t.removalEnabled : t.removalDisabled}</p>
     {/if}
-    <details class="ref-basics">
-      <summary>{t.basics}</summary>
-      <p>{t.coordinateMap}</p>
-      <p>{t.builds} <a href="/next/learn/reference">{t.learnReference}</a></p>
-    </details>
+    <p class="utility-caption ref-basics">
+      <TermLink mode="tooltip" term="reference" definition={t.coordinateMap} /><span aria-hidden="true">
+        ·
+      </span><TermLink mode="tooltip" term="build" definition={t.builds} /><span aria-hidden="true"> · </span><TermLink
+        mode="tooltip"
+        term="liftover"
+      /><span aria-hidden="true"> · </span><a href="/next/learn/reference">{t.learnReference}</a>
+    </p>
   </div>
 </section>
 
@@ -413,8 +417,7 @@
     color: var(--c-text-3);
   }
   .row-details summary,
-  .need-details summary,
-  .ref-basics summary {
+  .need-details summary {
     cursor: pointer;
   }
   .detail-line,

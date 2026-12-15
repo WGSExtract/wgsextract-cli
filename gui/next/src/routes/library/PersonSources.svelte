@@ -7,6 +7,7 @@
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
+  import TermLink from "../learn/TermLink.svelte";
   import FileRow from "./FileRow.svelte";
   import PersonFilesToolbar from "./PersonFilesToolbar.svelte";
   import { metaText, type LibraryManage } from "./metadata-text.ts";
@@ -142,15 +143,17 @@
   {/each}
 </ul>
 {#if mixed}
-  <details class="source-lesson">
-    <summary>{message("next.ui.routes.personSources.a-kit-and-a-genome-what")}</summary>
-    <p>
-      {message("next.ui.routes.personSources.a-kit-checks-a-fixed-set")}
-      <a href={learnHref("sequencing", "sample")}>
-        {message("next.ui.routes.personSources.microarrays-versus-sequencing")}
-      </a>
-    </p>
-  </details>
+  <p class="source-lesson">
+    <TermLink
+      mode="tooltip"
+      term="chip"
+      definition={message("next.ui.routes.personSources.a-kit-checks-a-fixed-set")}
+    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="genome" /><span aria-hidden="true"> · </span><a
+      href={learnHref("sequencing", "sample")}
+    >
+      {message("next.ui.routes.personSources.microarrays-versus-sequencing")}
+    </a>
+  </p>
 {/if}
 {#if callsOnly}
   <aside class="notice calls-note">
@@ -158,10 +161,10 @@
     <div>
       <strong>{text.callsSource}</strong>
       <p>{message("next.ui.routes.personSources.a-missing-site-isn-t-the")}</p>
-      <details class="source-lesson">
-        <summary>{message("next.ui.routes.personSources.what-s-a-vcf-and-when")}</summary>
-        <p><a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
-      </details>
+      <p class="source-lesson">
+        <TermLink mode="tooltip" term="vcf" /> ·
+        <a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a>
+      </p>
     </div>
   </aside>
 {/if}
@@ -239,12 +242,9 @@
   }
   .source-lesson {
     border-block-start: 1px solid var(--c-border);
-    margin-block-start: var(--sp-2);
+    margin: var(--sp-2) 0 0;
     padding-block-start: var(--sp-2);
     color: var(--c-text-2);
     font-size: var(--fs-sm);
-  }
-  summary {
-    cursor: pointer;
   }
 </style>

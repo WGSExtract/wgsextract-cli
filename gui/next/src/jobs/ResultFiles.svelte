@@ -7,6 +7,7 @@
   import { desktopLocation } from "../desktop-location.ts";
   import { exportDestination } from "../guided/export-destinations.ts";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import ArtifactReader from "../tools/ArtifactReader.svelte";
   import { describeJobActionError, formatTechnicalMeta, type JobActionErrorInfo } from "./action-errors.ts";
   import { JobRequestError, type Job, type JobsApi, type SavedOutput, type SavedSource } from "./api.ts";
@@ -227,15 +228,15 @@
     </StateNotice>
   {/if}
   {#if guides.length}
-    <details class="file-explainer job-log">
-      <summary>{message("next.ui.jobs.resultFiles.what-are-these-files")}</summary>
-      <p>
-        {message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
-      </p>
-      <p>
-        <a href="/next/learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a>
-      </p>
-    </details>
+    <p class="file-explainer job-muted">
+      <TermLink
+        mode="tooltip"
+        term="kit"
+        definition={message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
+      /><span aria-hidden="true"> · </span><a href="/next/learn/files/kits">
+        {message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}
+      </a>
+    </p>
   {/if}
 </section>
 
