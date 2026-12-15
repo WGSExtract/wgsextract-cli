@@ -1,4 +1,5 @@
 import argparse
+import array
 import gzip
 import json
 import logging
@@ -10,12 +11,15 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import sparse_truncate
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small
 from wgsextract_cli.commands import align, bam, realign
@@ -30,6 +34,17 @@ from wgsextract_cli.core import _resource_pipeline as pipeline
 from wgsextract_cli.core import resource_estimates as resources
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+
 
 GIB = 1024**3
 H2_READS = 679_639_896
@@ -271,10 +286,33 @@ def test_gatk_gvcf_disk_is_budgeted_beside_the_vcf_863(tmp_path, name, size):
 def _tiny_bam(tmp_path: Path) -> tuple[Path, Path]:
     """A one-read BAM on a 100 bp chr1, and its reference."""
     seq = "ACGT" * 25
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
-    read = f"r1\t0\tchr1\t1\t60\t20M\t*\t0\t0\t{seq[:20]}\t{'I' * 20}"
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
+    Path(f"{ref}.fai").write_bytes(b"chr1\t100\t6\t100\t101\n")
     bam_path = tmp_path / "tiny.bam"
-    sam_to_bam(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:100", read], bam_path)
+    if _pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chr1", "LN": 100}],
+        }
+        with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
+            seg = _pysam.AlignedSegment(out.header)
+            seg.query_name = "r1"
+            seg.flag = 0
+            seg.reference_id = 0
+            seg.reference_start = 0
+            seg.mapping_quality = 60
+            seg.cigartuples = [(0, 20)]
+            seg.query_sequence = seq[:20]
+            seg.query_qualities = _pysam.qualitystring_to_array("I" * 20)
+            out.write(seg)
+        _pysam.index(str(bam_path))
+    else:
+        ref = write_fasta(ref, {"chr1": seq})
+        read = f"r1\t0\tchr1\t1\t60\t20M\t*\t0\t0\t{seq[:20]}\t{'I' * 20}"
+        sam_to_bam(
+            ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:100", read], bam_path
+        )
     return bam_path, ref
 
 
@@ -646,39 +684,126 @@ def test_729_unresolved_parallel_plan_does_not_claim_serial_disk_usage(
     assert disk.status == "UNKNOWN"
 
 
-@pytest.fixture
-def batched_header_sample(tmp_path):
-    rng = random.Random(729)
-    names = [f"chrSmall{i:04d}_" + "x" * 48 for i in range(600)]
-    sequences = {"chrBig": "ACGT" * 25_000}
-    sequences.update(
-        {
-            name: "".join(rng.choice("ACGT") for _ in range(1000)) if i < 2 else "A"
-            for i, name in enumerate(names)
-        }
-    )
-    reference = write_fasta(tmp_path / "header.fa", sequences)
-    lines = ["@HD\tVN:1.6\tSO:coordinate"]
-    lines += [f"@SQ\tSN:{name}\tLN:{len(seq)}" for name, seq in sequences.items()]
-    lines += ["@RG\tID:r\tSM:sample"]
-    for i, (name, seq) in enumerate(sequences.items()):
-        if name in names[:2]:
-            for start in range(1, 701):
-                bases = list(seq[start - 1 : start + 299])
-                if 201 <= start <= 500 and rng.random() < 0.5:
-                    bases[500 - start] = "ACGT"[("ACGT".index(seq[499]) + 1) % 4]
-                quality = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
-                lines.append(
-                    f"r{i}_{start}\t0\t{name}\t{start}\t60\t300M\t*\t0\t0\t"
-                    f"{''.join(bases)}\t{quality}\tRG:Z:r"
+@pytest.fixture(scope="module")
+def _cached_batched_header_sample(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    def build(root: Path) -> None:
+        rng = random.Random(729)
+        names = [f"chrSmall{i:04d}_" + "x" * 48 for i in range(600)]
+        sequences = {"chrBig": "ACGT" * 25_000}
+        sequences.update(
+            {
+                name: "".join(rng.choice("ACGT") for _ in range(1000)) if i < 2 else "A"
+                for i, name in enumerate(names)
+            }
+        )
+        reference = root / "header.fa"
+        if _pysam is not None:
+            fasta_parts: list[bytes] = []
+            fai_parts: list[str] = []
+            offset = 0
+            for name, seq in sequences.items():
+                hdr = f">{name}\n".encode()
+                fasta_parts.append(hdr)
+                offset += len(hdr)
+                seq_bytes = seq.encode()
+                seq_len = len(seq_bytes)
+                fai_parts.append(
+                    f"{name}\t{seq_len}\t{offset}\t{seq_len}\t{seq_len + 1}\n"
                 )
-        else:
-            bases = seq[:100]
-            lines.append(
-                f"r{i}\t0\t{name}\t1\t60\t{len(bases)}M\t*\t0\t0\t"
-                f"{bases}\t{'I' * len(bases)}\tRG:Z:r"
-            )
-    return str(sam_to_bam(lines, tmp_path / "header.bam")), str(reference)
+                fasta_parts.append(seq_bytes + b"\n")
+                offset += seq_len + 1
+            reference.write_bytes(b"".join(fasta_parts))
+            Path(f"{reference}.fai").write_bytes("".join(fai_parts).encode("ascii"))
+            header = {
+                "HD": {"VN": "1.6", "SO": "coordinate"},
+                "SQ": [{"SN": name, "LN": len(seq)} for name, seq in sequences.items()],
+                "RG": [{"ID": "r", "SM": "sample"}],
+            }
+            bam_path = root / "header.bam"
+            small_set = set(names[:2])
+            cigar_300 = [(0, 300)]
+            next_base = {"A": "C", "C": "G", "G": "T", "T": "A"}
+            with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
+                for i, (name, seq) in enumerate(sequences.items()):
+                    if name in small_set:
+                        alt_base = next_base[seq[499]]
+                        for start in range(1, 701):
+                            window = seq[start - 1 : start + 299]
+                            if 201 <= start <= 500 and rng.random() < 0.5:
+                                idx = 500 - start
+                                window = window[:idx] + alt_base + window[idx + 1 :]
+                            seg = _pysam.AlignedSegment(out.header)
+                            seg.query_name = f"r{i}_{start}"
+                            seg.flag = 0
+                            seg.reference_id = i
+                            seg.reference_start = start - 1
+                            seg.mapping_quality = 60
+                            seg.cigartuples = cigar_300
+                            seg.query_sequence = window
+                            seg.query_qualities = array.array(
+                                "B", (rng.randint(15, 40) for _ in range(300))
+                            )
+                            seg.set_tag("RG", "r")
+                            out.write(seg)
+                    else:
+                        bases = seq[:100]
+                        seg = _pysam.AlignedSegment(out.header)
+                        seg.query_name = f"r{i}"
+                        seg.flag = 0
+                        seg.reference_id = i
+                        seg.reference_start = 0
+                        seg.mapping_quality = 60
+                        seg.cigartuples = [(0, len(bases))]
+                        seg.query_sequence = bases
+                        seg.query_qualities = _pysam.qualitystring_to_array(
+                            "I" * len(bases)
+                        )
+                        seg.set_tag("RG", "r")
+                        out.write(seg)
+            _pysam.index(str(bam_path))
+            return
+        write_fasta(reference, sequences)
+        lines = ["@HD\tVN:1.6\tSO:coordinate"]
+        lines += [f"@SQ\tSN:{name}\tLN:{len(seq)}" for name, seq in sequences.items()]
+        lines += ["@RG\tID:r\tSM:sample"]
+        for i, (name, seq) in enumerate(sequences.items()):
+            if name in names[:2]:
+                for start in range(1, 701):
+                    bases = list(seq[start - 1 : start + 299])
+                    if 201 <= start <= 500 and rng.random() < 0.5:
+                        bases[500 - start] = "ACGT"[("ACGT".index(seq[499]) + 1) % 4]
+                    quality = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
+                    lines.append(
+                        f"r{i}_{start}\t0\t{name}\t{start}\t60\t300M\t*\t0\t0\t"
+                        f"{''.join(bases)}\t{quality}\tRG:Z:r"
+                    )
+            else:
+                bases = seq[:100]
+                lines.append(
+                    f"r{i}\t0\t{name}\t1\t60\t{len(bases)}M\t*\t0\t0\t"
+                    f"{bases}\t{'I' * len(bases)}\tRG:Z:r"
+                )
+        sam_to_bam(lines, root / "header.bam")
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "resource-estimates"),
+        b"batched-header-sample-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=("header.fa", "header.fa.fai", "header.bam", "header.bam.bai"),
+        build=build,
+    )
+
+
+@pytest.fixture
+def batched_header_sample(
+    tmp_path: Path, _cached_batched_header_sample: Path
+) -> tuple[str, str]:
+    for name in ("header.fa", "header.fa.fai", "header.bam", "header.bam.bai"):
+        shutil.copy2(_cached_batched_header_sample / name, tmp_path / name)
+    return str(tmp_path / "header.bam"), str(tmp_path / "header.fa")
 
 
 @needs_tools("samtools", "bcftools")
@@ -885,7 +1010,7 @@ def test_alignment_reports_before_index_building_or_fastq_extraction(
             lambda *_a, **_k: pytest.fail("extraction started"),
         )
         with pytest.raises(Reported):
-            run_wgsextract(
+            fast_run_wgsextract(
                 "reads",
                 "realign",
                 "--input",
@@ -913,9 +1038,10 @@ def test_long_read_disk_reads_compression_from_the_file_and_counts_fastqs(tmp_pa
         for i in range(50)
     )
     disks = []
+    compressed = gzip.compress(fastq.encode())
     for name in ("reads.fq.gz", "reads.fq"):
         path = tmp_path / name
-        path.write_bytes(gzip.compress(fastq.encode()))
+        path.write_bytes(compressed)
         estimate = resources.estimate_resources(
             "align", input_paths=[str(path)], output_dir=str(tmp_path),
             aligner="minimap2", preset="map-ont", output_format="CRAM",
