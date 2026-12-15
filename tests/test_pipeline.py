@@ -272,8 +272,12 @@ def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
             os.kill(int(ready.read_text(encoding="utf-8")), 0)
     finally:
         if ready.exists():
-            with suppress(ProcessLookupError):
-                os.kill(int(ready.read_text(encoding="utf-8")), signal.SIGKILL)
+            raw = ready.read_text(encoding="utf-8").strip()
+            if raw:
+                with suppress(ProcessLookupError):
+                    from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                    safe_kill_pid(int(raw), signal.SIGKILL)
 
 
 def test_run_pipeline_requires_a_stage():

@@ -26,6 +26,19 @@ test(
       Array.from(raw.matchAll(/^"gene\.([^"]+)" = ("(?:\\.|[^"\\])*")/gm), ([, key, value]) => [key, JSON.parse(value)])
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: { geneStrings: strings } } }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+          values: { keep_awake: false },
+        },
+      })
+    );
     const reads = genomeFile("b", "reads.bam", "BAM");
     const calls = genomeFile("c", "calls.vcf.gz", "VCF");
     const other = genomeFile("d", "other.vcf.gz", "VCF");

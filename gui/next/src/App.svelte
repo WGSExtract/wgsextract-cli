@@ -130,6 +130,7 @@
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
+  let desktopSettingsStatus = $state<"loading" | "ready" | "error">("loading");
   useLanguage(hasDesktopToken, () => void loadDesktop());
   const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
@@ -221,6 +222,8 @@
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
     settings: () => desktopSettings,
+    settingsStatus: () => desktopSettingsStatus,
+    settingsError: () => desktopError,
     patchSettings: patchDesktop,
     jobs,
   });
@@ -416,8 +419,10 @@
 
   async function loadDesktop(initial = false) {
     desktopError = false;
+    desktopSettingsStatus = "loading";
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      desktopSettingsStatus = "ready";
       setSetupLabels(desktopSettings.setupLabels);
       healthTasks.connect(
         desktopSettings.healthTasksConsentVersion ?? desktopSettings.healthTasksAcknowledged,
@@ -436,7 +441,10 @@
       }
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (!scope.signal.aborted) desktopError = true;
+      else if (!scope.signal.aborted) {
+        desktopError = true;
+        desktopSettingsStatus = "error";
+      }
     }
   }
 

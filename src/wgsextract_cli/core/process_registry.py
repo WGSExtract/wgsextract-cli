@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
 _Popen = subprocess.Popen
 _getpgid: Callable[[int], int] | None = getattr(os, "getpgid", None)
-_killpg: Callable[[int, int], None] | None = getattr(os, "killpg", None)
 _sigkill: int | None = getattr(signal, "SIGKILL", None)
 _owned_groups: weakref.WeakKeyDictionary[subprocess.Popen[Any], int] = (
     weakref.WeakKeyDictionary()
@@ -36,10 +35,70 @@ _owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
 )
 
 
+_MAX_POSIX_PID = 0x7FFFFFFF
+
+
+def _valid_posix_pgid(value: Any) -> int | None:
+    """Return ``value`` only when it is an exact ``int`` in ``2..0x7fffffff``.
+
+    Rejects non-ints (including ``bool`` and mocks whose ``__int__`` coerces to 1),
+    ``<= 0`` (``killpg(0, ...)`` signals our own process group), ``1``
+    (``killpg(1, ...)`` calls ``kill(-1, ...)`` on Linux, signalling every process
+    owned by the current user), and values above 32-bit signed ``pid_t`` max
+    (which can narrow to ``-1`` or ``0`` across C/syscall boundaries).
+    """
+    if type(value) is int and 1 < value <= _MAX_POSIX_PID:
+        return value
+    return None
+
+
+def _require_valid_posix_pgid(
+    value: object, *, label: str = "POSIX process group id"
+) -> int:
+    valid = _valid_posix_pgid(value)
+    if valid is None:
+        raise ValueError(
+            f"Refusing to signal invalid {label}: {value!r} ({type(value).__name__})"
+        )
+    return valid
+
+
+def safe_killpg(pgid: object, sig: int) -> bool:
+    """Signal POSIX process group ``pgid`` after enforcing ``type(pgid) is int and 1 < pgid <= 0x7fffffff``.
+
+    Raises ``ValueError`` for invalid ``pgid`` (including ``bool``, ``MagicMock``,
+    ``None``, ``0``, ``1``, negative ints, or values > ``0x7fffffff``) so broken
+    mocks or missing PIDs fail loudly instead of calling ``kill(0, ...)`` or
+    ``kill(-1, ...)`` (#2711).
+    Returns ``True`` when ``os.killpg`` succeeded, or ``False`` when POSIX
+    ``killpg`` is unavailable on this platform.
+    """
+    valid_pgid = _require_valid_posix_pgid(pgid)
+    killpg: Callable[[int, int], None] | None = getattr(os, "killpg", None)
+    if killpg is None:
+        return False
+    killpg(valid_pgid, sig)
+    return True
+
+
+def safe_kill_pid(pid: object, sig: int) -> bool:
+    """Signal process ``pid`` after enforcing ``type(pid) is int and 1 < pid <= 0x7fffffff``."""
+    valid_pid = _require_valid_posix_pgid(pid, label="POSIX process id")
+    os.kill(valid_pid, sig)
+    return True
+
+
+def _process_finished(proc: subprocess.Popen[Any]) -> bool:
+    """Return True only when ``proc`` reports a real integer exit code."""
+    rc = _Popen.poll(proc) if isinstance(proc, _Popen) else proc.poll()
+    return type(rc) is int
+
+
 def remember_process_group(process: subprocess.Popen[Any]) -> None:
     """Record the POSIX group of a tool launched with process_group_kwargs."""
     if not uses_windows_processes():
-        _owned_groups[process] = process.pid
+        pid = getattr(process, "pid", None)
+        _owned_groups[process] = _require_valid_posix_pgid(pid)
 
 
 def uses_windows_processes() -> bool:
@@ -115,9 +174,11 @@ class ProcessRegistry:
             )
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
-            terminate_trees([process])
-            if (run := self._spawn_owner.get()) is not None:
-                run.cleanup(scope, rescan=True)
+            try:
+                terminate_trees([process])
+            finally:
+                if (run := self._spawn_owner.get()) is not None:
+                    run.cleanup(scope, rescan=True)
 
     def spawn(
         self,
@@ -303,9 +364,11 @@ class ProcessRegistry:
                     del self.processes[key]
             for process in stopped:
                 self._scopes.pop(process, None)
-        terminate_trees(stopped)
-        if (run := self._posix_run) is not None:
-            run.cleanup(scope)
+        try:
+            terminate_trees(stopped)
+        finally:
+            if (run := self._posix_run) is not None:
+                run.cleanup(scope)
 
     def shutdown(self) -> None:
         """Stop admitting POSIX launches before cleaning up the whole CLI."""
@@ -344,9 +407,9 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
         else:
             unowned.append(proc)
 
-    _terminate_unowned_windows_trees(unowned)
+    valid_unowned, invalid_error = _terminate_unowned_windows_trees(unowned)
     deadline = time.monotonic() + 2
-    _reap(unowned, deadline)
+    _reap(valid_unowned, deadline)
     for proc, job in owned:
         try:
             # Wait for the launcher itself, not any pipe relays in _RelayedPopen.
@@ -362,17 +425,35 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
         finally:
             if not job.has_processes():
                 job.close()
+    if invalid_error is not None:
+        raise invalid_error
 
 
 def _terminate_unowned_windows_trees(
     processes: list[subprocess.Popen[Any]],
-) -> None:
+) -> tuple[list[subprocess.Popen[Any]], ValueError | None]:
     command = ["taskkill", "/F", "/T"]
-    pids = [str(proc.pid) for proc in processes if proc.poll() is None]
+    valid_procs: list[subprocess.Popen[Any]] = []
+    pids: list[str] = []
+    invalid_error: ValueError | None = None
+    for proc in processes:
+        if _process_finished(proc):
+            valid_procs.append(proc)
+            continue
+        try:
+            pid = _require_valid_posix_pgid(
+                getattr(proc, "pid", None), label="process id"
+            )
+        except ValueError as error:
+            if invalid_error is None:
+                invalid_error = error
+            continue
+        valid_procs.append(proc)
+        pids.append(str(pid))
     if not pids:
-        return
-    for pid in pids:
-        command.extend(("/PID", pid))
+        return valid_procs, invalid_error
+    for pid_text in pids:
+        command.extend(("/PID", pid_text))
     label = ", ".join(pids)
     try:
         # Only for unowned processes. Batch PIDs for a single bounded launch.
@@ -391,14 +472,15 @@ def _terminate_unowned_windows_trees(
             )
     except (OSError, subprocess.TimeoutExpired):
         logging.warning("Process %s could not be terminated.", label, exc_info=True)
-    for proc in processes:
-        if proc.poll() is None:
+    for proc in valid_procs:
+        if not _process_finished(proc):
             try:
                 proc.kill()
             except OSError:
                 logging.debug(
                     "Process %s could not be killed.", proc.pid, exc_info=True
                 )
+    return valid_procs, invalid_error
 
 
 def _reap(processes: Sequence[subprocess.Popen[Any]], deadline: float) -> None:
@@ -413,10 +495,11 @@ def _reap(processes: Sequence[subprocess.Popen[Any]], deadline: float) -> None:
             logging.warning("Timed out reaping process %s.", proc.pid)
 
 
-def _group_has_live_members(pgid: int) -> bool:
-    if _killpg is not None and _getpgid is not None:
+def _group_has_live_members(pgid: object) -> bool:
+    valid_pgid = _require_valid_posix_pgid(pgid)
+    if hasattr(os, "killpg") and _getpgid is not None:
         try:
-            _killpg(pgid, 0)
+            safe_killpg(valid_pgid, 0)
         except ProcessLookupError:
             return False
         except PermissionError:
@@ -428,7 +511,7 @@ def _group_has_live_members(pgid: int) -> bool:
         for pid in psutil.pids():
             try:
                 if (
-                    _getpgid(pid) == pgid
+                    _getpgid(pid) == valid_pgid
                     and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
                 ):
                     return True
@@ -439,16 +522,18 @@ def _group_has_live_members(pgid: int) -> bool:
     return False
 
 
-def _outside_group(pid: int, pgid: int | None) -> set[psutil.Process]:
+def _outside_group(pid: object, pgid: object | None) -> set[psutil.Process]:
     """Snapshot descendants (such as a nested CLI's tools) before signalling."""
+    valid_pid = _require_valid_posix_pgid(pid, label="POSIX process id")
+    valid_pgid = None if pgid is None else _require_valid_posix_pgid(pgid)
     import psutil
 
     outside: set[psutil.Process] = set()
     if _getpgid is not None:
         with suppress(psutil.Error):
-            for child in psutil.Process(pid).children(recursive=True):
+            for child in psutil.Process(valid_pid).children(recursive=True):
                 with suppress(ProcessLookupError, PermissionError):
-                    if pgid is None or _getpgid(child.pid) != pgid:
+                    if valid_pgid is None or _getpgid(child.pid) != valid_pgid:
                         outside.add(child)
     return outside
 
@@ -471,34 +556,42 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     if uses_windows_processes():
         _terminate_windows_trees(list(processes))
         return
-    assert _getpgid is not None and _killpg is not None and _sigkill is not None
+    assert _getpgid is not None and hasattr(os, "killpg") and _sigkill is not None
     import psutil
 
+    valid_procs: list[subprocess.Popen[Any]] = []
     groups: set[int] = set()
-    direct = []
+    direct: list[subprocess.Popen[Any]] = []
     outside: set[psutil.Process] = set()
+    invalid_error: ValueError | None = None
     for proc in processes:
-        pgid = _owned_groups.get(proc)
-        launcher_alive = _Popen.poll(proc) is None
-        if pgid is None and not launcher_alive:
+        raw_pgid = _owned_groups.get(proc)
+        launcher_alive = not _process_finished(proc)
+        if raw_pgid is None and not launcher_alive:
             continue
         try:
+            pgid = None if raw_pgid is None else _require_valid_posix_pgid(raw_pgid)
+            pid = _require_valid_posix_pgid(
+                getattr(proc, "pid", None), label="POSIX process id"
+            )
+        except ValueError as error:
+            if invalid_error is None:
+                invalid_error = error
+            continue
+        valid_procs.append(proc)
+        try:
             if pgid is None:
-                pgid = _getpgid(proc.pid)
+                pgid = _valid_posix_pgid(_getpgid(pid))
             if launcher_alive:
-                outside.update(
-                    _outside_group(proc.pid, pgid if pgid == proc.pid else None)
-                )
-            if pgid == proc.pid:
-                _killpg(pgid, signal.SIGTERM)
-                groups.add(pgid)
+                outside.update(_outside_group(pid, pgid if pgid == pid else None))
+            if pgid is not None and pgid == pid:
+                if safe_killpg(pgid, signal.SIGTERM):
+                    groups.add(pgid)
             else:
                 proc.terminate()
                 direct.append(proc)
-        except OSError:
-            logging.debug(
-                "Process %s could not be terminated.", proc.pid, exc_info=True
-            )
+        except (OSError, TypeError):
+            logging.debug("Process %s could not be terminated.", pid, exc_info=True)
 
     for child in outside:
         with suppress(psutil.Error):
@@ -507,9 +600,14 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     while groups or direct or outside:
         # Reap the leaders before testing group existence: a zombie leader
         # alone would otherwise keep killpg(0) succeeding.
-        for proc in processes:
-            _Popen.poll(proc)
-        live_leaders = {proc.pid for proc in processes if proc.returncode is None}
+        for proc in valid_procs:
+            _process_finished(proc)
+        live_leaders = {
+            proc_pid
+            for proc in valid_procs
+            if proc.returncode is None
+            and (proc_pid := _valid_posix_pgid(getattr(proc, "pid", None))) is not None
+        }
         groups = {
             pgid
             for pgid in groups
@@ -525,19 +623,22 @@ def terminate_trees(processes: Sequence[subprocess.Popen[Any]]) -> None:
     for pgid in groups:
         with suppress(ProcessLookupError):
             try:
-                _killpg(pgid, _sigkill)
+                safe_killpg(pgid, _sigkill)
             except PermissionError:
                 logging.debug(
                     "Process group %s could not be killed.", pgid, exc_info=True
                 )
-    for proc in processes:
-        if proc.pid not in groups and proc.returncode is None:
-            with suppress(OSError):
+    for proc in valid_procs:
+        proc_pid = _valid_posix_pgid(getattr(proc, "pid", None))
+        if proc_pid is not None and proc_pid not in groups and proc.returncode is None:
+            with suppress(OSError, TypeError):
                 proc.kill()
     for child in outside:
         with suppress(psutil.Error):
             child.kill()
-    _reap(processes, time.monotonic() + 2)
+    _reap(valid_procs, time.monotonic() + 2)
+    if invalid_error is not None:
+        raise invalid_error
 
 
 def close_pipes(process: subprocess.Popen[Any]) -> None:

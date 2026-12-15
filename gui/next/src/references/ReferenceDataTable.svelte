@@ -2,14 +2,18 @@
   import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
-  import { activeLocale } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { text } from "../strings.ts";
+  import { disallowedUse } from "../use-type.ts";
   import { canRemoveReferenceResource, type DownloadSelection, type GnomadRelease, type Inventory } from "./api.ts";
   import {
     dataRowLicense,
+    dataRowPolicyId,
     filterDataRows,
     sortDataRows,
     type DataFilter,
@@ -41,9 +45,11 @@
     stopTransfer: (job: Job) => void;
   } = $props();
 
+  const { useType } = desktopLocation();
   let filter = $state<DataFilter>("all");
   let query = $state("");
   let sort = $state<TableSort<DataSortColumn> | null>(null);
+  let selectedBuilds = $state<Record<string, "hg38" | "hg19">>({});
   let selectedReleases = $state<Record<string, GnomadRelease>>({});
 
   const r = $derived(resourceText());
@@ -116,11 +122,18 @@
         <tbody>
           {#each visible as row (row.id)}
             {@const actionEmpty = !row.activeJob && row.kind === "vep" && !row.manageable}
+            {@const activeBuild =
+              row.kind === "annotation" && row.mode === "build-select" ? (selectedBuilds[row.id] ?? "hg38") : undefined}
             {@const activeRelease =
               row.kind === "annotation" && row.mode === "release-select"
                 ? (selectedReleases[row.id] ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
                 : undefined}
             {@const displayedLicense = dataRowLicense(row, activeRelease)}
+            {@const restriction = disallowedUse(
+              dataRowPolicyId(row, activeRelease, activeBuild),
+              useType(),
+              activeLocale()
+            )}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
@@ -129,12 +142,18 @@
                     <span class="tag">{r.requiredTag}</span>
                   {/if}
                   {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
+                  {#if restriction?.status === "disallowed"}
+                    <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+                  {/if}
                 </div>
                 {#if row.kind === "bootstrap"}
                   <small class="row-meta">{row.detail}</small>
                 {/if}
                 {#if row.purpose}
                   <small class="row-meta">{row.purpose}</small>
+                {/if}
+                {#if restriction}
+                  <UseTypeNotice restrictions={[restriction]} compact />
                 {/if}
                 {#if row.kind === "vep" && row.cache.versions.length}
                   <small class="row-meta">
@@ -253,6 +272,11 @@
                   {stopping}
                   {store}
                   copy={r}
+                  {restriction}
+                  selectedBuild={activeBuild}
+                  onSelectBuild={(next: "hg38" | "hg19") => {
+                    selectedBuilds[row.id] = next;
+                  }}
                   selectedRelease={activeRelease}
                   onSelectRelease={(next: GnomadRelease) => {
                     selectedReleases[row.id] = next;

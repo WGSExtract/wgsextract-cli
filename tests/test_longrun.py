@@ -292,7 +292,9 @@ def test_2142_sigterm_on_successful_reap_kills_worker_group(
     finally:
         if not worker_stopped:
             try:
-                os.kill(pid, signal.SIGKILL)
+                from scripts.safe_kill import safe_kill_pid
+
+                safe_kill_pid(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
 
@@ -341,6 +343,8 @@ def test_1638_failed_stage_leader_cannot_leave_worker_running(
     finally:
         if not worker_stopped:
             try:
-                os.kill(pid, signal.SIGKILL)
+                from scripts.safe_kill import safe_kill_pid
+
+                safe_kill_pid(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass

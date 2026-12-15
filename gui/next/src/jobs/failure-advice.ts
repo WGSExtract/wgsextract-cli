@@ -102,6 +102,14 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
       help: message("next.jobs.failure.variantDamagedHelp"),
     };
   }
+  if (code === "use_type_disallowed") {
+    return {
+      title: diagnostic?.message || message("next.jobs.failure.useTypeDisallowed"),
+      help: message("next.jobs.failure.useTypeHelp"),
+      href: "/next/settings",
+      label: message("next.policy.changeUseType"),
+    };
+  }
   if (code === "vep_cache_missing") {
     return {
       title: message("next.jobs.failure.referenceMissing"),

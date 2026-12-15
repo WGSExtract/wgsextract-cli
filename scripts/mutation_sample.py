@@ -42,6 +42,11 @@ from typing import Any
 
 import psutil
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 # A fixed sample of modules that #2297's test speed-ups touch, each with the
 # focused tests that cover it. Keep it fixed so scores compare across PRs.
@@ -244,7 +249,7 @@ def _posix_group_descendants(pgid: int) -> list[psutil.Process]:
     descendants: list[psutil.Process] = []
     if sys.platform != "win32":
         try:
-            os.killpg(pgid, 0)
+            safe_killpg(pgid, 0)
         except ProcessLookupError:
             return descendants
         except PermissionError:
@@ -295,7 +300,7 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
         # status changes to zombie or its PID disappears.
         descendants = _posix_group_descendants(pgid)
         with suppress(ProcessLookupError, PermissionError):
-            os.killpg(pgid, signal.SIGKILL)
+            safe_killpg(pgid, signal.SIGKILL)
         with suppress(OSError):
             process.wait()
         deadline = time.monotonic() + 5.0
@@ -306,7 +311,7 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
             if not descendants:
                 # Also check for members that forked after the snapshot.
                 try:
-                    os.killpg(pgid, 0)
+                    safe_killpg(pgid, 0)
                 except (ProcessLookupError, PermissionError):
                     break
             time.sleep(0.01)

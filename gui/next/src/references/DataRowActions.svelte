@@ -4,6 +4,7 @@
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
   import { message } from "../locale.ts";
+  import type { UseTypeRestrictionInfo } from "../use-type.ts";
   import type { DownloadSelection, GnomadRelease, ResourceID } from "./api.ts";
   import type { DataBuildState, DataRow } from "./data-rows.ts";
   import ResourceAction from "./ResourceAction.svelte";
@@ -20,6 +21,9 @@
     stopping,
     store,
     copy: r,
+    restriction,
+    selectedBuild: controlledBuild,
+    onSelectBuild,
     selectedRelease: controlledRelease,
     onSelectRelease,
     review,
@@ -34,6 +38,9 @@
     stopping?: string;
     store: JobsStore;
     copy: ReturnType<typeof resourceText>;
+    restriction?: UseTypeRestrictionInfo;
+    selectedBuild?: "hg38" | "hg19";
+    onSelectBuild?: (build: "hg38" | "hg19") => void;
     selectedRelease?: GnomadRelease;
     onSelectRelease?: (release: GnomadRelease) => void;
     review: (item: DownloadSelection) => void;
@@ -41,11 +48,18 @@
     stopTransfer: (job: Job) => void;
   } = $props();
 
-  let selectedBuild = $state<"hg38" | "hg19">("hg38");
+  let localBuild = $state<"hg38" | "hg19">("hg38");
+  const selectedBuild = $derived(controlledBuild ?? localBuild);
   let localRelease = $state<GnomadRelease>(
     untrack(() => (row.kind === "annotation" && row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
   );
   const selectedRelease = $derived(controlledRelease ?? localRelease);
+  const downloadBlocked = $derived(!canDownload || busy || Boolean(restriction));
+
+  function chooseBuild(next: "hg38" | "hg19") {
+    localBuild = next;
+    onSelectBuild?.(next);
+  }
 
   function chooseRelease(next: GnomadRelease) {
     localRelease = next;
@@ -116,7 +130,7 @@
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={isUpdate ? r.update(row.name) : r.install(row.name)}
           onclick={() => review({ kind: "resource", id: "bootstrap", label: row.name })}
         >
@@ -143,7 +157,7 @@
       <button
         type="button"
         class="utility-button"
-        disabled={!canDownload || busy}
+        disabled={downloadBlocked}
         aria-label={r.install(row.name)}
         onclick={() =>
           review({
@@ -196,7 +210,7 @@
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={r.install(row.name)}
           onclick={() => review({ kind: "resource", id: "ancestry", label: row.name })}
         >
@@ -247,14 +261,19 @@
       {@const buildLabel = t.buildLabel[selectedBuild] ?? selectedBuild}
       {@const targetLabel = `${row.name} · ${buildLabel}`}
       <div class="action-primary">
-        <select class="inline-select" aria-label={r.buildFor(row.name)} bind:value={selectedBuild}>
+        <select
+          class="inline-select"
+          aria-label={r.buildFor(row.name)}
+          value={selectedBuild}
+          onchange={(event) => chooseBuild(event.currentTarget.value === "hg19" ? "hg19" : "hg38")}
+        >
           <option value="hg38">{t.buildLabel.hg38}</option>
           <option value="hg19">{t.buildLabel.hg19}</option>
         </select>
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={buildPresent ? r.update(targetLabel) : r.install(targetLabel)}
           onclick={() =>
             review({
@@ -309,7 +328,7 @@
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={releasePresent ? r.update(targetLabel) : r.install(targetLabel)}
           onclick={() =>
             review({
@@ -344,7 +363,7 @@
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={present ? r.update(row.name) : r.install(row.name)}
           onclick={() => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
         >
@@ -380,7 +399,7 @@
         <button
           type="button"
           class="utility-button"
-          disabled={!canDownload || busy}
+          disabled={downloadBlocked}
           aria-label={present ? r.update(row.name) : r.install(row.name)}
           onclick={() => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
         >

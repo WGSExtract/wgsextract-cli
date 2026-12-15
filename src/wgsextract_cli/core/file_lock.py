@@ -197,7 +197,7 @@ def _pid_is_absent_posix(pid: int) -> bool:
     ``PermissionError`` (``EPERM``) proves a live process owned by another user
     exists, so it returns ``False`` to preserve the lock.
     """
-    if pid <= 0:
+    if type(pid) is not int or pid <= 0:
         return True
     try:
         os.kill(pid, 0)
