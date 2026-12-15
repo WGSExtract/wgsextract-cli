@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +104,7 @@ def test_2292_p3_typecheck_platforms_runs_all_three_and_propagates_failure(
         ["--platform=darwin"],
         ["--cache-dir", ".mypy_cache/shared"],
         ["--cache-dir=/tmp/shared"],
+        ["@args.txt"],
     ],
 )
 def test_2292_p3_typecheck_platforms_rejects_platform_and_cache_dir_overrides(
@@ -118,7 +119,8 @@ def test_2292_p3_typecheck_platforms_rejects_platform_and_cache_dir_overrides(
 
     monkeypatch.setattr(ci_typecheck_platforms.subprocess, "run", fail_if_called)
     assert ci_typecheck_platforms.main(bad_args) == 2
-    assert "Cannot override" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Cannot override" in err or "Cannot pass mypy response file" in err
 
 
 @pytest.mark.skipif(
@@ -355,8 +357,10 @@ def test_2292_p3_optional_tools_default_env_resolves_dev_python_or_pixi_fallback
     assert fallback[-2:] == ["-m", "pytest"]
 
 
-def test_2292_p3_ci_certify_default_env_invocation_resolves_pytest() -> None:
-    """Verify the actual default-env command ci_certify.py runs finds dev pytest."""
+def test_2292_p3_ci_certify_default_env_invocation_runs_optional_tools_e2e(
+    tmp_path: Path,
+) -> None:
+    """Execute ci_optional_tools.main() end-to-end from Pixi's default env (no pytest)."""
     default_py = (
         ROOT
         / ".pixi"
@@ -377,43 +381,51 @@ def test_2292_p3_ci_certify_default_env_invocation_resolves_pytest() -> None:
             "CONDA_PREFIX",
         }
     }
-    probe = subprocess.run(
+    mini_test = tmp_path / "test_mini_optional.py"
+    mini_test.write_text(
+        "def test_mini_ok() -> None:\n    assert True\n", encoding="utf-8"
+    )
+    out_dir = tmp_path / "optional-out"
+    runner_code = (
+        "import importlib.util, json, sys; "
+        "import wgsextract_cli.core.dependencies as deps; "
+        "import scripts.ci_optional_tools as mod; "
+        "assert 'default' in sys.executable, sys.executable; "
+        "assert importlib.util.find_spec('pytest') is None, 'expected default env without pytest'; "
+        "test_path, out_dir = sys.argv[1], sys.argv[2]; "
+        "mod.SUITES.clear(); "
+        "mod.SUITES[test_path] = ('fake-tool', ''); "
+        "deps.get_tool_path = lambda _tool: '/bin/true'; "
+        "sys.argv = ['ci_optional_tools.py', '--selection', json.dumps([test_path]), '--output', out_dir]; "
+        "mod.main()"
+    )
+    completed = subprocess.run(
         [
             "pixi",
             "run",
             "--no-install",
             "python",
             "-c",
-            (
-                "import importlib.util, json, sys; "
-                "from scripts.ci_optional_tools import _pytest_prefix; "
-                "print(json.dumps({'executable': sys.executable, "
-                "'default_has_pytest': importlib.util.find_spec('pytest') is not None, "
-                "'prefix': _pytest_prefix()}))"
-            ),
+            runner_code,
+            str(mini_test),
+            str(out_dir),
         ],
         cwd=ROOT,
         env=clean_env,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        check=True,
+        check=False,
     )
-    payload = json.loads(probe.stdout.strip().splitlines()[-1])
-    assert "default" in payload["executable"]
-    assert payload["default_has_pytest"] is False
-    prefix = payload["prefix"]
-    assert prefix[-2:] == ["-m", "pytest"]
-    verify = subprocess.run(
-        [*prefix, "--version"],
-        cwd=ROOT,
-        env=clean_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    assert "pytest" in verify.stdout.lower()
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    report = out_dir / "test_mini_optional.xml"
+    assert report.is_file()
+    cases = list(ET.parse(report).iter("testcase"))
+    assert len(cases) == 1
+    assert cases[0].get("name") == "test_mini_ok"
+    assert cases[0].find("skipped") is None
+    assert cases[0].find("failure") is None
+    assert cases[0].find("error") is None
 
 
 @pytest.mark.parametrize(

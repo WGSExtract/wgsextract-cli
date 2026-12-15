@@ -32,6 +32,10 @@ _FORBIDDEN_OVERRIDES = ("--platform", "--cache-dir")
 def validate_extra_args(extra_args: tuple[str, ...]) -> None:
     """Reject caller flags that would collapse isolated platform or cache settings."""
     for arg in extra_args:
+        if arg.startswith("@"):
+            raise ValueError(
+                f"Cannot pass mypy response file {arg!r} when running all platform checks in parallel"
+            )
         for flag in _FORBIDDEN_OVERRIDES:
             if arg == flag or arg.startswith(f"{flag}="):
                 raise ValueError(
