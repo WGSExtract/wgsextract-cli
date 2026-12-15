@@ -7,13 +7,11 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from tests.server_path_cases import _RecordingFlavour
-from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import folder_scope
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.folder_scope import (
     FolderScope,
     authorize_link_hop,
@@ -23,8 +21,24 @@ from wgsextract_cli.core.folder_scope import (
     is_unc_share_path,
     path_in_root,
 )
-from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server.path_guard import PathGuard, RequestError
+
+
+class _RecordingFlavour:
+    """Windows path rules on any OS, recording what would touch the disk."""
+
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(ntpath, name)
+
+    def abspath(self, path: str) -> str:
+        assert ntpath.isabs(path), path  # else it would read the working folder
+        return ntpath.normpath(path)
+
+    def realpath(self, path: str) -> str:
+        self.opened.append(path)
+        return ntpath.normpath(path)
 
 
 @pytest.mark.parametrize(
@@ -180,6 +194,10 @@ def test_2654_path_in_root_does_not_match_drive_relative_to_drive_root() -> None
 def test_2654_serve_explicit_roots_admits_unc_share_and_refuses_device_or_server_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from wgsextract_cli.commands import serve as serve_cmd
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.utils import UsageError
+
     probed: list[str] = []
 
     def fake_is_dir(self: Path) -> bool:
@@ -207,6 +225,8 @@ def test_2654_serve_explicit_roots_admits_unc_share_and_refuses_device_or_server
 def test_2654_folder_scope_admits_intra_root_symlinks_and_refuses_escapes_loops_broken(
     tmp_path: Path,
 ) -> None:
+    from wgsextract_cli.server.path_guard import PathGuard, RequestError
+
     root = tmp_path / "root"
     real_dir = root / "real"
     real_dir.mkdir(parents=True)
@@ -402,6 +422,8 @@ def test_2654_folder_scope_fails_closed_when_approved_root_is_replaced_with_syml
 def test_2654_configured_mygenomes_root_refuses_unc_write_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from wgsextract_cli.commands import serve as serve_cmd
+
     monkeypatch.setattr(
         serve_cmd, "mygenomes_library", lambda: r"\\server\share\mygenomes"
     )

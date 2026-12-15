@@ -5,31 +5,215 @@ from __future__ import annotations
 import ast
 import re
 import time
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from scripts import ci_release_gate as gate
-from tests.test_ci_release_gate import (
-    ALIGNER_SOURCE,
-    BUILD_TREE,
-    CLAIR3_SOURCE,
-    NATIVE_DOCS,
-    REPO,
-    SHA,
-    SHARED_NATIVE_TEST,
-    TAG,
-    PreflightAPI,
-    missing_local_certification,  # noqa: F401 (autouse fixture)
-    release_artifact_id,
-    tree,
-)
-from tests.test_github_actions_policy import WORKFLOWS
 
 CI_POLICY = True
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
+REPO = "WGSExtract/wgsextract-cli"
+TAG = "v1.2.3"
+SHA = "a" * 40
 GUI_PRIOR = 1001
+
+ALIGNERS, DEEPVARIANT, CLAIR3 = (
+    gate.MACOS_BUILD_INPUTS[name].paths for name in gate.MACOS_BUILD_GATES
+)
+NATIVE_DOCS = f"{ALIGNERS[0]}FIXTURE.md"
+ALIGNER_SOURCE = f"{ALIGNERS[0]}bwa/fixture.c"
+SHARED_NATIVE_TEST = f"{DEEPVARIANT[1]}fixture.sh"
+CLAIR3_SOURCE = f"{CLAIR3[1]}fixture.py"
+BUILD_TREE = dict.fromkeys(
+    (
+        "LICENSE",
+        f"{ALIGNERS[0]}fixture.cmake",
+        NATIVE_DOCS,
+        ALIGNER_SOURCE,
+        SHARED_NATIVE_TEST,
+        f"{DEEPVARIANT[0]}fixture.cpp",
+        CLAIR3_SOURCE,
+        f"{CLAIR3[0]}recipe.yaml",
+        ".github/actions/compiler-cache/action.yml",
+        ".github/actions/setup-pixi/action.yml",
+        "scripts/macos-build/common.sh",
+        *(
+            f"scripts/macos-build/{name}.sh"
+            for name in ("aligners", "deepvariant", "clair3")
+        ),
+        *(f".github/workflows/{name}" for name in gate.MACOS_BUILD_GATES),
+    ),
+    "1" * 40,
+)
+
+
+def release_artifact_id(run_id: int) -> int:
+    """Each fake GUI run has its own artifact, so tests see which one publishes."""
+    return 10_000 + run_id
+
+
+def tree(files: dict[str, str], truncated: bool = False) -> dict[str, Any]:
+    entries = [
+        {"path": path, "mode": "100644", "type": "blob", "sha": blob}
+        for path, blob in files.items()
+    ]
+    return {
+        "truncated": truncated,
+        "tree": [{"path": ALIGNERS[0].rstrip("/"), "type": "tree"}, *entries],
+    }
+
+
+class PreflightAPI:
+    def __init__(self, bad_workflow: str, bad_run: dict[str, Any]) -> None:
+        self.bad_workflow = bad_workflow
+        self.bad_run = bad_run
+        self.runs: dict[int, dict[str, Any]] = {}
+        self.prior: list[dict[str, Any]] = []
+        self.trees: dict[str, dict[str, Any]] = {}
+        self.expired: set[int] = set()
+        self.dispatched: list[str] = []
+        self.app_input: str | None = None
+        self.gui_completed = False
+        self.lab_checked = False
+
+    def add_prior(self, run_id: int, workflow: str, **changes: Any) -> None:
+        run = {
+            "id": run_id,
+            "path": f".github/workflows/{workflow}",
+            "head_repository": {"full_name": REPO},
+            "head_branch": TAG,
+            "head_sha": SHA,
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "display_title": gate.FULL_SUITE_TITLES.get(workflow, workflow),
+            "created_at": "2026-01-01T00:00:00Z",
+            "run_started_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T01:00:00Z",
+            **changes,
+        }
+        self.prior.append(run)
+        self.runs[run_id] = run
+
+    def request(
+        self, endpoint: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        if payload is None:
+            if "/actions/runs?" in endpoint:
+                return {
+                    "workflow_runs": [
+                        run for run in self.prior if run["head_sha"] == SHA
+                    ]
+                }
+            if "/actions/workflows/" in endpoint:
+                path = ".github/workflows/" + endpoint.split("/")[-2]
+                return {
+                    "workflow_runs": [run for run in self.prior if run["path"] == path]
+                }
+            if "/git/trees/" in endpoint:
+                commit = endpoint.split("/")[-1].split("?")[0]
+                return self.trees.get(commit, tree(BUILD_TREE))
+            if "/attempts/" in endpoint:
+                return {"jobs": [], "total_count": 0}
+            if endpoint.endswith("/artifacts?name=gui-release-assets"):
+                run_id = int(endpoint.split("/")[-2])
+                return {
+                    "artifacts": [
+                        {
+                            "id": release_artifact_id(run_id),
+                            "name": "gui-release-assets",
+                            "expired": run_id in self.expired,
+                        }
+                    ]
+                }
+            run = self.runs[int(endpoint.rsplit("/", 1)[1])]
+            if run["path"].endswith(f"/{gate.GUI}"):
+                self.gui_completed = True
+            if run["path"].endswith(f"/{gate.LAB}"):
+                self.lab_checked = True
+            return run
+        assert payload["ref"] == TAG
+        workflow = endpoint.split("/")[-2]
+        self.dispatched.append(workflow)
+        inputs = payload["inputs"]
+        run_id = len(self.runs) + 1
+        if workflow == gate.GUI:
+            assert inputs == {"tag": TAG, "candidate": True}
+            self.app_input = str(run_id)
+        elif workflow == gate.LAB:
+            assert self.gui_completed
+            assert inputs == {"app_run": self.app_input, "candidate": True}
+        elif workflow == gate.CLI_SMOKE:
+            assert inputs in ({}, {"skip-macos": True})
+        else:
+            assert not inputs  # native builds must not publish tool releases
+        run = {
+            "id": run_id,
+            "path": f".github/workflows/{workflow}",
+            "head_repository": {"full_name": REPO},
+            "head_branch": TAG,
+            "head_sha": SHA,
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+        }
+        if workflow == gate.CLI_SMOKE:
+            run["display_title"] = (
+                "CLI package and benchmark smoke (Linux and Windows)"
+                if inputs.get("skip-macos")
+                else "CLI package and benchmark smoke"
+            )
+        if workflow == self.bad_workflow:
+            run.update(self.bad_run)
+        self.runs[run_id] = run
+        return {"workflow_run_id": run_id}
+
+
+@pytest.fixture(autouse=True)
+def missing_local_certification(monkeypatch: pytest.MonkeyPatch) -> None:
+    def request(endpoint: str) -> dict[str, str] | list[Any]:
+        if endpoint == f"repos/{REPO}/commits/{SHA}/status?per_page=100":
+            return {"sha": SHA}
+        assert endpoint == f"repos/{REPO}/commits/{SHA}/statuses?per_page=100&page=1"
+        return []
+
+    monkeypatch.setattr(gate, "gh_api", request)
+
+
+@cache
+def _workflow_text(workflow: str) -> str:
+    return (WORKFLOWS / workflow).read_text(encoding="utf-8")
+
+
+@cache
+def _workflow_yaml(workflow: str) -> dict[Any, Any]:
+    import yaml
+
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return yaml.load(_workflow_text(workflow), Loader=loader)
+
+
+@cache
+def _run_name_spec(workflow: str) -> tuple[str, ast.AST | None]:
+    source = _workflow_text(workflow)
+    name = re.search(r"^name: (.+)$", source, re.M)
+    assert name is not None
+    match = re.search(r"^run-name: \"?\$\{\{ (.+) \}\}\"?$", source, re.M)
+    if match is None:
+        return name[1], None
+    expression = re.sub(r"inputs\.([\w-]+)", r"inputs[\1]", match[1])
+    expression = re.sub(
+        r"inputs\[([\w-]+)\]", lambda m: f"inputs[{m[1]!r}]", expression
+    )
+    expression = expression.replace("&&", " and ").replace("||", " or ")
+    expression = re.sub(r"!(?!=)", " not ", expression)
+    return name[1], ast.parse(expression, mode="eval").body
 
 
 def passed_release(api: PreflightAPI) -> dict[str, int]:
@@ -323,18 +507,9 @@ def run_name(
     workflow: str, inputs: dict[str, str | bool], event: str = "workflow_dispatch"
 ) -> str:
     """Evaluate a workflow's run-name for an event, like GitHub does."""
-    source = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-    name = re.search(r"^name: (.+)$", source, re.M)
-    assert name is not None
-    match = re.search(r"^run-name: \"?\$\{\{ (.+) \}\}\"?$", source, re.M)
-    if match is None:
-        return name[1]
-    expression = re.sub(r"inputs\.([\w-]+)", r"inputs[\1]", match[1])
-    expression = re.sub(
-        r"inputs\[([\w-]+)\]", lambda m: f"inputs[{m[1]!r}]", expression
-    )
-    expression = expression.replace("&&", " and ").replace("||", " or ")
-    expression = re.sub(r"!(?!=)", " not ", expression)
+    default_name, tree_node = _run_name_spec(workflow)
+    if tree_node is None:
+        return default_name
 
     def value(node: ast.AST) -> str | bool:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -379,7 +554,7 @@ def run_name(
             return needle.lower() in haystack.lower()
         raise AssertionError(f"Unreviewed run-name expression: {ast.dump(node)}")
 
-    return str(value(ast.parse(expression, mode="eval").body)) or name[1]
+    return str(value(tree_node)) or default_name
 
 
 def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
@@ -452,8 +627,7 @@ SPOOFED_TEXT = (
 
 def dispatch_inputs(workflow: str) -> list[dict[str, str | bool]]:
     """Every combination of a gate's dispatch inputs, text from SPOOFED_TEXT."""
-    source = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-    fields = yaml.safe_load(source)[True]["workflow_dispatch"]["inputs"]
+    fields = _workflow_yaml(workflow)[True]["workflow_dispatch"]["inputs"]
     combinations: list[dict[str, str | bool]] = [{}]
     for field, spec in fields.items():
         values = (False, True) if spec.get("type") == "boolean" else SPOOFED_TEXT
@@ -482,8 +656,8 @@ def test_only_the_preflight_dispatch_gets_a_reusable_title(
 def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
     titled = {gate.CLI_SMOKE, gate.GUI, gate.LAB, *gate.FULL_SUITE_TITLES}
     for name in gate.required_gates(False):
-        source = (WORKFLOWS / name).read_text(encoding="utf-8")
-        dispatch = yaml.safe_load(source)[True]["workflow_dispatch"] or {}
+        source = _workflow_text(name)
+        dispatch = _workflow_yaml(name)[True]["workflow_dispatch"] or {}
         title = re.search(r"^run-name: .*$", source, re.M)
         assert (title is not None) is (name in titled), name
         for field in dispatch.get("inputs", {}):
@@ -495,7 +669,7 @@ def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
 @pytest.mark.parametrize("name", gate.MACOS_BUILD_GATES)
 def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
     inputs = gate.MACOS_BUILD_INPUTS[name]
-    source = (WORKFLOWS / name).read_text(encoding="utf-8")
+    source = _workflow_text(name)
     assert inputs.cover(f".github/workflows/{name}")
     assert inputs.cover("LICENSE")
     # The publish job runs only with release_tag, never for the release gate.

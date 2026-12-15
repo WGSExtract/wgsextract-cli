@@ -4,13 +4,13 @@ import io
 import json
 import logging
 import threading
-import time
 from dataclasses import asdict
+from functools import cache
+from pathlib import Path
+from typing import Any
 
 import pytest
-from jsonschema import ValidationError
 
-from tests.server_contract_validation import validate as validate_server_contract
 from wgsextract_cli.core import download_progress, operation_signals
 from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
@@ -22,7 +22,27 @@ from wgsextract_cli.core.download_progress import (
     require_http_url,
 )
 from wgsextract_cli.core.execution_context import bound
-from wgsextract_cli.server import worker as server_worker
+
+_RESPONSES_SCHEMA = (
+    Path(__file__).resolve().parents[1]
+    / "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json"
+)
+
+
+@cache
+def _contract_schema_doc() -> dict[str, Any]:
+    return json.loads(_RESPONSES_SCHEMA.read_text(encoding="utf-8"))
+
+
+@cache
+def _contract_validator(name: str) -> Any:
+    from jsonschema import Draft202012Validator
+
+    return Draft202012Validator({**_contract_schema_doc(), "$ref": f"#/$defs/{name}"})
+
+
+def _validate_server_contract(value: object, name: str) -> None:
+    _contract_validator(name).validate(value)
 
 
 @pytest.mark.parametrize("resource_size", [150, None])
@@ -314,9 +334,22 @@ def test_transfer_rate_tracker_expires_rate_after_full_stalled_window() -> None:
 def test_copy_response_to_file_expires_rate_and_eta_while_read_is_blocked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(download_progress, "RATE_MIN_ELAPSED_SECONDS", 0.01)
-    monkeypatch.setattr(download_progress, "RATE_WINDOW_SECONDS", 0.08)
-    monkeypatch.setattr(download_progress, "STALL_CHECK_INTERVAL_SECONDS", 0.02)
+    clock_lock = threading.Lock()
+    current_time = 10.0
+
+    def fake_monotonic() -> float:
+        with clock_lock:
+            return current_time
+
+    def advance_to(value: float) -> None:
+        nonlocal current_time
+        with clock_lock:
+            current_time = value
+
+    monkeypatch.setattr(download_progress.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(download_progress, "RATE_MIN_ELAPSED_SECONDS", 0.25)
+    monkeypatch.setattr(download_progress, "RATE_WINDOW_SECONDS", 1.0)
+    monkeypatch.setattr(download_progress, "STALL_CHECK_INTERVAL_SECONDS", 0.001)
 
     release_stall = threading.Event()
     saw_measured = threading.Event()
@@ -347,10 +380,12 @@ def test_copy_response_to_file_expires_rate_and_eta_while_read_is_blocked(
             if self._step == 1:
                 return b"a" * 1000
             if self._step == 2:
-                time.sleep(0.03)
+                advance_to(10.5)
                 return b"b" * 1000
             if self._step == 3:
-                # Block until the stall watchdog expires rate + ETA while read() is blocked.
+                assert saw_measured.is_set()
+                # Advance past the stall window so the real watchdog expires rate + ETA while read() is blocked.
+                advance_to(12.0)
                 assert release_stall.wait(timeout=5.0), (
                     "stall watchdog never expired rate"
                 )
@@ -386,7 +421,10 @@ def test_copy_response_to_file_expires_rate_and_eta_while_read_is_blocked(
 def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_schema(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
+    from jsonschema import ValidationError
+
     from wgsextract_cli.core.results import CommandResult
+    from wgsextract_cli.server import worker as server_worker
 
     def fake_run(
         _params: object, *, progress: object, cancel: object, check: bool = False
@@ -477,10 +515,10 @@ def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_
             "time": "2026-12-15T00:00:00+00:00",
             **{k: v for k, v in frame.items() if k != "event"},
         }
-        validate_server_contract(event_payload, "JobEvent")
+        _validate_server_contract(event_payload, "JobEvent")
 
     # Negative bytes_per_second is rejected by the regenerated JobProgress schema.
     with pytest.raises(ValidationError):
-        validate_server_contract(
+        _validate_server_contract(
             {"stage": "download", "bytes_per_second": -1.0}, "JobProgress"
         )
