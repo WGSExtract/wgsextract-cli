@@ -50,7 +50,7 @@ def test_spliceai_hg38_and_its_index_are_published() -> None:
 
 
 def test_spliceai_hg38_annotates_known_brca1_scores(tmp_path: Path) -> None:
-    from wgsextract_cli.commands._analyze_workflows import SPLICEAI_HIGH_EXPR
+    from wgsextract_cli.commands._analyze_results import SPLICEAI_HIGH_EXPR
 
     tabix, bgzip, bcftools = (get_tool_path(t) for t in ("tabix", "bgzip", "bcftools"))
     assert tabix and bgzip and bcftools and SPLICEAI_HG38

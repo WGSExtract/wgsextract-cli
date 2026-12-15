@@ -137,7 +137,7 @@ def test_vep_checksums_parse_three_field_lines():
     ],
 )
 def test_vcf_type_detection_uses_basename_tokens(path, expected):
-    from wgsextract_cli.commands._analyze_workflows import detect_vcf_type
+    from wgsextract_cli.core.vcf_input import detect_vcf_type
 
     assert detect_vcf_type(path) == expected
 
@@ -161,7 +161,7 @@ def test_vep_requires_input():
 
 @needs_bcftools
 def test_discovery_spliceai_expression_matches_high_scores(tmp_path):
-    from wgsextract_cli.commands._analyze_workflows import SPLICEAI_HIGH_EXPR
+    from wgsextract_cli.commands._analyze_results import SPLICEAI_HIGH_EXPR
 
     vcf = _write_vcf(
         tmp_path / "s.vcf.gz",
@@ -1296,3 +1296,30 @@ def test_to_fasta_rejects_vcf_from_another_build(tmp_path):
     vcf = _write_vcf(tmp_path / "b.vcf.gz", body, "1", "S", _CONSENSUS_HEADER)
     with pytest.raises(WGSExtractError, match="different reference"):
         _consensus(tmp_path, vcf)
+
+
+def test_2606_p7_chain_metadata_honors_chain_monkeypatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.annotate import _chain_metadata, chain
+
+    fake_lib = SimpleNamespace(
+        root=Path("/tmp"),
+        fasta="/tmp/ref.fa",
+        clinvar_vcf="/tmp/clinvar.vcf.gz",
+        vep_cache=None,
+    )
+    monkeypatch.setattr(chain, "get_tool_path", lambda _name: None)
+    assert (
+        _chain_metadata.skip_reason("clinvar", fake_lib)  # type: ignore[arg-type]
+        == "bcftools is not installed."
+    )
+    assert (
+        chain.skip_reason("clinvar", fake_lib)  # type: ignore[arg-type]
+        == "bcftools is not installed."
+    )
+
+    monkeypatch.setattr(chain, "get_tool_path", lambda _name: "/usr/bin/bcftools")
+    assert _chain_metadata.skip_reason("clinvar", fake_lib) is None  # type: ignore[arg-type]

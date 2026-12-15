@@ -980,3 +980,30 @@ def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -
             "--output",
             str(tmp_path / "b.csv"),
         )
+
+
+def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands import _analyze_results
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> object:
+        seen.append(cmd)
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(wf, "run_command", fake_run)
+    monkeypatch.setattr(
+        wf, "filter_structural_discoveries", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(wf, "ensure_vcf_indexed", lambda _p: None)
+
+    out_vcf = str(tmp_path / "out.vcf.gz")
+    count = _analyze_results.run_discovery_filter(
+        str(tmp_path / "in.vcf.gz"), "sv", out_vcf
+    )
+    assert count == 0
+    assert seen and seen[0][:2] == ["bcftools", "view"]

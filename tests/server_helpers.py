@@ -116,7 +116,7 @@ class _WorkerHarnessClient:
     def __init__(
         self,
         roots: Sequence[Path],
-        worker_command: Sequence[str],
+        worker_command: Sequence[str] | None = None,
         *,
         state_dir: Path | None = None,
         network: str | None = None,
@@ -126,7 +126,9 @@ class _WorkerHarnessClient:
     ) -> None:
         self.url = "http://127.0.0.1/v1"
         self._roots = [str(r) for r in roots]
-        self._worker_command = list(worker_command)
+        self._worker_command = (
+            list(worker_command) if worker_command is not None else None
+        )
         self._state_dir = state_dir
         self._network = network
         self._allow_large_download = allow_large_download
@@ -225,6 +227,12 @@ class _WorkerHarnessClient:
             with self._lock:
                 if self._closed or job_id in self._cancelled:
                     return
+                if self._worker_command is None:
+                    raise RuntimeError(
+                        "in_process=True without worker_command only supports "
+                        "preflight and refusal routes; pass worker_command=... "
+                        "to run a worker subprocess."
+                    )
                 proc = subprocess.Popen(
                     self._worker_command,
                     stdin=subprocess.PIPE,
@@ -771,6 +779,12 @@ class _WorkerHarnessClient:
         refusal = self._check_online_only(sub, allow_online=allow_online, digest=digest)
         if refusal is not None:
             return refusal
+        if self._worker_command is None:
+            raise RuntimeError(
+                "in_process=True without worker_command only supports preflight "
+                "and refusal routes; pass worker_command=... to run a worker "
+                "subprocess."
+            )
         online_keys = tuple(sub.get("online_only_keys") or ())
         ref_keys = tuple(sub.get("unconfirmed_reference_keys") or ())
         approved = list(dict.fromkeys([*online_keys, *ref_keys]))
@@ -845,7 +859,7 @@ def _serve(
     if worker_command is not None or in_process:
         harness = _WorkerHarnessClient(
             roots,
-            worker_command or [sys.executable, "-m", "wgsextract_cli.server.worker"],
+            worker_command,
             state_dir=tmp_path / "state",
             network=network,
             allow_large_download=allow_large_download,
