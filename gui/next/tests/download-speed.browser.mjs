@@ -112,9 +112,10 @@ test(
                   id: "ada-cram",
                   name: "ada.cram",
                   kind: "CRAM",
-                  status: "ready",
+                  status: "being_made",
                   size_bytes: 20_000_000_000,
                   location: "/genomes/ada.cram",
+                  job: "dl-person",
                   active_job: "dl-person",
                 },
               ],
@@ -178,13 +179,22 @@ test(
     assert.equal(await main.getByText("42.3 MB/s").count(), 0); // locator-guard: dynamic computed transfer rate
     assert.equal(await main.getByText("18 sec").count(), 0); // locator-guard: dynamic computed ETA duration
 
-    // Library row JobProgress shows live speed while connected and hides it when disconnected.
+    // Library row JobProgress shows live speed + ETA while connected, keeps its progress bar
+    // rendered for a being_made file after disconnect, and hides both speed and ETA when disconnected.
     await page.goto(`${url}/next/`);
     const adaRow = page.getByRole("row", { name: /Ada/ });
+    await adaRow.locator("progress").waitFor();
     await adaRow.getByText("42.3 MB/s", { exact: false }).waitFor(); // locator-guard: dynamic computed transfer rate
+    await adaRow.getByText("18 sec", { exact: false }).waitFor(); // locator-guard: dynamic computed ETA duration
     disconnectList = true;
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
     await page.getByRole("banner").getByRole("status").getByText("Disconnected", { exact: true }).waitFor();
+    assert.equal(
+      await adaRow.locator("progress").count(),
+      1,
+      "being_made row must keep JobProgress mounted after disconnect"
+    );
     assert.equal(await adaRow.getByText("42.3 MB/s").count(), 0); // locator-guard: dynamic computed transfer rate
+    assert.equal(await adaRow.getByText("18 sec").count(), 0); // locator-guard: dynamic computed ETA duration
   }
 );
