@@ -527,6 +527,41 @@ func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing
 			t.Fatal("RevokeAll failed to cancel mid-flight TrackStream when post-rename dir sync failed")
 		}
 	})
+
+	t.Run("logout-reentrant-callback-no-deadlock", func(t *testing.T) {
+		storePath := filepath.Join(realTempDir(t), "sessions-logout.json")
+		fp := PasswordFingerprint("logout-secret-hash")
+		store := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+		})
+		defer store.Close()
+
+		sess, cookie, err := store.CreateSession(fp, "Logout-Device")
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		var (
+			canceled          atomic.Bool
+			reentrantFinished atomic.Bool
+			reentrantErr      error
+		)
+		rel, _, ok := store.TrackStream(sess.ID, fp, func() {
+			canceled.Store(true)
+			reentrantErr = store.FlushPendingRevocations()
+			reentrantFinished.Store(true)
+		})
+		if !ok {
+			t.Fatal("TrackStream failed")
+		}
+		defer rel()
+
+		if err := store.RevokeFromCookieHeader(RemoteSessionCookie+"="+cookie, fp); err != nil {
+			t.Fatalf("RevokeFromCookieHeader: %v", err)
+		}
+		if !canceled.Load() || !reentrantFinished.Load() || reentrantErr != nil {
+			t.Fatalf("logout re-entrant callback failed: canceled=%v finished=%v err=%v", canceled.Load(), reentrantFinished.Load(), reentrantErr)
+		}
+	})
 }
 
 // TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit verifies three
@@ -690,92 +725,97 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 		})
 		defer store.Close()
 
-		// Phase 1: 5 contenders from IP-A + 5 contenders from IP-B race simultaneously from a
-		// barrier. Per-IP cap bounds each IP to <=3, while global cap bounds total in-flight to 5!
-		clients := []string{
-			"10.0.0.5", "10.0.0.5", "10.0.0.5", "10.0.0.5", "10.0.0.5",
-			"10.0.0.6", "10.0.0.6", "10.0.0.6", "10.0.0.6", "10.0.0.6",
-		}
-		start := make(chan struct{})
 		releaseInFlight := make(chan struct{})
-		checked := make(chan struct{}, len(clients))
-		var (
-			admittedTotal atomic.Int32
-			deniedTotal   atomic.Int32
-			admittedA     atomic.Int32
-			admittedB     atomic.Int32
-			wg            sync.WaitGroup
-		)
+		var wg sync.WaitGroup
 
-		for _, ip := range clients {
+		// Phase 1: Prove per-IP cap (3) independently while global cap (5) still has headroom.
+		const burstA = 5
+		startA := make(chan struct{})
+		checkedA := make(chan struct{}, burstA)
+		var admittedA, deniedA atomic.Int32
+		for range burstA {
 			wg.Add(1)
-			go func(clientIP string) {
+			go func() {
 				defer wg.Done()
-				<-start
-				fin, retry, ok := store.ReserveLoginAttempt(clientIP)
+				<-startA
+				fin, retry, ok := store.ReserveLoginAttempt("10.0.0.5")
 				if !ok {
 					if retry < 1 {
 						t.Errorf("expected retryAfter >= 1, got %d", retry)
 					}
-					deniedTotal.Add(1)
-					checked <- struct{}{}
+					deniedA.Add(1)
+					checkedA <- struct{}{}
 					return
 				}
-				admittedTotal.Add(1)
-				if clientIP == "10.0.0.5" {
-					admittedA.Add(1)
-				} else {
-					admittedB.Add(1)
-				}
-				checked <- struct{}{}
+				admittedA.Add(1)
+				checkedA <- struct{}{}
 				<-releaseInFlight
-				if clientIP == "10.0.0.5" {
-					fin(LoginFailed)
-				} else {
-					fin(LoginSucceeded)
-				}
-			}(ip)
+				fin(LoginFailed)
+			}()
 		}
-		close(start)
+		close(startA)
+		for range burstA {
+			<-checkedA
+		}
+		if admittedA.Load() != 3 || deniedA.Load() != burstA-3 {
+			close(releaseInFlight)
+			wg.Wait()
+			t.Fatalf("per-IP cap violated independently: admittedA=%d deniedA=%d (want 3/%d)", admittedA.Load(), deniedA.Load(), burstA-3)
+		}
+		if _, _, ok := store.ReserveLoginAttempt("10.0.0.5"); ok {
+			close(releaseInFlight)
+			wg.Wait()
+			t.Fatal("expected 4th reservation for 10.0.0.5 denied while 3 are held in flight")
+		}
 
-		// Wait until ALL 10 contenders have recorded their admit/deny outcome while every
-		// admitted attempt is still held in flight.
-		for range len(clients) {
-			<-checked
+		// Phase 2: With 3 global slots held by A, race 4 contenders from client B to fill the
+		// remaining 2 global slots (global cap = 5), then verify client C is denied globally.
+		const burstB = 4
+		startB := make(chan struct{})
+		checkedB := make(chan struct{}, burstB)
+		var admittedB, deniedB atomic.Int32
+		for range burstB {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-startB
+				fin, retry, ok := store.ReserveLoginAttempt("10.0.0.6")
+				if !ok {
+					if retry < 1 {
+						t.Errorf("expected retryAfter >= 1, got %d", retry)
+					}
+					deniedB.Add(1)
+					checkedB <- struct{}{}
+					return
+				}
+				admittedB.Add(1)
+				checkedB <- struct{}{}
+				<-releaseInFlight
+				fin(LoginSucceeded)
+			}()
 		}
-		if admittedTotal.Load() != 5 || deniedTotal.Load() != 5 {
+		close(startB)
+		for range burstB {
+			<-checkedB
+		}
+		if admittedB.Load() != 2 || deniedB.Load() != burstB-2 {
 			close(releaseInFlight)
 			wg.Wait()
-			t.Fatalf("global cap violated while in flight: admitted=%d denied=%d (want 5/5)", admittedTotal.Load(), deniedTotal.Load())
+			t.Fatalf("global cap violated with B: admittedB=%d deniedB=%d (want 2/%d)", admittedB.Load(), deniedB.Load(), burstB-2)
 		}
-		if admittedA.Load() > 3 || admittedB.Load() > 3 || admittedA.Load()+admittedB.Load() != 5 {
-			close(releaseInFlight)
-			wg.Wait()
-			t.Fatalf("per-IP cap violated while in flight: ipA=%d ipB=%d (want each <=3, sum 5)", admittedA.Load(), admittedB.Load())
-		}
-		// Third distinct IP must also be denied while all 5 global slots are held in flight.
 		if _, _, ok := store.ReserveLoginAttempt("10.0.0.7"); ok {
 			close(releaseInFlight)
 			wg.Wait()
-			t.Fatal("expected 10.0.0.7 denied while 5 global in-flight attempts are active")
+			t.Fatal("expected 10.0.0.7 denied while all 5 global slots are held in flight")
 		}
 
 		close(releaseInFlight)
 		wg.Wait()
 
-		// Finalize IP-A's remaining attempts up to MaxAttempts=3 failures to verify per-IP lockout.
-		for int(admittedA.Load()) < 3 {
-			fin, _, ok := store.ReserveLoginAttempt("10.0.0.5")
-			if !ok {
-				t.Fatalf("expected 10.0.0.5 to have remaining budget before 3 failures")
-			}
-			fin(LoginFailed)
-			admittedA.Add(1)
-		}
+		// A recorded 3 failures -> remains locked out; C has remaining global budget (5 - 3 = 2).
 		if _, _, ok := store.ReserveLoginAttempt("10.0.0.5"); ok {
 			t.Fatal("expected 10.0.0.5 locked out after 3 recorded failures")
 		}
-		// Distinct client still has remaining global budget (5 - 3 = 2) and LoginSucceeded clears cleanly.
 		fin, _, ok := store.ReserveLoginAttempt("10.0.0.7")
 		if !ok {
 			t.Fatal("expected 10.0.0.7 admitted within remaining global budget")

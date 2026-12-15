@@ -744,13 +744,15 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		return summary, id + "." + secret, nil
 	}
 
-	s.ioMu.Lock()
-	defer s.ioMu.Unlock()
-
 	var (
 		summary SessionSummary
 		cancels []func()
 	)
+	defer func() { invokeCancels(cancels) }()
+
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
 	err := WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -806,7 +808,6 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		summary = stored.summary()
 		return nil
 	})
-	invokeCancels(cancels)
 	if err != nil {
 		return SessionSummary{}, "", err
 	}
@@ -830,10 +831,12 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 	if target == "" {
 		return
 	}
+	var cancels []func()
+	defer func() { invokeCancels(cancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
-	var cancels []func()
 	_ = WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -861,7 +864,6 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 		s.lastPersistedSeen[id] = seenAt
 		return nil
 	})
-	invokeCancels(cancels)
 }
 
 // AuthenticateCookieHeader validates a Cookie header against the live store and currentPasswordFingerprint.
@@ -1080,11 +1082,14 @@ func (s *SessionStore) SweepExpired() {
 // RevokeSession revokes one session across all store files it appeared in and cancels its active streams.
 func (s *SessionStore) RevokeSession(id string) (bool, error) {
 	target := s.currentStorePath()
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	s.mu.Lock()
-	cancels := s.collectSessionStreamsLocked(id)
+	allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 	var storeFiles []string
 	for f := range s.sessionStoreFiles[id] {
 		storeFiles = append(storeFiles, f)
@@ -1096,12 +1101,11 @@ func (s *SessionStore) RevokeSession(id string) (bool, error) {
 	if target != "" {
 		s.addPendingRevocationLocked(target, id)
 	}
-	cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+	allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 	s.mu.Unlock()
-	invokeCancels(cancels)
 
 	moreCancels, err := s.flushAllPendingWithLock()
-	invokeCancels(moreCancels)
+	allCancels = append(allCancels, moreCancels...)
 	return removed, err
 }
 
@@ -1135,21 +1139,23 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		return nil
 	}
 
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	flushedCancels, flushErr := s.flushAllPendingWithLock()
-	invokeCancels(flushedCancels)
+	allCancels = append(allCancels, flushedCancels...)
 	if flushErr != nil {
 		return flushErr
 	}
 
-	var cancels []func()
 	err := WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
-		cancels = append(cancels, s.reloadFromDiskLocked(canonical)...)
+		allCancels = append(allCancels, s.reloadFromDiskLocked(canonical)...)
 		if s.loadedStoreReadErr != nil {
 			return s.loadedStoreReadErr
 		}
@@ -1169,7 +1175,7 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		}
 
 		s.removeSessionLocked(id)
-		cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+		allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 		flushed := s.pendingRevocationIDsLocked(canonical)
 		data, merr := serializeSessions(s.sessions)
 		if merr != nil {
@@ -1181,7 +1187,6 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		s.clearPendingRevocationsLocked(canonical, flushed)
 		return nil
 	})
-	invokeCancels(cancels)
 	return err
 }
 

@@ -430,122 +430,152 @@ func TestInterleavingSnapshotAndResolveVsWorkspaceRootSwitch(t *testing.T) {
 }
 
 // TestInterleavingPolicyChangeSerializedWithInFlightMutation pauses EditPerson while it
-// holds policyMu.RLock() and proves SetAllowedRoots + SetAllowDestructive block until the
-// in-flight mutation finishes committing, after which subsequent calls observe the new policy.
+// holds policyMu.RLock() and independently proves SetAllowDestructive and SetAllowedRoots
+// both block on policyMu.Lock() until the in-flight mutation finishes, and hold the write
+// lock (TryRLock() == false) when publishing policy updates.
 func TestInterleavingPolicyChangeSerializedWithInFlightMutation(t *testing.T) {
-	tmp := realTempDir(t)
-	root := filepath.Join(tmp, "genomes")
-	personDir := filepath.Join(root, "Grace Hopper")
-	stateDir := filepath.Join(tmp, "state")
-	for _, d := range []string{personDir, stateDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(personDir, "grace.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var armed atomic.Bool
-	inMutation := make(chan struct{})
-	releaseMutation := make(chan struct{})
-	var pauseOnce sync.Once
-
-	svc := NewService(Options{
-		AllowedRoots:     []string{root},
-		RegistryPath:     filepath.Join(stateDir, "library.json"),
-		AllowDestructive: true,
-		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
-			if armed.Load() && strings.Contains(p, "grace.vcf") {
-				pauseOnce.Do(func() {
-					close(inMutation)
-					<-releaseMutation
-				})
-			}
-			return false, nil
+	for _, tc := range []struct {
+		name      string
+		wantOp    string
+		call      func(svc *Service)
+		checkPost func(t *testing.T, svc *Service)
+	}{
+		{
+			name:   "SetAllowDestructive",
+			wantOp: "destructive",
+			call:   func(svc *Service) { svc.SetAllowDestructive(false) },
+			checkPost: func(t *testing.T, svc *Service) {
+				if svc.AllowDestructive() {
+					t.Fatal("expected AllowDestructive=false after serialized policy update")
+				}
+			},
 		},
-	})
+		{
+			name:   "SetAllowedRoots",
+			wantOp: "roots",
+			call:   func(svc *Service) { svc.SetAllowedRoots(nil) },
+			checkPost: func(t *testing.T, svc *Service) {
+				if len(svc.AllowedRoots()) != 0 {
+					t.Fatalf("expected empty AllowedRoots after serialized policy update, got %v", svc.AllowedRoots())
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := realTempDir(t)
+			root := filepath.Join(tmp, "genomes")
+			personDir := filepath.Join(root, "Grace Hopper")
+			stateDir := filepath.Join(tmp, "state")
+			for _, d := range []string{personDir, stateDir} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(personDir, "grace.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
-	if err != nil || len(snap.People) != 1 {
-		t.Fatalf("initial Snapshot: err=%v people=%d", err, len(snap.People))
-	}
-	personID := snap.People[0].ID
+			var armed atomic.Bool
+			inMutation := make(chan struct{})
+			releaseMutation := make(chan struct{})
+			var pauseOnce sync.Once
 
-	var (
-		mutationReleased atomic.Bool
-		prematureLock    atomic.Bool
-	)
-	beforeLock := make(chan string, 2)
-	acquiredLock := make(chan string, 2)
-	svc.onBeforePolicyLock = func(op string) {
-		beforeLock <- op
-	}
-	svc.onPolicyLockAcquired = func(op string) {
-		if !mutationReleased.Load() {
-			prematureLock.Store(true)
-		}
-		acquiredLock <- op
-	}
+			svc := NewService(Options{
+				AllowedRoots:     []string{root},
+				RegistryPath:     filepath.Join(stateDir, "library.json"),
+				AllowDestructive: true,
+				IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+					if armed.Load() && strings.Contains(p, "grace.vcf") {
+						pauseOnce.Do(func() {
+							close(inMutation)
+							<-releaseMutation
+						})
+					}
+					return false, nil
+				},
+			})
 
-	armed.Store(true)
-	editDone := make(chan error, 1)
-	go func() {
-		_, eerr := svc.EditPerson(context.Background(), personID, EditPersonRequest{
-			Version: snap.Version,
-			Name:    "Admiral Grace",
+			snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+			if err != nil || len(snap.People) != 1 {
+				t.Fatalf("initial Snapshot: err=%v people=%d", err, len(snap.People))
+			}
+			personID := snap.People[0].ID
+
+			var (
+				mutationReleased atomic.Bool
+				prematureLock    atomic.Bool
+				writeLockNotHeld atomic.Bool
+			)
+			beforeLock := make(chan string, 1)
+			acquiredLock := make(chan string, 1)
+			svc.onBeforePolicyLock = func(op string) {
+				beforeLock <- op
+			}
+			svc.onPolicyLockAcquired = func(op string) {
+				// Zero-scheduling-dependence proof: the setter MUST genuinely hold policyMu.Lock()
+				// (so TryRLock() MUST return false) AND cannot acquire before EditPerson releases RLock.
+				if svc.policyMu.TryRLock() {
+					svc.policyMu.RUnlock()
+					writeLockNotHeld.Store(true)
+				}
+				if !mutationReleased.Load() {
+					prematureLock.Store(true)
+				}
+				acquiredLock <- op
+			}
+
+			armed.Store(true)
+			editDone := make(chan error, 1)
+			go func() {
+				_, eerr := svc.EditPerson(context.Background(), personID, EditPersonRequest{
+					Version: snap.Version,
+					Name:    "Admiral Grace",
+				})
+				editDone <- eerr
+			}()
+
+			<-inMutation
+			// Verify EditPerson genuinely holds policyMu.RLock() (TryLock() MUST fail).
+			if svc.policyMu.TryLock() {
+				svc.policyMu.Unlock()
+				close(releaseMutation)
+				t.Fatal("EditPerson did not hold policyMu.RLock() during mutation")
+			}
+
+			setterDone := make(chan struct{})
+			go func() {
+				defer close(setterDone)
+				tc.call(svc)
+			}()
+
+			if gotOp := <-beforeLock; gotOp != tc.wantOp {
+				close(releaseMutation)
+				t.Fatalf("unexpected pre-lock op %q, want %q", gotOp, tc.wantOp)
+			}
+			select {
+			case op := <-acquiredLock:
+				close(releaseMutation)
+				t.Fatalf("%s (%q) acquired policyMu.Lock() while EditPerson still held policyMu.RLock()", tc.name, op)
+			default:
+			}
+
+			mutationReleased.Store(true)
+			close(releaseMutation)
+			if err := <-editDone; err != nil {
+				t.Fatalf("in-flight EditPerson failed: %v", err)
+			}
+			<-setterDone
+
+			if gotOp := <-acquiredLock; gotOp != tc.wantOp {
+				t.Fatalf("unexpected acquired op %q, want %q", gotOp, tc.wantOp)
+			}
+			if writeLockNotHeld.Load() {
+				t.Fatalf("%s did not hold policyMu write lock (TryRLock succeeded)", tc.name)
+			}
+			if prematureLock.Load() {
+				t.Fatalf("%s acquired policyMu.Lock() before EditPerson released policyMu.RLock()", tc.name)
+			}
+			tc.checkPost(t, svc)
 		})
-		editDone <- eerr
-	}()
-
-	<-inMutation
-
-	// Launch SetAllowDestructive and SetAllowedRoots independently so each setter's
-	// policyMu.Lock() exclusion is verified on its own goroutine.
-	var settersWG sync.WaitGroup
-	settersWG.Add(2)
-	go func() {
-		defer settersWG.Done()
-		svc.SetAllowDestructive(false)
-	}()
-	go func() {
-		defer settersWG.Done()
-		svc.SetAllowedRoots(nil)
-	}()
-
-	// Wait until BOTH setters have entered their pre-lock hook and are contending on policyMu.Lock().
-	seenBefore := map[string]bool{}
-	for len(seenBefore) < 2 {
-		seenBefore[<-beforeLock] = true
-	}
-	select {
-	case op := <-acquiredLock:
-		t.Fatalf("policy setter %q acquired policyMu.Lock() while EditPerson still held policyMu.RLock()", op)
-	default:
-	}
-
-	mutationReleased.Store(true)
-	close(releaseMutation)
-	if err := <-editDone; err != nil {
-		t.Fatalf("in-flight EditPerson failed: %v", err)
-	}
-	settersWG.Wait()
-
-	seenAcquired := map[string]bool{}
-	for len(seenAcquired) < 2 {
-		seenAcquired[<-acquiredLock] = true
-	}
-	if !seenAcquired["destructive"] || !seenAcquired["roots"] {
-		t.Fatalf("expected both setters to acquire policyMu after mutation finished, got %v", seenAcquired)
-	}
-	if prematureLock.Load() {
-		t.Fatal("a policy setter acquired policyMu.Lock() before EditPerson was released")
-	}
-
-	if svc.AllowDestructive() {
-		t.Fatal("expected AllowDestructive=false after serialized policy update")
-	}
-	if len(svc.AllowedRoots()) != 0 {
-		t.Fatalf("expected empty AllowedRoots after serialized policy update, got %v", svc.AllowedRoots())
 	}
 }
