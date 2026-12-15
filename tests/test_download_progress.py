@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import logging
+from dataclasses import asdict
 
 import pytest
 
@@ -9,7 +10,10 @@ from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     PercentProgressLogger,
+    TransferRateTracker,
     copy_response_to_file,
+    format_download_progress,
+    format_transfer_rate,
     require_http_url,
 )
 from wgsextract_cli.core.execution_context import bound
@@ -173,3 +177,111 @@ def test_2661_copy_response_to_file_reports_first_partial_chunk_before_throttle_
 def test_require_http_url_rejects_non_network_schemes():
     with pytest.raises(ValueError, match="Unsupported download URL scheme"):
         require_http_url("file:///tmp/reference.fa.gz")
+
+
+def test_transfer_rate_tracker_excludes_resumed_bytes_and_initial_burst():
+    resumed = 500_000_000  # 500 MB already on disk
+    tracker = TransferRateTracker(initial_bytes=resumed, started_at=100.0)
+
+    # Initial 0ms tick and sub-0.25s ticks never report bogus Infinity/0 B/s.
+    assert tracker.update(resumed, now=100.0) is None
+    assert tracker.update(resumed + 250_000, now=100.10) is None
+    assert tracker.update(resumed, now=100.50) is None
+
+    # Steady 10 MB/s over freshly transferred bytes ignores the 500 MB resumed prefix.
+    rate_1 = tracker.update(resumed + 5_000_000, now=100.50)
+    assert rate_1 == pytest.approx(10_000_000.0, rel=1e-6)
+    rate_2 = tracker.update(resumed + 10_000_000, now=101.00)
+    assert rate_2 == pytest.approx(10_000_000.0, rel=1e-6)
+
+
+def test_transfer_rate_tracker_smooths_rate_changes_over_sliding_window():
+    tracker = TransferRateTracker(
+        initial_bytes=0, started_at=0.0, window_seconds=4.0, ema_alpha=0.5
+    )
+    # 4 seconds at 10 MB/s
+    for second in range(1, 5):
+        rate = tracker.update(second * 10_000_000, now=float(second))
+        assert rate == pytest.approx(10_000_000.0, rel=1e-6)
+
+    # Speed jumps to 30 MB/s for the next 4 seconds; EMA moves smoothly toward 30 MB/s.
+    rates = []
+    for offset in range(1, 5):
+        total = 40_000_000 + offset * 30_000_000
+        rate = tracker.update(total, now=float(4 + offset))
+        assert rate is not None
+        rates.append(rate)
+    assert rates[0] > 10_000_000.0
+    assert rates[0] < rates[-1] <= 30_000_000.0
+    assert rates[-1] > 25_000_000.0
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [
+        (0.0, "0 B/s"),
+        (-10.0, "0 B/s"),
+        (float("nan"), "0 B/s"),
+        (float("inf"), "0 B/s"),
+        (512.0, "512 B/s"),
+        (1_500.0, "1.5 KB/s"),
+        (42_300_000.0, "42.3 MB/s"),
+        (1_250_000_000.0, "1.2 GB/s"),
+        (2_500_000_000_000.0, "2.5 TB/s"),
+    ],
+)
+def test_format_transfer_rate_across_units(rate: float, expected: str) -> None:
+    assert format_transfer_rate(rate) == expected
+
+
+def test_format_download_progress_includes_bytes_and_speed() -> None:
+    assert (
+        format_download_progress(
+            512 * 1024 * 1024, 1024 * 1024 * 1024, 42_300_000.0, label="ref.fa.gz"
+        )
+        == "512.0 MiB / 1.0 GiB · 42.3 MB/s"
+    )
+    assert (
+        format_download_progress(512 * 1024, None, 1_500_000.0)
+        == "512.0 KiB · 1.5 MB/s"
+    )
+    assert format_download_progress(None, None, 42_300_000.0) == "42.3 MB/s"
+    assert format_download_progress(None, None, None, label="ref.fa.gz") == "ref.fa.gz"
+    assert format_download_progress(1024, 2048, 0.0) == "1.0 KiB / 2.0 KiB"
+
+
+def test_copy_response_to_file_emits_smoothed_bytes_per_second_on_progress_events(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Start at t=10.0, three 1 MB chunks at 10.1 (sub-0.25s), 10.6, 11.1, finish at 11.1.
+    clock = iter([10.0, 10.1, 10.6, 11.1, 11.1])
+    monkeypatch.setattr(download_progress.time, "monotonic", lambda: next(clock))
+
+    chunk = b"x" * 1_000_000
+    response = FakeDownloadResponse(
+        chunk * 3, len(chunk) * 3, content_range="bytes 500000000-502999999/503000000"
+    )
+    events = []
+    caplog.set_level(logging.INFO)
+    with bound(progress=events.append):
+        copy_response_to_file(
+            response,
+            io.BytesIO(),
+            initial_size=500_000_000,
+            resource_size=503_000_000,
+            progress_label="hs38.fa.gz",
+            chunk_size=len(chunk),
+        )
+
+    # First two ticks (t=10.0 initial, t=10.1 < 0.25s) withhold bytes_per_second.
+    assert events[0].bytes_per_second is None
+    assert events[1].bytes_per_second is None
+    # Ticks at t=10.6 (2 MB in 0.6s -> ~3.33 MB/s) and t=11.1 (3 MB in 1.1s -> ~2.73 MB/s)
+    # reflect only the newly transferred bytes, never the 500 MB resumed prefix.
+    measured = [event for event in events if event.bytes_per_second is not None]
+    assert len(measured) >= 2
+    for event in measured:
+        assert 2_000_000.0 <= event.bytes_per_second <= 4_000_000.0
+        serialized = {k: v for k, v in asdict(event).items() if v is not None}
+        assert serialized["bytes_per_second"] == event.bytes_per_second
+    assert any("MB/s" in record.getMessage() for record in caplog.records)

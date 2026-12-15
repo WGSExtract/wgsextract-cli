@@ -578,6 +578,7 @@ class JobProgress(TypedDict, total=False):
     step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
     bytes_done: int
     bytes_total: int
+    bytes_per_second: float
     eta_s: float
     working_copy: WorkingCopyUsage
 

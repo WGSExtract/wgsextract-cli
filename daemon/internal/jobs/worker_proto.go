@@ -99,6 +99,7 @@ func ParseWorkerLine(line []byte) (WorkerEvent, bool) {
 		if err := json.Unmarshal(trimmed, &p); err != nil {
 			return WorkerEvent{}, false
 		}
+		p.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 		return WorkerEvent{
 			Event:    "progress",
 			Progress: &p,

@@ -2031,6 +2031,9 @@
         "bytes_total": {
           "type": "integer"
         },
+        "bytes_per_second": {
+          "type": "number"
+        },
         "eta_s": {
           "type": "number"
         },
@@ -2074,6 +2077,9 @@
         },
         "bytes_total": {
           "type": "integer"
+        },
+        "bytes_per_second": {
+          "type": "number"
         },
         "eta_s": {
           "type": "number"

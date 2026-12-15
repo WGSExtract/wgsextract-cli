@@ -47,6 +47,7 @@ class ProgressEvent:
     bytes_total: int | None = None
     eta_s: float | None = None
     working_copy: WorkingCopyUse | None = None
+    bytes_per_second: float | None = None
 
 
 class ProgressCallback(Protocol):
@@ -129,6 +130,7 @@ def report(
     bytes_total: int | None = None,
     eta_s: float | None = None,
     working_copy: WorkingCopyUse | None = None,
+    bytes_per_second: float | None = None,
 ) -> None:
     """Send a progress event to the running operation's callback, if any."""
     callback = execution_context.current().progress
@@ -137,15 +139,16 @@ def report(
     try:
         callback(
             ProgressEvent(
-                stage,
-                message,
-                fraction,
-                step,
-                step_status,
-                bytes_done,
-                bytes_total,
-                eta_s,
-                working_copy,
+                stage=stage,
+                message=message,
+                fraction=fraction,
+                step=step,
+                step_status=step_status,
+                bytes_done=bytes_done,
+                bytes_total=bytes_total,
+                eta_s=eta_s,
+                working_copy=working_copy,
+                bytes_per_second=bytes_per_second,
             )
         )
     except Exception:

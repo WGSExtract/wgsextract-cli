@@ -4,7 +4,7 @@
   import { fraction, type Job } from "../../jobs/api.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { jobTitle, numberReported } from "../../jobs/details.ts";
-  import { duration, elapsed, jobHref, percent } from "../../jobs/format.ts";
+  import { duration, elapsed, jobHref, percent, transferRate } from "../../jobs/format.ts";
   import JobIdentity from "../../jobs/JobIdentity.svelte";
   import { inputLabel, subjectTitle, type JobSubject } from "../../jobs/subjects.ts";
   import { jobsText, statusLabel } from "../../jobs/text.ts";
@@ -38,11 +38,17 @@
         ? ""
         : percent(value)
   );
+  const speed = $derived(
+    numberReported(progress?.bytes_per_second) && progress.bytes_per_second > 0
+      ? transferRate(progress.bytes_per_second)
+      : ""
+  );
   const eta = $derived(numberReported(progress?.eta_s) ? jobsText.estimate(duration(progress.eta_s), wholeJob) : "");
   const timeRunning = $derived(elapsed(job.started, now));
   const summary = $derived(
-    [status, timeRunning && message("next.intake.elapsed", { time: timeRunning }), eta].filter(Boolean).join(" · ") ||
-      text.running
+    [status, speed, timeRunning && message("next.intake.elapsed", { time: timeRunning }), eta]
+      .filter(Boolean)
+      .join(" · ") || text.running
   );
 </script>
 

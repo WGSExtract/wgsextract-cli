@@ -38,6 +38,7 @@ from wgsextract_cli.core.download_progress import (
     DownloadIncomplete,
     PercentProgressLogger,
     ProgressCallback,
+    TransferRateTracker,
     redact_url,
     redact_urls,
     report_transfer,
@@ -428,7 +429,8 @@ def download_segmented(
     logging.info(f"Downloading {label} over {CONNECTIONS} connections...")
     start_time = time.monotonic()
     already = sum(received.values())
-    report_transfer(label, already, size, 0)
+    rate_tracker = TransferRateTracker(initial_bytes=already, started_at=start_time)
+    report_transfer(label, already, size, None)
     with ContextThreadPoolExecutor(CONNECTIONS) as pool:
         futures: set[Future[None]] = {
             pool.submit(fetch, start)
@@ -447,10 +449,10 @@ def download_segmented(
                     raise DownloadCancelled("Download cancelled by user.")
                 with lock:
                     total = sum(received.values())
-                elapsed = time.monotonic() - start_time
-                speed = (total - already) / elapsed if elapsed else 0.0
+                rate = rate_tracker.update(total)
+                speed = rate or 0.0
                 report(total, size, speed)
-                report_transfer(label, total, size, speed)
+                report_transfer(label, total, size, rate)
                 if pending:
                     save_state()
         except BaseException:

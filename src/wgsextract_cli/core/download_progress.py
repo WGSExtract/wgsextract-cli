@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 import urllib.parse
+from collections import deque
 from collections.abc import Callable, Iterable
 from email.message import Message
 from typing import BinaryIO, Protocol
@@ -88,6 +90,117 @@ def format_bytes(value: int | float) -> str:
     return f"{amount:.1f} TiB"
 
 
+def format_transfer_rate(bytes_per_second: float) -> str:
+    """Return a compact network transfer speed across B/s, KB/s, MB/s, GB/s."""
+    amount = float(bytes_per_second)
+    if not math.isfinite(amount) or amount <= 0:
+        return "0 B/s"
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s", "TB/s"):
+        if amount < 1000 or unit == "TB/s":
+            if unit == "B/s":
+                return f"{round(amount)} {unit}"
+            return f"{amount:.1f} {unit}"
+        amount /= 1000
+    return f"{amount:.1f} TB/s"
+
+
+def format_download_progress(
+    bytes_done: int | None,
+    bytes_total: int | None = None,
+    bytes_per_second: float | None = None,
+    *,
+    label: str = "",
+) -> str:
+    """Format a compact CLI download progress summary with live speed."""
+    parts: list[str] = []
+    if bytes_done is not None:
+        if bytes_total:
+            parts.append(f"{format_bytes(bytes_done)} / {format_bytes(bytes_total)}")
+        else:
+            parts.append(format_bytes(bytes_done))
+    if (
+        bytes_per_second is not None
+        and math.isfinite(bytes_per_second)
+        and bytes_per_second > 0
+    ):
+        parts.append(format_transfer_rate(bytes_per_second))
+    if not parts:
+        return label
+    return " · ".join(parts)
+
+
+class TransferRateTracker:
+    """Smooth transfer rate over freshly downloaded bytes (excluding resumed bytes).
+
+    Uses a monotonic sliding window combined with an exponential moving average
+    and withholds a rate until at least ``min_elapsed`` seconds have passed and
+    fresh bytes have arrived, preventing initial 0 ms or resume spikes.
+    """
+
+    def __init__(
+        self,
+        initial_bytes: int = 0,
+        *,
+        started_at: float | None = None,
+        window_seconds: float = 5.0,
+        min_elapsed: float = 0.25,
+        ema_alpha: float = 0.35,
+    ) -> None:
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be greater than zero")
+        if min_elapsed < 0:
+            raise ValueError("min_elapsed must be non-negative")
+        if not 0 < ema_alpha <= 1:
+            raise ValueError("ema_alpha must be in (0, 1]")
+        self._initial_bytes = max(0, initial_bytes)
+        self._started_at = time.monotonic() if started_at is None else started_at
+        self._window_seconds = window_seconds
+        self._min_elapsed = min_elapsed
+        self._ema_alpha = ema_alpha
+        self._samples: deque[tuple[float, int]] = deque([(self._started_at, 0)])
+        self._ema: float | None = None
+
+    def update(self, total_bytes_done: int, now: float | None = None) -> float | None:
+        timestamp = time.monotonic() if now is None else now
+        transferred = max(0, total_bytes_done - self._initial_bytes)
+        last_time, last_bytes = self._samples[-1]
+        if timestamp < last_time:
+            timestamp = last_time
+        if timestamp == last_time:
+            if transferred > last_bytes:
+                self._samples[-1] = (timestamp, transferred)
+        else:
+            self._samples.append((timestamp, max(last_bytes, transferred)))
+
+        while (
+            len(self._samples) > 1
+            and timestamp - self._samples[1][0] >= self._window_seconds
+        ):
+            self._samples.popleft()
+
+        elapsed = timestamp - self._started_at
+        if transferred <= 0 or elapsed < self._min_elapsed:
+            return None
+
+        oldest_time, oldest_bytes = self._samples[0]
+        dt = timestamp - oldest_time
+        if dt <= 0:
+            return self._ema
+        window_rate = max(0, transferred - oldest_bytes) / dt
+        if not math.isfinite(window_rate):
+            return self._ema
+
+        if self._ema is None:
+            if window_rate <= 0:
+                return None
+            self._ema = window_rate
+        else:
+            self._ema = (
+                self._ema_alpha * window_rate + (1.0 - self._ema_alpha) * self._ema
+            )
+        return self._ema if math.isfinite(self._ema) and self._ema > 0 else None
+
+
 def require_http_url(url: str, label: str = "download URL") -> None:
     """Reject URL schemes that should not be opened by network download paths."""
     parsed = urllib.parse.urlparse(url)
@@ -128,13 +241,18 @@ class PercentProgressLogger:
             )
             if report_percent < self._next_percent:
                 report_percent = self._next_percent
+            rate = (
+                f", {format_transfer_rate(speed)}"
+                if math.isfinite(speed) and speed > 0
+                else ""
+            )
             self.logger.info(
-                "%s download progress: %d%% (%s / %s, %s/s)",
+                "%s download progress: %d%% (%s / %s%s)",
                 self.label,
                 report_percent,
                 format_bytes(downloaded),
                 format_bytes(total_size),
-                format_bytes(speed),
+                rate,
             )
             self._next_percent = report_percent + self.step_percent
             return
@@ -146,27 +264,42 @@ class PercentProgressLogger:
         ):
             return
         self._last_unknown_report = now
+        rate = (
+            f" ({format_transfer_rate(speed)})"
+            if math.isfinite(speed) and speed > 0
+            else ""
+        )
         self.logger.info(
-            "%s download progress: %s downloaded (%s/s)",
+            "%s download progress: %s downloaded%s",
             self.label,
             format_bytes(downloaded),
-            format_bytes(speed),
+            rate,
         )
 
     def report_complete(self, downloaded: int, total_size: int, speed: float) -> None:
         if total_size > 0:
             return
+        rate = (
+            f" ({format_transfer_rate(speed)})"
+            if math.isfinite(speed) and speed > 0
+            else ""
+        )
         self.logger.info(
-            "%s download complete: %s downloaded (%s/s)",
+            "%s download complete: %s downloaded%s",
             self.label,
             format_bytes(downloaded),
-            format_bytes(speed),
+            rate,
         )
 
 
-def report_transfer(label: str, done: int, total: int, speed: float) -> None:
+def report_transfer(label: str, done: int, total: int, speed: float | None) -> None:
     from wgsextract_cli.core.operation_signals import report
 
+    rate = (
+        float(speed)
+        if speed is not None and math.isfinite(speed) and speed > 0
+        else None
+    )
     report(
         "download",
         label,
@@ -174,7 +307,8 @@ def report_transfer(label: str, done: int, total: int, speed: float) -> None:
         step=f"download:{label}",
         bytes_done=done,
         bytes_total=total or None,
-        eta_s=max(0, total - done) / speed if total and speed > 0 else None,
+        eta_s=max(0, total - done) / rate if total and rate is not None else None,
+        bytes_per_second=rate,
     )
 
 
@@ -208,13 +342,16 @@ def copy_response_to_file(
     )
     bytes_downloaded = initial_size
     start_time = time.monotonic()
+    rate_tracker = TransferRateTracker(
+        initial_bytes=initial_size, started_at=start_time
+    )
     default_progress = (
         PercentProgressLogger(progress_label) if progress_callback is None else None
     )
     last_report = start_time
     last_reported_bytes = bytes_downloaded
 
-    report_transfer(progress_label, bytes_downloaded, total_size, 0)
+    report_transfer(progress_label, bytes_downloaded, total_size, None)
     while True:
         if cancel_event and cancel_event.is_set():
             raise DownloadCancelled("Download cancelled by user.")
@@ -226,8 +363,8 @@ def copy_response_to_file(
         output.write(chunk)
         bytes_downloaded += len(chunk)
         now = time.monotonic()
-        elapsed = now - start_time
-        speed = (bytes_downloaded - initial_size) / elapsed if elapsed > 0 else 0.0
+        rate = rate_tracker.update(bytes_downloaded, now)
+        speed = rate or 0.0
         more_expected = (
             bytes_downloaded < total_size
             if total_size > 0
@@ -238,7 +375,7 @@ def copy_response_to_file(
         if now - last_report >= 0.5 or (
             last_reported_bytes == initial_size and more_expected
         ):
-            report_transfer(progress_label, bytes_downloaded, total_size, speed)
+            report_transfer(progress_label, bytes_downloaded, total_size, rate)
             last_report = now
             last_reported_bytes = bytes_downloaded
 
@@ -255,10 +392,10 @@ def copy_response_to_file(
             f"{progress_label}: connection closed after {format_bytes(received)} "
             f"of {format_bytes(content_length)}"
         )
-    elapsed = time.monotonic() - start_time
-    speed = received / elapsed if elapsed > 0 else 0.0
+    rate = rate_tracker.update(bytes_downloaded)
+    speed = rate or 0.0
     if last_reported_bytes != bytes_downloaded:
-        report_transfer(progress_label, bytes_downloaded, total_size, speed)
+        report_transfer(progress_label, bytes_downloaded, total_size, rate)
     if default_progress is not None:
         default_progress.report_complete(bytes_downloaded, total_size, speed)
 

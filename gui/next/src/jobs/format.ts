@@ -32,6 +32,10 @@ export function bytes(value: number) {
   return unitValue(count, unit);
 }
 
+export function transferRate(bytesPerSecond: number): string {
+  return `${bytes(bytesPerSecond)}/s`;
+}
+
 function unitValue(value: number, unit: string) {
   return formatNumber(value, {
     style: "unit",
