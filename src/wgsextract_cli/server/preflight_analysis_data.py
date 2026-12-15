@@ -377,11 +377,11 @@ def _track_missing(
     build: str | None,
     *,
     pairs: str | None = None,
-) -> Asset | None:
+) -> list[Asset]:
     resolved_build = canonical_build(build) if build else None
     if track == "regulatory":
         if resolved_build not in (None, "hg38"):
-            return None
+            return []
         from wgsextract_cli.core import regulatory_data
 
         table = regulatory_data.path(root)
@@ -391,19 +391,21 @@ def _track_missing(
             and _present(regulatory_data.marker(table))
             and regulatory_data.provenance(table) is not None
         ):
-            return None
-        return Asset(
-            regulatory_data.LABEL,
-            (regulatory_data.URL,),
-            root,
-            "resource",
-            "regulatory",
-            regulatory_data.LABEL,
-            _resource_options(root),
-        )
+            return []
+        return [
+            Asset(
+                regulatory_data.LABEL,
+                (regulatory_data.URL,),
+                root,
+                "resource",
+                "regulatory",
+                regulatory_data.LABEL,
+                _resource_options(root),
+            )
+        ]
     if track == "gtex":
         if resolved_build not in (None, "hg38"):
-            return None
+            return []
         from wgsextract_cli.core import gtex_data
         from wgsextract_cli.core.resource_releases import pinned_resource
 
@@ -412,27 +414,29 @@ def _track_missing(
         if _present(table) and _present(receipt):
             try:
                 if gtex_data.installed(table, pairs=pairs):
-                    return None
+                    return []
             except OnlineOnlyError:
                 pass  # Offline readiness cannot confirm the track; admission is separate.
         release = pinned_resource(gtex_data.resource(pairs), gtex_data.BUILD)
         label = gtex_data.label(pairs)
         options = _resource_options(root, (("pairs", pairs),) if pairs else ())
-        return Asset(
-            label,
-            (release["upstream_url"],),
-            root,
-            "resource",
-            "gtex",
-            label,
-            options,
-        )
+        return [
+            Asset(
+                label,
+                (release["upstream_url"],),
+                root,
+                "resource",
+                "gtex",
+                label,
+                options,
+            )
+        ]
     spec = _ANNOTATION_TRACKS.get(track)
     if spec is None:
-        return None
+        return []
     label, builds, per_build = spec
     if resolved_build is not None and resolved_build not in builds:
-        return None
+        return []
     target_build = resolved_build or ("hg38" if "hg38" in builds else builds[0])
 
     def present(path: Path) -> bool:
@@ -440,17 +444,43 @@ def _track_missing(
         return read_scope.may_follow(path) and path.is_file()
 
     if resolve_annotation_track(track, resource_roots, resolved_build, exists=present):
-        return None
+        return []
     options = _resource_options(root, (("build", target_build),) if per_build else ())
-    return Asset(
-        label,
-        _annotation_urls(track, target_build),
-        root,
-        "resource",
-        track,
-        label,
-        options,
-    )
+    if track == "pharmgkb":
+        from wgsextract_cli.core import pharmgkb
+
+        # PharmGKB needs both archives (not alternative mirrors); size them separately.
+        return [
+            Asset(
+                f"{label} clinical annotations",
+                (pharmgkb.CLINICAL_URL,),
+                root,
+                "resource",
+                track,
+                label,
+                options,
+            ),
+            Asset(
+                f"{label} variants",
+                (pharmgkb.VARIANTS_URL,),
+                root,
+                "resource",
+                track,
+                label,
+                options,
+            ),
+        ]
+    return [
+        Asset(
+            label,
+            _annotation_urls(track, target_build),
+            root,
+            "resource",
+            track,
+            label,
+            options,
+        )
+    ]
 
 
 def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
@@ -479,13 +509,11 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             pass  # This is only a hint for choosing annotation download assets.
         effective_build = effective_build or build_from_path(roots.fasta)
     if isinstance(filled_params, AnnotateRegulatoryParams):
-        asset = _track_missing("regulatory", root, resource_roots, effective_build)
-        return [asset] if asset else []
+        return _track_missing("regulatory", root, resource_roots, effective_build)
     if isinstance(filled_params, AnnotateGtexParams):
-        asset = _track_missing(
+        return _track_missing(
             "gtex", root, resource_roots, effective_build, pairs=filled_params.pairs
         )
-        return [asset] if asset else []
     if isinstance(filled_params, AnnotateChainParams):
         found: list[Asset] = []
         for track in dict.fromkeys(
@@ -493,22 +521,21 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             for raw in filled_params.annotations.split(",")
             if raw.strip()
         ):
-            asset = _track_missing(
-                track,
-                root,
-                resource_roots,
-                effective_build,
-                pairs=filled_params.pairs if track == "gtex" else None,
+            found.extend(
+                _track_missing(
+                    track,
+                    root,
+                    resource_roots,
+                    effective_build,
+                    pairs=filled_params.pairs if track == "gtex" else None,
+                )
             )
-            if asset:
-                found.append(asset)
         return found
     if single is not None:
         track, option = single
         if getattr(filled_params, option) is not None:
             return []
-        asset = _track_missing(track, root, resource_roots, effective_build)
-        return [asset] if asset else []
+        return _track_missing(track, root, resource_roots, effective_build)
     return []
 
 

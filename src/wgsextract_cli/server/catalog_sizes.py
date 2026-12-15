@@ -11,7 +11,7 @@ from wgsextract_cli.core.ref_library.catalog import PINNED_GENOME_SIZES
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.resource_mirrors import resources
 
-_MAX_SAFE_INT = 2**53 - 1
+MAX_SAFE_INT = 2**53 - 1
 
 
 def catalog_sizes(root: str | Path | None, scope: FolderScope) -> dict[str, int]:
@@ -33,6 +33,7 @@ def catalog_sizes(root: str | Path | None, scope: FolderScope) -> dict[str, int]
 @cache
 def _pinned_resource_sizes() -> dict[str, int]:
     """Exact offline byte sizes for hash- or archive-pinned public assets."""
+    from wgsextract_cli.api._specs._examples_catalog import PINNED_EXAMPLE_FILE_SIZES
     from wgsextract_cli.core import (
         aadr_resources,
         cytobands,
@@ -43,6 +44,7 @@ def _pinned_resource_sizes() -> dict[str, int]:
 
     return {
         **PINNED_GENOME_SIZES,
+        **PINNED_EXAMPLE_FILE_SIZES,
         **cytobands.CYTOBAND_SIZES,
         **dbsnp_paths.DBSNP_SIZES,
         aadr_resources.AADR_2M_URL: aadr_resources.AADR_2M_SIZE,
@@ -52,7 +54,7 @@ def _pinned_resource_sizes() -> dict[str, int]:
 
 
 def _valid_size(value: object) -> int | None:
-    return value if type(value) is int and 0 < value <= _MAX_SAFE_INT else None
+    return value if type(value) is int and 0 < value <= MAX_SAFE_INT else None
 
 
 def _known_size(url: str, sizes: Mapping[str, int]) -> int | None:

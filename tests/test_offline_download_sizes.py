@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import urllib.request
 from pathlib import Path
 
 import pytest
 
+from tests.network_helpers import blocked_network as blocked_network
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_genomes import (
@@ -29,7 +29,11 @@ from wgsextract_cli.api._ref_resources import (
     RefSpliceaiParams,
 )
 from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
-from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
+from wgsextract_cli.api._specs._examples_catalog import (
+    COLLECTION_DIR,
+    EXAMPLES,
+    PINNED_EXAMPLE_FILE_SIZES,
+)
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.ref import (
@@ -43,6 +47,7 @@ from wgsextract_cli.api._specs.ref import (
     RefYleafParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotatePharmgkbParams
 from wgsextract_cli.core import (
     aadr_resources,
     ancestry_reference,
@@ -50,6 +55,7 @@ from wgsextract_cli.core import (
     dbsnp_paths,
     mini_genome,
     pgs_reference,
+    pharmgkb,
 )
 from wgsextract_cli.core.ref_library.catalog import (
     FALLBACK_GENOMES,
@@ -57,17 +63,16 @@ from wgsextract_cli.core.ref_library.catalog import (
     PINNED_GENOME_SIZES,
     get_available_genomes,
 )
-from wgsextract_cli.server.catalog_sizes import transfer_bytes
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.server.analysis_downloads import analysis_transfer_size
+from wgsextract_cli.server.catalog_sizes import MAX_SAFE_INT, transfer_bytes
 from wgsextract_cli.server.job_rerun_plan import public_download_plan
 from wgsextract_cli.server.path_guard import PathGuard
+from wgsextract_cli.server.preflight_analysis_data import (
+    analysis_data_diagnostics,
+    missing_analysis_data,
+)
 from wgsextract_cli.server.preflight_downloads import estimate_downloads
-
-
-def _forbid_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _blocked(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("Offline size planning must not make network requests")
-
-    monkeypatch.setattr(urllib.request, "urlopen", _blocked)
 
 
 def test_all_github_release_genomes_have_pinned_byte_sizes() -> None:
@@ -104,28 +109,28 @@ def test_all_github_release_genomes_have_pinned_byte_sizes() -> None:
 )
 def test_ref_library_download_plan_reports_exact_pinned_size_offline(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    blocked_network: list[tuple[object, ...]],
     code: str,
     expected_bytes: int,
 ) -> None:
     """Multi-mirror catalog genomes disclose the pinned GitHub mirror byte size
     offline without probing upstream alternative mirrors."""
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
     params = RefLibraryParams(install=code, ref=tmp_path)
 
     plan = public_download_plan(params, guard)
     assert plan["download_bytes"] == expected_bytes
     assert estimate_downloads(params, guard, set(), installer=True) == expected_bytes
+    assert not blocked_network
 
 
 def test_unpinned_external_only_genome_stays_unknown_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
     plan = public_download_plan(RefLibraryParams(install="hg37", ref=tmp_path), guard)
     assert plan["download_bytes"] is None
+    assert not blocked_network
 
 
 def test_transfer_bytes_precedence_mirror_fallback_and_validation() -> None:
@@ -149,15 +154,14 @@ def test_transfer_bytes_precedence_mirror_fallback_and_validation() -> None:
     assert transfer_bytes([unknown], {}) is None
     assert transfer_bytes([unknown], {unknown: 0}) is None
     assert transfer_bytes([unknown], {unknown: -10}) is None
-    assert transfer_bytes([unknown], {unknown: 2**53}) is None
+    assert transfer_bytes([unknown], {unknown: MAX_SAFE_INT + 1}) is None
     assert transfer_bytes([unknown], {unknown: True}) is None
     assert transfer_bytes([], {}) is None
 
 
 def test_pinned_reference_resources_report_offline_download_sizes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
 
     exact_cases: list[tuple[Params, int]] = [
@@ -219,12 +223,12 @@ def test_pinned_reference_resources_report_offline_download_sizes(
         assert isinstance(plan["download_bytes"], int) and plan["download_bytes"] > 0, (
             params.COMMAND
         )
+    assert not blocked_network
 
 
 def test_mutable_unpinned_resources_stay_unknown_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
     for params in (
         RefYbrowseParams(ref=tmp_path),
@@ -234,12 +238,62 @@ def test_mutable_unpinned_resources_stay_unknown_offline(
     ):
         plan = public_download_plan(params, guard)
         assert plan["download_bytes"] is None, params.COMMAND
+    assert not blocked_network
+
+
+def test_pharmgkb_estimate_requires_both_archives_and_sums_them(
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
+) -> None:
+    """PharmGKB requires both clinical and variants archives (not alternative
+    mirrors): /estimate stays None when only one is sized and sums both when
+    both are sized, while grouping them into one missing-data diagnostic."""
+    guard = PathGuard([tmp_path])
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422,assembly=GRCh38>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    params = AnnotatePharmgkbParams(vcf_input=vcf, ref=tmp_path)
+    missing = missing_analysis_data(params, "hg38")
+    assert len(missing) == 2
+    assert {url for asset in missing for url in asset.urls} == {
+        pharmgkb.CLINICAL_URL,
+        pharmgkb.VARIANTS_URL,
+    }
+    diagnostics = analysis_data_diagnostics("annotate/pharmgkb", "ref", missing, {})
+    assert len(diagnostics) == 1
+    assert diagnostics[0]["download"]["id"] == "pharmgkb"
+
+    # Neither archive cached -> unknown.
+    assert estimate_downloads(params, guard, set(missing), installer=False) is None
+
+    # Only 1 of 2 archives cached -> still unknown (not a mirror fallback).
+    cache = tmp_path / CACHE_FILE
+    cache.write_text(
+        json.dumps({pharmgkb.CLINICAL_URL: {"bytes": 1_200_000, "fetched_at": 1}}),
+        encoding="utf-8",
+    )
+    assert estimate_downloads(params, guard, set(missing), installer=False) is None
+
+    # Both archives cached -> exact sum (not max).
+    cache.write_text(
+        json.dumps(
+            {
+                pharmgkb.CLINICAL_URL: {"bytes": 1_200_000, "fetched_at": 1},
+                pharmgkb.VARIANTS_URL: {"bytes": 3_400_000, "fetched_at": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert estimate_downloads(params, guard, set(missing), installer=False) == 4_600_000
+    assert not blocked_network
 
 
 def test_all_example_genomes_report_offline_download_sizes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
     per_example_total = 0
     for example in EXAMPLES:
@@ -257,12 +311,60 @@ def test_all_example_genomes_report_offline_download_sizes(
         ExampleGenomeDownloadParams(all=True, target_root=tmp_path), guard
     )
     assert all_plan["download_bytes"] == per_example_total
+    assert len(PINNED_EXAMPLE_FILE_SIZES) == 24  # 12 Phase 3 files x (HTTPS + FASP)
+    assert not blocked_network
+
+
+def test_example_genome_estimate_and_downloads_agree_across_states(
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
+) -> None:
+    """/estimate and /downloads agree for an empty library, an existing VCF with
+    a missing .tbi index, and repeated example IDs."""
+    guard = PathGuard([tmp_path])
+    single = ExampleGenomeDownloadParams(
+        example_ids=("phase3-chrmt-vcf",), target_root=tmp_path
+    )
+
+    # 1. Empty library: both sum VCF (206,142) + .tbi (119).
+    empty_plan = public_download_plan(single, guard)["download_bytes"]
+    empty_est = estimate_downloads(single, guard, set(), installer=True)
+    assert empty_plan == empty_est == 206_142 + 119
+
+    # 2. Repeated example ID: deduplicated in both /downloads and /estimate.
+    repeated = ExampleGenomeDownloadParams(
+        example_ids=("phase3-chrmt-vcf", "phase3-chrmt-vcf"), target_root=tmp_path
+    )
+    rep_plan = public_download_plan(repeated, guard)["download_bytes"]
+    rep_est = estimate_downloads(repeated, guard, set(), installer=True)
+    assert rep_plan == rep_est == 206_142 + 119
+
+    # 3. Existing VCF with missing .tbi: both count only the missing .tbi (119).
+    example_dir = tmp_path / COLLECTION_DIR / "phase3-chrmt-vcf"
+    example_dir.mkdir(parents=True)
+    (
+        example_dir / "ALL.chrMT.phase3_callmom-v0_4.20130502.genotypes.vcf.gz"
+    ).write_bytes(b"vcf")
+    partial_plan = public_download_plan(single, guard)["download_bytes"]
+    partial_est = estimate_downloads(single, guard, set(), installer=True)
+    assert partial_plan == partial_est == 119
+
+    # With force=True, both count both files again.
+    forced = ExampleGenomeDownloadParams(
+        example_ids=("phase3-chrmt-vcf",), target_root=tmp_path, force=True
+    )
+    assert (
+        public_download_plan(forced, guard)["download_bytes"]
+        == estimate_downloads(forced, guard, set(), installer=True)
+        == 206_142 + 119
+    )
+    assert not blocked_network
 
 
 def test_health_pgs_calibration_download_size_is_known_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocked_network: list[tuple[object, ...]],
 ) -> None:
-    _forbid_network(monkeypatch)
     guard = PathGuard([tmp_path])
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
@@ -304,12 +406,35 @@ def test_health_pgs_calibration_download_size_is_known_offline(
         guard,
     )
     assert dynamic_plan["download_bytes"] is None
+    assert not blocked_network
+
+
+def test_analysis_transfer_size_rejects_sum_above_max_safe_int(
+    tmp_path: Path,
+) -> None:
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    params = HealthPgsParams(
+        input=vcf,
+        scoring_file=vcf,
+        build="GRCh38",
+        ref=tmp_path,
+        outdir=tmp_path,
+    )
+    files = [
+        ("https://example.invalid/a.npz", tmp_path / "a.npz"),
+        ("https://example.invalid/b.npz", tmp_path / "b.npz"),
+    ]
+    huge = {
+        "https://example.invalid/a.npz": MAX_SAFE_INT,
+        "https://example.invalid/b.npz": 1,
+    }
+    assert analysis_transfer_size(params, files, huge) is None
 
 
 def test_library_list_reports_pinned_remote_bytes_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    _forbid_network(monkeypatch)
     result = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
     assert result.details is not None
     genomes = result.details["genomes"]
@@ -319,7 +444,7 @@ def test_library_list_reports_pinned_remote_bytes_offline(
     assert by_url[hg38_url] == 986_299_547
 
     # Local .remote-sizes.json cache overrides pinned size when present.
-    cache = tmp_path / ".remote-sizes.json"
+    cache = tmp_path / CACHE_FILE
     cache.write_text(
         json.dumps({hg38_url: {"bytes": 111_222, "fetched_at": 1}}),
         encoding="utf-8",
@@ -330,3 +455,4 @@ def test_library_list_reports_pinned_remote_bytes_offline(
     assert isinstance(cached_genomes, list)
     cached_by_url = {g["url"]: g["remote_bytes"] for g in cached_genomes}
     assert cached_by_url[hg38_url] == 111_222
+    assert not blocked_network

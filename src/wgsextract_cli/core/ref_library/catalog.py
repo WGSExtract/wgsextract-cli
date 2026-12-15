@@ -64,7 +64,7 @@ _REF_GENOMES_V010 = (
 )
 
 # Exact byte sizes of immutable GitHub release genome assets, used to disclose
-# offline transfer sizes before consent without probing upstream (#2699).
+# offline transfer sizes before consent without probing upstream.
 PINNED_GENOME_SIZES: Mapping[str, int] = MappingProxyType(
     {
         # reference-genomes-1 (all 20 genome assets)
