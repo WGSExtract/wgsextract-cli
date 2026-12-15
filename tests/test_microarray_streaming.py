@@ -3,20 +3,17 @@
 import shlex
 import shutil
 import stat
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 import psutil
-import pysam
 import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import (
     expose_tool_fakes,
-    python_tool,
     require_bare_name_fakes,
 )
 from tests.htslib_helpers import needs_htslib
@@ -26,24 +23,31 @@ from tests.test_microarray_simulation import (
     _synthetic_templates_only as _synthetic_templates_only,
 )
 from tests.test_microarray_simulation import library as library
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+try:
+    import pysam
+except ImportError:
+    pysam = None  # type: ignore[assignment]
+
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
 @pytest.fixture(scope="module")
 def _deep_bam_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    cache_dir = tmp_path_factory.getbasetemp().parent / "microarray_streaming_deep_bam"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "microarray-streaming-deep-bam")
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir
 
 
 def _copy_deep_bam(cache_dir: Path, dest_dir: Path, seqs: dict[str, str]) -> str:
-    """Build deep.bam once across workers and copy it into an isolated test directory."""
+    """Build deep.bam once per run and copy it into an isolated test directory."""
     cached_bam = cache_dir / "deep.bam"
     cached_bai = cache_dir / "deep.bam.bai"
     cached_toml = cache_dir / "wgsextract.sample.toml"
@@ -71,9 +75,129 @@ def _copy_deep_bam(cache_dir: Path, dest_dir: Path, seqs: dict[str, str]) -> str
 def _bgzip_and_tabix_sites(path: Path, body: bytes) -> str:
     path.write_bytes(body)
     gz = f"{path}.gz"
-    pysam.tabix_compress(str(path), gz, force=True)
-    pysam.tabix_index(gz, force=True, seq_col=0, start_col=1, end_col=1)
+    if pysam is not None:
+        pysam.tabix_compress(str(path), gz, force=True)
+        pysam.tabix_index(gz, force=True, seq_col=0, start_col=1, end_col=1)
+        return gz
+    run_command(["bgzip", "-f", str(path)])
+    run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", gz])
     return gz
+
+
+def _bgzip_file(plain: Path, dest_gz: str) -> None:
+    if pysam is not None:
+        pysam.tabix_compress(str(plain), dest_gz, force=True)
+        return
+    run_command(["bgzip", "-f", str(plain)])
+    shutil.move(f"{plain}.gz", dest_gz)
+
+
+def _faidx(fasta: Path) -> None:
+    if pysam is not None:
+        pysam.faidx(str(fasta))
+        return
+    run_command(["samtools", "faidx", str(fasta)])
+
+
+def _write_boundary_bam(tmp_path: Path, long_seq: str) -> Path:
+    bam = tmp_path / "boundary.bam"
+    if pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [
+                {"SN": "chr1", "LN": 25_000},
+                {"SN": "chr2", "LN": 25_000},
+            ],
+        }
+        q100 = pysam.qualitystring_to_array("I" * 100)
+        q400 = pysam.qualitystring_to_array("I" * 400)
+        qlong = pysam.qualitystring_to_array("I" * len(long_seq))
+        a100 = "A" * 100
+        a400 = "A" * 400
+        with pysam.AlignmentFile(str(bam), "wb", header=header) as out_bam:
+
+            def _write_read(
+                qname: str, tid: int, pos0: int, read_seq: str, quals: object
+            ) -> None:
+                rec = pysam.AlignedSegment(out_bam.header)
+                rec.query_name = qname
+                rec.flag = 0
+                rec.reference_id = tid
+                rec.reference_start = pos0
+                rec.mapping_quality = 60
+                rec.cigar = [(0, len(read_seq))]
+                rec.query_sequence = read_seq
+                rec.query_qualities = quals  # type: ignore[assignment]
+                out_bam.write(rec)
+
+            for pos in range(950, 1000):
+                for j in range(8):
+                    _write_read(f"c1_{pos}_{j}", 0, pos - 1, a100, q100)
+            for offset in range(50):
+                pos0 = 9100 + offset - 1
+                for k in range(10):
+                    i = k * 50 + offset
+                    _write_read(f"s_{i}", 1, pos0, a400, q400)
+            for i in range(100):
+                _write_read(f"l_{i}", 1, 9200 - 1, long_seq, qlong)
+            for i in range(260):
+                _write_read(f"t0_{i}", 1, 19_950 - 1, a100, q100)
+            for pos in range(19_951, 19_970):
+                for j in range(2):
+                    _write_read(f"t1_{pos}_{j}", 1, pos - 1, a100, q100)
+        pysam.index(str(bam))
+        return bam
+
+    long_qual = "I" * len(long_seq)
+    sam_lines = [
+        "@HD\tVN:1.6\tSO:coordinate\n",
+        "@SQ\tSN:chr1\tLN:25000\n",
+        "@SQ\tSN:chr2\tLN:25000\n",
+    ]
+    for pos in range(950, 1000):
+        for j in range(8):
+            sam_lines.append(
+                f"c1_{pos}_{j}\t0\tchr1\t{pos}\t60\t100M\t*\t0\t0\t"
+                + "A" * 100
+                + "\t"
+                + "I" * 100
+                + "\n"
+            )
+    for i in range(500):
+        sam_lines.append(
+            f"s_{i}\t0\tchr2\t{9100 + i % 50}\t60\t400M\t*\t0\t0\t"
+            + "A" * 400
+            + "\t"
+            + "I" * 400
+            + "\n"
+        )
+    for i in range(100):
+        sam_lines.append(
+            f"l_{i}\t0\tchr2\t9200\t60\t{len(long_seq)}M\t*\t0\t0\t"
+            f"{long_seq}\t{long_qual}\n"
+        )
+    for i in range(260):
+        sam_lines.append(
+            f"t0_{i}\t0\tchr2\t19950\t60\t100M\t*\t0\t0\t"
+            + "A" * 100
+            + "\t"
+            + "I" * 100
+            + "\n"
+        )
+    for pos in range(19_951, 19_970):
+        for j in range(2):
+            sam_lines.append(
+                f"t1_{pos}_{j}\t0\tchr2\t{pos}\t60\t100M\t*\t0\t0\t"
+                + "A" * 100
+                + "\t"
+                + "I" * 100
+                + "\n"
+            )
+    sam = tmp_path / "boundary.sam"
+    sam.write_bytes("".join(sam_lines).encode("ascii"))
+    run_command(["samtools", "sort", "-o", str(bam), str(sam)])
+    run_command(["samtools", "index", str(bam)])
+    return bam
 
 
 @pytest.mark.parametrize("kind", ["bam", "cram"])
@@ -146,54 +270,70 @@ def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(
     pids = tmp_path / "running"
     pids.mkdir()
     bindir = tmp_path / "slow-tools"
-    if sys.platform == "win32":
-        python_tool(
-            bindir, "bcftools",
-            "import os, subprocess, sys, time\n"
-            "from pathlib import Path\n"
-            "args = sys.argv[1:]\n"
-            f"pids = Path({str(pids)!r})\n"
-            "if args[0] == 'call':\n"
-            "    (pids / f'call-{os.getpid()}').touch()\n"
-            f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
-            "    time.sleep(120)\n"  # keep the writer end open after the real call
-            "if args[0] == 'annotate' and '-a' in args and sys.stdin.buffer.read(1):\n"
-            "    (pids / f'annotate-{os.getpid()}').touch()\n"
-            "    time.sleep(120)\n"
-            f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
-        )  # fmt: skip
-    else:
-        bindir.mkdir(parents=True, exist_ok=True)
-        fake_bcftools = bindir / "bcftools"
-        fake_bcftools.write_bytes(
-            (
-                "#!/bin/sh\n"
-                "set -eu\n"
-                'if [ "$#" -lt 1 ]; then exit 2; fi\n'
-                f"REAL={shlex.quote(bcftools)}\n"
-                f"PIDS={shlex.quote(str(pids))}\n"
-                'sub="$1"\n'
-                'if [ "$sub" = "call" ]; then\n'
-                '  : > "$PIDS/call-$$"\n'
-                '  "$REAL" "$@"\n'
-                "  exec sleep 120\n"
-                "fi\n"
-                'if [ "$sub" = "annotate" ]; then\n'
-                "  has_a=0\n"
-                '  for arg in "$@"; do\n'
-                '    if [ "$arg" = "-a" ]; then has_a=1; break; fi\n'
-                "  done\n"
-                '  if [ "$has_a" -eq 1 ]; then\n'
-                '    if [ -n "$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d " \\n")" ]; then\n'
-                '      : > "$PIDS/annotate-$$"\n'
-                "      exec sleep 120\n"
-                "    fi\n"
-                "  fi\n"
-                "fi\n"
-                'exec "$REAL" "$@"\n'
-            ).encode()
-        )
-        fake_bcftools.chmod(fake_bcftools.stat().st_mode | stat.S_IXUSR)
+    bindir.mkdir(parents=True, exist_ok=True)
+    fake_bcftools = bindir / "bcftools"
+    fake_bcftools.write_bytes(
+        (
+            "#!/bin/sh\n"
+            "set -eu\n"
+            'if [ "$#" -lt 1 ]; then exit 2; fi\n'
+            f"REAL={shlex.quote(bcftools)}\n"
+            f"PIDS={shlex.quote(str(pids))}\n"
+            'sub="$1"\n'
+            'if [ "$sub" = "call" ]; then\n'
+            '  : > "$PIDS/call-$$"\n'
+            '  "$REAL" "$@"\n'
+            "  exec sleep 120\n"
+            "fi\n"
+            'if [ "$sub" = "annotate" ]; then\n'
+            '  ann_file=""\n'
+            "  pos_count=0\n"
+            "  stdin_pos=0\n"
+            '  expect=""\n'
+            "  first=1\n"
+            '  for arg in "$@"; do\n'
+            '    if [ "$first" -eq 1 ]; then first=0; continue; fi\n'
+            '    if [ -n "$expect" ]; then\n'
+            '      if [ -z "$arg" ]; then exit 2; fi\n'
+            '      if [ "$expect" = "a" ]; then ann_file="$arg"; fi\n'
+            '      expect=""\n'
+            "      continue\n"
+            "    fi\n"
+            '    case "$arg" in\n'
+            "      --threads|-@|-c|-o)\n"
+            '        expect="val"\n'
+            "        ;;\n"
+            "      -a)\n"
+            '        expect="a"\n'
+            "        ;;\n"
+            "      -Oz|-Ov|-Ob|-Ou)\n"
+            "        ;;\n"
+            "      -)\n"
+            '        if [ "$pos_count" -ge 1 ]; then exit 2; fi\n'
+            "        pos_count=1\n"
+            "        stdin_pos=1\n"
+            "        ;;\n"
+            "      -*)\n"
+            "        exit 2\n"
+            "        ;;\n"
+            "      *)\n"
+            '        if [ "$pos_count" -ge 1 ]; then exit 2; fi\n'
+            "        pos_count=1\n"
+            "        ;;\n"
+            "    esac\n"
+            "  done\n"
+            '  if [ -n "$expect" ]; then exit 2; fi\n'
+            '  if [ -n "$ann_file" ] && [ -f "$ann_file" ] && { [ "$pos_count" -eq 0 ] || [ "$stdin_pos" -eq 1 ]; }; then\n'
+            '    if [ -n "$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d " \\n")" ]; then\n'
+            '      : > "$PIDS/annotate-$$"\n'
+            "      exec sleep 120\n"
+            "    fi\n"
+            "  fi\n"
+            "fi\n"
+            'exec "$REAL" "$@"\n'
+        ).encode()
+    )
+    fake_bcftools.chmod(fake_bcftools.stat().st_mode | stat.S_IXUSR)
     expose_tool_fakes(monkeypatch, bindir, "bcftools")
     clear_tool_caches()
     out = tmp_path / "kits"
@@ -293,8 +433,8 @@ def test_2642_deep_recall_splices_all_deep_contigs_including_first(
     with gzip.open(chunks["chr1"], "rt", encoding="utf-8") as fh:
         bad = fh.read().replace("DP=", "DP=99", 1)
     bad_plain = work / "chr1_bad.vcf"
-    bad_plain.write_bytes(bad.encode("utf-8"))
-    pysam.tabix_compress(str(bad_plain), chunks["chr1"], force=True)
+    bad_plain.write_bytes(bad.encode())
+    _bgzip_file(bad_plain, chunks["chr1"])
 
     mv._recall_deep_contigs(
         deep,
@@ -324,7 +464,7 @@ def test_2642_deep_recall_matches_serial_across_capped_boundary_pileup(tmp_path)
     seq = "A" * 25_000
     fasta = tmp_path / "boundary.fa"
     fasta.write_bytes(f">chr1\n{seq}\n>chr2\n{seq}\n".encode("ascii"))
-    pysam.faidx(str(fasta))
+    _faidx(fasta)
 
     # chr1 has a deep site at 1,000 so chr2 is the SECOND deep contig.
     # On chr2, short reads at 9,100..9,500 saturate mpileup's pileup cap before
@@ -332,52 +472,8 @@ def test_2642_deep_recall_matches_serial_across_capped_boundary_pileup(tmp_path)
     # 9,200..20,100. Staggered A reads at 19,950..19,970 push DP > 255 at
     # target 20,000, yielding identical DP (269) with different bases/PLs if
     # replay started at 10,000 instead of base 1.
-    header = {
-        "HD": {"VN": "1.6", "SO": "coordinate"},
-        "SQ": [
-            {"SN": "chr1", "LN": 25_000},
-            {"SN": "chr2", "LN": 25_000},
-        ],
-    }
-    bam = tmp_path / "boundary.bam"
     long_seq = "A" * (20_000 - 9200) + "G" + "A" * 99
-    q100 = pysam.qualitystring_to_array("I" * 100)
-    q400 = pysam.qualitystring_to_array("I" * 400)
-    qlong = pysam.qualitystring_to_array("I" * len(long_seq))
-    a100 = "A" * 100
-    a400 = "A" * 400
-    with pysam.AlignmentFile(str(bam), "wb", header=header) as out_bam:
-
-        def _write_read(
-            qname: str, tid: int, pos0: int, read_seq: str, quals: object
-        ) -> None:
-            rec = pysam.AlignedSegment(out_bam.header)
-            rec.query_name = qname
-            rec.flag = 0
-            rec.reference_id = tid
-            rec.reference_start = pos0
-            rec.mapping_quality = 60
-            rec.cigar = [(0, len(read_seq))]
-            rec.query_sequence = read_seq
-            rec.query_qualities = quals  # type: ignore[assignment]
-            out_bam.write(rec)
-
-        for pos in range(950, 1000):
-            for j in range(8):
-                _write_read(f"c1_{pos}_{j}", 0, pos - 1, a100, q100)
-        for offset in range(50):
-            pos0 = 9100 + offset - 1
-            for k in range(10):
-                i = k * 50 + offset
-                _write_read(f"s_{i}", 1, pos0, a400, q400)
-        for i in range(100):
-            _write_read(f"l_{i}", 1, 9200 - 1, long_seq, qlong)
-        for i in range(260):
-            _write_read(f"t0_{i}", 1, 19_950 - 1, a100, q100)
-        for pos in range(19_951, 19_970):
-            for j in range(2):
-                _write_read(f"t1_{pos}_{j}", 1, pos - 1, a100, q100)
-    pysam.index(str(bam))
+    bam = _write_boundary_bam(tmp_path, long_seq)
 
     ref_tab_gz = _bgzip_and_tabix_sites(
         tmp_path / "targets.tab",

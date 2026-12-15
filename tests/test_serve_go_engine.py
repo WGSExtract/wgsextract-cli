@@ -3,22 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import array
 import contextlib
 import http.client
 import json
 import os
-import select
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
-import tempfile
-import textwrap
 import time
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -28,7 +22,7 @@ import pytest
 
 from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
-from tests.server_preflight_helpers import ensure_wgsextractd_binary
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.file_lock import build_lock
@@ -36,6 +30,17 @@ from wgsextract_cli.core.utils import UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 DAEMON_DIR = ROOT / "daemon"
+# Capture host Go cache locations before pytest's session home isolation runs so
+# ``go build`` stays offline and reuses the warm build/module cache (<1s).
+_GO_ENV_KEYS = (
+    "HOME",
+    "USERPROFILE",
+    "XDG_CACHE_HOME",
+    "GOPATH",
+    "GOMODCACHE",
+    "GOCACHE",
+)
+_HOST_GO_ENV: dict[str, str | None] = {key: os.environ.get(key) for key in _GO_ENV_KEYS}
 _PREPARED_DAEMON_ENV = "WGSEXTRACTD_BIN"
 
 
@@ -95,542 +100,32 @@ def _http_request(
     return status, data
 
 
-_SERVE_ZYGOTE_CODE = textwrap.dedent(
-    """
-    import array, json, os, select, signal, socket, sys, traceback
-
-    # Pre-import CLI serve and plan_helper modules once while single-threaded.
-    import wgsextract_cli.main as cli_main
-    from wgsextract_cli.commands import serve as serve_cmd
-    from wgsextract_cli.server import plan_helper
-    import wgsextract_cli.core.mygenomes.catalog
-    import wgsextract_cli.core.mygenomes.library
-    import wgsextract_cli.core.mygenomes.plan
-    import wgsextract_cli.core.mygenomes.scan
-
-    sock_path = sys.argv[1]
-    shim_path = sys.argv[2]
-    owner_pid = int(sys.argv[3])
-    import time as _time
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(sock_path)
-    server.listen(32)
-    server.setblocking(False)
-    sys.stdout.write("READY\\n")
-    sys.stdout.flush()
-
-    active = {}  # pid -> conn
-
-    def _owner_alive():
-        try:
-            os.kill(owner_pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-
-    def _reap_finished():
-        while active:
-            try:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid == 0:
-                break
-            conn = active.pop(pid, None)
-            if conn is not None:
-                rc = os.waitstatus_to_exitcode(status)
-                try:
-                    conn.sendall((json.dumps({"rc": rc}) + "\\n").encode("utf-8"))
-                except OSError:
-                    pass
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-
-    def _recv_request(conn):
-        fds = array.array("i")
-        chunks = []
-        while True:
-            msg, ancdata, _flags, _addr = conn.recvmsg(
-                65536, socket.CMSG_SPACE(3 * fds.itemsize)
-            )
-            for cmsg_level, cmsg_type, cmsg_data in ancdata:
-                if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
-                    fds.frombytes(
-                        cmsg_data[: len(cmsg_data) - (len(cmsg_data) % fds.itemsize)]
-                    )
-            if not msg:
-                break
-            chunks.append(msg)
-            if b"\\n" in msg:
-                break
-        if not chunks:
-            for fd in fds:
-                os.close(fd)
-            return None, []
-        raw = b"".join(chunks).split(b"\\n", 1)[0]
-        return json.loads(raw.decode("utf-8")), list(fds)
-
-    try:
-        last_owner_check = _time.monotonic()
-        while True:
-            _reap_finished()
-            now = _time.monotonic()
-            if now - last_owner_check >= 0.05:
-                last_owner_check = now
-                if not _owner_alive():
-                    break
-            watch = [server, *active.values()]
-            readable, _, _ = select.select(watch, [], [], 0.005)
-            for conn in list(active.values()):
-                if conn in readable:
-                    try:
-                        peek = conn.recv(1, socket.MSG_PEEK)
-                    except OSError:
-                        peek = b""
-                    if not peek:
-                        for pid, c in list(active.items()):
-                            if c is conn:
-                                try:
-                                    os.kill(pid, signal.SIGKILL)
-                                except OSError:
-                                    pass
-                                try:
-                                    conn.close()
-                                except OSError:
-                                    pass
-                                active.pop(pid, None)
-                                try:
-                                    os.waitpid(pid, 0)
-                                except ChildProcessError:
-                                    pass
-            if server in readable:
-                conn, _ = server.accept()
-                conn.setblocking(True)
-                req, fds = _recv_request(conn)
-                if req is None or req.get("shutdown"):
-                    for fd in fds:
-                        os.close(fd)
-                    conn.close()
-                    if req and req.get("shutdown"):
-                        break
-                    continue
-                pid = os.fork()
-                if pid == 0:
-                    try:
-                        server.close()
-                        conn.close()
-                        for other in active.values():
-                            other.close()
-                        if len(fds) == 3:
-                            in_fd, out_fd, err_fd = fds
-                        else:
-                            in_fd = os.open(os.devnull, os.O_RDONLY)
-                            out_fd, err_fd = fds[0], fds[1]
-                        os.dup2(in_fd, 0)
-                        os.dup2(out_fd, 1)
-                        os.dup2(err_fd, 2)
-                        os.close(in_fd)
-                        os.close(out_fd)
-                        os.close(err_fd)
-                        os.chdir(req["cwd"])
-                        os.environ.clear()
-                        os.environ.update(req["env"])
-                        mode = req["mode"]
-                        rc = 0
-                        try:
-                            if mode == "serve":
-                                orig_build = serve_cmd.build_go_daemon_command
-
-                                def _build_with_shim(*args, **kwargs):
-                                    if kwargs.get("python_executable") == sys.executable:
-                                        kwargs["python_executable"] = shim_path
-                                    return orig_build(*args, **kwargs)
-
-                                serve_cmd.build_go_daemon_command = _build_with_shim
-                                sys.argv[:] = ["wgsextract", *req["argv"]]
-                                cli_main.main(req["argv"])
-                            elif mode == "plan_helper":
-                                sys.argv[:] = [plan_helper.__file__, *req["argv"]]
-                                rc = int(plan_helper.main() or 0)
-                            else:
-                                raise RuntimeError(f"Unknown mode: {mode}")
-                        except SystemExit as exc:
-                            if isinstance(exc.code, int):
-                                rc = exc.code
-                            elif exc.code is None:
-                                rc = 0
-                            else:
-                                sys.stderr.write(f"{exc.code}\\n")
-                                rc = 1
-                        except BaseException:
-                            traceback.print_exc()
-                            rc = 1
-                        try:
-                            sys.stdout.flush()
-                        except Exception:
-                            pass
-                        try:
-                            sys.stderr.flush()
-                        except Exception:
-                            pass
-                        os._exit(rc)
-                    except BaseException:
-                        os._exit(1)
-                for fd in fds:
-                    os.close(fd)
-                conn.sendall((json.dumps({"pid": pid}) + "\\n").encode("utf-8"))
-                active[pid] = conn
-    finally:
-        for pid, conn in list(active.items()):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-            try:
-                conn.close()
-            except OSError:
-                pass
-            try:
-                os.waitpid(pid, 0)
-            except ChildProcessError:
-                pass
-        server.close()
-        for p in (sock_path, shim_path):
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
-        try:
-            os.rmdir(os.path.dirname(sock_path))
-        except OSError:
-            pass
-    """
-)
-
-
-def _plan_helper_shim_script(real_python: str, sock_path: str) -> str:
-    return (
-        f"#!{real_python} -S\n"
-        "import array, json, os, signal, socket, sys\n"
-        f"REAL_PY = {real_python!r}\n"
-        f"SOCK = {sock_path!r}\n"
-        "args = sys.argv[1:]\n"
-        "if len(args) < 2 or args[0] != '-m' or args[1] != 'wgsextract_cli.server.plan_helper':\n"
-        "    os.execv(REAL_PY, [REAL_PY, *args])\n"
-        "conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
-        "conn.connect(SOCK)\n"
-        "payload = (json.dumps({'mode': 'plan_helper', 'argv': args[2:], 'env': dict(os.environ), 'cwd': os.getcwd()}) + '\\n').encode('utf-8')\n"
-        "conn.sendmsg([payload], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [0, 1, 2]))])\n"
-        "devnull = os.open(os.devnull, os.O_RDWR)\n"
-        "os.dup2(devnull, 0)\n"
-        "os.dup2(devnull, 1)\n"
-        "os.dup2(devnull, 2)\n"
-        "os.close(devnull)\n"
-        "buf = b''\n"
-        "while b'\\n' not in buf:\n"
-        "    chunk = conn.recv(4096)\n"
-        "    if not chunk:\n"
-        "        os._exit(1)\n"
-        "    buf += chunk\n"
-        "first, buf = buf.split(b'\\n', 1)\n"
-        "child_pid = int(json.loads(first.decode('utf-8'))['pid'])\n"
-        "def _fwd(signum, _frame):\n"
-        "    try:\n"
-        "        os.kill(child_pid, signum)\n"
-        "    except OSError:\n"
-        "        pass\n"
-        "signal.signal(signal.SIGTERM, _fwd)\n"
-        "signal.signal(signal.SIGINT, _fwd)\n"
-        "while b'\\n' not in buf:\n"
-        "    try:\n"
-        "        chunk = conn.recv(4096)\n"
-        "    except InterruptedError:\n"
-        "        continue\n"
-        "    if not chunk:\n"
-        "        os._exit(1)\n"
-        "    buf += chunk\n"
-        "rc = int(json.loads(buf.split(b'\\n', 1)[0].decode('utf-8'))['rc'])\n"
-        "conn.close()\n"
-        "os._exit(rc)\n"
-    )
-
-
-class _ForkedServeProc:
-    """``subprocess.Popen``-compatible handle for a zygote-forked ``wgsextract serve``."""
-
-    def __init__(
-        self,
-        conn: socket.socket,
-        pid: int,
-        stdout: Any,
-        stderr: Any,
-        initial_buf: bytes = b"",
-    ) -> None:
-        self._conn = conn
-        self._buf = initial_buf
-        self.pid = pid
-        self.stdout = stdout
-        self.stderr = stderr
-        self.returncode: int | None = None
-
-    def _read_rc(self, timeout: float | None) -> int | None:
-        if self.returncode is not None:
-            return self.returncode
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while b"\n" not in self._buf:
-            remaining = (
-                None if deadline is None else max(0.0, deadline - time.monotonic())
-            )
-            ready, _, _ = select.select([self._conn], [], [], remaining)
-            if not ready:
-                return None
-            chunk = self._conn.recv(4096)
-            if not chunk:
-                self.returncode = -1
-                return self.returncode
-            self._buf += chunk
-        self.returncode = int(
-            json.loads(self._buf.split(b"\n", 1)[0].decode("utf-8"))["rc"]
-        )
-        return self.returncode
-
-    def poll(self) -> int | None:
-        return self.returncode if self.returncode is not None else self._read_rc(0.0)
-
-    def wait(self, timeout: float | None = None) -> int:
-        rc = self._read_rc(timeout)
-        if rc is None:
-            raise subprocess.TimeoutExpired(cmd="serve-zygote", timeout=timeout or 0.0)
-        self.close()
-        return rc
-
-    def send_signal(self, sig: int) -> None:
-        if self.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(self.pid, sig)
-
-    def terminate(self) -> None:
-        self.send_signal(signal.SIGTERM)
-
-    def kill(self) -> None:
-        self.send_signal(signal.SIGKILL)
-
-    def close(self) -> None:
-        for stream in (self.stdout, self.stderr):
-            if stream is not None:
-                with contextlib.suppress(OSError):
-                    stream.close()
-        with contextlib.suppress(OSError):
-            self._conn.close()
-
-
-class _PosixServeZygote:
-    def __init__(
-        self, sock_path: str, proc: subprocess.Popen[str] | None, owned: bool
-    ) -> None:
-        self._sock_path = sock_path
-        self._proc = proc
-        self._owned = owned
-
-    @classmethod
-    def connect_or_start(cls, shared_dir: Path) -> _PosixServeZygote:
-        shared_dir.mkdir(parents=True, exist_ok=True)
-        meta_path = shared_dir / "meta.json"
-        is_xdist = bool(os.environ.get("PYTEST_XDIST_WORKER"))
-        owner_pid = os.getppid() if is_xdist else os.getpid()
-
-        def _try_existing() -> _PosixServeZygote | None:
-            if not meta_path.is_file():
-                return None
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                sock_path = str(meta["sock"])
-                pid = int(meta["pid"])
-                os.kill(pid, 0)
-                if Path(sock_path).exists():
-                    return cls(sock_path, None, owned=False)
-            except (OSError, ValueError, KeyError):
-                return None
-            return None
-
-        if existing := _try_existing():
-            return existing
-        with build_lock(str(shared_dir / ".zygote.lock")):
-            if existing := _try_existing():
-                return existing
-            sock_dir = Path(tempfile.mkdtemp(prefix="wgss_"))
-            sock_path = str(sock_dir / "s.sock")
-            shim_path = sock_dir / "pyshim"
-            shim_path.write_bytes(
-                _plan_helper_shim_script(sys.executable, sock_path).encode("utf-8")
-            )
-            shim_path.chmod(shim_path.stat().st_mode | stat.S_IXUSR)
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    _SERVE_ZYGOTE_CODE,
-                    sock_path,
-                    str(shim_path),
-                    str(owner_pid),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                start_new_session=is_xdist,
-            )
-            assert proc.stdout is not None
-            ready = proc.stdout.readline()
-            proc.stdout.close()
-            if ready.strip() != "READY":
-                stderr = proc.stderr.read() if proc.stderr else ""
-                if proc.stderr is not None:
-                    proc.stderr.close()
-                proc.kill()
-                shutil.rmtree(sock_dir, ignore_errors=True)
-                raise RuntimeError(f"Serve zygote failed to start: {stderr}")
-            if proc.stderr is not None:
-                proc.stderr.close()
-            staged = shared_dir / f".meta.{os.getpid()}.tmp"
-            staged.write_text(
-                json.dumps({"sock": sock_path, "pid": proc.pid}), encoding="utf-8"
-            )
-            staged.replace(meta_path)
-            return cls(sock_path, None if is_xdist else proc, owned=not is_xdist)
-
-    def spawn_serve(self, argv: list[str], env: dict[str, str]) -> _ForkedServeProc:
-        out_r, out_w = os.pipe()
-        err_r, err_w = os.pipe()
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            conn.connect(self._sock_path)
-            payload = (
-                json.dumps(
-                    {
-                        "mode": "serve",
-                        "argv": argv,
-                        "env": env,
-                        "cwd": os.getcwd(),
-                    }
-                )
-                + "\n"
-            ).encode("utf-8")
-            conn.sendmsg(
-                [payload],
-                [
-                    (
-                        socket.SOL_SOCKET,
-                        socket.SCM_RIGHTS,
-                        array.array("i", [out_w, err_w]),
-                    )
-                ],
-            )
-            os.close(out_w)
-            os.close(err_w)
-            buf = b""
-            while b"\n" not in buf:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    raise RuntimeError("Serve zygote closed before returning child PID")
-                buf += chunk
-            first, rest = buf.split(b"\n", 1)
-            pid = int(json.loads(first.decode("utf-8"))["pid"])
-            return _ForkedServeProc(
-                conn,
-                pid,
-                os.fdopen(out_r, "r", encoding="utf-8"),
-                os.fdopen(err_r, "r", encoding="utf-8"),
-                rest,
-            )
-        except BaseException:
-            conn.close()
-            for fd in (out_r, err_r, out_w, err_w):
-                with contextlib.suppress(OSError):
-                    os.close(fd)
-            raise
-
-    def close(self) -> None:
-        if not self._owned:
-            return
-        with contextlib.suppress(OSError):
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.connect(self._sock_path)
-                conn.sendall(b'{"shutdown": true}\n')
-        if self._proc is not None:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                self._proc.wait(timeout=3)
-            if self._proc.poll() is None:
-                self._proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    self._proc.wait(timeout=2)
-        shutil.rmtree(Path(self._sock_path).parent, ignore_errors=True)
-
-
-_ACTIVE_SERVE_ZYGOTE: _PosixServeZygote | None = None
-_SERVE_ZYGOTE_DIR: Path | None = None
-
-
-def _get_serve_zygote() -> _PosixServeZygote | None:
-    global _ACTIVE_SERVE_ZYGOTE
-    if (
-        sys.platform == "win32"
-        or not hasattr(socket, "AF_UNIX")
-        or not hasattr(os, "fork")
-        or _SERVE_ZYGOTE_DIR is None
-    ):
-        return None
-    if _ACTIVE_SERVE_ZYGOTE is None:
-        _ACTIVE_SERVE_ZYGOTE = _PosixServeZygote.connect_or_start(_SERVE_ZYGOTE_DIR)
-    return _ACTIVE_SERVE_ZYGOTE
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _serve_zygote_cleanup(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
-    global _ACTIVE_SERVE_ZYGOTE, _SERVE_ZYGOTE_DIR
-    _SERVE_ZYGOTE_DIR = tmp_path_factory.getbasetemp().parent / "r67_serve_zygote"
-    yield
-    if _ACTIVE_SERVE_ZYGOTE is not None:
-        zygote = _ACTIVE_SERVE_ZYGOTE
-        _ACTIVE_SERVE_ZYGOTE = None
-        zygote.close()
-    _SERVE_ZYGOTE_DIR = None
-
-
 def _spawn_serve(
     config: Path,
     serve_args: list[str],
     *,
     tmp_path: Path,
     binary: Path | None = None,
-) -> Any:
+) -> subprocess.Popen[str]:
     env = {
         **os.environ,
         **isolated_home_env(tmp_path / "home"),
     }
     if binary is not None:
         env["PATH"] = f"{binary.parent}{os.pathsep}{os.environ.get('PATH', '')}"
-    cli_args = [
-        "--config",
-        str(config),
-        "serve",
-        *serve_args,
-    ]
-    zygote = _get_serve_zygote()
-    if zygote is not None:
-        return zygote.spawn_serve(cli_args, env)
     creationflags = (
         getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         if sys.platform == "win32"
         else 0
     )
     return subprocess.Popen(
-        [*get_cli_command(), *cli_args],
+        [
+            *get_cli_command(),
+            "--config",
+            str(config),
+            "serve",
+            *serve_args,
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -640,7 +135,7 @@ def _spawn_serve(
     )
 
 
-def _stop_serve_gracefully(proc: Any) -> int:
+def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
     if sys.platform == "win32":
         proc.send_signal(signal.CTRL_BREAK_EVENT)
     else:
@@ -648,7 +143,7 @@ def _stop_serve_gracefully(proc: Any) -> int:
     return proc.wait(timeout=15)
 
 
-def _read_ready_json(proc: Any) -> dict[str, Any]:
+def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
     assert proc.stdout is not None
     ready_line = proc.stdout.readline()
     assert ready_line, (
@@ -662,7 +157,11 @@ def _read_ready_json(proc: Any) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Use a prepared ``WGSEXTRACTD_BIN`` or share one compiled ``wgsextractd`` across workers."""
+    """Use a prepared ``WGSEXTRACTD_BIN`` or compile ``./cmd/wgsextractd`` once.
+
+    Compile failures fail the test instead of silently falling back to an unrelated
+    binary on PATH; only an absent toolchain or unprepared offline module cache skips.
+    """
     prepared = os.environ.get(_PREPARED_DAEMON_ENV)
     if prepared:
         candidate = Path(prepared)
@@ -670,20 +169,48 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             pytest.fail(f"{_PREPARED_DAEMON_ENV}={prepared!r} is not a file")
         return candidate
 
-    shared_dir = tmp_path_factory.getbasetemp().parent / "shared_wgsextractd_bin"
-    shared_dir.mkdir(parents=True, exist_ok=True)
+    go_bin = shutil.which("go")
+    if not go_bin or not (DAEMON_DIR / "go.mod").is_file():
+        pytest.skip(f"Go toolchain unavailable and {_PREPARED_DAEMON_ENV} is not set")
+
     binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    cached_bin = shared_dir / binary_name
-    ready_marker = shared_dir / ".ready"
-    if not ready_marker.is_file() or not cached_bin.is_file():
-        with build_lock(str(shared_dir / ".build.lock")):
-            if not ready_marker.is_file() or not cached_bin.is_file():
-                built = ensure_wgsextractd_binary()
-                staged = shared_dir / f".{binary_name}.{os.getpid()}.tmp"
-                shutil.copy2(built, staged)
-                staged.replace(cached_bin)
-                ready_marker.write_bytes(b"ok\n")
-    return cached_bin
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "serve-go-engine-bin")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    dest = cache_dir / binary_name
+    ready_marker = cache_dir / ".ready"
+    if ready_marker.is_file() and dest.is_file():
+        return dest
+
+    with build_lock(str(cache_dir / ".build.lock")):
+        if ready_marker.is_file() and dest.is_file():
+            return dest
+        staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
+        build_env = {**os.environ, "CGO_ENABLED": "0", "GOPROXY": "off"}
+        for key, value in _HOST_GO_ENV.items():
+            if value is None:
+                build_env.pop(key, None)
+            else:
+                build_env[key] = value
+        result = subprocess.run(
+            [go_bin, "build", "-o", str(staged), "./cmd/wgsextractd"],
+            cwd=DAEMON_DIR,
+            env=build_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if result.returncode == 0 and staged.is_file():
+            staged.replace(dest)
+            ready_marker.write_bytes(b"ok\n")
+            return dest
+        staged.unlink(missing_ok=True)
+        stderr = result.stderr.strip()
+        if "disabled by GOPROXY=off" in stderr:
+            pytest.skip(f"Go module cache is not prepared offline: {stderr}")
+        pytest.fail(
+            f"go build ./cmd/wgsextractd failed (exit {result.returncode}):\n{stderr}"
+        )
 
 
 def test_serve_rejects_removed_engine_and_stdio_mcp_flags() -> None:

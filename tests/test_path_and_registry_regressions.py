@@ -1,11 +1,7 @@
-import array
 import csv
 import json
 import os
-import select
-import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -13,11 +9,9 @@ import textwrap
 import threading
 import time
 import unittest
-from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import patch
 
 import psutil
@@ -32,7 +26,6 @@ from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.core import execution_context, process_registry
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.dependencies import get_jar_dir
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import popen
@@ -45,509 +38,13 @@ def _process_live(pid: int) -> bool:
     return False
 
 
-_ZYGOTE_SERVER_CODE = textwrap.dedent(
-    """
-    import array, json, os, select, signal, socket, sys, traceback
-
-    # Pre-import wgsextract_cli modules once while this process is single-threaded.
-    import argparse, contextlib, logging, pathlib, subprocess, threading, time
-    import wgsextract_cli.cli.bootstrap
-    import wgsextract_cli.cli.dispatch
-    import wgsextract_cli.core.acmg_sites
-    import wgsextract_cli.core.execution_context
-    import wgsextract_cli.core.process_registry
-    import wgsextract_cli.core.stop
-    import wgsextract_cli.core.utils
-
-    sock_path = sys.argv[1]
-    owner_pid = int(sys.argv[2])
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(sock_path)
-    server.listen(16)
-    server.setblocking(False)
-    sys.stdout.write("READY\\n")
-    sys.stdout.flush()
-
-    active = {}  # pid -> conn
-
-    def _owner_alive():
-        try:
-            os.kill(owner_pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-
-    def _reap_finished():
-        while active:
-            try:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid == 0:
-                break
-            conn = active.pop(pid, None)
-            if conn is not None:
-                rc = os.waitstatus_to_exitcode(status)
-                try:
-                    conn.sendall((json.dumps({"rc": rc}) + "\\n").encode("utf-8"))
-                except OSError:
-                    pass
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-
-    def _recv_request(conn):
-        fds = array.array("i")
-        chunks = []
-        while True:
-            msg, ancdata, _flags, _addr = conn.recvmsg(
-                65536, socket.CMSG_SPACE(2 * fds.itemsize)
-            )
-            for cmsg_level, cmsg_type, cmsg_data in ancdata:
-                if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
-                    fds.frombytes(
-                        cmsg_data[: len(cmsg_data) - (len(cmsg_data) % fds.itemsize)]
-                    )
-            if not msg:
-                break
-            chunks.append(msg)
-            if b"\\n" in msg:
-                break
-        if not chunks:
-            for fd in fds:
-                os.close(fd)
-            return None, []
-        raw = b"".join(chunks).split(b"\\n", 1)[0]
-        return json.loads(raw.decode("utf-8")), list(fds)
-
-    try:
-        last_owner_check = time.monotonic()
-        while True:
-            _reap_finished()
-            now = time.monotonic()
-            if now - last_owner_check >= 0.05:
-                last_owner_check = now
-                if not _owner_alive():
-                    break
-            watch = [server, *active.values()]
-            readable, _, _ = select.select(watch, [], [], 0.005)
-            for conn in list(active.values()):
-                if conn in readable:
-                    try:
-                        peek = conn.recv(1, socket.MSG_PEEK)
-                    except OSError:
-                        peek = b""
-                    if not peek:
-                        for pid, c in list(active.items()):
-                            if c is conn:
-                                try:
-                                    os.kill(pid, signal.SIGKILL)
-                                except OSError:
-                                    pass
-                                try:
-                                    conn.close()
-                                except OSError:
-                                    pass
-                                active.pop(pid, None)
-                                try:
-                                    os.waitpid(pid, 0)
-                                except ChildProcessError:
-                                    pass
-            if server in readable:
-                conn, _ = server.accept()
-                conn.setblocking(True)
-                req, fds = _recv_request(conn)
-                if req is None or req.get("shutdown"):
-                    for fd in fds:
-                        os.close(fd)
-                    conn.close()
-                    if req and req.get("shutdown"):
-                        break
-                    continue
-                pid = os.fork()
-                if pid == 0:
-                    try:
-                        server.close()
-                        conn.close()
-                        for other in active.values():
-                            other.close()
-                        null_fd = os.open(os.devnull, os.O_RDONLY)
-                        os.dup2(null_fd, 0)
-                        os.close(null_fd)
-                        out_fd, err_fd = fds[0], fds[1]
-                        os.dup2(out_fd, 1)
-                        os.dup2(err_fd, 2)
-                        os.close(out_fd)
-                        os.close(err_fd)
-                        os.chdir(req["cwd"])
-                        os.environ.clear()
-                        os.environ.update(req["env"])
-                        sys.argv[:] = req["argv"]
-                        rc = 0
-                        try:
-                            exec(
-                                compile(req["code"], "<zygote-cli>", "exec"),
-                                {"__name__": "__main__"},
-                            )
-                        except SystemExit as exc:
-                            if isinstance(exc.code, int):
-                                rc = exc.code
-                            elif exc.code is None:
-                                rc = 0
-                            else:
-                                sys.stderr.write(f"{exc.code}\\n")
-                                rc = 1
-                        except BaseException:
-                            traceback.print_exc()
-                            rc = 1
-                        try:
-                            sys.stdout.flush()
-                        except Exception:
-                            pass
-                        try:
-                            sys.stderr.flush()
-                        except Exception:
-                            pass
-                        os._exit(rc)
-                    except BaseException:
-                        os._exit(1)
-                for fd in fds:
-                    os.close(fd)
-                conn.sendall((json.dumps({"pid": pid}) + "\\n").encode("utf-8"))
-                active[pid] = conn
-    finally:
-        for pid, conn in list(active.items()):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-            try:
-                conn.close()
-            except OSError:
-                pass
-            try:
-                os.waitpid(pid, 0)
-            except ChildProcessError:
-                pass
-        server.close()
-        try:
-            os.unlink(sock_path)
-        except OSError:
-            pass
-        try:
-            os.rmdir(os.path.dirname(sock_path))
-        except OSError:
-            pass
-    """
-)
-
-
-class _ForkedProcess:
-    """Minimal ``subprocess.Popen``-compatible handle for a zygote-forked process."""
-
-    def __init__(
-        self,
-        conn: socket.socket,
-        pid: int,
-        stdout: Any | None,
-        stderr: Any | None,
-    ) -> None:
-        self._conn = conn
-        self._buf = b""
-        self.pid = pid
-        self.stdout = stdout
-        self.stderr = stderr
-        self.returncode: int | None = None
-
-    def _read_rc(self, timeout: float | None) -> int | None:
-        if self.returncode is not None:
-            return self.returncode
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while b"\n" not in self._buf:
-            remaining = (
-                None if deadline is None else max(0.0, deadline - time.monotonic())
-            )
-            ready, _, _ = select.select([self._conn], [], [], remaining)
-            if not ready:
-                return None
-            chunk = self._conn.recv(4096)
-            if not chunk:
-                self.returncode = -1
-                return self.returncode
-            self._buf += chunk
-        line = self._buf.split(b"\n", 1)[0]
-        self.returncode = int(json.loads(line.decode("utf-8"))["rc"])
-        return self.returncode
-
-    def poll(self) -> int | None:
-        if self.returncode is not None:
-            return self.returncode
-        return self._read_rc(0.0)
-
-    def wait(self, timeout: float | None = None) -> int:
-        rc = self._read_rc(timeout)
-        if rc is None:
-            raise subprocess.TimeoutExpired(cmd="zygote", timeout=timeout or 0.0)
-        return rc
-
-    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
-        out_chunks: list[str] = []
-        err_chunks: list[str] = []
-        threads: list[threading.Thread] = []
-        if self.stdout is not None:
-            t_out = threading.Thread(
-                target=lambda: out_chunks.append(self.stdout.read()), daemon=True
-            )
-            t_out.start()
-            threads.append(t_out)
-        if self.stderr is not None:
-            t_err = threading.Thread(
-                target=lambda: err_chunks.append(self.stderr.read()), daemon=True
-            )
-            t_err.start()
-            threads.append(t_err)
-        self.wait(timeout=timeout)
-        for thread in threads:
-            thread.join(timeout=2.0)
-        return "".join(out_chunks), "".join(err_chunks)
-
-    def send_signal(self, sig: int) -> None:
-        if self.returncode is None:
-            with suppress(ProcessLookupError):
-                os.kill(self.pid, sig)
-
-    def terminate(self) -> None:
-        self.send_signal(signal.SIGTERM)
-
-    def kill(self) -> None:
-        self.send_signal(signal.SIGKILL)
-
-    def close(self) -> None:
-        if self.stdout is not None:
-            with suppress(OSError):
-                self.stdout.close()
-        if self.stderr is not None:
-            with suppress(OSError):
-                self.stderr.close()
-        with suppress(OSError):
-            self._conn.close()
-
-    def __enter__(self) -> "_ForkedProcess":
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        if self.poll() is None:
-            self.kill()
-            with suppress(subprocess.TimeoutExpired):
-                self.wait(timeout=2.0)
-        self.close()
-
-
-class _PosixCliZygote:
-    """Single-threaded pre-warmed Python process that forks fresh CLI test processes."""
-
-    def __init__(
-        self, sock_path: str, proc: subprocess.Popen[str] | None, owned: bool
-    ) -> None:
-        self._sock_path = sock_path
-        self._proc = proc
-        self._owned = owned
-
-    @classmethod
-    def connect_or_start(cls, shared_dir: Path) -> "_PosixCliZygote":
-        shared_dir.mkdir(parents=True, exist_ok=True)
-        meta_path = shared_dir / "meta.json"
-        is_xdist = bool(os.environ.get("PYTEST_XDIST_WORKER"))
-        owner_pid = os.getppid() if is_xdist else os.getpid()
-
-        def _try_existing() -> "_PosixCliZygote | None":
-            if not meta_path.is_file():
-                return None
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                sock_path = str(meta["sock"])
-                pid = int(meta["pid"])
-                os.kill(pid, 0)
-                if Path(sock_path).exists():
-                    return cls(sock_path, None, owned=False)
-            except (OSError, ValueError, KeyError):
-                return None
-            return None
-
-        if existing := _try_existing():
-            return existing
-        with build_lock(str(shared_dir / ".zygote.lock")):
-            if existing := _try_existing():
-                return existing
-            sock_dir = Path(tempfile.mkdtemp(prefix="wgsz_"))
-            sock_path = str(sock_dir / "z.sock")
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-c",
-                    _ZYGOTE_SERVER_CODE,
-                    sock_path,
-                    str(owner_pid),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                start_new_session=is_xdist,
-            )
-            assert proc.stdout is not None
-            ready = proc.stdout.readline()
-            proc.stdout.close()
-            if ready.strip() != "READY":
-                stderr = proc.stderr.read() if proc.stderr else ""
-                if proc.stderr is not None:
-                    proc.stderr.close()
-                proc.kill()
-                shutil.rmtree(sock_dir, ignore_errors=True)
-                raise RuntimeError(f"CLI zygote failed to start: {stderr}")
-            if proc.stderr is not None:
-                proc.stderr.close()
-            staged = shared_dir / f".meta.{os.getpid()}.tmp"
-            staged.write_text(
-                json.dumps({"sock": sock_path, "pid": proc.pid}), encoding="utf-8"
-            )
-            staged.replace(meta_path)
-            return cls(sock_path, None if is_xdist else proc, owned=not is_xdist)
-
-    def spawn(
-        self,
-        code: str,
-        args: list[str] = (),  # type: ignore[assignment]
-        *,
-        capture: bool = True,
-        env: Mapping[str, str] | None = None,
-    ) -> _ForkedProcess:
-        if capture:
-            out_r, out_w = os.pipe()
-            err_r, err_w = os.pipe()
-        else:
-            out_r = err_r = -1
-            out_w = os.open(os.devnull, os.O_WRONLY)
-            err_w = os.open(os.devnull, os.O_WRONLY)
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            conn.connect(self._sock_path)
-            payload = (
-                json.dumps(
-                    {
-                        "code": code,
-                        "argv": ["-c", *args],
-                        "env": dict(os.environ if env is None else env),
-                        "cwd": os.getcwd(),
-                    }
-                )
-                + "\n"
-            ).encode("utf-8")
-            conn.sendmsg(
-                [payload],
-                [
-                    (
-                        socket.SOL_SOCKET,
-                        socket.SCM_RIGHTS,
-                        array.array("i", [out_w, err_w]),
-                    )
-                ],
-            )
-            os.close(out_w)
-            os.close(err_w)
-            buf = b""
-            while b"\n" not in buf:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    raise RuntimeError("CLI zygote closed before returning child PID")
-                buf += chunk
-            first, rest = buf.split(b"\n", 1)
-            pid = int(json.loads(first.decode("utf-8"))["pid"])
-            stdout = os.fdopen(out_r, "r", encoding="utf-8") if capture else None
-            stderr = os.fdopen(err_r, "r", encoding="utf-8") if capture else None
-            handle = _ForkedProcess(conn, pid, stdout, stderr)
-            handle._buf = rest
-            return handle
-        except BaseException:
-            conn.close()
-            for fd in (out_r, err_r, out_w, err_w):
-                if fd >= 0:
-                    with suppress(OSError):
-                        os.close(fd)
-            raise
-
-    def close(self) -> None:
-        if not self._owned:
-            return
-        with suppress(OSError):
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.connect(self._sock_path)
-                conn.sendall(b'{"shutdown": true}\n')
-        if self._proc is not None:
-            with suppress(subprocess.TimeoutExpired):
-                self._proc.wait(timeout=3)
-            if self._proc.poll() is None:
-                self._proc.kill()
-                with suppress(subprocess.TimeoutExpired):
-                    self._proc.wait(timeout=2)
-        shutil.rmtree(Path(self._sock_path).parent, ignore_errors=True)
-
-
-@pytest.fixture(scope="module")
-def _cli_zygote(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[_PosixCliZygote | None]:
-    if (
-        sys.platform == "win32"
-        or not hasattr(socket, "AF_UNIX")
-        or not hasattr(os, "fork")
-    ):
-        yield None
-        return
-    zygote = _PosixCliZygote.connect_or_start(
-        tmp_path_factory.getbasetemp().parent / "r67_cli_zygote"
-    )
-    try:
-        yield zygote
-    finally:
-        zygote.close()
-
-
-def _spawn_python_script(
-    zygote: _PosixCliZygote | None,
-    code: str,
-    args: list[str] | tuple[str, ...] = (),
-    *,
-    capture: bool = True,
-) -> Any:
-    if zygote is not None:
-        return zygote.spawn(code, list(args), capture=capture)
-    if capture:
-        return subprocess.Popen(
-            [sys.executable, "-c", code, *args],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
-    return subprocess.Popen(
-        [sys.executable, "-c", code, *args],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX double fork and setsid")
 @pytest.mark.parametrize(
     "shutdown",
     ["interrupt", "normal-exit", "pool-cancel", "parent-loss", "late-launch-cancel"],
 )
 def test_1766_cli_stops_detached_tool_after_launcher_exits(
-    tmp_path: Path, shutdown: str, _cli_zygote: _PosixCliZygote | None
+    tmp_path: Path, shutdown: str
 ) -> None:
     pids = tmp_path / "pids"
     ready = tmp_path / "ready"
@@ -656,7 +153,13 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         else None
     )
     parent_arg = str(parent.pid) if parent is not None else "0"
-    with _spawn_python_script(_cli_zygote, script, [parent_arg], capture=True) as cli:
+    with subprocess.Popen(
+        [sys.executable, "-c", script, parent_arg],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as cli:
         try:
             deadline = time.monotonic() + 15
             if shutdown == "late-launch-cancel":
@@ -674,7 +177,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 assert cli.wait(timeout=6) == 0
                 return
             if shutdown == "parent-loss":
-                import select as _select
+                import select
 
                 assert parent is not None
                 while not ready.exists():
@@ -683,7 +186,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 parent.terminate()
                 parent.wait(timeout=2)
                 assert cli.stderr is not None
-                assert _select.select([cli.stderr], [], [], 4)[0]
+                assert select.select([cli.stderr], [], [], 4)[0]
                 assert "disappeared" in cli.stderr.readline()
                 release.touch()
                 assert cli.wait(timeout=6) == 1
@@ -770,11 +273,7 @@ def _read_pid_pair(path: Path, deadline: float) -> tuple[int, int]:
     ],
 )
 def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
-    tmp_path: Path,
-    detached: bool,
-    stream: bool,
-    pool_wait: str,
-    _cli_zygote: _PosixCliZygote | None,
+    tmp_path: Path, detached: bool, stream: bool, pool_wait: str
 ) -> None:
     pids = tmp_path / "pids"
     ready = tmp_path / "ready"
@@ -865,7 +364,13 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
             outdir={str(tmp_path)!r}), set())
         """
     )
-    with _spawn_python_script(_cli_zygote, script, capture=True) as cli:
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as cli:
         try:
             deadline = time.monotonic() + 15
             while (
@@ -944,9 +449,7 @@ def test_1746_read_pid_pair_retries_transient_windows_permission_error(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
-def test_1746_acmg_site_build_stops_worker_during_first_exception_wait(
-    tmp_path, _cli_zygote: _PosixCliZygote | None
-):
+def test_1746_acmg_site_build_stops_worker_during_first_exception_wait(tmp_path):
     ready = tmp_path / "source.pid"
     script = """
 import argparse, sys
@@ -963,7 +466,8 @@ def source(*args):
         run_command([sys.executable, "-S", "-c",
             "import os,sys,time; "
             "p=sys.argv[1]; q=p+'.new'; "
-            "open(q,'w').write(str(os.getpid())); os.replace(q,p); time.sleep(60)",
+            "open(q,'w',encoding='utf-8').write(str(os.getpid())); "
+            "os.replace(q,p); time.sleep(60)",
             str(root / "source.pid")])
     return []
 
@@ -977,8 +481,10 @@ def command(args):
 with signal_handlers():
     dispatch_command(argparse.Namespace(func=command, command="test", outdir=str(root)), set())
 """
-    with _spawn_python_script(
-        _cli_zygote, script, [str(tmp_path)], capture=False
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     ) as cli:
         try:
             deadline = time.monotonic() + 10

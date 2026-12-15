@@ -4,16 +4,16 @@ import functools
 import gzip
 import hashlib
 import json
-import os
-import tempfile
+import subprocess
+import sys
 from pathlib import Path
 
-import pysam
 import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core import bwa_mem2, cpic_data, gene_lists
 from wgsextract_cli.core.config import settings
@@ -25,15 +25,13 @@ from wgsextract_cli.server import plan_helper
 from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import params_from_json
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 
 @functools.cache
-def _bgzf_bytes(payload: bytes) -> bytes:
-    """Return valid BGZF (gzip-compatible) bytes so download tests skip redundant re-bgzip."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        dest = Path(tmpdir) / "payload.fa.gz"
-        with pysam.BGZFile(str(dest), "wb") as stream:
-            stream.write(payload)
-        return dest.read_bytes()
+def _gzip_bytes(payload: bytes) -> bytes:
+    """Cache ordinary gzip-compressed fixture payloads across parametrized cases."""
+    return gzip.compress(payload)
 
 
 def test_1591_help_exposes_network_options_to_cli_callers() -> None:
@@ -163,12 +161,7 @@ def test_1741_local_alignment_command_does_not_read_an_http_input(tmp_path):
         assert not http.requests
 
 
-def test_1591_server_worker_cannot_relax_operator_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from wgsextract_cli.commands.ref import core_commands
-    from wgsextract_cli.server import worker
-
+def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
     with serving(data=b"reference") as http:
         catalog = [
             {
@@ -202,28 +195,34 @@ def test_1591_server_worker_cannot_relax_operator_mode(
                 "network": "off",
             }
         )
-        in_r, in_w = os.pipe()
-        saved_0 = os.dup(0)
-        saved_1 = os.dup(1)
-        monkeypatch.setattr(core_commands, "get_available_genomes", lambda: catalog)
-        with tempfile.TemporaryFile() as out_file:
-            try:
-                os.write(in_w, (worker_req + "\n").encode())
-                os.dup2(in_r, 0)
-                os.dup2(out_file.fileno(), 1)
-                os.close(in_r)
-                in_r = -1
-                rc = worker.main()
-            finally:
-                os.dup2(saved_0, 0)
-                os.dup2(saved_1, 1)
-                os.close(saved_0)
-                os.close(saved_1)
-                os.close(in_w)
-                if in_r >= 0:
-                    os.close(in_r)
-            out_file.seek(0)
-            out_lines = out_file.read().decode("utf-8").splitlines()
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "from wgsextract_cli.commands.ref import core_commands\n"
+                "from wgsextract_cli.server.worker import main\n"
+                f"core_commands.get_available_genomes = lambda: {catalog!r}\n"
+                "raise SystemExit(main())",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(worker_req + "\n")
+            proc.stdin.flush()
+            out_lines = list(proc.stdout)
+            proc.stdin.close()
+            rc = proc.wait(timeout=15)
+        finally:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
         assert rc == 0
         messages = [json.loads(line) for line in out_lines if line.strip()]
         result_msg = next(msg for msg in messages if msg.get("event") == "result")
@@ -268,7 +267,7 @@ def test_1591_reference_restart_reuses_cache_or_preserves_installed_fasta(
     name = "fixture.fa.gz"
     old = b">chr1\nACGT\n"
     new = b">chr1\nTGCA\n"
-    archive = _bgzf_bytes(new)
+    archive = _gzip_bytes(new)
     with serving(data=archive) as http:
         genome = {
             "label": "fixture", "source": "loopback", "final": name,
@@ -277,7 +276,7 @@ def test_1591_reference_restart_reuses_cache_or_preserves_installed_fasta(
         assert download_and_process_genome(genome, str(library))
         # Restore an older installed reference at the target location.
         fasta = library / "genomes" / name
-        fasta.write_bytes(_bgzf_bytes(old))
+        fasta.write_bytes(_gzip_bytes(old))
         http.requests.clear()
         with network_options("off", False):
             if cached:
@@ -311,9 +310,9 @@ def test_1591_interrupted_reference_replacement_preserves_fasta_and_staging(
 ):
     library = tmp_path / "library"
     name = "fixture.fa.gz"
-    old = _bgzf_bytes(b">chr1\nACGT\n")
+    old = _gzip_bytes(b">chr1\nACGT\n")
     new_fasta = b">chr1\n" + b"TGCA" * 50_000 + b"\n"
-    replacement = _bgzf_bytes(new_fasta)
+    replacement = _gzip_bytes(new_fasta)
     monkeypatch.setattr(downloads, "DOWNLOAD_ATTEMPTS", 1)
     with serving(files={"old": old, "new": replacement}) as http:
         http.etags = True
