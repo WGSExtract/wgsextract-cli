@@ -3,43 +3,62 @@
 import gzip
 import os
 import random
+import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.api.reads import ReadsRealignParams, realign
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
-from wgsextract_cli.main import main
 
 COMP = str.maketrans("ACGT", "TGCA")
 MODS = "MM:Z:C+m,0,1;\tML:B:C,255,128"
+_PACBIO_GENOME = "".join(random.Random(388).choices("ACGT", k=8000))
+_PACBIO_CACHE_DIR: Path | None = None
+
+
+@pytest.fixture(autouse=True)
+def _fast_pacbio_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 def _revcomp(seq: str) -> str:
     return seq.translate(COMP)[::-1]
 
 
-@pytest.fixture
-def genome_ref(tmp_path):
-    genome = "".join(random.Random(388).choices("ACGT", k=8000))
-    return genome, write_fasta(tmp_path / "ref.fa", {"chr1": genome})
-
-
-def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=False):
-    """Three HiFi reads with MM/ML tags. Aligned input also has a secondary and
-    a supplementary record of m/1/ccs and an unmapped read; ubam is basecaller
-    output (all unmapped, unsorted, no @SQ)."""
-    reads = {
+def _pacbio_reads(genome: str) -> dict[str, str]:
+    return {
         "m/1/ccs": genome[500:2500],
         "m/2/ccs": _revcomp(genome[4000:6000]),
         "m/3/ccs": genome[6500:7500],
     }
+
+
+def _build_pacbio_bam_file(
+    dest: Path, genome: str, *, kind: str, read_type: str, paired: bool
+) -> dict[str, str]:
+    reads = _pacbio_reads(genome)
     group = f"@RG\tID:hifi\tSM:HG002\tPL:PACBIO\tDS:READTYPE={read_type}"
     flag = 0x41 if paired else 0
     if kind == "ubam":
@@ -48,8 +67,9 @@ def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=Fal
             f"\tRG:Z:hifi\t{MODS}"
             for name, seq in reads.items()
         ]
-        return sam_to_bam([group, *records], tmp_path / "hifi.bam"), reads
-    one, two, three = reads.values()
+        sam_to_bam([group, *records], dest)
+        return reads
+    one, _two, three = reads.values()
     records = [
         f"m/1/ccs\t{flag}\tchr1\t501\t60\t2000M\t*\t0\t0\t{one}\t{'I' * 2000}"
         f"\tRG:Z:hifi\t{MODS}",
@@ -62,17 +82,130 @@ def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=Fal
     ]
     bam = sam_to_bam(
         ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:8000", group, *records],
-        tmp_path / "hifi.bam",
+        dest,
+    )
+    run_command(["samtools", "index", bam])
+    return reads
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _pacbio_template_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _PACBIO_CACHE_DIR
+    samtools = get_tool_path("samtools")
+    if not samtools:
+        _PACBIO_CACHE_DIR = None
+        return
+
+    def build(root: Path) -> None:
+        write_fasta(root / "ref.fa", {"chr1": _PACBIO_GENOME})
+        _build_pacbio_bam_file(
+            root / "hifi_aligned.bam",
+            _PACBIO_GENOME,
+            kind="aligned",
+            read_type="CCS",
+            paired=False,
+        )
+        _build_pacbio_bam_file(
+            root / "hifi_ubam.bam",
+            _PACBIO_GENOME,
+            kind="ubam",
+            read_type="CCS",
+            paired=False,
+        )
+        _build_pacbio_bam_file(
+            root / "hifi_subread.bam",
+            _PACBIO_GENOME,
+            kind="aligned",
+            read_type="SUBREAD",
+            paired=False,
+        )
+        _build_pacbio_bam_file(
+            root / "hifi_paired.bam",
+            _PACBIO_GENOME,
+            kind="aligned",
+            read_type="CCS",
+            paired=True,
+        )
+
+    _PACBIO_CACHE_DIR = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "pacbio-realign"),
+        b"v1:388:8000",
+        source_files=[Path(__file__)],
+        tools=[samtools],
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "hifi_aligned.bam",
+            "hifi_aligned.bam.bai",
+            "hifi_ubam.bam",
+            "hifi_subread.bam",
+            "hifi_subread.bam.bai",
+            "hifi_paired.bam",
+            "hifi_paired.bam.bai",
+        ),
+        build=build,
+    )
+
+
+@pytest.fixture
+def genome_ref(tmp_path):
+    if _PACBIO_CACHE_DIR is not None:
+        ref = tmp_path / "ref.fa"
+        shutil.copy2(_PACBIO_CACHE_DIR / "ref.fa", ref)
+        shutil.copy2(_PACBIO_CACHE_DIR / "ref.fa.fai", tmp_path / "ref.fa.fai")
+        return _PACBIO_GENOME, ref
+    return _PACBIO_GENOME, write_fasta(tmp_path / "ref.fa", {"chr1": _PACBIO_GENOME})
+
+
+def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=False):
+    """Three HiFi reads with MM/ML tags. Aligned input also has a secondary and
+    a supplementary record of m/1/ccs and an unmapped read; ubam is basecaller
+    output (all unmapped, unsorted, no @SQ)."""
+    reads = _pacbio_reads(genome)
+    cache_key = (
+        ("hifi_ubam.bam", False)
+        if kind == "ubam" and read_type == "CCS" and not paired
+        else ("hifi_aligned.bam", True)
+        if kind in {"aligned", "cram"} and read_type == "CCS" and not paired
+        else ("hifi_subread.bam", True)
+        if kind == "aligned" and read_type == "SUBREAD" and not paired
+        else ("hifi_paired.bam", True)
+        if kind == "aligned" and read_type == "CCS" and paired
+        else None
+    )
+    bam_path = tmp_path / "hifi.bam"
+    if _PACBIO_CACHE_DIR is not None and genome == _PACBIO_GENOME and cache_key:
+        src_name, has_index = cache_key
+        shutil.copy2(_PACBIO_CACHE_DIR / src_name, bam_path)
+        if kind == "cram":
+            cram = tmp_path / "hifi.cram"
+            ref = tmp_path / "ref.fa"
+            run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam_path])
+            run_command(["samtools", "index", cram])
+            os.unlink(bam_path)
+            return str(cram), reads
+        if has_index:
+            shutil.copy2(
+                _PACBIO_CACHE_DIR / f"{src_name}.bai", tmp_path / "hifi.bam.bai"
+            )
+        return str(bam_path), reads
+
+    _build_pacbio_bam_file(
+        bam_path,
+        genome,
+        kind="aligned" if kind == "cram" else kind,
+        read_type=read_type,
+        paired=paired,
     )
     if kind == "cram":
         cram = tmp_path / "hifi.cram"
         ref = tmp_path / "ref.fa"
-        run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
+        run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam_path])
         run_command(["samtools", "index", cram])
-        os.unlink(bam)
+        os.unlink(bam_path)
+        Path(f"{bam_path}.bai").unlink(missing_ok=True)
         return str(cram), reads
-    run_command(["samtools", "index", bam])
-    return bam, reads
+    return str(bam_path), reads
 
 
 def _realign(source, ref, out, *extra):
@@ -262,10 +395,11 @@ def test_pacbio_movie_named_input_keeps_its_fastq_and_resumes(tmp_path, genome_r
     assert not list(out.glob("movie.ccs*"))
 
     before = sorted(p.name for p in out.iterdir())
-    main(
+    rc, _, _ = run_cli_in_process(
         ["reads", "realign", "--input", str(movie), "--ref", str(ref), "--outdir", str(out),
          "--keep-fastq", "--dry-run", "--config", str(tmp_path / "config.toml")]
     )  # fmt: skip
+    assert rc == 0
     assert sorted(p.name for p in out.iterdir()) == before
 
 
