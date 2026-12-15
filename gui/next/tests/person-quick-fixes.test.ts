@@ -15,6 +15,8 @@ import {
   rememberActiveRepair,
   repairKey,
   reserveActiveRepair,
+  submitRepairOnce,
+  waitForRepairJob,
 } from "../src/tools/inline-repair.ts";
 import { downloadTarget } from "../src/tools/public-data.ts";
 
@@ -263,4 +265,79 @@ test("dependencyTarget preserves Person page return route for tool_missing", () 
   assert.ok(target);
   assert.match(target.href, /^\/next\/programs\?tool=samtools&from=people%2Fken-mcdonald-203lwo$/);
   assert.deepEqual(dependencyLocation(target.href.slice("/next/".length)), { tool: "samtools", from });
+});
+
+test("submitRepairOnce deduplicates a second launch arriving after the first receipt is already active", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const originalLocation = globalThis.location;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    globalThis.location = originalLocation;
+  });
+  Object.defineProperty(globalThis, "location", {
+    value: { origin: "http://127.0.0.1:8787" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", {
+    value: { querySelector: () => null },
+    configurable: true,
+    writable: true,
+  });
+
+  let postCount = 0;
+  globalThis.fetch = () => {
+    postCount += 1;
+    return Promise.resolve(
+      new Response(JSON.stringify({ id: "repair-job-first" }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      })
+    );
+  };
+
+  const repair = { op: "reads/index" as const, path: "/fixture/dup.cram", params: { input: "/fixture/dup.cram" } };
+  const key = repairKey(repair);
+  t.after(() => forgetActiveRepair(key, "repair-job-first"));
+
+  const first = await submitRepairOnce(key, repair, "repair-job-first", { surface: "person" });
+  // Simulate a second estimate resolving after the first receipt cleared inflightRepairs.
+  const second = await submitRepairOnce(key, repair, "repair-job-second", { surface: "person" });
+  assert.deepEqual(first, { kind: "started", id: "repair-job-first" });
+  assert.deepEqual(second, { kind: "started", id: "repair-job-first" });
+  assert.equal(postCount, 1, "Must never POST a second repair while the first is active");
+  assert.deepEqual(activeRepair(key), { id: "repair-job-first", state: "running" });
+});
+
+test("waitForRepairJob retries after a transient GET failure and resolves on terminal status", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  let transientNotified = 0;
+  let recoveredNotified = 0;
+  const mockApi = {
+    get: (id: string) => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("503 transient failure"));
+      return Promise.resolve({ id, op: "reads/index", status: "succeeded", created: "2026-12-15T10:00:00Z" });
+    },
+  };
+
+  const outcome = await waitForRepairJob("repair-transient-1", controller.signal, mockApi as never, 10, {
+    retryMs: 15,
+    onTransientError: () => {
+      transientNotified += 1;
+    },
+    onRecovered: () => {
+      recoveredNotified += 1;
+    },
+  });
+  assert.equal(outcome, "succeeded");
+  assert.equal(calls, 2);
+  assert.equal(transientNotified, 1);
+  assert.equal(recoveredNotified, 1);
 });

@@ -938,6 +938,8 @@ test(
 
     let jobs = [];
     let fileAIndexed = false;
+    let fileARepairJobId = "";
+    let fileARepairGetCount = 0;
     let releaseRepairStart;
     const repairStartGate = new Promise((resolve) => {
       releaseRepairStart = resolve;
@@ -1030,6 +1032,7 @@ test(
       onStart: async (op, body, request) => {
         const id = request.headers()["x-wgse-job-id"] || `${op}-job`;
         if (op === "reads/index") {
+          fileARepairJobId = id;
           indexStarts.push(body);
           await repairStartGate;
           fileAIndexed = true;
@@ -1058,6 +1061,20 @@ test(
         return { status: 202, json: { id } };
       },
       onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    // Inject one transient 503 on the first status GET for fileA's repair job to prove
+    // InlineRepairAction keeps the reservation, retries on focus, and finishes without a second POST.
+    await page.route(/\/(?:api\/next|v1)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+      if (id && id === fileARepairJobId && fileARepairGetCount === 0) {
+        fileARepairGetCount += 1;
+        return route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "Transient status check failure." } },
+        });
+      }
+      return route.fallback();
     });
 
     await page.goto(`${url}/next/people/${slugFor(kenId)}`);
@@ -1101,8 +1118,18 @@ test(
     await coverageRegion.getByRole("button", { name: "Checking file…", exact: true }).waitFor();
     releaseRepairStart();
 
+    // First GET returns 503 -> shows uncertain notice without offering duplicate launch -> focus triggers retry -> completes!
+    await coverageRegion.getByText("Couldn’t confirm the index job started.", { exact: true }).waitFor();
+    assert.equal(await coverageRegion.getByRole("button", { name: "Rebuild index", exact: true }).count(), 0);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+
     await coverageRegion.getByText("Calculating…", { exact: true }).waitFor();
-    assert.equal(indexStarts.length, 1, "Switching back mid-POST must never submit a duplicate reads/index job");
+    assert.equal(fileARepairGetCount, 1);
+    assert.equal(
+      indexStarts.length,
+      1,
+      "Switching back mid-POST or recovering from 503 GET must never submit a duplicate reads/index job"
+    );
     assert.equal(coverageStarts.length, 1);
     assert.deepEqual(coverageStarts[0], { input: fileAPath });
   }
@@ -1216,20 +1243,26 @@ test(
     await page.getByRole("heading", { level: 1, name: "Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
 
     const ancestryRegion = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
-    // Start Find Y-DNA on primaryA.cram (estimate held open).
+    // Start Find Y-DNA on primaryA.cram (estimate held open) and track its exact response deterministically.
+    const estimateAResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/v1/estimate") && response.request().postDataJSON()?.params?.input === fileAPath
+    );
     await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).click();
     await ancestryRegion.getByText("Starting…", { exact: true }).waitFor();
 
-    // Switch primary file to primaryB.cram via the real UI action while primaryA's estimate is still outstanding.
+    // Switch primary file to primaryB.cram via the real UI action and wait for its Default badge before releasing primaryA.
     const primaryBRow = page.locator(".source-files > li").filter({ hasText: "primaryB.cram" });
     await primaryBRow.getByLabel("Actions for primaryB.cram").click(); // locator-guard: dynamic — fixture filename
     await Promise.all([
       page.waitForResponse((response) => response.url().includes("/v1/library") && response.status() === 200),
       primaryBRow.getByRole("button", { name: "Set as default", exact: true }).click(),
     ]);
-    // Resolve primaryA's estimate with an error after primaryB is now the active source.
+    await primaryBRow.getByText("Default", { exact: true }).waitFor();
+
+    // Resolve primaryA's estimate with an error and deterministically await its response.
     releaseEstimateA();
-    await page.waitForTimeout(100);
+    await estimateAResponse;
 
     // primaryB.cram must NOT display primaryA's error and must launch cleanly for primaryB.cram!
     await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).waitFor();

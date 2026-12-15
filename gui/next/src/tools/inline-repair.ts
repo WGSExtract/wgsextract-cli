@@ -79,6 +79,14 @@ export function submitRepairOnce(
 ): Promise<RepairStartOutcome> {
   const existing = inflightRepairs.get(key);
   if (existing) return existing;
+  const active = activeRepairs.get(key);
+  if (active) {
+    return Promise.resolve(
+      active.state === "uncertain"
+        ? { kind: "uncertain" as const, id: active.id }
+        : { kind: "started" as const, id: active.id }
+    );
+  }
 
   reserveActiveRepair(key, id);
   const promise: Promise<RepairStartOutcome> = (async () => {
@@ -141,19 +149,59 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function pauseOrFocus(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const target = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : undefined;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      target?.removeEventListener("focus", onWake);
+    };
+    const onWake = () => {
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(onWake, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+    target?.addEventListener("focus", onWake, { once: true });
+  });
+}
+
 export async function waitForRepairJob(
   id: string,
   signal: AbortSignal,
   api?: JobsApi,
-  pollMs = 600
+  pollMs = 600,
+  options?: { retryMs?: number; onTransientError?: () => void; onRecovered?: () => void }
 ): Promise<"succeeded" | "failed" | "cancelled"> {
+  let hadTransientError = false;
   while (true) {
     signal.throwIfAborted();
-    const job = api ? await api.get(id, signal) : await lookupJob(id, signal);
-    signal.throwIfAborted();
-    if (isTerminalDownloadStatus(job.status)) {
-      return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
+    try {
+      const job = api ? await api.get(id, signal) : await lookupJob(id, signal);
+      signal.throwIfAborted();
+      if (hadTransientError) {
+        hadTransientError = false;
+        options?.onRecovered?.();
+      }
+      if (isTerminalDownloadStatus(job.status)) {
+        return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
+      }
+      await pause(pollMs, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof ApiError && error.status === 404 && error.code === "unknown_job") throw error;
+      hadTransientError = true;
+      options?.onTransientError?.();
+      await pauseOrFocus(options?.retryMs ?? Math.max(pollMs, 2_000), signal);
     }
-    await pause(pollMs, signal);
   }
 }

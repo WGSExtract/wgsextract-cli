@@ -93,7 +93,16 @@
   async function watchRepair(id: string, forKey: string) {
     setWatching(true);
     try {
-      const outcome = await waitForRepairJob(id, scope.signal, api);
+      const outcome = await waitForRepairJob(id, scope.signal, api, 600, {
+        onTransientError: () => {
+          noticeKind = "alert";
+          notice = isIndex ? text.indexUncertain : message("next.library.repair.runUncertain");
+        },
+        onRecovered: () => {
+          noticeKind = "status";
+          notice = "";
+        },
+      });
       if (scope.signal.aborted) return;
       // Retire shared active state and release focus-refresh suppression on every terminal outcome.
       forgetActiveRepair(forKey, id);
@@ -219,6 +228,25 @@
           showRefusedError(error);
           return;
         }
+      }
+
+      // Re-check shared reservations after async estimate so a concurrent launch cannot POST twice.
+      const concurrentInflight = inflightRepair(requestKey);
+      if (concurrentInflight) {
+        await attachToSubmission(concurrentInflight, requestKey);
+        return;
+      }
+      const concurrentActive = activeRepair(requestKey);
+      if (concurrentActive) {
+        activeJobId = concurrentActive.id;
+        activeKey = requestKey;
+        if (concurrentActive.state === "uncertain") {
+          noticeKind = "alert";
+          notice = isIndex ? text.indexUncertain : message("next.library.repair.runUncertain");
+        } else if (concurrentActive.state === "running") {
+          await watchRepair(concurrentActive.id, requestKey);
+        }
+        return;
       }
 
       const submission = submitRepairOnce(requestKey, repair, id, origin);
