@@ -13,6 +13,7 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.commands._vep_resources import (
@@ -20,6 +21,8 @@ from wgsextract_cli.commands._vep_resources import (
     preprocess_vcf_chr_prefix,
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 def _cache_contents(cache: Path) -> list[str]:
@@ -84,9 +87,11 @@ def _ensembl_engine(monkeypatch):
     """These are Ensembl VEP's cache commands; vep-rs's are in test_vep_rs."""
     from types import SimpleNamespace
 
+    from tests.vcf_pipeline_helpers import install_cached_build_parser
     from wgsextract_cli.api import _platform_support
     from wgsextract_cli.core.config import settings
 
+    install_cached_build_parser(monkeypatch)
     monkeypatch.setitem(settings, "vep_engine", "ensembl")
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
 
@@ -117,18 +122,41 @@ def _cache_tarball(path: Path, chroms=("1", "MT"), version="116_GRCh38") -> byte
     return path.read_bytes()
 
 
+@pytest.fixture(scope="module")
+def _default_cache_archive(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[bytes, bytes]:
+    """Build the default VEP cache tarball and its native BSD sum once per module."""
+    tarball = tmp_path_factory.mktemp("ensembl_default") / "served.tar.gz"
+    data = _cache_tarball(tarball)
+    listing = _checksum_listing(tarball)
+    return data, listing
+
+
 @pytest.fixture
-def ensembl(tmp_path_factory, monkeypatch):
+def ensembl(request: pytest.FixtureRequest, _default_cache_archive, monkeypatch):
     """A local Ensembl mirror serving the GRCh38 cache tarball and a CHECKSUMS
     file with its true BSD sum; both mirrors point at it."""
     from wgsextract_cli.commands import _vep_resources as vr
 
-    tarball = tmp_path_factory.mktemp("ensembl") / "served.tar.gz"
-    data = _cache_tarball(tarball)
+    data, listing = _default_cache_archive
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
+    # Keep real native sum/cksum exercised on the primary end-to-end download test
+    # (and in the module fixture above); hide cksum/sum from shutil.which on the
+    # remaining small-tarball cases so calculate_bsd_sum uses its production
+    # pure-Python BSD checksum path without 60+ redundant cksum/sum spawns.
+    if request.node.originalname != "test_download_fetches_verifies_and_extracts_cache":
+        real_which = shutil.which
+        monkeypatch.setattr(
+            vr.shutil,
+            "which",
+            lambda cmd, *a, **kw: (
+                None if cmd in {"cksum", "sum"} else real_which(cmd, *a, **kw)
+            ),
+        )
     with serving(None) as srv:
         srv.files[_CACHE_PATH] = data
-        srv.files[_CHECKSUMS_PATH] = _checksum_listing(tarball)
+        srv.files[_CHECKSUMS_PATH] = listing
         for mirror in vr.VEP_MIRRORS:
             monkeypatch.setitem(vr.VEP_MIRRORS, mirror, srv.base)
         yield srv

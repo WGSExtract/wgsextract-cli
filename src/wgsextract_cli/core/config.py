@@ -8,7 +8,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
-from wgsextract_cli.core._context_state import ConfigState, execution
+from wgsextract_cli.core._context_state import (
+    PROCESS_CONFIG,
+    ConfigState,
+)
+from wgsextract_cli.core._context_state import (
+    active_config_state as _state,
+)
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.workspace_activity import relocated_config_path, workspace_use
 
@@ -191,22 +197,11 @@ def get_config_dir() -> Path:
 
 
 # The process's configuration: what the CLI's --config selects and library
-# calls use unless they run inside ``scoped_config``. Its path is set from
-# --config by a caller (such as the GUI) keeping its own settings file.
-_PROCESS_CONFIG = ConfigState()
+# calls use unless they run inside ``scoped_config``.
+_PROCESS_CONFIG = PROCESS_CONFIG
 # Held while a configuration's path is chosen or its settings are loaded, so a
 # load publishes the settings of the path it read, never another's.
 _load_lock = threading.RLock()
-
-
-def _state() -> ConfigState:
-    """The configuration of the running operation."""
-    context = execution.get()
-    return (
-        context.config
-        if context is not None and context.config is not None
-        else _PROCESS_CONFIG
-    )
 
 
 def _resolve(path: str | os.PathLike[str] | None) -> Path | None:

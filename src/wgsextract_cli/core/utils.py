@@ -25,6 +25,12 @@ from typing import (
 
 from wgsextract_cli.core import execution_context, live_status, stop
 from wgsextract_cli.core._managed_popen import ManagedPopen
+from wgsextract_cli.core._resource_budget import (
+    get_resource_defaults as _get_resource_defaults,
+)
+from wgsextract_cli.core._resource_budget import (
+    get_resource_threads as get_resource_threads,
+)
 from wgsextract_cli.core._run_log_state import active_run_log, record_command
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import (
@@ -48,12 +54,6 @@ from wgsextract_cli.core.process_registry import (
 )
 from wgsextract_cli.core.progress import Heartbeat, Worker, process_cpu_seconds
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
-from wgsextract_cli.core.resource_policy import (
-    get_resource_defaults as _get_resource_defaults,
-)
-from wgsextract_cli.core.resource_policy import (
-    get_resource_threads as get_resource_threads,
-)
 from wgsextract_cli.core.runtime import (
     default_thread_tuning_profile as default_thread_tuning_profile,
 )
@@ -127,7 +127,10 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
     """Expand shell-style command strings and configured Pixi tool wrappers."""
     # Wrapper commands are built with each platform's quoting (list2cmdline on
     # Windows), so split them the same way; POSIX shlex drops Windows backslashes.
-    from wgsextract_cli.core.tool_commands import _tool_command_parts
+    from wgsextract_cli.core.tool_commands import (
+        _tool_command_parts,
+        windows_gatk_java_options,
+    )
 
     def split_wrapper_or_keep(value: str) -> list[str]:
         value = expand_path(value)
@@ -183,10 +186,19 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
                     cmd_list = _tool_command_parts(resolved) + cmd_list[1:]
 
     if "--java-options" in cmd_list:
-        from wgsextract_cli.core.pixi_tools import windows_gatk_java_options
-
+        pixi_mod = sys.modules.get(f"{__package__}.pixi_tools")
+        patched_gatk_options = (
+            getattr(pixi_mod, "windows_gatk_java_options", None)
+            if pixi_mod is not None
+            else None
+        )
+        gatk_options_fn = (
+            patched_gatk_options
+            if callable(patched_gatk_options)
+            else windows_gatk_java_options
+        )
         try:
-            cmd_list = windows_gatk_java_options(cmd_list)
+            cmd_list = gatk_options_fn(cmd_list)
         except ValueError as e:
             raise WGSExtractError(str(e)) from e
     if cmd_list:
