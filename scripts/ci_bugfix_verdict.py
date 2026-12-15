@@ -360,6 +360,17 @@ def evaluate_red_green(
         )
     if parent_run is None:
         raise ValueError("A passing HEAD run needs a parent run to compare")
+    if parent_run.runner_errors:
+        detail = "; ".join(parent_run.runner_errors[:3])
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="parent-error",
+            summary=(
+                f"A test worker crashed on the parent {parent} "
+                f"(exit {parent_run.exit_code}): {detail}"
+            ),
+            targets=target_tuple,
+        )
     # A case (or descendant subtest) under a skipped/todo or ambiguous ancestor
     # on either side cannot supply red or green evidence.
     parent_clean_failed = parent_run.clean_failed
@@ -376,17 +387,6 @@ def evaluate_red_green(
             ),
             targets=target_tuple,
             red_tests=formatted,
-        )
-    if parent_run.runner_errors:
-        detail = "; ".join(parent_run.runner_errors[:3])
-        return RedGreenVerdict(
-            outcome="fail",
-            classification="parent-error",
-            summary=(
-                f"A test worker crashed on the parent {parent} "
-                f"(exit {parent_run.exit_code}): {detail}"
-            ),
-            targets=target_tuple,
         )
     collection_errors, collection_passes = _correlated_collection_errors(
         head_run, parent_run

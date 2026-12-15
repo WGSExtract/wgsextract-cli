@@ -87,6 +87,35 @@ def test_2290_parse_junit_excludes_xdist_worker_crash_from_red_and_fails_as_pare
     assert (verdict.outcome, verdict.classification) == ("fail", "parent-error")
     assert verdict.red_tests == ()
 
+    # A crashed parent worker must still return parent-error even alongside a failing sibling.
+    mixed_head = _run(
+        passed={
+            ("tests.test_ok", "test_ok"),
+            ("tests.test_sib", "test_sib"),
+            ("tests.test_crash0", "test_boom"),
+        }
+    )
+    mixed_parent = ReplayRunResult(
+        passed=passed,
+        failed=frozenset({("tests.test_sib", "test_sib")}),
+        skipped=skipped,
+        collection_errors=collection_errors,
+        exit_code=1,
+        timed_out=False,
+        runner_errors=runner_errors,
+    )
+    mixed_verdict = evaluate_red_green(
+        mixed_head,
+        mixed_parent,
+        targets=["tests/test_crash0.py", "tests/test_sib.py", "tests/test_ok.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert (mixed_verdict.outcome, mixed_verdict.classification) == (
+        "fail",
+        "parent-error",
+    )
+    assert mixed_verdict.red_tests == ()
+
     crashed_head = ReplayRunResult(
         passed=passed,
         failed=frozenset(),

@@ -386,19 +386,24 @@ def run_pytest(
         command, cwd=tree, env=env, timeout=timeout
     )
     passed, failed, skipped, collection_errors = parse_junit(junit_path)
-    used_xdist = bool(parallel_args)
-    if (
-        parallel_args
+    used_xdist = "-n" in parallel_args
+    startup_error = (
+        used_xdist
         and not timed_out
-        and (
-            _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
-            or _is_xdist_collection_mismatch(passed, failed, skipped, stdout, stderr)
-        )
-    ):
+        and _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
+    )
+    collection_mismatch = (
+        used_xdist
+        and not timed_out
+        and not startup_error
+        and _is_xdist_collection_mismatch(passed, failed, skipped, stdout, stderr)
+    )
+    if startup_error or collection_mismatch:
         remaining = deadline - time.monotonic()
         if remaining > 0:
             junit_path.unlink(missing_ok=True)
-            serial_command = [*base_command, *extra_args, *targets]
+            retry_prefix = _DISABLE_XDIST_ARGS if startup_error else ()
+            serial_command = [*base_command, *retry_prefix, *extra_args, *targets]
             exit_code, timed_out, stdout, stderr = _exec_pytest(
                 serial_command, cwd=tree, env=env, timeout=remaining
             )
@@ -423,8 +428,10 @@ def run_pytest(
 
 
 _XDIST_MODULES = ("xdist", "xdist.plugin", "xdist.newhooks", "execnet")
+_DISABLE_XDIST_ARGS = ("-p", "no:xdist", "-p", "no:xdist.looponfail")
 _XDIST_STARTUP_ERROR_RE = re.compile(
     r'Error (?:importing|while loading) plugin "xdist[^"]*"'
+    r'|Error while loading plugin "pytest11"\.[\s\S]*(?:xdist[/\\]|No module named \'(?:xdist|execnet)\')'
     r"|unrecognized arguments:[^\n]*(?:^|\s)(?:-n|--dist)\b",
     re.MULTILINE,
 )
@@ -606,18 +613,29 @@ def _python_has_xdist(python_executable: str) -> bool:
     return completed.returncode == 0
 
 
+def _args_override_config(args: Sequence[str]) -> bool:
+    """Return whether pytest args specify an explicit config file."""
+    return any(
+        arg.startswith("-c")
+        or arg == "--config-file"
+        or arg.startswith("--config-file=")
+        for arg in args
+    )
+
+
 def _parallel_pytest_args(
     tree: Path,
     targets: Sequence[str],
     extra_args: Sequence[str],
     python_executable: str,
 ) -> tuple[str, ...]:
-    """Return pytest-xdist flags for multi-file replays, or `()` for serial."""
+    """Return pytest-xdist flags for multi-file replays, or serial/disable flags."""
+    env_addopts = _split_addopts(os.environ.get("PYTEST_ADDOPTS", ""))
     if (
         _extra_args_control_xdist(extra_args)
-        or _extra_args_control_xdist(
-            _split_addopts(os.environ.get("PYTEST_ADDOPTS", ""))
-        )
+        or _extra_args_control_xdist(env_addopts)
+        or _args_override_config(extra_args)
+        or _args_override_config(env_addopts)
         or _extra_args_control_xdist(_tree_pytest_addopts(tree))
     ):
         return ()
@@ -625,8 +643,10 @@ def _parallel_pytest_args(
     if len(distinct_files) < PARALLEL_MIN_FILES:
         return ()
     workers = min(len(distinct_files), os.cpu_count() or 1, MAX_PARALLEL_WORKERS)
-    if workers < 2 or not _python_has_xdist(python_executable):
+    if workers < 2:
         return ()
+    if not _python_has_xdist(python_executable):
+        return _DISABLE_XDIST_ARGS
     return ("-p", "xdist", "-n", str(workers), "--dist", "loadfile")
 
 
