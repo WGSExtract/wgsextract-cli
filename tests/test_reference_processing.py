@@ -12,17 +12,23 @@ import struct
 import subprocess
 import tarfile
 import threading
+import time
 import zipfile
 import zlib
+from functools import cache
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
 from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -31,6 +37,31 @@ from wgsextract_cli.core.ref_library import processing as rp
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+
+class _FastPollTime:
+    """Module-local ``time`` proxy that caps poll sleeps without touching stdlib."""
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.002))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+@pytest.fixture(autouse=True)
+def _fast_reference_processing_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(process_registry, "time", _FastPollTime())
+
 
 _rng = random.Random(11)
 CHR_A = "N" * 60 + "".join(_rng.choice("ACGT") for _ in range(3000)) + "N" * 40
@@ -42,11 +73,13 @@ def _genome(final="hs38.fa.gz", url="https://example.org/hs38.fa.gz"):
     return {"final": final, "url": url, "label": final, "source": "test"}
 
 
+@cache
 def _bgzip(data: bytes) -> bytes:
     bgzip = [get_tool_path("bgzip"), "-c"]
     return subprocess.run(bgzip, input=data, capture_output=True, check=True).stdout
 
 
+@cache
 def _razf(data: bytes) -> bytes:
     """data as RAZF, laid out as NIH serves hs37d5: a gzip header whose extra
     field is "RAZF" and a block size, then the deflate data and gzip trailer,
@@ -60,6 +93,7 @@ def _razf(data: bytes) -> bytes:
     return header + extra + body + trailer + index
 
 
+@cache
 def _compress(kind: str, data: bytes) -> bytes:
     if kind == "razf":
         return _razf(data)
@@ -83,6 +117,12 @@ def _fake_download(monkeypatch, payloads, calls=None):
 
 
 def _region(fasta: Path, region: str) -> str:
+    if _pysam is not None:
+        contig, _, span = region.partition(":")
+        start_s, _, end_s = span.partition("-")
+        if start_s and end_s:
+            with _pysam.FastaFile(str(fasta)) as fa:
+                return str(fa.fetch(contig, int(start_s) - 1, int(end_s)))
     out = run_command(
         [get_tool_path("samtools"), "faidx", str(fasta), region], capture_output=True
     ).stdout
