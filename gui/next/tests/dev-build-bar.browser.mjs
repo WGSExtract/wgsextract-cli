@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -11,6 +11,44 @@ import { startPreview } from "./preview.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 const viteBin = path.join(nextRoot, "node_modules", "vite", "bin", "vite.js");
+
+function createUntaggedGitRepo(branch) {
+  const repoDir = mkdtempSync(path.join(os.tmpdir(), "wgse-dev-build-git-"));
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+  };
+  delete gitEnv.GIT_DIR;
+  delete gitEnv.GIT_WORK_TREE;
+  delete gitEnv.GIT_INDEX_FILE;
+  const git = (args) =>
+    execFileSync("git", args, {
+      cwd: repoDir,
+      env: gitEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  try {
+    git(["init", "-q", "-b", branch]);
+    git(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+    const sha = git(["rev-parse", "HEAD"]);
+    return {
+      repoDir,
+      sha,
+      env: {
+        GIT_DIR: path.join(repoDir, ".git"),
+        GIT_WORK_TREE: repoDir,
+      },
+    };
+  } catch (error) {
+    rmSync(repoDir, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 async function buildBundle(t, outDir, env) {
   const child = spawn(process.execPath, [viteBin, "build", "--outDir", outDir, "--logLevel", "error"], {
@@ -42,7 +80,17 @@ test(
   async (t) => {
     const devDir = mkdtempSync(path.join(os.tmpdir(), "wgse-dev-build-bar-"));
     t.after(() => rmSync(devDir, { recursive: true, force: true }));
-    await buildBundle(t, devDir, { WGSE_DEV_BUILD: "1", WGSE_BUILD_BRANCH: "topic/test-dev-bar" });
+    // Use an isolated untagged Git repo so the test stays deterministic even on release-tagged CI checkouts.
+    const fixtureGit = createUntaggedGitRepo("topic/test-dev-bar");
+    try {
+      await buildBundle(t, devDir, {
+        ...fixtureGit.env,
+        WGSE_DEV_BUILD: "1",
+        WGSE_BUILD_BRANCH: "topic/test-dev-bar",
+      });
+    } finally {
+      rmSync(fixtureGit.repoDir, { recursive: true, force: true });
+    }
 
     const url = await startPreview(t, ["--bundle-dir", devDir, "--mock-speed", "10"]);
     const browser = await launchBrowser(t);
@@ -58,6 +106,7 @@ test(
     const titleMatch = title.match(/^topic\/test-dev-bar @ ([0-9a-f]{40}) \(([^)]+)\)$/);
     assert.ok(titleMatch, `Unexpected dev-build-bar tooltip: ${title}`);
     const [, fullSha, builtAtIso] = titleMatch;
+    assert.equal(fullSha, fixtureGit.sha);
     const builtAtMs = Date.parse(builtAtIso);
     assert.ok(Number.isFinite(builtAtMs), `Invalid ISO timestamp in tooltip: ${builtAtIso}`);
 
