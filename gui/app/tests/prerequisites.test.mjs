@@ -9,7 +9,6 @@ globalThis.window = { innerHeight: 900 };
 globalThis.document = { querySelector: () => null };
 
 const { loadLocalizedBundleFixture } = await import("./manifest-fixture.mjs");
-const { exampleBundleCopy } = await import("./example-bundle.mjs");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { runAction } = await import("../dist/web/src/client/operations.js");
 const { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } = await import("../dist/web/src/client/operations-prerequisites-dialog.js");
@@ -142,8 +141,7 @@ test("data the app can't install offers no Install button", async (t) => {
 });
 
 test("WGSExtract Viewer action checks its BAM/CRAM reference genome and offers Install and Continue, Continue, or Cancel", async (t) => {
-  const workspace = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundleFixture("en", repoRoot, workspace);
+  const bundle = await loadLocalizedBundleFixture("en", repoRoot, path.join(repoRoot, "examples", "WGSExtract"));
   const viewBam = bundle.manifest.pages
     .flatMap((page) => page.sections ?? [])
     .flatMap((section) => section.actions ?? [])
