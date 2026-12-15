@@ -4,7 +4,10 @@ import contextlib
 import gzip
 import json
 import os
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -18,6 +21,7 @@ from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
     annotation_resources,
+    config,
     gnomad_af,
     pharmgkb,
     resource_mirrors,
@@ -25,6 +29,40 @@ from wgsextract_cli.core import (
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
 from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
+
+
+@pytest.fixture(scope="module")
+def _offline_native_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Any, Path, Path]]:
+    """Module-scoped native ``wgsextractd`` daemon shared across offline estimate tests."""
+    shared_root = tmp_path_factory.mktemp("preflight_native_daemon")
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            client = stack.enter_context(
+                _serve(shared_root, [shared_root], network="off")
+            )
+        yield client, shared_root, shared_config
+
+
+@contextlib.contextmanager
+def _daemon_case(
+    daemon: tuple[Any, Path, Path],
+) -> Iterator[tuple[Any, Path, Path]]:
+    client, shared_root, shared_config = daemon
+    case_dir = shared_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    shared_config.write_text("", encoding="utf-8")
+    try:
+        yield client, case_dir, shared_config
+    finally:
+        shared_config.write_text("", encoding="utf-8")
+        try:
+            shutil.rmtree(case_dir)
+        except FileNotFoundError:
+            pass
 
 
 def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> None:
@@ -43,38 +81,38 @@ def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> Non
     assert missing_analysis_data(params, build=None) == []
 
 
+@pytest.mark.xdist_group("preflight_native_daemon")
 @needs_htslib
 def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_overrides(
-    tmp_path: Path,
+    _offline_native_daemon: tuple[Any, Path, Path],
 ) -> None:
-    library = tmp_path / "reference"
-    downloads = library / "downloads"
-    downloads.mkdir(parents=True)
-    standalone = tmp_path / "standalone"
-    standalone.mkdir()
-    fasta = write_fasta(standalone / "hs38.fa", {"chr1": "ACGT" * 20})
-    override_revel = tmp_path / "override_revel.tsv.gz"
-    override_revel.write_bytes(b"")
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, shared_config):
+        library = case_dir / "reference"
+        downloads = library / "downloads"
+        downloads.mkdir(parents=True)
+        standalone = case_dir / "standalone"
+        standalone.mkdir()
+        fasta = write_fasta(standalone / "hs38.fa", {"chr1": "ACGT" * 20})
+        override_revel = case_dir / "override_revel.tsv.gz"
+        override_revel.write_bytes(b"")
 
-    get_config_path().write_text(
-        f"reference_library = {json.dumps(str(library))}\n"
-        f"revel_tsv_path = {json.dumps(str(override_revel))}\n",
-        encoding="utf-8",
-    )
-    reload_settings()
-    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+        shared_config.write_text(
+            f"reference_library = {json.dumps(str(library))}\n"
+            f"revel_tsv_path = {json.dumps(str(override_revel))}\n",
+            encoding="utf-8",
+        )
+        calls = write_build_vcf(case_dir / "calls.vcf", "GRCh38")
 
-    # Install GERP .bigWig (runner accepts .bw and .bigWig).
-    (downloads / "gerp_hg38.bigWig").write_bytes(b"")
-    # Install hg19 ClinVar only and CADD indel table only — neither satisfies hg38 SNV checks.
-    (downloads / "clinvar_hg19.vcf.gz").write_bytes(b"")
-    (downloads / "cadd_indel_hg38.tsv.gz").write_bytes(b"")
-    # Install AlphaMissense beside the standalone FASTA (beside_fasta root).
-    (standalone / "alphamissense_hg38.tsv.gz").write_bytes(b"")
-    # Place a decoy regulatory file beside the standalone FASTA; regulatory only checks library root.
-    (standalone / "encode_screen_ccres_hg38.bed.gz").write_bytes(b"")
+        # Install GERP .bigWig (runner accepts .bw and .bigWig).
+        (downloads / "gerp_hg38.bigWig").write_bytes(b"")
+        # Install hg19 ClinVar only and CADD indel table only — neither satisfies hg38 SNV checks.
+        (downloads / "clinvar_hg19.vcf.gz").write_bytes(b"")
+        (downloads / "cadd_indel_hg38.tsv.gz").write_bytes(b"")
+        # Install AlphaMissense beside the standalone FASTA (beside_fasta root).
+        (standalone / "alphamissense_hg38.tsv.gz").write_bytes(b"")
+        # Place a decoy regulatory file beside the standalone FASTA; regulatory only checks library root.
+        (standalone / "encode_screen_ccres_hg38.bed.gz").write_bytes(b"")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         # GERP .bigWig satisfies annotate/gerp.
         status, body = client.request(
             "POST",
@@ -157,6 +195,129 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
         assert status == 200 and not any(
             d["code"] == "analysis_data_missing" for d in body["diagnostics"]
         )
+
+
+@pytest.mark.xdist_group("preflight_native_daemon")
+@needs_htslib
+def test_2224_aadr_prerequisites_only_gate_2m(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    """Shipped AADR panels need nothing downloaded on either build; AADR 2M
+    needs only its metadata. The GRCh38 projection chain ships with the
+    reference bootstrap: missing, it blocks the run but is never offered as
+    a download (#2609)."""
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, shared_config):
+        library = case_dir / "reference"
+        library.mkdir()
+        shared_config.write_text(
+            f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+        )
+        calls_38 = write_build_vcf(case_dir / "calls38.vcf", "GRCh38")
+        calls_37 = write_build_vcf(case_dir / "calls37.vcf", "GRCh37")
+
+        def missing(calls: Path, fmt: str) -> list[dict]:
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {"op": "microarray", "params": {"input": str(calls), "formats": fmt}},
+            )
+            assert status == 200, body
+            return [
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            ]
+
+        # Without the bootstrap's chain a GRCh38 AADR run is blocked, with
+        # no download offered: the chain comes with `ref bootstrap`.
+        for fmt in ("aadr_ho", "aadr_2m"):
+            blocked = [
+                d for d in missing(calls_38, fmt) if "ref bootstrap" in d["message"]
+            ]
+            assert len(blocked) == 1 and "download" not in blocked[0], fmt
+        (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
+        for calls in (calls_37, calls_38):
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
+                assert missing(calls, fmt) == [], (calls, fmt)
+            (needed,) = missing(calls, "aadr_2m")
+            assert needed["download"]["id"] == "aadr"
+            assert "chain" not in needed["message"]
+
+        aadr_file = aadr_resources.aadr_2m_path(str(library))
+        aadr_file.parent.mkdir(parents=True, exist_ok=True)
+        aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
+        for calls in (calls_37, calls_38):
+            assert missing(calls, "aadr_2m") == []
+
+
+@pytest.mark.xdist_group("preflight_native_daemon")
+@needs_htslib
+def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, shared_config):
+        library = case_dir / "reference"
+        downloads = library / "downloads"
+        downloads.mkdir(parents=True)
+        (downloads / "revel_hg38.tsv.gz").write_bytes(b"")
+        shared_config.write_text(
+            f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+        )
+        calls = write_build_vcf(case_dir / "calls.vcf", "GRCh38")
+
+        # Installed REVEL + missing gnomAD: warning only, run stays ready without continue_on_error.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "annotate/chain",
+                "params": {"vcf_input": str(calls), "annotations": "revel,gnomad"},
+            },
+        )
+        assert status == 200 and body["ready"]
+        missing = [
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        ]
+        assert len(missing) == 1
+        assert missing[0]["severity"] == "warning"
+        assert missing[0]["download"]["id"] == "gnomad"
+
+        # Missing regulatory or GTEx remain errors unless continue_on_error is set.
+        for mandatory in ("regulatory", "gtex"):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "annotate/chain",
+                    "params": {
+                        "vcf_input": str(calls),
+                        "annotations": f"revel,{mandatory}",
+                    },
+                },
+            )
+            assert status == 200 and not body["ready"]
+            diag = next(
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            )
+            assert diag["severity"] == "error" and diag["download"]["id"] == mandatory
+
+            status, body_cont = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "annotate/chain",
+                    "params": {
+                        "vcf_input": str(calls),
+                        "annotations": f"revel,{mandatory}",
+                        "continue_on_error": True,
+                    },
+                },
+            )
+            assert status == 200 and body_cont["ready"]
+            diag_cont = next(
+                d
+                for d in body_cont["diagnostics"]
+                if d["code"] == "analysis_data_missing"
+            )
+            assert diag_cont["severity"] == "warning"
 
 
 @needs_htslib
@@ -280,125 +441,6 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         )
         assert full["params"]["ref"] == str(custom_lib)
         assert (custom_lib / "downloads" / "clinvar_hg38.vcf.gz.tbi").is_file()
-
-
-@needs_htslib
-def test_2224_aadr_prerequisites_only_gate_2m(tmp_path: Path) -> None:
-    """Shipped AADR panels need nothing downloaded on either build; AADR 2M
-    needs only its metadata. The GRCh38 projection chain ships with the
-    reference bootstrap: missing, it blocks the run but is never offered as
-    a download (#2609)."""
-    library = tmp_path / "reference"
-    library.mkdir()
-    get_config_path().write_text(
-        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
-    )
-    reload_settings()
-    calls_38 = write_build_vcf(tmp_path / "calls38.vcf", "GRCh38")
-    calls_37 = write_build_vcf(tmp_path / "calls37.vcf", "GRCh37")
-
-    def missing(calls: Path, fmt: str) -> list[dict]:
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {"op": "microarray", "params": {"input": str(calls), "formats": fmt}},
-        )
-        assert status == 200, body
-        return [d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"]
-
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Without the bootstrap's chain a GRCh38 AADR run is blocked, with
-        # no download offered: the chain comes with `ref bootstrap`.
-        for fmt in ("aadr_ho", "aadr_2m"):
-            blocked = [
-                d for d in missing(calls_38, fmt) if "ref bootstrap" in d["message"]
-            ]
-            assert len(blocked) == 1 and "download" not in blocked[0], fmt
-        (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
-        for calls in (calls_37, calls_38):
-            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-                assert missing(calls, fmt) == [], (calls, fmt)
-            (needed,) = missing(calls, "aadr_2m")
-            assert needed["download"]["id"] == "aadr"
-            assert "chain" not in needed["message"]
-
-        aadr_file = aadr_resources.aadr_2m_path(str(library))
-        aadr_file.parent.mkdir(parents=True, exist_ok=True)
-        aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
-        for calls in (calls_37, calls_38):
-            assert missing(calls, "aadr_2m") == []
-
-
-@needs_htslib
-def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors(
-    tmp_path: Path,
-) -> None:
-    library = tmp_path / "reference"
-    downloads = library / "downloads"
-    downloads.mkdir(parents=True)
-    (downloads / "revel_hg38.tsv.gz").write_bytes(b"")
-    get_config_path().write_text(
-        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
-    )
-    reload_settings()
-    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
-
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Installed REVEL + missing gnomAD: warning only, run stays ready without continue_on_error.
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "annotate/chain",
-                "params": {"vcf_input": str(calls), "annotations": "revel,gnomad"},
-            },
-        )
-        assert status == 200 and body["ready"]
-        missing = [
-            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-        ]
-        assert len(missing) == 1
-        assert missing[0]["severity"] == "warning"
-        assert missing[0]["download"]["id"] == "gnomad"
-
-        # Missing regulatory or GTEx remain errors unless continue_on_error is set.
-        for mandatory in ("regulatory", "gtex"):
-            status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "annotate/chain",
-                    "params": {
-                        "vcf_input": str(calls),
-                        "annotations": f"revel,{mandatory}",
-                    },
-                },
-            )
-            assert status == 200 and not body["ready"]
-            diag = next(
-                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-            )
-            assert diag["severity"] == "error" and diag["download"]["id"] == mandatory
-
-            status, body_cont = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "annotate/chain",
-                    "params": {
-                        "vcf_input": str(calls),
-                        "annotations": f"revel,{mandatory}",
-                        "continue_on_error": True,
-                    },
-                },
-            )
-            assert status == 200 and body_cont["ready"]
-            diag_cont = next(
-                d
-                for d in body_cont["diagnostics"]
-                if d["code"] == "analysis_data_missing"
-            )
-            assert diag_cont["severity"] == "warning"
 
 
 def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
