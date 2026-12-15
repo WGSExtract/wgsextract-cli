@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { systemOpenable } from "../../../app/shared/artifact-type.ts";
+  import { canNativeOpen } from "../components/artifact-actions.ts";
   import { FolderOpen } from "@lucide/svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
@@ -26,7 +26,7 @@
     openViewer?: OpenViewer;
     source?: SavedSource;
   } = $props();
-  const { remote } = desktopLocation();
+  const { remote, localDesktop } = desktopLocation();
   const outputs = $derived(job.result?.outputs ?? []);
   const recorded = $derived(outputs.map(listedFile));
   let checked = $state<SavedOutput[]>();
@@ -97,7 +97,7 @@
 <section class="job-section" aria-labelledby="result-files-heading">
   <div class="section-head">
     <h2 id="result-files-heading">{text.files}</h2>
-    {#if folderReceipt && !remote()}
+    {#if folderReceipt && localDesktop()}
       <button
         type="button"
         class="ui-button"
@@ -142,7 +142,7 @@
               name={file.name}
               target={`jobs/${job.id}/${receipt}`}
               viewable={file.viewable === true}
-              nativeOpen={systemOpenable(file.name)}
+              nativeOpen={canNativeOpen(file.name)}
               openFirst={false}
               reveal={!folderReceipt}
               read={reader &&

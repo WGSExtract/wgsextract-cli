@@ -200,6 +200,7 @@ class _EstimateAdapter:
         origin: JobOrigin | None = None,
         batch_job_id: str | None = None,
     ) -> job_paths.Submission:
+        origin_surface = origin["surface"] if origin else None
         return job_paths.prepare_submission(
             op,
             raw,
@@ -210,12 +211,11 @@ class _EstimateAdapter:
             rerun=rerun,
             default_outdir=self._ctx.default_outdir,
             allow_online_only=allow_online_only,
-            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
+            guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
             batch_job_id=batch_job_id
             or (
                 job_id
-                if origin
-                and origin["surface"] == "batch"
+                if origin_surface == "batch"
                 and (
                     op.name in _SINGLE_BATCH_ANALYSES
                     or op.name in job_paths.DURABLE_BATCH_ANALYSES
@@ -223,6 +223,7 @@ class _EstimateAdapter:
                 )
                 else None
             ),
+            isolated_job_id=job_id,
         )
 
 
@@ -528,7 +529,7 @@ def _handle_prepare(
         rerun=bool(req.get("rerun")),
         default_outdir=ctx.default_outdir,
         allow_online_only=bool(req.get("allow_online_only")),
-        guided_job_id=job_id if origin_surface == "guided" else None,
+        guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
         batch_job_id=(
             job_id
             if origin_surface == "batch"
@@ -539,6 +540,7 @@ def _handle_prepare(
             )
             else None
         ),
+        isolated_job_id=job_id,
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
@@ -807,6 +809,7 @@ def _handle_prepare_analysis_batch(
                 rerun=False,
                 default_outdir=ctx.default_outdir,
                 allow_online_only=allow_online_only,
+                batch_job_id=job_id,
             )
             if guard is None:
                 _check_destructive_independent(sub.params, ctx)

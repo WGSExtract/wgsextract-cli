@@ -396,6 +396,279 @@ def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directo
     assert first.is_file() and second.is_file()
 
 
+@needs_htslib
+def test_person_page_lineage_y_for_two_people_preserves_both_saved_results(
+    tmp_path: Path,
+) -> None:
+    tables = make_data(tmp_path / "tables")
+    byron_vcf = tmp_path / "byron.vcf"
+    ken_vcf = tmp_path / "ken.vcf"
+    for path, sample_name, gts in (
+        (
+            byron_vcf,
+            "byron",
+            ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0)),
+        ),
+        (ken_vcf, "ken", ((100, 1), (110, 1), (120, 0), (130, 0), (140, 0), (150, 0))),
+    ):
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38.fa\n"
+            "##contig=<ID=chrY,length=57227415>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
+            + "".join(
+                f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+                for pos, gt in gts
+            ),
+            encoding="utf-8",
+        )
+    byron_input = bgzip_index(byron_vcf)
+    ken_input = bgzip_index(ken_vcf)
+    output = tmp_path / "output"
+    output.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"output_directory = {json.dumps(str(output))}\n", encoding="utf-8"
+    )
+
+    with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+        byron_id = str(uuid4())
+        status, byron_job = client.request(
+            "POST",
+            "/ops/lineage/y?wait=30&full=1",
+            {
+                "input": byron_input,
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Byron"]})
+                ),
+                "X-WGSE-Job-ID": byron_id,
+            },
+        )
+        assert status == 200 and byron_job["status"] == "succeeded", byron_job
+        byron_report = next(
+            Path(item["path"])
+            for item in byron_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert byron_report.parent == output / f"ancestry-{byron_id}" / "yleaf"
+        byron_bytes = byron_report.read_bytes()
+
+        ken_id = str(uuid4())
+        status, ken_job = client.request(
+            "POST",
+            "/ops/lineage/y?wait=30&full=1",
+            {
+                "input": ken_input,
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Ken"]})
+                ),
+                "X-WGSE-Job-ID": ken_id,
+            },
+        )
+        assert status == 200 and ken_job["status"] == "succeeded", ken_job
+        ken_report = next(
+            Path(item["path"])
+            for item in ken_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert ken_report.parent == output / f"ancestry-{ken_id}" / "yleaf"
+        assert byron_report != ken_report
+        assert byron_report.read_bytes() == byron_bytes
+
+        # Also verify API submission without X-WGSE-Job-ID or X-WGSE-Origin isolates outputs.
+        status, api_job = client.request(
+            "POST",
+            "/ops/lineage/y?wait=30&full=1",
+            {
+                "input": ken_input,
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+        )
+        assert status == 200 and api_job["status"] == "succeeded", api_job
+        api_report = next(
+            Path(item["path"])
+            for item in api_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert api_report.parent == output / f"ancestry-{api_job['id']}" / "yleaf"
+        assert byron_report.read_bytes() == byron_bytes
+
+        # Both people's saved paternal results must remain visible via /jobs?source=...
+        status, byron_saved = client.request(
+            "GET", f"/jobs?source={quote(str(byron_input))}"
+        )
+        assert status == 200, byron_saved
+        assert any(
+            row["id"] == byron_id and row["op"] == "lineage/y"
+            for row in byron_saved["jobs"]
+        ), byron_saved
+
+        status, ken_saved = client.request(
+            "GET", f"/jobs?source={quote(str(ken_input))}"
+        )
+        assert status == 200, ken_saved
+        assert any(
+            row["op"] == "lineage/y" and row["id"] in {ken_id, api_job["id"]}
+            for row in ken_saved["jobs"]
+        ), ken_saved
+
+
+@needs_htslib
+def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
+    tmp_path: Path,
+) -> None:
+    fake_hg = tmp_path / "fake_haplogrep.py"
+    fake_hg.write_text(
+        "import gzip, sys\n"
+        "from pathlib import Path\n"
+        "argv = sys.argv[1:]\n"
+        "if not argv:\n"
+        "    print('Haplogrep 3 3.2.2')\n"
+        "    sys.exit(0)\n"
+        "vcf_in = argv[argv.index('--in') + 1]\n"
+        "out_path = argv[argv.index('--out') + 1]\n"
+        "sample = 'unknown'\n"
+        "with gzip.open(vcf_in, 'rt', encoding='utf-8') as f:\n"
+        "    for line in f:\n"
+        "        if line.startswith('#CHROM'):\n"
+        "            sample = line.rstrip('\\n').split('\\t')[-1]\n"
+        "            break\n"
+        "hg = 'H1c' if sample == 'byron' else 'K1a1b1a'\n"
+        "Path(out_path).write_text(\n"
+        '    \'"SampleID"\\t"Range"\\t"Haplogroup"\\t"Rank"\\t"Quality"\\n\'\n'
+        '    f\'"{sample}"\\t"1-16569"\\t"{hg}"\\t"1"\\t"0.95"\\n\',\n'
+        "    encoding='utf-8',\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / ("fake_haplogrep.bat" if os.name == "nt" else "fake_haplogrep")
+    if os.name == "nt":
+        wrapper.write_text(
+            f'@echo off\n"{sys.executable}" "{fake_hg}" %*\n', encoding="utf-8"
+        )
+    else:
+        wrapper.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{fake_hg}" "$@"\n', encoding="utf-8"
+        )
+        wrapper.chmod(0o755)
+
+    byron_vcf = tmp_path / "byron_mt.vcf"
+    ladan_vcf = tmp_path / "ladan_mt.vcf"
+    for path, sample_name in ((byron_vcf, "byron"), (ladan_vcf, "ladan")):
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chrM,length=16569>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
+            "chrM\t73\t.\tA\tG\t50\tPASS\t.\tGT\t1\n"
+            "chrM\t263\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
+            encoding="utf-8",
+        )
+    byron_input = bgzip_index(byron_vcf)
+    ladan_input = bgzip_index(ladan_vcf)
+    output = tmp_path / "output"
+    output.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"output_directory = {json.dumps(str(output))}\n"
+        f"haplogrep_executable = {json.dumps(str(wrapper))}\n",
+        encoding="utf-8",
+    )
+    worker_patch = (
+        "from wgsextract_cli.commands import lineage\n"
+        "from wgsextract_cli.core.haplogrep_trees import tree_location\n"
+        "from wgsextract_cli.server.worker import main\n"
+        "lineage.ensure_tree = tree_location\n"
+        "lineage.java_local_path = str\n"
+        "raise SystemExit(main())\n"
+    )
+    worker_cmd = [sys.executable, "-c", worker_patch]
+
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], worker_command=worker_cmd) as client,
+    ):
+        byron_id = str(uuid4())
+        status, byron_job = client.request(
+            "POST",
+            "/ops/lineage/mt?wait=30&full=1",
+            {"input": byron_input, "download": False},
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Byron"]})
+                ),
+                "X-WGSE-Job-ID": byron_id,
+            },
+        )
+        assert status == 200 and byron_job["status"] == "succeeded", byron_job
+        assert byron_job["result"]["metrics"]["haplogroup"] == "H1c"
+        byron_report = next(
+            Path(item["path"])
+            for item in byron_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert byron_report == output / f"ancestry-{byron_id}" / "haplogrep_results.txt"
+
+        ladan_id = str(uuid4())
+        status, ladan_job = client.request(
+            "POST",
+            "/ops/lineage/mt?wait=30&full=1",
+            {"input": ladan_input, "download": False},
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Ladan"]})
+                ),
+                "X-WGSE-Job-ID": ladan_id,
+            },
+        )
+        assert status == 200 and ladan_job["status"] == "succeeded", ladan_job
+        assert ladan_job["result"]["metrics"]["haplogroup"] == "K1a1b1a"
+        ladan_report = next(
+            Path(item["path"])
+            for item in ladan_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert ladan_report == output / f"ancestry-{ladan_id}" / "haplogrep_results.txt"
+        assert byron_report != ladan_report
+        assert '"H1c"' in byron_report.read_text(encoding="utf-8")
+        assert '"K1a1b1a"' in ladan_report.read_text(encoding="utf-8")
+
+        status, byron_saved = client.request(
+            "GET", f"/jobs?source={quote(str(byron_input))}"
+        )
+        assert status == 200, byron_saved
+        assert any(
+            row["id"] == byron_id and row["op"] == "lineage/mt"
+            for row in byron_saved["jobs"]
+        ), byron_saved
+
+        status, ladan_saved = client.request(
+            "GET", f"/jobs?source={quote(str(ladan_input))}"
+        )
+        assert status == 200, ladan_saved
+        assert any(
+            row["id"] == ladan_id and row["op"] == "lineage/mt"
+            for row in ladan_saved["jobs"]
+        ), ladan_saved
+
+
 @pytest.mark.parametrize("nested", [False, True])
 def test_929_duplicate_writer_names_cannot_silently_merge_typescript_records(
     nested: bool,

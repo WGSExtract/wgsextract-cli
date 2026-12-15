@@ -61,7 +61,7 @@ from .transport import Diagnostic, JobInputs
 
 DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
 
-# Guided jobs use private run directories even when Settings chooses the root.
+# Guided and person-page jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
     "bam/to-cram": "convert",
     "bam/to-bam": "convert",
@@ -70,11 +70,27 @@ _GUIDED_RUN_PREFIXES = {
     "bam/to-ubam": "convert",
     "reads/subset": "convert",
     "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/dfasta": "dfasta",
+}
+
+# Operations that write fixed (non-sample-stemmed) report filenames inside outdir
+# (such as haplogrep_results.txt, yleaf/hg_prediction.hg, ystr/run.json, relate.html)
+# or produce per-person saved report artifacts whose disk fingerprints are verified by
+# /v1/jobs?source=... . Isolate each server run under <prefix>-<job_id> whenever the
+# caller omits an explicit outdir, regardless of submission surface.
+ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
+    "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
+    "lineage/y": "ancestry",
+    "lineage/mt": "ancestry",
+    "lineage/y-str": "ancestry",
 }
 
 # In precedence order: a trio's proband overrides its other inputs.
@@ -209,6 +225,7 @@ def prepare_submission(
     allow_online_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
+    isolated_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -227,8 +244,16 @@ def prepare_submission(
     filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
-    job_id = batch_job_id or guided_job_id
-    prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
+    job_id = batch_job_id or guided_job_id or isolated_job_id
+    prefix: str | None
+    if batch_job_id:
+        prefix = "batch"
+    elif guided_job_id:
+        prefix = _GUIDED_RUN_PREFIXES.get(op.name)
+    elif isolated_job_id:
+        prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
+    else:
+        prefix = None
     if (
         job_id
         and prefix

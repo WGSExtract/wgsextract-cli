@@ -6,9 +6,17 @@ import { resolveUseTypeState, type UseTypeState } from "./use-type.ts";
 
 export const desktopWebview = () => isTauriRuntime();
 
+export function isLocalDesktopHost(hostname?: string): boolean {
+  const host = (hostname ?? (typeof window !== "undefined" ? window.location?.hostname : "") ?? "")
+    .trim()
+    .toLowerCase();
+  return host === "" || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
 const locationKey = Symbol("desktop location");
 type DesktopLocation = {
   remote: () => boolean;
+  localDesktop: () => boolean;
   installed: boolean;
   useType: () => UseTypeState;
   network?: () => Network | undefined;
@@ -33,9 +41,11 @@ export function setDesktopLocation({
   patchSettings,
   jobs,
 }: DesktopLocationInput) {
+  const isRemote = () => settings()?.remote === true;
   setContext<DesktopLocation>(locationKey, {
     installed,
-    remote: () => settings()?.remote === true,
+    remote: isRemote,
+    localDesktop: () => !isRemote() && (desktopWebview() || isLocalDesktopHost()),
     useType: () =>
       resolveUseTypeState({
         installed,
@@ -53,6 +63,7 @@ export function desktopLocation() {
   return (
     getContext<DesktopLocation>(locationKey) ?? {
       remote: () => false,
+      localDesktop: () => desktopWebview() || isLocalDesktopHost(),
       installed: false,
       useType: () => ({ status: "ready" as const, useType: useTypesPolicy().default_use_type }),
     }

@@ -1454,3 +1454,119 @@ def test_run_serve_loop_clears_catalog_allowlist_cache_between_requests(
     out = io.StringIO()
     assert plan_helper.run_serve_loop(io.StringIO(req), out) == 0
     assert sentinel not in library_mygenomes._ALLOWED_CACHE
+
+
+@pytest.mark.parametrize(
+    ("op", "surface", "expected_prefix"),
+    [
+        ("lineage/y", "person", "ancestry"),
+        ("lineage/mt", "person", "ancestry"),
+        ("lineage/y-str", "person", "ancestry"),
+        ("ancestry/admixture", "person", "ancestry"),
+        ("ancestry/relate", "tools", "relate"),
+        ("extract/hirisplex-s", "tools", "hirisplex"),
+        ("lineage/y", "tools", "ancestry"),
+        ("lineage/mt", "api", "ancestry"),
+        ("lineage/y", None, "ancestry"),
+    ],
+)
+def test_prepare_and_estimate_isolate_lineage_and_fixed_filename_ops_across_surfaces(
+    tmp_path: Path,
+    op: str,
+    surface: str | None,
+    expected_prefix: str,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    sample = tmp_path / "byron.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tbyron\n",
+        encoding="utf-8",
+    )
+    second = tmp_path / "ken.vcf"
+    second.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tken\n",
+        encoding="utf-8",
+    )
+    job_id = "11111111-2222-4333-8444-555555555555"
+    params: dict[str, object] = (
+        {"inputs": [str(sample), str(second)]}
+        if op == "ancestry/relate"
+        else {"input": str(sample)}
+    )
+    origin = {"surface": surface} if surface is not None else None
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "default_outdir": str(out_root),
+        "network": "off",
+    }
+
+    prep = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": op,
+            "params": params,
+            "job_id": job_id,
+            **({"origin": origin} if origin is not None else {}),
+            "context": ctx,
+        }
+    )
+    assert prep["ok"] is True, prep
+    expected_dir = str((out_root / f"{expected_prefix}-{job_id}").resolve())
+    assert prep["data"]["outdir"] == expected_dir
+    assert prep["data"]["params"]["outdir"] == expected_dir
+
+    # Explicit outdir must remain untouched for CLI/API backwards compatibility.
+    explicit_out = tmp_path / "custom-out"
+    explicit_out.mkdir()
+    explicit = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": op,
+            "params": {**params, "outdir": str(explicit_out)},
+            "job_id": job_id,
+            **({"origin": origin} if origin is not None else {}),
+            "context": ctx,
+        }
+    )
+    assert explicit["ok"] is True, explicit
+    assert explicit["data"]["outdir"] == str(explicit_out.resolve())
+
+
+def test_prepare_analysis_batch_isolates_members_when_outdir_omitted(
+    tmp_path: Path,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    byron = tmp_path / "byron.vcf"
+    ladan = tmp_path / "ladan.vcf"
+    header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts\n"
+    byron.write_text(header, encoding="utf-8")
+    ladan.write_text(header, encoding="utf-8")
+    id_a = "aaaaaaaa-1111-4111-8111-111111111111"
+    id_b = "bbbbbbbb-2222-4222-8222-222222222222"
+
+    resp = plan_helper.handle_request(
+        {
+            "action": "prepare_analysis_batch",
+            "body": {
+                "op": "lineage/mt",
+                "jobs": [
+                    {"id": id_a, "params": {"input": str(byron)}},
+                    {"id": id_b, "params": {"input": str(ladan)}},
+                ],
+            },
+            "context": {
+                "allowed": [str(tmp_path)],
+                "default_outdir": str(out_root),
+                "network": "off",
+            },
+        }
+    )
+    assert resp["ok"] is True, resp
+    by_id = {m["id"]: m["outdir"] for m in resp["data"]["members"]}
+    assert by_id[id_a] == str((out_root / f"batch-{id_a}").resolve())
+    assert by_id[id_b] == str((out_root / f"batch-{id_b}").resolve())
+    assert by_id[id_a] != by_id[id_b]
