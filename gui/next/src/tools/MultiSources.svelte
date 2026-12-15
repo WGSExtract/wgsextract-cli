@@ -297,6 +297,7 @@
           ? message("next.ui.tools.multiSources.file-or-folder")
           : message("next.ui.tools.multiSources.input-file")}
         buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+        allowLibrary={false}
         mode={rule.folders ? "file-or-folder" : "file"}
         formats={rule.formats}
         matchesPath={(path: string) => acceptsPath(rule, path)}

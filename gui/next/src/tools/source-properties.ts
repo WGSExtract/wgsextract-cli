@@ -1,0 +1,206 @@
+import { findLibrarySourceByPath } from "../components/library-source-picker.ts";
+import type { GenomeFile, Library, Person } from "../library.ts";
+import type { PresentedField } from "./recipes.ts";
+import { fieldType, type Draft, type FieldSchema, type InputSchema } from "./schema.ts";
+
+export type CanonicalBuild = "grch37" | "grch38" | "t2t";
+export type CanonicalSex = "male" | "female";
+
+const BUILD_FIELD_NAMES = new Set(["build", "genome_build", "assembly", "vep_assembly"]);
+const SEX_FIELD_NAMES = new Set(["sex", "proband_sex", "aadr_sex"]);
+const SKIP_OPERATIONS = new Set([
+  "sample/set",
+  "sample/unset",
+  "mygenomes/set",
+  "qc/fake-data",
+  "vep/download",
+  "vep/delete",
+  "vep/verify",
+]);
+
+const EXACT_GRCH38 = new Set([
+  "grch38",
+  "hg38",
+  "b38",
+  "38",
+  "hs38",
+  "hs38dh",
+  "hs38d1",
+  "hs38d1v0",
+  "ncbi38",
+  "gca_000001405.15",
+]);
+const EXACT_GRCH37 = new Set(["grch37", "hg19", "hg37", "b37", "37", "hs37", "hs37d5", "g1k_v37", "human_g1k_v37"]);
+const EXACT_T2T = new Set([
+  "t2t",
+  "t2t-chm13",
+  "t2t-chm13v2",
+  "t2t-chm13v2.0",
+  "t2t chm13",
+  "t2t chm13 v2.0",
+  "t2tv2",
+  "t2tv20",
+  "t2tv2.0",
+  "chm13",
+  "chm13v2",
+  "chm13v2.0",
+  "hs1",
+]);
+
+const FILENAME_BUILD_TOKEN_RE =
+  /(?:^|[._\-\s])(grch38|hg38|hs38(?:dh|d1(?:v0)?)?|b38|grch37|hg19|hg37|hs37(?:d5)?|b37|t2t(?:[-_.\s]?chm13(?:v2(?:\.0)?)?)?|chm13(?:v2(?:\.0)?)?)(?=$|[._\-\s])/gi;
+
+export function normalizeBuild(raw: string | null | undefined): CanonicalBuild | undefined {
+  if (!raw) return undefined;
+  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!key) return undefined;
+  if (EXACT_GRCH38.has(key)) return "grch38";
+  if (EXACT_GRCH37.has(key)) return "grch37";
+  if (EXACT_T2T.has(key)) return "t2t";
+  // Handle patch/variant labels such as "GRCh38.p14" or "T2T-CHM13v2.0" cleanly.
+  const matches = new Set<CanonicalBuild>();
+  if (/\b(?:grch38|hg38|hs38|b38)\b/.test(key) || /^grch38[._-]/.test(key)) matches.add("grch38");
+  if (/\b(?:grch37|hg19|hg37|hs37|b37)\b/.test(key) || /^grch37[._-]/.test(key)) matches.add("grch37");
+  if (/\b(?:t2t|chm13)\b/.test(key) || /^(?:t2t|chm13)[._-]/.test(key)) matches.add("t2t");
+  return matches.size === 1 ? [...matches][0] : undefined;
+}
+
+export function inferBuildFromFilename(path: string | null | undefined): CanonicalBuild | undefined {
+  if (!path) return undefined;
+  const trimmed = path.trim();
+  if (!trimmed) return undefined;
+  const basename = trimmed.split(/[/\\]/).at(-1) ?? trimmed;
+  const matches = new Set<CanonicalBuild>();
+  for (const match of basename.matchAll(FILENAME_BUILD_TOKEN_RE)) {
+    const normalized = normalizeBuild(match[1]);
+    if (normalized) matches.add(normalized);
+  }
+  return matches.size === 1 ? [...matches][0] : undefined;
+}
+
+export function inferFileBuild(
+  file?: Pick<GenomeFile, "build" | "ref" | "name" | "path" | "location">,
+  path?: string
+): CanonicalBuild | undefined {
+  return (
+    normalizeBuild(file?.build) ??
+    normalizeBuild(file?.ref) ??
+    inferBuildFromFilename(path ?? file?.location ?? file?.path ?? file?.name)
+  );
+}
+
+export function normalizeSex(raw: string | null | undefined): CanonicalSex | undefined {
+  if (!raw) return undefined;
+  const key = raw.trim().toLowerCase();
+  if (key === "male" || key === "m" || key === "xy") return "male";
+  if (key === "female" || key === "f" || key === "xx") return "female";
+  return undefined;
+}
+
+export function inferFileSex(file?: GenomeFile, person?: Person): CanonicalSex | undefined {
+  return (
+    normalizeSex(file?.sex) ??
+    normalizeSex(file?.observed_sex?.value) ??
+    normalizeSex(file?.sex_evidence?.value) ??
+    normalizeSex(person?.sex_evidence?.value)
+  );
+}
+
+export function matchBuildChoice(build: CanonicalBuild, choices: readonly string[]): string | undefined {
+  const matches = choices.filter((choice) => normalizeBuild(choice) === build);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function matchSexChoice(sex: CanonicalSex, choices: readonly string[]): string | undefined {
+  const matches = choices.filter((choice) => normalizeSex(choice) === sex);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function validStringChoices(schema: FieldSchema, row?: PresentedField): string[] {
+  if (fieldType(schema) !== "string") return [];
+  const fromSchema = (schema.enum ?? []).filter((value): value is string => typeof value === "string");
+  if (fromSchema.length > 0) return fromSchema;
+  return (row?.presentation?.choices ?? []).map((choice) => choice.value);
+}
+
+export function inferredToolProperties(input: {
+  op: string;
+  schema: InputSchema;
+  library?: Pick<Library, "people" | "unassigned">;
+  file?: GenomeFile;
+  person?: Person;
+  path?: string;
+  rows?: readonly PresentedField[];
+}): Record<string, string> {
+  const { op, schema, library, rows } = input;
+  if (SKIP_OPERATIONS.has(op) || op.startsWith("ref/")) return {};
+
+  const resolved =
+    !input.file && input.path && library
+      ? findLibrarySourceByPath(library.people, library.unassigned, input.path)
+      : undefined;
+  const file = input.file ?? resolved?.file;
+  const person = input.person ?? resolved?.person;
+  const path = input.path ?? resolved?.path;
+
+  const build = inferFileBuild(file, path);
+  const sex = inferFileSex(file, person);
+  if (!build && !sex) return {};
+
+  const rowByName = new Map(rows?.map((row) => [row.name, row]) ?? []);
+  const inferred: Record<string, string> = {};
+
+  for (const [name, property] of Object.entries(schema.properties)) {
+    const choices = validStringChoices(property, rowByName.get(name));
+    if (choices.length === 0) continue;
+    if (build && BUILD_FIELD_NAMES.has(name)) {
+      const matched = matchBuildChoice(build, choices);
+      if (matched !== undefined) inferred[name] = matched;
+    } else if (sex && SEX_FIELD_NAMES.has(name)) {
+      const matched = matchSexChoice(sex, choices);
+      if (matched !== undefined) inferred[name] = matched;
+    }
+  }
+  return inferred;
+}
+
+export function applyInferredProperties(input: {
+  inferred: Readonly<Record<string, string>>;
+  drafts: Record<string, Draft>;
+  errors: Record<string, string>;
+  autoFilled: Set<string>;
+  manualFields: ReadonlySet<string>;
+}): string[] {
+  const { inferred, drafts, errors, autoFilled, manualFields } = input;
+  const changed: string[] = [];
+
+  for (const field of [...autoFilled]) {
+    if (manualFields.has(field)) {
+      autoFilled.delete(field);
+      continue;
+    }
+    if (!Object.hasOwn(inferred, field)) {
+      if (drafts[field] !== "") {
+        drafts[field] = "";
+        delete errors[field];
+        changed.push(field);
+      }
+      autoFilled.delete(field);
+    }
+  }
+
+  for (const [field, value] of Object.entries(inferred)) {
+    if (manualFields.has(field)) continue;
+    const current = drafts[field];
+    const empty = current === undefined || current === "";
+    if (!empty && !autoFilled.has(field)) continue;
+    if (current !== value) {
+      drafts[field] = value;
+      delete errors[field];
+      changed.push(field);
+    }
+    autoFilled.add(field);
+  }
+
+  return changed;
+}

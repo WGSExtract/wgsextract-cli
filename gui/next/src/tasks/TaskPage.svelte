@@ -1,16 +1,21 @@
 <script lang="ts">
-  import { ChevronLeft } from "@lucide/svelte";
+  import { ChevronLeft, Users } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
+  import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import AllOptions from "../guided/AllOptions.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
   import { untrack, type Snippet } from "svelte";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { provideTaskSourceNavigation, useLibraryCatalog } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
+  import { navigate } from "../router.ts";
   import { text } from "../strings.ts";
   import { allOperationsDisallowed } from "../use-type.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
-  import { fileInferenceKey } from "../tools/context.ts";
+  import { fileInferenceKey, sourceFormats, sourcePath } from "../tools/context.ts";
   import type { TaskHeading } from "./guided-state.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
@@ -108,6 +113,56 @@
   const missingPerson = $derived(
     Boolean(guidedKind) && ((Boolean(personSlug) && personSlug !== "unassigned" && !person) || ambiguous)
   );
+  const catalog = useLibraryCatalog();
+  const unassignedFile = $derived(
+    !person && personSlug === "unassigned" && fileId
+      ? catalog.unassigned().find((file) => file.id === fileId)
+      : undefined
+  );
+  let headerPickerOpen = $state(false);
+  const primaryFieldNames = ["input", "vcf_input", "inputs", "vcf_inputs", "r1", "proband", "paths"] as const;
+  const taskAcceptedFormats = $derived(
+    new Set(
+      (active ? [active] : parts).flatMap((part) =>
+        part.ops.flatMap((op) =>
+          primaryFieldNames.flatMap((field) => sourceFormats(op, field).map((format) => format.toUpperCase()))
+        )
+      )
+    )
+  );
+
+  function acceptsForTask(file: GenomeFile) {
+    return taskAcceptedFormats.size === 0 || taskAcceptedFormats.has(file.tag.toUpperCase());
+  }
+
+  function selectTaskSource(choice: LibrarySourceChoice) {
+    if (!task) return;
+    if (guidedKind && !linkedTool) {
+      navigate(taskHref(task.id, { person: choice.person, file: choice.file }));
+      return;
+    }
+    if (forcedTool === "gene" && !requestedOp) {
+      navigate(geneHref({ person: choice.person, file: choice.file }));
+      return;
+    }
+    const nextOptions = { person: choice.person, file: choice.file };
+    const slug = active?.tool.slug;
+    navigate(
+      taskHref(task.id, {
+        ...nextOptions,
+        tool: slug && slug !== defaultTool(task, nextOptions) ? slug : undefined,
+        op: requestedOp ?? undefined,
+        selector: requestedSelector ?? undefined,
+        callers: query.get("callers") ?? undefined,
+      })
+    );
+  }
+
+  provideTaskSourceNavigation({
+    taskId: () => task?.id ?? id,
+    unassignedFilePath: () => (unassignedFile ? sourcePath(unassignedFile) : undefined),
+    selectSource: selectTaskSource,
+  });
 
   function partHref(slug: string, op?: string, matrix = false) {
     const segments = { personSegment: personSlug, fileSegment: fileSlug };
@@ -184,6 +239,21 @@
   {/if}
 {/snippet}
 
+{#snippet toolPersonSwitcher()}
+  {#if person && (catalog.people().length > 0 || catalog.unassigned().length > 0)}
+    <div class="task-person-bar">
+      <span class="task-person-identity">
+        <Avatar {person} size={64} class="task-person-avatar" />
+        <strong>{person.name}</strong>
+      </span>
+      <button type="button" class="ui-button" data-size="small" onclick={() => (headerPickerOpen = true)}>
+        <Users size={16} aria-hidden="true" />
+        {message("next.ui.guided.sourceField.change-person-or-file")}
+      </button>
+    </div>
+  {/if}
+{/snippet}
+
 {#if !task}
   {@render header(t.notFound, t.notFoundHelp)}
 {:else if task.health && !healthTasks.acknowledged}
@@ -200,7 +270,7 @@
 {:else if guidedKind}
   <!-- A link to one of the task's tools opens the full form on its own; the guided page is one click away. -->
   {#if linkedTool}
-    {@render header(task.name, task.about)}
+    {@render header(task.name, task.about, toolPersonSwitcher)}
     <a class="back" href={taskHref(task.id, { personSegment: personSlug, fileSegment: fileSlug })}>{t.fewerOptions}</a>
     <div class="linked-options">
       {#key route}<AllOptions open scrollOnMount>{@render toolArea()}</AllOptions>{/key}
@@ -209,8 +279,19 @@
     {@render guided(guidedKind, header)}
   {/if}
 {:else}
-  {@render header(task.name, task.about)}
+  {@render header(task.name, task.about, toolPersonSwitcher)}
   {@render toolArea()}
+{/if}
+
+{#if (!guidedKind || linkedTool) && person}
+  <LibrarySourcePickerDialog
+    bind:open={headerPickerOpen}
+    accepts={acceptsForTask}
+    allowNeedsFix
+    selectedPersonId={person.id}
+    selectedPath={preselected ? sourcePath(preselected) : undefined}
+    onSelect={selectTaskSource}
+  />
 {/if}
 
 <style>
@@ -249,6 +330,23 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+  .task-person-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2) var(--sp-3);
+    margin-block-start: var(--sp-2);
+  }
+  .task-person-identity {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .task-person-identity :global(.task-person-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 11px;
   }
   .linked-options {
     margin-block-start: var(--sp-4);

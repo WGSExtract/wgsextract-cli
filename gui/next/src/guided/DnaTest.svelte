@@ -2,7 +2,7 @@
   import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
-  import { watchJob, type Person } from "../library.ts";
+  import { watchJob, type GenomeFile, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import type { Draft } from "../tools/schema.ts";
@@ -72,7 +72,9 @@
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
   );
   const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
-  const linkedInput = $derived(fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined);
+  const linkedInput = $derived(
+    person && fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined
+  );
   const initialInput = untrack(() => linkedInput ?? sources.get(formKey) ?? "");
   let input = $state(initialInput);
   let options = $state<DnaExportOptions>(
@@ -310,6 +312,10 @@
     person={sourcePerson}
     bind:input={() => input, chooseInput}
     accepts={acceptsDna}
+    acceptsFile={(file: GenomeFile) => {
+      const path = dnaSourcePath(file);
+      return Boolean(path && localPath(path) && acceptsDna(path));
+    }}
     hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
     manualHref={taskHref("microarray")}
   >

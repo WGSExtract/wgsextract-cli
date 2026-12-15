@@ -81,9 +81,13 @@ export function resolveAppRoute(input: {
   const taskFileLookup =
     taskPerson && taskSection?.fileSlug
       ? resolveBySlug(taskPerson.files, taskSection.fileSlug)
-      : ({ status: "empty" } as const);
+      : taskSection?.personSlug === "unassigned" && taskSection.fileSlug
+        ? resolveBySlug(unassigned, taskSection.fileSlug)
+        : ({ status: "empty" } as const);
   const taskFile =
-    taskPerson && taskSection?.fileSlug && taskFileLookup.status !== "ambiguous"
+    (taskPerson || taskSection?.personSlug === "unassigned") &&
+    taskSection?.fileSlug &&
+    taskFileLookup.status !== "ambiguous"
       ? taskFileLookup.status === "matched"
         ? taskFileLookup.item.id
         : taskSection.fileSlug

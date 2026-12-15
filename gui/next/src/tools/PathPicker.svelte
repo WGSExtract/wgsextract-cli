@@ -3,16 +3,23 @@
   const { remote } = desktopLocation();
   import { message } from "../locale.ts";
   import { tick } from "svelte";
-  import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
+  import { Folder, FolderOpen, File, ArrowLeft, Users } from "@lucide/svelte";
+  import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
+  import type { GenomeFile } from "../library.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import type { Location } from "../library-edit.ts";
   import AllowFolderShortcut from "../settings/AllowFolderShortcut.svelte";
   import { ApiError, browsePicker, type PickerEntry } from "./api.ts";
+  import { sourcePath } from "./context.ts";
   import { installedReferences } from "./installed-references.ts";
 
   let {
     label,
     buttonText,
     showButton = true,
+    allowLibrary = true,
+    selectedPath,
     mode,
     disabled,
     reference = false,
@@ -26,10 +33,14 @@
     reference?: boolean;
     buttonText?: string;
     showButton?: boolean;
+    allowLibrary?: boolean;
+    selectedPath?: string;
     formats: readonly string[];
     matchesPath?: (path: string) => boolean;
     choose: (path: string, output?: { folder: Location; filename: string }) => void;
   } = $props();
+  const catalog = useLibraryCatalog();
+  let libraryOpen = $state(false);
   let dialog: HTMLDialogElement;
   let active: AbortController | undefined;
   let trail = $state<PickerEntry[]>([]);
@@ -60,6 +71,23 @@
   const validName = $derived(
     Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:*?"<>|\p{Cc}]/u.test(name)
   );
+
+  const acceptedFormats = $derived(new Set(formats.map((format) => format.toUpperCase())));
+  const canPickFromLibrary = $derived(
+    showButton &&
+      allowLibrary &&
+      !reference &&
+      (mode === "file" || mode === "file-or-folder") &&
+      (catalog.people().length > 0 || catalog.unassigned().length > 0)
+  );
+  const showBrowseButton = $derived(showButton && !remote());
+
+  function acceptsLibraryFile(file: GenomeFile) {
+    const path = sourcePath(file);
+    if (!path) return false;
+    if (acceptedFormats.size > 0 && !acceptedFormats.has(file.tag.toUpperCase())) return false;
+    return !matchesPath || matchesPath(path);
+  }
 
   $effect(() => () => active?.abort());
 
@@ -144,16 +172,42 @@
   }
 </script>
 
-{#if showButton && !remote()}<button
-    type="button"
-    class="ui-button"
-    {disabled}
-    onclick={() => open()}
-    aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
-  >
-    <FolderOpen size={16} aria-hidden="true" />{buttonText ??
-      (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}
-  </button>
+{#if canPickFromLibrary || showBrowseButton}
+  <span class="path-picker-actions">
+    {#if canPickFromLibrary}
+      <button
+        type="button"
+        class="ui-button"
+        {disabled}
+        onclick={() => (libraryOpen = true)}
+        aria-label={message("next.ui.tools.pathPicker.from-library-for", { field: label })}
+      >
+        <Users size={16} aria-hidden="true" />{message("next.ui.tools.pathPicker.from-library")}
+      </button>
+    {/if}
+    {#if showBrowseButton}<button
+        type="button"
+        class="ui-button"
+        {disabled}
+        onclick={() => open()}
+        aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
+      >
+        <FolderOpen size={16} aria-hidden="true" />{buttonText ??
+          (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}
+      </button>
+    {/if}
+  </span>
+{/if}
+{#if canPickFromLibrary}
+  <LibrarySourcePickerDialog
+    bind:open={libraryOpen}
+    accepts={acceptsLibraryFile}
+    allowNeedsFix
+    {selectedPath}
+    title={message("next.ui.tools.pathPicker.choose-value1", { value1: label.toLowerCase() })}
+    onSelect={(choice: LibrarySourceChoice) => choose(choice.path)}
+    onBrowseDisk={!remote() ? () => open() : undefined}
+  />
 {/if}
 <dialog
   bind:this={dialog}
@@ -277,6 +331,12 @@
 </dialog>
 
 <style>
+  .path-picker-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   dialog {
     width: min(490px, calc(100vw - 28px));
     max-height: 85dvh;

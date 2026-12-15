@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
   import { message } from "../locale.ts";
   import { canMakeDfasta, canMakeYfull } from "../routes/library/model.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
@@ -120,6 +120,12 @@
     person={sourcePerson}
     bind:input={() => input, chooseSource}
     {accepts}
+    acceptsFile={(file: GenomeFile) => {
+      const candidate = sourcePath(file);
+      return Boolean(
+        candidate && localPath(candidate) && accepts(candidate) && (yfull ? canMakeYfull(file) : canMakeDfasta(file))
+      );
+    }}
     label={sourceLabel}
     {hint}
     manualHref={taskHref(kind)}

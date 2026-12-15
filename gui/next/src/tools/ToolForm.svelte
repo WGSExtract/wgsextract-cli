@@ -10,7 +10,7 @@
     restrictionHeadline,
   } from "../use-type.ts";
   import { onMount, tick, untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
+  import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -33,7 +33,7 @@
   import { yDnaEligibility } from "../sample-sex.ts";
   import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
-  import type { Library } from "../library.ts";
+  import type { GenomeFile, Library, Person } from "../library.ts";
   import { fieldType, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
@@ -78,6 +78,7 @@
     type ToolValidationContext,
   } from "./form-validation.ts";
   import * as toolSubmission from "./form-submission.ts";
+  import { applyInferredProperties, inferredToolProperties } from "./source-properties.ts";
 
   let {
     op,
@@ -130,6 +131,8 @@
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
   let multiInitialized = false;
+  const manualFields = new SvelteSet<string>();
+  const autoFilledFields = new SvelteSet<string>();
   let multiSelected = $state<PickedSource[]>([]);
   let linkedMissing = $state(false);
   let linkedReviewReason = $state<LinkedReviewReason>();
@@ -367,6 +370,58 @@
     invalidateCheck();
   });
 
+  $effect(() => {
+    if (!operation) return;
+    const currentLibrary = library;
+    if (multi) {
+      const first = multiSelected[0];
+      untrack(() => syncSourceProperties(first?.path, first?.file, first?.person, currentLibrary));
+      return;
+    }
+    const primaryPath = primary
+      .map(({ name }) => drafts[name])
+      .filter((value): value is string => typeof value === "string")
+      .flatMap((value) => value.split(/\r?\n/).map((line) => line.trim()))
+      .find(Boolean);
+    if (primaryPath) untrack(() => syncSourceProperties(primaryPath, undefined, undefined, currentLibrary));
+  });
+
+  function firstPathFromDraft(value: Draft): string | undefined {
+    if (typeof value !== "string") return undefined;
+    return value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+  }
+
+  function syncSourceProperties(
+    path?: string,
+    file?: GenomeFile,
+    personObj?: Person,
+    activeLibrary: Library | undefined = library
+  ) {
+    if (!operation) return;
+    const inferred =
+      path || file
+        ? inferredToolProperties({
+            op,
+            schema: operation.params,
+            library: activeLibrary,
+            file,
+            person: personObj,
+            path,
+            rows,
+          })
+        : {};
+    applyInferredProperties({
+      inferred,
+      drafts,
+      errors,
+      autoFilled: autoFilledFields,
+      manualFields,
+    });
+  }
+
   function chooseMulti(next: PickedSource[]) {
     multiInitialized = true;
     multiSelected = next;
@@ -374,6 +429,7 @@
     linkedMissing = false;
     syncSourcesUrl(next);
     if (multi) delete errors[multi.field];
+    syncSourceProperties(next[0]?.path, next[0]?.file, next[0]?.person);
     invalidateCheck(true);
   }
 
@@ -397,6 +453,10 @@
   }
 
   function update(name: string, value: Draft, edited = true) {
+    if (edited) {
+      manualFields.add(name);
+      autoFilledFields.delete(name);
+    }
     if (edited && sourceFields.has(name)) linkedReviewReason = undefined;
     const notice = applyToolDraftUpdate({
       op,
@@ -409,6 +469,9 @@
       modeOptions: mode?.options,
       rows,
     });
+    if (primary.some((field) => field.name === name)) {
+      syncSourceProperties(firstPathFromDraft(value));
+    }
     if (notice !== undefined) inputNotice = notice;
     invalidateCheck(edited);
   }
