@@ -54,7 +54,6 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
     launcher = textwrap.dedent(
         """
         import os, signal, sys, time
-        from pathlib import Path
 
         launcher_pid = os.getpid()
         if os.fork():
@@ -67,10 +66,11 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 os.dup2(null.fileno(), 1)
                 os.dup2(null.fileno(), 2)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        pids = Path(sys.argv[1])
-        pending = pids.with_suffix(".new")
-        pending.write_text(f"{launcher_pid} {os.getpid()}")
-        pending.replace(pids)
+        pids = sys.argv[1]
+        pending = pids + ".new"
+        with open(pending, "w", encoding="utf-8") as fh:
+            fh.write(f"{launcher_pid} {os.getpid()}")
+        os.replace(pending, pids)
         time.sleep(60)
         """
     )
@@ -78,6 +78,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         f"""
         import argparse, logging, subprocess, sys, time
         from pathlib import Path
+        from wgsextract_cli.cli import bootstrap
         from wgsextract_cli.cli.bootstrap import signal_handlers, start_parent_monitor
         from wgsextract_cli.cli.dispatch import dispatch_command
         from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor, current
@@ -90,7 +91,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         release = Path({str(release)!r})
         cancelled = Path({str(cancelled)!r})
         registered = Path({str(registered)!r})
-        command = [sys.executable, "-c", {launcher!r}, str(pids), {shutdown!r}]
+        command = [sys.executable, "-S", "-c", {launcher!r}, str(pids), {shutdown!r}]
 
         def tool():
             run_command(command, env={{}})
@@ -139,24 +140,26 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
         with signal_handlers():
             if {shutdown == "parent-loss"}:
                 logging.basicConfig(level=logging.WARNING, force=True)
+                bootstrap.PARENT_MONITOR_INTERVAL_SECONDS = 0.05
                 start_parent_monitor(int(sys.argv[1]))
             dispatch_command(argparse.Namespace(func=step, command="test", json=True,
                 outdir={str(tmp_path)!r}), set())
         """
     )
     orphan = None
-    with (
-        subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"]
-        ) as parent,
-        subprocess.Popen(
-            [sys.executable, "-c", script, str(parent.pid)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        ) as cli,
-    ):
+    parent: subprocess.Popen[bytes] | None = (
+        subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"])
+        if shutdown == "parent-loss"
+        else None
+    )
+    parent_arg = str(parent.pid) if parent is not None else "0"
+    with subprocess.Popen(
+        [sys.executable, "-c", script, parent_arg],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as cli:
         try:
             deadline = time.monotonic() + 15
             if shutdown == "late-launch-cancel":
@@ -176,6 +179,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
             if shutdown == "parent-loss":
                 import select
 
+                assert parent is not None
                 while not ready.exists():
                     assert time.monotonic() < deadline and cli.poll() is None
                     time.sleep(0.01)
@@ -210,8 +214,11 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 assert json.loads(stdout)["status"] == "cancelled"
             assert not (orphan.is_running() and _process_live(child_pid))
         finally:
-            if parent.poll() is None:
-                parent.terminate()
+            if parent is not None:
+                if parent.poll() is None:
+                    parent.terminate()
+                with suppress(subprocess.TimeoutExpired):
+                    parent.wait(timeout=2)
             if cli.poll() is None:
                 cli.kill()
             if orphan is None and pids.exists():
@@ -278,26 +285,25 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
     # DELETE-access rename handle when the parent opens ``pids`` for reading.
     child = (
         "import os, signal, sys, time\n"
-        "from pathlib import Path\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "Path(sys.argv[2]).write_text("
-        "sys.argv[1] + ' ' + str(os.getpid()), encoding='utf-8')\n"
-        "Path(sys.argv[3]).write_text('1', encoding='utf-8')\n"
-        "stop = Path(sys.argv[4])\n"
+        "with open(sys.argv[2], 'w', encoding='utf-8') as fh:\n"
+        "    fh.write(sys.argv[1] + ' ' + str(os.getpid()))\n"
+        "with open(sys.argv[3], 'w', encoding='utf-8') as fh:\n"
+        "    fh.write('1')\n"
+        "stop = sys.argv[4]\n"
         "end = time.monotonic() + 60\n"
-        "while not stop.exists() and time.monotonic() < end:\n"
+        "while not os.path.exists(stop) and time.monotonic() < end:\n"
         "    time.sleep(0.05)\n"
     )
     launcher = (
         "import os, subprocess, sys, time\n"
-        "from pathlib import Path\n"
-        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid()), "
+        f"subprocess.Popen([sys.executable, '-S', '-c', {child!r}, str(os.getpid()), "
         "sys.argv[1], sys.argv[2], sys.argv[3]], "
         f"start_new_session={detached})\n"
         f"if {detached}:\n"
-        "    stop = Path(sys.argv[3])\n"
+        "    stop = sys.argv[3]\n"
         "    end = time.monotonic() + 60\n"
-        "    while not stop.exists() and time.monotonic() < end:\n"
+        "    while not os.path.exists(stop) and time.monotonic() < end:\n"
         "        time.sleep(0.05)\n"
     )
     script = textwrap.dedent(
@@ -313,6 +319,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
         def run_tool():
             command = [
                 sys.executable,
+                "-S",
                 "-c",
                 {launcher!r},
                 {str(pids)!r},
@@ -456,10 +463,11 @@ root = Path(sys.argv[1])
 
 def source(*args):
     if args[0] == "gnomad":
-        run_command([sys.executable, "-c",
-            "import os,sys,time; from pathlib import Path; "
-            "p=Path(sys.argv[1]); q=p.with_suffix('.new'); "
-            "q.write_text(str(os.getpid())); q.replace(p); time.sleep(60)",
+        run_command([sys.executable, "-S", "-c",
+            "import os,sys,time; "
+            "p=sys.argv[1]; q=p+'.new'; "
+            "open(q,'w',encoding='utf-8').write(str(os.getpid())); "
+            "os.replace(q,p); time.sleep(60)",
             str(root / "source.pid")])
     return []
 
