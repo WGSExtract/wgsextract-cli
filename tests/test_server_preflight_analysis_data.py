@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -18,6 +19,8 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import _serve
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import (
     ancestry_reference,
     haplogrep_trees,
@@ -30,21 +33,61 @@ from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, save_record
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_analysis_data_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _indexed_bam(
+    path: Path, contigs: list[tuple[str, int]], read_contig_idx: int
+) -> None:
+    if _pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": name, "LN": length} for name, length in contigs],
+        }
+        with _pysam.AlignmentFile(str(path), "wb", header=header) as out:
+            seg = _pysam.AlignedSegment(out.header)
+            seg.query_name = "read"
+            seg.flag = 0
+            seg.reference_id = read_contig_idx
+            seg.reference_start = 19
+            seg.mapping_quality = 60
+            seg.cigar = ((0, 4),)
+            seg.query_sequence = "AAAA"
+            seg.query_qualities = _pysam.qualitystring_to_array("IIII")
+            out.write(seg)
+        _pysam.index(str(path))
+        return
+    contig_name = contigs[read_contig_idx][0]
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs),
+            f"read\t0\t{contig_name}\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        path,
+    )
+    run_command(["samtools", "index", path])
+
 
 @needs_tools("samtools")
 def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
     tmp_path: Path,
 ) -> None:
     bam = tmp_path / "reads.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "read\t0\t1\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    run_command(["samtools", "index", bam])
+    _indexed_bam(bam, [("1", 1000)], 0)
     with _serve(tmp_path, [tmp_path]) as client:
         for op, requires_fasta in (
             ("info/coverage-sample", False),
@@ -137,16 +180,7 @@ def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
     tmp_path: Path,
 ) -> None:
     bam = tmp_path / "whole.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "@SQ\tSN:MT\tLN:16569",
-            "read\t0\tMT\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    run_command(["samtools", "index", bam])
+    _indexed_bam(bam, [("1", 1000), ("MT", 16569)], 1)
     mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 16569})
     with _serve(tmp_path, [tmp_path]) as client:
         status, body = client.request(
