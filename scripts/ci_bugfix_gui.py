@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -27,7 +28,7 @@ GUI_TEST_ROOT = GUI_ROOT / "tests"
 APP_ROOT = PurePosixPath("gui/app")
 APP_TEST_ROOT = APP_ROOT / "tests"
 GUI_TEST_ROOTS = (GUI_TEST_ROOT, APP_TEST_ROOT)
-APP_TEST_SUFFIXES = (".test.mjs", ".test.js", ".test.ts")
+APP_TEST_SUFFIX = ".test.mjs"
 PRODUCTION_PICKER = str(GUI_TEST_ROOT / "web-path-picker.browser.mjs")
 SCRIPTS = Path(__file__).resolve().parent
 SETUP_TIMEOUT_SECONDS = 180
@@ -58,7 +59,7 @@ def is_next_test_file(path: str) -> bool:
 def is_app_test_file(path: str) -> bool:
     return PurePosixPath(path).parent == APP_TEST_ROOT and PurePosixPath(
         path
-    ).name.endswith(APP_TEST_SUFFIXES)
+    ).name.endswith(APP_TEST_SUFFIX)
 
 
 def is_gui_test_file(path: str) -> bool:
@@ -109,9 +110,15 @@ def _has_npm_script(root: Path, script: str) -> bool:
     return isinstance(scripts, dict) and isinstance(scripts.get(script), str)
 
 
+def _npm_executable() -> str:
+    return shutil.which("npm") or shutil.which("npm.cmd") or "npm"
+
+
 def _app_build_env() -> dict[str, str]:
     env = dict(os.environ)
-    python_dir = str(Path(sys.executable).resolve().parent)
+    # Preserve POSIX virtualenv symlinks: never .resolve() sys.executable.
+    env["WGSE_PYTHON"] = sys.executable
+    python_dir = str(Path(sys.executable).parent)
     existing_path = env.get("PATH", "")
     env["PATH"] = (
         f"{python_dir}{os.pathsep}{existing_path}" if existing_path else python_dir
@@ -119,17 +126,30 @@ def _app_build_env() -> dict[str, str]:
     return env
 
 
+def prepare_gui_parser(tree: Path) -> None:
+    """Install the locked TypeScript 5 AST parser in `tree / GUI_ROOT` when needed."""
+    parser_root = tree / GUI_ROOT
+    # gui/app pins TypeScript 7 (native binary without the JS compiler AST API),
+    # so AST case diffing always uses the trusted base's gui/next TypeScript 5 parser.
+    if (
+        not (parser_root / "node_modules" / "typescript").exists()
+        and (parser_root / "package-lock.json").is_file()
+    ):
+        _setup([_npm_executable(), "ci", "--ignore-scripts"], parser_root)
+
+
 def prepare_gui(tree: Path, targets: Sequence[str]) -> None:
+    npm = _npm_executable()
     needs_next = any(is_next_test_file(path) for path in targets)
     needs_app = any(is_app_test_file(path) for path in targets)
     next_root = tree / GUI_ROOT
     if needs_next:
-        _setup(["npm", "ci", "--ignore-scripts"], next_root)
+        _setup([npm, "ci", "--ignore-scripts"], next_root)
     if needs_app or PRODUCTION_PICKER in targets:
         app_root = tree / APP_ROOT
-        _setup(["npm", "ci", "--ignore-scripts"], app_root)
+        _setup([npm, "ci", "--ignore-scripts"], app_root)
         if needs_app and _has_npm_script(app_root, "build"):
-            _setup(["npm", "run", "build"], app_root, env=_app_build_env())
+            _setup([npm, "run", "build"], app_root, env=_app_build_env())
     if any(path.endswith(".browser.mjs") for path in targets):
         _setup(
             ["node", "node_modules/playwright/cli.js", "install", "chromium"],
@@ -142,18 +162,11 @@ def changed_gui_cases(
 ) -> dict[str, list[GuiTestCase]]:
     if not changes:
         return {}
-    parser_root = tree / GUI_ROOT
-    # gui/app pins TypeScript 7 (native binary without the JS compiler AST API),
-    # so AST case diffing always uses gui/next's TypeScript 5 parser on HEAD.
-    if (
-        not (parser_root / "node_modules" / "typescript").exists()
-        and (parser_root / "package-lock.json").is_file()
-    ):
-        _setup(["npm", "ci", "--ignore-scripts"], parser_root)
+    prepare_gui_parser(tree)
     cases: dict[str, list[GuiTestCase]] = json.loads(
         _setup(
             ["node", str(SCRIPTS / "ci_bugfix_node_cases.mjs")],
-            parser_root,
+            tree / GUI_ROOT,
             input_text=json.dumps(changes),
         )
     )
@@ -631,11 +644,11 @@ def run_gui_tests(
                 )
             )
             return runs
-        options: list[str] = []
-        if path.endswith(".ts"):
-            options.append("--experimental-strip-types")
-        options.append(_test_name_pattern_option(cases))
-        runs.append(_run_node(tree, side, {path: cases}, tuple(options), budget))
+        runs.append(
+            _run_node(
+                tree, side, {path: cases}, (_test_name_pattern_option(cases),), budget
+            )
+        )
     # Browser suites use their existing Vite dev preview, with one dependency
     # seed per tree. Different files can require different node:test filters.
     for index, (path, cases) in enumerate(browser_items):

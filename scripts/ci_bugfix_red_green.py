@@ -22,7 +22,7 @@ import tempfile
 import time
 import tokenize
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
@@ -38,6 +38,7 @@ from scripts.ci_bugfix_gui import (  # noqa: E402
     is_app_test_file,
     is_gui_test_file,
     prepare_gui,
+    prepare_gui_parser,
     run_gui_tests,
     select_gui_test_files,
 )
@@ -1041,28 +1042,34 @@ def _run_verification_with_head(
                 bug_issues=bug_issues,
             )
 
-    prepare_gui(head_tree, gui_targets)
-    gui_cases = changed_gui_cases(
-        head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
-    )
-    active_gui_targets = [path for path, cases in gui_cases.items() if cases]
-    gui_timeout = gui_timeout_seconds(timeout, active_gui_targets)
-    gui_head = combine_test_runs(
-        run_gui_tests(head_tree, "head", gui_cases, gui_timeout)
-    )
-    combined_head = combine_test_runs(
-        [run for run in (python_head, gui_head) if run is not None]
-    )
-    if _head_run_failed(gui_head):
-        return evaluate_red_green(
-            combined_head,
-            None,
-            targets=targets,
-            parent_sha=parent_sha,
-            bug_issues=bug_issues,
+    # Compute changed GUI cases on the trusted parent tree before any PR-controlled
+    # build or dependency installation runs, and always replay GUI tests in a
+    # disposable head worktree so `--repo` is never mutated.
+    with detached_worktree(repo, parent_sha, tmp / "parent-gui") as parent_tree:
+        prepare_gui_parser(parent_tree)
+        gui_cases = changed_gui_cases(
+            parent_tree,
+            _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets),
         )
-    if not gui_head.passed_cleanly:
-        if not combined_head.passed_cleanly:
+        active_gui_targets = [path for path, cases in gui_cases.items() if cases]
+        gui_timeout = gui_timeout_seconds(timeout, active_gui_targets)
+        if active_gui_targets:
+            gui_head_ctx = (
+                detached_worktree(repo, head_sha, tmp / "head-gui")
+                if head_tree == repo
+                else nullcontext(head_tree)
+            )
+            with gui_head_ctx as gui_head_tree:
+                prepare_gui(gui_head_tree, active_gui_targets)
+                gui_head = combine_test_runs(
+                    run_gui_tests(gui_head_tree, "head", gui_cases, gui_timeout)
+                )
+        else:
+            gui_head = combine_test_runs(())
+        combined_head = combine_test_runs(
+            [run for run in (python_head, gui_head) if run is not None]
+        )
+        if _head_run_failed(gui_head):
             return evaluate_red_green(
                 combined_head,
                 None,
@@ -1070,21 +1077,29 @@ def _run_verification_with_head(
                 parent_sha=parent_sha,
                 bug_issues=bug_issues,
             )
-        return evaluate_red_green(
-            combined_head,
-            python_parent,
-            targets=targets,
-            parent_sha=parent_sha,
-            bug_issues=bug_issues,
-        )
-    with detached_worktree(repo, parent_sha, tmp / "parent-gui") as parent_tree:
+        if not gui_head.passed_cleanly:
+            if not combined_head.passed_cleanly:
+                return evaluate_red_green(
+                    combined_head,
+                    None,
+                    targets=targets,
+                    parent_sha=parent_sha,
+                    bug_issues=bug_issues,
+                )
+            return evaluate_red_green(
+                combined_head,
+                python_parent,
+                targets=targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
+            )
         overlay_test_changes(
             repo,
             parent_tree,
             head_sha,
             [(status, path) for status, path in entries if _is_test_entry(path)],
         )
-        prepare_gui(parent_tree, gui_targets)
+        prepare_gui(parent_tree, active_gui_targets)
         gui_parent = combine_test_runs(
             run_gui_tests(parent_tree, "parent", gui_cases, gui_timeout)
         )
