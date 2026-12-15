@@ -29,6 +29,29 @@ async function flushPageTasks(page) {
   );
 }
 
+async function awaitRequestResponse(request, timeoutMs, label) {
+  let timer;
+  const responsePromise = request.response().then(async (settled) => {
+    assert.ok(settled, `Expected response for ${label}`);
+    await settled.finished();
+    return settled;
+  });
+  void responsePromise.catch(() => undefined);
+  try {
+    return await Promise.race([
+      responsePromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting ${timeoutMs}ms for response to ${label}`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function awaitClockedResponse(
   page,
   {
@@ -47,25 +70,27 @@ async function awaitClockedResponse(
     if (!startedRequest && matchRequest(request)) startedRequest = request;
   };
   page.on("request", onRequest);
-  const response = page.waitForResponse(
-    (res) => (startedRequest ? res.request() === startedRequest : matchRequest(res.request())),
-    { timeout: responseTimeoutMs }
-  );
-  void response.catch(() => undefined);
   let clockPaused = false;
   try {
     let startTime;
-    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 500)) {
+    let lastPauseError;
+    let leadMs = 10;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       const now = await page.evaluate(() => Date.now());
       try {
         startTime = now + leadMs;
         clockPaused = true;
         await page.clock.pauseAt(startTime);
+        lastPauseError = undefined;
         break;
       } catch (error) {
         if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+        clockPaused = false;
+        lastPauseError = error;
+        leadMs = Math.min(leadMs * 2, 500);
       }
     }
+    if (lastPauseError) throw lastPauseError;
     await trigger();
     await waitForReady();
     await flushPageTasks(page);
@@ -86,9 +111,7 @@ async function awaitClockedResponse(
     assert.ok(startedRequest, `Expected ${label} to start within ${maxBudgetMs}ms of fake time`);
     await page.clock.resume();
     clockPaused = false;
-    const settled = await response;
-    await settled.finished();
-    return settled;
+    return await awaitRequestResponse(startedRequest, responseTimeoutMs, label);
   } finally {
     if (clockPaused) await page.clock.resume().catch(() => undefined);
     page.off("request", onRequest);
@@ -96,19 +119,29 @@ async function awaitClockedResponse(
 }
 
 async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
+  const origin = new URL(href).origin;
   const isSavedRequest = (request) => {
     const target = new URL(request.url());
-    return target.pathname === "/v1/jobs" && target.searchParams.has("source") && request.method() === "GET";
+    return (
+      target.origin === origin &&
+      target.pathname === "/v1/jobs" &&
+      target.searchParams.has("source") &&
+      request.method() === "GET"
+    );
   };
   const isJobsListResponse = (res) => {
     if (res.request().method() !== "GET") return false;
     const target = new URL(res.url());
     return (
-      target.pathname === "/api/next/jobs" || (target.pathname === "/v1/jobs" && !target.searchParams.has("source"))
+      target.origin === origin &&
+      (target.pathname === "/api/next/jobs" || (target.pathname === "/v1/jobs" && !target.searchParams.has("source")))
     );
   };
   const libraryResponse = page.waitForResponse(
-    (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET",
+    (res) => {
+      const target = new URL(res.url());
+      return target.origin === origin && target.pathname === "/v1/library" && res.request().method() === "GET";
+    },
     { timeout: 10_000 }
   );
   void libraryResponse.catch(() => undefined);
@@ -419,9 +452,19 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
     if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
   });
 
-  const admixtureSchema = page.waitForResponse(
-    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
-  );
+  const origin = new URL(url).origin;
+  const isAdmixtureSchemaResponse = (res) => {
+    const target = new URL(res.url());
+    return (
+      target.origin === origin && target.pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+    );
+  };
+  const isEstimateRequest = (req) => {
+    const target = new URL(req.url());
+    return target.origin === origin && target.pathname === "/v1/estimate" && req.method() === "POST";
+  };
+
+  const admixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
   void admixtureSchema.catch(() => undefined);
   await page.goto(`${url}/next/task/haplogroups`);
   await (await admixtureSchema).finished();
@@ -430,22 +473,14 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
     name: "Ancestral Roots (an Admixture calculator)",
     exact: true,
   });
-  const kitAdmixtureSchema = page.waitForResponse(
-    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
-  );
+  const kitAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
   void kitAdmixtureSchema.catch(() => undefined);
-  await triggerDebouncedResponse(
-    page,
-    () => source.fill("/data/fixture.txt"),
-    (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
-    250,
-    {
-      waitForReady: async () => {
-        await (await kitAdmixtureSchema).finished();
-        await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
-      },
-    }
-  );
+  await triggerDebouncedResponse(page, () => source.fill("/data/fixture.txt"), isEstimateRequest, 250, {
+    waitForReady: async () => {
+      await (await kitAdmixtureSchema).finished();
+      await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
+    },
+  });
   await page.getByText("From a microarray, so less exact than from a genome").waitFor();
   await page.getByText("No ancestry result loaded for this source.").waitFor();
   await page
@@ -484,16 +519,13 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Find mtDNA haplogroup" }).count(), 0);
   await admixtureRegion.getByText("Checking availability…").waitFor({ state: "hidden" });
-  const cramAdmixtureSchema = page.waitForResponse(
-    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
-  );
+  const cramAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
   void cramAdmixtureSchema.catch(() => undefined);
   await triggerDebouncedResponse(
     page,
     () => source.fill("/data/fixture.cram"),
     (req) =>
-      new URL(req.url()).pathname === "/v1/estimate" &&
-      req.method() === "POST" &&
+      isEstimateRequest(req) &&
       req.postDataJSON()?.op === "ancestry/admixture" &&
       req.postDataJSON()?.params?.input === "/data/fixture.cram",
     250,
@@ -1026,7 +1058,9 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
       await history.getByText("R1b-L21", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
       assert.equal(await history.getByText(/Not attributed/).count(), 0);
 
-      await gotoWithSavedResults(page, `${url}/next/task/haplogroups/${slugFor("other")}/${slugFor("uncertain")}`);
+      await gotoWithSavedResults(page, `${url}/next/task/haplogroups/${slugFor("other")}/${slugFor("uncertain")}`, {
+        ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Other" }).waitFor(),
+      });
       const lineage = page.getByRole("region", { name: "Lineage", exact: true });
       await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
       await lineage.getByText("Low confidence: basal call").waitFor();
@@ -1301,6 +1335,12 @@ test(
       uncertainty: [],
     };
 
+    const origin = new URL(url).origin;
+    const isEstimateRequest = (req) => {
+      const target = new URL(req.url());
+      return target.origin === origin && target.pathname === "/v1/estimate" && req.method() === "POST";
+    };
+
     await runConcurrent([
       (async () => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
@@ -1316,7 +1356,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam"),
-            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
+            isEstimateRequest,
             250,
             {
               waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
@@ -1334,7 +1374,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
-            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
+            isEstimateRequest,
             250,
             {
               waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
@@ -1368,7 +1408,7 @@ test(
           await triggerDebouncedResponse(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
-            (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
+            isEstimateRequest,
             250,
             {
               waitForReady: () => page.getByText("Checking local inputs and disk space…").waitFor(),
