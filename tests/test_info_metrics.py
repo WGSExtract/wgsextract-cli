@@ -16,13 +16,22 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests._vcf_cli_helpers import fast_run_wgsextract, install_cached_build_parser
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics, render, runner
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "_cached_parser")
+
+
+@pytest.fixture
+def _cached_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
 
 LENGTHS = {"chr1": 1000, "chrX": 1000, "chrY": 1000, "chrM": 500}
 QUAL = "I" * 50
@@ -49,6 +58,16 @@ UNMAPPED = [
 ]
 
 
+def _copy_bam(src: str | Path, dst: Path) -> str:
+    """Copy a BAM and its .bam.bai sidecar (preserving timestamps, no hardlinks)."""
+    src_path = Path(src)
+    shutil.copy2(src_path, dst)
+    bai = Path(f"{src_path}.bai")
+    if bai.exists():
+        shutil.copy2(bai, Path(f"{dst}.bai"))
+    return str(dst)
+
+
 @pytest.fixture(scope="module")
 def genome(tmp_path_factory):
     root = tmp_path_factory.mktemp("info")
@@ -57,7 +76,18 @@ def genome(tmp_path_factory):
         c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in LENGTHS.items()
     }
     ref = write_fasta(root / "ref.fa", seqs)
-    return {"root": root, "ref": str(ref), "seqs": seqs}
+    data = {"root": root, "ref": str(ref), "seqs": seqs}
+    male_bam = _sample(data, root / "tpl_male.bam", MALE)
+    female_y1_bam = _sample(data, root / "tpl_female_y1.bam", {**FEMALE, "chrY": 1})
+    reset = root / "tpl_reset.bam"
+    run_command(["samtools", "reset", "-o", str(reset), male_bam])
+    ubam = root / "tpl_u.bam"
+    run_command(["samtools", "sort", "-N", "-o", str(ubam), str(reset)])
+    reset.unlink()
+    data["male_bam"] = male_bam
+    data["female_y1_bam"] = female_y1_bam
+    data["ubam"] = str(ubam)
+    return data
 
 
 def _sample(genome, path: Path, counts: dict[str, int], unmapped: bool = True,
@@ -112,7 +142,7 @@ def no_remote_refs(tmp_path, monkeypatch):
 
 @needs_htslib
 def test_fast_info_reports_reads_and_file_state(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     text = _info(bam)
     assert _field(text, "Avg Read Length") == "50 bp (SD=0 bp), Paired-end"
     assert _field(text, "Avg Insert Size") == "250 bp (SD=0 bp)"
@@ -129,7 +159,7 @@ def test_fast_info_reports_reads_and_file_state(genome, tmp_path):
 
 @needs_htslib
 def test_detailed_info_counts_reads_depth_and_sex(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     text = _info(bam, "--detailed")
     assert _field(text, "Bio Gender") == "Unknown"
     assert _field(text, "File Content") == "Auto, X, Y, Mito, Unmap"
@@ -147,7 +177,7 @@ def test_detailed_info_counts_reads_depth_and_sex(genome, tmp_path):
 @needs_htslib
 def test_unknown_sex_total_keeps_chrY(genome, tmp_path):
     # Sparse targeted reads cannot establish XX, even with few Y reads.
-    bam = _sample(genome, tmp_path / "f.bam", {**FEMALE, "chrY": 1})
+    bam = _copy_bam(genome["female_y1_bam"], tmp_path / "f.bam")
     table = _table(bam, tmp_path)
     assert _field(_info(bam, "--detailed"), "Bio Gender") == "Unknown"
     assert table["chrY"][2] == "2"
@@ -158,7 +188,7 @@ def test_unknown_sex_total_keeps_chrY(genome, tmp_path):
 @needs_htslib
 def test_numeric_contig_names_get_the_same_metrics(genome, tmp_path):
     rename = {"chr1": "1", "chrX": "X", "chrY": "Y", "chrM": "MT"}
-    chr_bam = _sample(genome, tmp_path / "c.bam", MALE)
+    chr_bam = _copy_bam(genome["male_bam"], tmp_path / "c.bam")
     num_bam = _sample(genome, tmp_path / "n.bam", MALE, rename=rename)
     chr_table, num_table = _table(chr_bam, tmp_path), _table(num_bam, tmp_path)
     assert {rename.get(k, k): v for k, v in chr_table.items()} == num_table
@@ -199,7 +229,7 @@ def test_empty_bam_reports_what_it_cannot_compute(genome, tmp_path, capsys):
 
 @needs_htslib
 def test_unindexed_bam_still_gets_detailed_counts(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     Path(f"{bam}.bai").unlink()
     text = _info(bam, "--detailed")
     assert _field(text, "File Stats") == "Sorted, Unindexed, 0.0 GBs"
@@ -208,7 +238,7 @@ def test_unindexed_bam_still_gets_detailed_counts(genome, tmp_path):
 
 @needs_htslib
 def test_name_sorted_bam_is_reported_name_sorted(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = genome["male_bam"]
     named = tmp_path / "n.bam"
     run_command(["samtools", "sort", "-n", "-o", str(named), bam])
     text = _info(named)
@@ -220,12 +250,7 @@ def test_name_sorted_bam_is_reported_name_sorted(genome, tmp_path):
 def _ubam(genome, tmp_path: Path) -> Path:
     """An unaligned BAM as GATK's pipelines start from: alignments reset (which
     drops the @SQ lines), queryname-sorted, mates interleaved."""
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
-    reset = tmp_path / "r.bam"
-    run_command(["samtools", "reset", "-o", str(reset), bam])
-    ubam = tmp_path / "u.bam"
-    run_command(["samtools", "sort", "-N", "-o", str(ubam), str(reset)])
-    return ubam
+    return Path(_copy_bam(genome["ubam"], tmp_path / "u.bam"))
 
 
 @needs_htslib
@@ -267,7 +292,7 @@ def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
 def test_unaligned_bam_has_no_coverage_to_calculate(genome, tmp_path):
     ubam = _ubam(genome, tmp_path)
     with pytest.raises(UsageError, match=r"unaligned BAM \(uBAM\)"):
-        run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
+        fast_run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
 
 
 def _unsorted_bam(path: Path, records: list[str]) -> Path:
@@ -319,7 +344,7 @@ def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
 
 def _cram_without_reference(genome, tmp_path: Path) -> Path:
     """A CRAM whose @SQ UR: points nowhere, so only --ref can decode it."""
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = genome["male_bam"]
     cram = tmp_path / "m.cram"
     run_command(["samtools", "view", "-C", "-T", genome["ref"], "-o", str(cram), bam])
     header = run_command(["samtools", "view", "-H", str(cram)], capture_output=True)
@@ -361,7 +386,7 @@ def test_cram_with_reference(genome, tmp_path, no_remote_refs):
 
 @needs_htslib
 def test_1786_sample_sex_uses_the_current_info_cache(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     assert metrics.sample_sex(bam) == "Unknown"
     _info(bam, "--detailed")
     cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
@@ -384,10 +409,10 @@ def test_sample_sex_unknown_when_idxstats_fails(tmp_path, caplog):
 @needs_htslib
 def test_sample_sex_ignores_the_cache_of_a_replaced_file(genome, tmp_path):
     bam = tmp_path / "s.bam"
-    _sample(genome, bam, MALE)
+    _copy_bam(genome["male_bam"], bam)
     _info(bam, "--detailed")
     # The file is replaced by a female sample aligned to the same reference.
-    _sample(genome, tmp_path / "f.bam", {**FEMALE, "chrY": 1})
+    _copy_bam(genome["female_y1_bam"], tmp_path / "f.bam")
     shutil.move(tmp_path / "f.bam", bam)
     shutil.move(tmp_path / "f.bam.bai", f"{bam}.bai")
     assert metrics.sample_sex(str(bam)) == "Unknown"
@@ -395,7 +420,7 @@ def test_sample_sex_ignores_the_cache_of_a_replaced_file(genome, tmp_path):
 
 @needs_htslib
 def test_info_cache_from_an_older_infer_sex_is_recomputed(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     _info(bam, "--detailed")
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     # As written before the version stamp, with a sex call it no longer makes
@@ -632,7 +657,7 @@ def test_info_requires_an_input(monkeypatch):
 def test_info_cache_is_readable_by_other_users_pr1001(genome, tmp_path):
     # PR #1001 made the cache write atomic, which created it 0600; Install
     # Lab's oracle (another user) then failed with "Permission denied".
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     old = os.umask(0o022)
     try:
         _info(bam)
@@ -651,7 +676,7 @@ def test_cache_write_failure_is_only_a_warning(tmp_path, caplog):
 
 @needs_htslib
 def test_cache_from_before_health_checks_gets_them_added(genome, tmp_path):
-    bam = _sample(genome, tmp_path / "m.bam", MALE)
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     _info(bam)
     cache = tmp_path / "manifests" / "m.bam.wgse_info.json"
     data = json.loads(cache.read_text(encoding="utf-8"))
