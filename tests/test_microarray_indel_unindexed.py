@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from tests import test_microarray_indels as indel_fixtures
 from tests.cli_helpers import run_wgsextract
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools
@@ -30,13 +28,26 @@ from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-alignment = indel_fixtures.alignment
-probe_inputs = indel_fixtures.probe_inputs
+
+@pytest.fixture(scope="module")
+def alignment(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    from tests import test_microarray_indels as indel_fixtures
+
+    return indel_fixtures.alignment.__wrapped__(tmp_path_factory)
+
+
+@pytest.fixture
+def probe_inputs(tmp_path: Path, alignment: dict[str, str]) -> Any:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    from tests import test_microarray_indels as indel_fixtures
+
+    return indel_fixtures.probe_inputs.__wrapped__(tmp_path, alignment)
+
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
-_CONTIG_ID_RE = re.compile(r"(##contig=<[^>]*\bID=)([^,>]+)")
 
 _SOURCE_VCF_BYTES = (
     b"##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
@@ -114,53 +125,34 @@ def _same_cwd(cwd: Any) -> bool:
 def _verified_vcf_readable(target: str) -> bool:
     if not target or target.startswith("-") or not Path(target).is_file():
         return False
-    if target.endswith((".gz", ".bgz")):
-        return is_bgzf(target)
-    return True
-
-
-def _rename_chrs_plain_vcf(map_path: str, src_path: str, dst_path: str) -> bool:
-    """Emulate ``bcftools annotate --rename-chrs <map> -Ov -o <dst> <src>`` for plain VCF."""
-    mp, sp = Path(map_path), Path(src_path)
-    if not mp.is_file() or not sp.is_file() or is_bgzf(src_path):
-        return False
-    if src_path.endswith((".gz", ".bgz", ".bcf")):
-        return False
     try:
-        with sp.open("rb") as fh:
-            if fh.read(2) == b"\x1f\x8b":
-                return False
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
     except OSError:
         return False
-    rename_map: dict[str, str] = {}
-    for line in mp.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if not parts:
-            continue
-        if len(parts) != 2:
-            return False
-        rename_map[parts[0]] = parts[1]
-    if not rename_map:
+    if magic[:2] == b"\x1f\x8b":
+        return is_bgzf(target)
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _is_uncompressed_file(target: str) -> bool:
+    if not target or target.startswith("-") or not Path(target).is_file():
         return False
     try:
-        out_lines: list[str] = []
-        for line in sp.read_text(encoding="utf-8").splitlines(keepends=True):
-            if line.startswith("##contig=<"):
-                line = _CONTIG_ID_RE.sub(
-                    lambda m: m.group(1) + rename_map.get(m.group(2), m.group(2)),
-                    line,
-                    count=1,
-                )
-            elif not line.startswith("#") and "\t" in line:
-                chrom, rest = line.split("\t", 1)
-                new_chrom = rename_map.get(chrom)
-                if new_chrom is not None:
-                    line = f"{new_chrom}\t{rest}"
-            out_lines.append(line)
-        Path(dst_path).write_bytes("".join(out_lines).encode("utf-8"))
-        return True
-    except (OSError, UnicodeDecodeError):
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
         return False
+    return magic[:2] != b"\x1f\x8b" and not is_bgzf(target)
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
 
 
 def _run_unindexed_pysam_op(
@@ -196,7 +188,7 @@ def _run_unindexed_pysam_op(
                         samples = list(vf.header.samples)
                         out = ("\n".join(samples) + "\n") if samples else ""
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -216,57 +208,12 @@ def _run_unindexed_pysam_op(
                 try:
                     with pysam.VariantFile(target) as vf:
                         return (0, str(vf.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
 
-        # Intercept `bcftools annotate --rename-chrs <map> -Ov -o <dst> <src>`.
-        if (
-            len(str_args) == 7
-            and str_args[0] == "annotate"
-            and str_args[1] == "--rename-chrs"
-            and str_args[3:5] == ["-Ov", "-o"]
-        ):
-            map_path, dst_path, src_path = str_args[2], str_args[5], str_args[6]
-            if (
-                not dst_path.startswith("-")
-                and not src_path.startswith("-")
-                and _rename_chrs_plain_vcf(map_path, src_path, dst_path)
-            ):
-                return (0, "", "")
-            return None
-
-        # Intercept index creation on BGZF VCFs only (never `-n`/`--nrecords`/`-s`).
-        if str_args[0] == "index" and len(str_args) in (2, 3, 4):
-            flags = str_args[1:-1]
-            target = str_args[-1]
-            allowed = {"-f", "--force", "-t", "--tbi", "-c", "--csi"}
-            if (
-                all(f in allowed for f in flags)
-                and not ({"-t", "--tbi"} & set(flags) and {"-c", "--csi"} & set(flags))
-                and target
-                and not target.startswith("-")
-                and target.endswith((".vcf.gz", ".vcf.bgz"))
-                and Path(target).is_file()
-                and is_bgzf(target)
-            ):
-                force = bool({"-f", "--force"} & set(flags))
-                use_tbi = bool({"-t", "--tbi"} & set(flags))
-                idx_path = Path(f"{target}.tbi" if use_tbi else f"{target}.csi")
-                if not force and idx_path.exists():
-                    return None
-                with _PYSAM_LOCK:
-                    prev = pysam.set_verbosity(0)
-                    try:
-                        pysam.tabix_index(
-                            target, preset="vcf", csi=not use_tbi, force=force
-                        )
-                        return (0, "", "")
-                    except (OSError, ValueError):
-                        return None
-                    finally:
-                        pysam.set_verbosity(prev)
+        # Always delegate `bcftools annotate`, `bcftools index`, and plain `bcftools view -h`.
         return None
 
     if _matches_tool(exe, bgzip_expected, path_env):
@@ -289,20 +236,14 @@ def _run_unindexed_pysam_op(
         if idx == len(str_args) - 1:
             target = str_args[idx]
             dst = Path(f"{target}.gz")
-            if (
-                target
-                and not target.startswith("-")
-                and Path(target).is_file()
-                and not is_bgzf(target)
-                and (force or not dst.exists())
-            ):
+            if _is_uncompressed_file(target) and (force or not dst.exists()):
                 with _PYSAM_LOCK:
                     prev = pysam.set_verbosity(0)
                     try:
                         pysam.tabix_compress(target, str(dst), force=force)
                         Path(target).unlink()
                         return (0, "", "")
-                    except (OSError, ValueError):
+                    except _pysam_errors(pysam):
                         return None
                     finally:
                         pysam.set_verbosity(prev)
@@ -328,7 +269,7 @@ def _run_unindexed_pysam_op(
                             ("\n".join(contigs) + "\n") if contigs else "",
                             "",
                         )
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -348,7 +289,7 @@ def _run_unindexed_pysam_op(
                     with pysam.TabixFile(target) as tb:
                         lines = [line + "\n" for line in tb.fetch(region=region)]
                         return (0, "".join(lines), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -371,7 +312,7 @@ def _run_unindexed_pysam_op(
                 try:
                     pysam.tabix_index(target, preset="vcf", force=force)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -414,7 +355,7 @@ def _run_unindexed_pysam_op(
                                 force=force,
                             )
                             return (0, "", "")
-                        except (OSError, ValueError):
+                        except _pysam_errors(pysam):
                             return None
                         finally:
                             pysam.set_verbosity(prev)
@@ -427,14 +368,19 @@ def _run_unindexed_pysam_op(
             and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
         ):
             target = str_args[3]
-            if not target or target.startswith("-") or not Path(target).is_file():
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+            ):
                 return None
             with _PYSAM_LOCK:
                 prev = pysam.set_verbosity(0)
                 try:
                     with pysam.AlignmentFile(target, "rb") as af:
                         return (0, str(af.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)

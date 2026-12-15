@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from tests import test_microarray_indels as indel_fixtures
 from tests.cli_helpers import run_wgsextract
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools
@@ -22,21 +21,33 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.test_microarray_vendor_formats import _kit, _templates
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import microarray
-from wgsextract_cli.commands._microarray import vcf as microarray_vcf
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray import identity
-from wgsextract_cli.core.microarray import indels as microarray_indels
 from wgsextract_cli.core.microarray.indels import indel_manifest_bindings
 from wgsextract_cli.core.microarray.templates import convert_to_vendor_format
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-alignment = indel_fixtures.alignment
-probe_inputs = indel_fixtures.probe_inputs
+
+@pytest.fixture(scope="module")
+def alignment(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    from tests import test_microarray_indels as indel_fixtures
+
+    return indel_fixtures.alignment.__wrapped__(tmp_path_factory)
+
+
+@pytest.fixture
+def probe_inputs(tmp_path: Path, alignment: dict[str, str]) -> Any:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    from tests import test_microarray_indels as indel_fixtures
+
+    return indel_fixtures.probe_inputs.__wrapped__(tmp_path, alignment)
+
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
@@ -109,9 +120,34 @@ def _same_cwd(cwd: Any) -> bool:
 def _verified_vcf_readable(target: str) -> bool:
     if not target or target.startswith("-") or not Path(target).is_file():
         return False
-    if target.endswith((".gz", ".bgz")):
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    if magic[:2] == b"\x1f\x8b":
         return is_bgzf(target)
-    return True
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _is_plain_text_file(target: str) -> bool:
+    if not target or target.startswith("-") or not Path(target).is_file():
+        return False
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    return magic[:2] != b"\x1f\x8b" and not is_bgzf(target)
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
 
 
 def _run_indel_integration_pysam_op(
@@ -146,7 +182,7 @@ def _run_indel_integration_pysam_op(
                         samples = list(vf.header.samples)
                         out = ("\n".join(samples) + "\n") if samples else ""
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -166,41 +202,12 @@ def _run_indel_integration_pysam_op(
                 try:
                     with pysam.VariantFile(target) as vf:
                         return (0, str(vf.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
 
-        # Intercept index creation on BGZF VCFs only (never `-n`/`--nrecords`/`-s`).
-        if str_args[0] == "index" and len(str_args) in (2, 3, 4):
-            flags = str_args[1:-1]
-            target = str_args[-1]
-            allowed = {"-f", "--force", "-t", "--tbi", "-c", "--csi"}
-            if (
-                all(f in allowed for f in flags)
-                and not ({"-t", "--tbi"} & set(flags) and {"-c", "--csi"} & set(flags))
-                and target
-                and not target.startswith("-")
-                and target.endswith((".vcf.gz", ".vcf.bgz"))
-                and Path(target).is_file()
-                and is_bgzf(target)
-            ):
-                force = bool({"-f", "--force"} & set(flags))
-                use_tbi = bool({"-t", "--tbi"} & set(flags))
-                idx_path = Path(f"{target}.tbi" if use_tbi else f"{target}.csi")
-                if not force and idx_path.exists():
-                    return None
-                with _PYSAM_LOCK:
-                    prev = pysam.set_verbosity(0)
-                    try:
-                        pysam.tabix_index(
-                            target, preset="vcf", csi=not use_tbi, force=force
-                        )
-                        return (0, "", "")
-                    except (OSError, ValueError):
-                        return None
-                    finally:
-                        pysam.set_verbosity(prev)
+        # Always delegate plain `bcftools view -h`, `bcftools index`, and `bcftools annotate`.
         return None
 
     if _matches_tool(exe, tabix_expected, path_env):
@@ -224,7 +231,7 @@ def _run_indel_integration_pysam_op(
                             ("\n".join(contigs) + "\n") if contigs else "",
                             "",
                         )
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -245,7 +252,7 @@ def _run_indel_integration_pysam_op(
                     with pysam.TabixFile(target) as tb:
                         lines = [line + "\n" for line in tb.fetch(region=region)]
                         return (0, "".join(lines), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -269,7 +276,7 @@ def _run_indel_integration_pysam_op(
                 try:
                     pysam.tabix_index(target, preset="vcf", force=force)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -312,7 +319,7 @@ def _run_indel_integration_pysam_op(
                                 force=force,
                             )
                             return (0, "", "")
-                        except (OSError, ValueError):
+                        except _pysam_errors(pysam):
                             return None
                         finally:
                             pysam.set_verbosity(prev)
@@ -325,14 +332,19 @@ def _run_indel_integration_pysam_op(
             and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
         ):
             target = str_args[3]
-            if not target or target.startswith("-") or not Path(target).is_file():
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+            ):
                 return None
             with _PYSAM_LOCK:
                 prev = pysam.set_verbosity(0)
                 try:
                     with pysam.AlignmentFile(target, "rb") as af:
                         return (0, str(af.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -342,6 +354,7 @@ def _run_indel_integration_pysam_op(
                 not target
                 or target.startswith("-")
                 or not Path(target).is_file()
+                or not is_bgzf(target)
                 or not (
                     Path(f"{target}.bai").is_file()
                     or Path(target).with_suffix(".bai").is_file()
@@ -358,109 +371,24 @@ def _run_indel_integration_pysam_op(
                         ]
                         lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
                         return (0, "".join(lines), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
         if len(str_args) == 2 and str_args[0] == "faidx":
             target = str_args[1]
-            if (
-                not target
-                or target.startswith("-")
-                or not Path(target).is_file()
-                or is_bgzf(target)
-            ):
+            if not _is_plain_text_file(target):
                 return None
             with _PYSAM_LOCK:
                 prev = pysam.set_verbosity(0)
                 try:
                     pysam.faidx(target)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
     return None
-
-
-def _pipeline_cache_key(
-    commands: Sequence[Sequence[Any]],
-    bcftools_expected: Path,
-) -> tuple[str, Path] | None:
-    """Return ``(key, output_path)`` for cacheable 2-stage mpileup|call runs."""
-    if len(commands) != 2:
-        return None
-    stage0 = [os.fspath(p) if isinstance(p, os.PathLike) else p for p in commands[0]]
-    stage1 = [os.fspath(p) if isinstance(p, os.PathLike) else p for p in commands[1]]
-    if not all(isinstance(p, str) for p in (*stage0, *stage1)):
-        return None
-    if stage0[:2] != ["bcftools", "mpileup"] or stage1[:2] != ["bcftools", "call"]:
-        return None
-    if "-o" not in stage1:
-        return None
-    out_idx = stage1.index("-o")
-    if out_idx + 1 >= len(stage1):
-        return None
-    out_path = Path(stage1[out_idx + 1])
-
-    try:
-        st = bcftools_expected.stat()
-    except OSError:
-        return None
-
-    hasher = hashlib.sha256()
-    hasher.update(
-        f"bcftools:{bcftools_expected}:{st.st_size}:{st.st_mtime_ns}\0".encode()
-    )
-    mpileup_file_flags = {"-f", "-T", "-R", "--targets-file", "--regions-file"}
-    call_file_flags = {
-        "-T",
-        "-R",
-        "--targets-file",
-        "--regions-file",
-        "--ploidy-file",
-        "-S",
-        "--samples-file",
-    }
-
-    def _feed_stage(
-        args: list[str], file_flags: set[str], skip_out_idx: int | None
-    ) -> bool:
-        hasher.update(b"STAGE\0")
-        for idx, token in enumerate(args):
-            if skip_out_idx is not None and idx == skip_out_idx:
-                hasher.update(b"<OUT>\0")
-                continue
-            prev_flag = args[idx - 1] if idx > 0 else ""
-            is_file_flag = prev_flag in file_flags
-            is_positional_input = (
-                idx == len(args) - 1
-                and args[:2] == ["bcftools", "mpileup"]
-                and not token.startswith("-")
-            )
-            if is_file_flag or is_positional_input:
-                p = Path(token)
-                if not p.is_file():
-                    return False
-                hasher.update(f"FILE:{p.suffix}:".encode())
-                hasher.update(hashlib.sha256(p.read_bytes()).digest())
-                hasher.update(b"\0")
-                for ext in (".fai", ".bai", ".tbi", ".csi"):
-                    companion = Path(f"{p}{ext}")
-                    if companion.is_file():
-                        hasher.update(f"IDX:{ext}:".encode())
-                        hasher.update(hashlib.sha256(companion.read_bytes()).digest())
-                        hasher.update(b"\0")
-            else:
-                hasher.update(token.encode("utf-8"))
-                hasher.update(b"\0")
-        return True
-
-    if not _feed_stage(stage0, mpileup_file_flags, None) or not _feed_stage(
-        stage1, call_file_flags, out_idx + 1
-    ):
-        return None
-    return hasher.hexdigest()[:24], out_path
 
 
 @pytest.fixture(autouse=True)
@@ -471,7 +399,6 @@ def _fast_microarray_indel_integration_runtime(
 ) -> None:
     del reuse_tool_versions
     from tests.vcf_pipeline_helpers import install_cached_build_parser
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     install_cached_build_parser(monkeypatch)
     bcftools_expected = _resolve_pinned_tool("bcftools")
@@ -551,69 +478,6 @@ def _fast_microarray_indel_integration_runtime(
     install_session_probe_cache(
         monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
     )
-
-    if bcftools_expected is not None:
-        cache_root = shared_basetemp_cache(
-            tmp_path_factory, "microarray-indel-integration-mpileup"
-        )
-        orig_vcf_run_pipeline = microarray_vcf.run_pipeline
-        orig_indels_run_pipeline = microarray_indels.run_pipeline
-
-        def _make_cached_run_pipeline(orig_fn: Any) -> Any:
-            def _cached_run_pipeline(
-                commands: Sequence[Sequence[Any]], *args: Any, **kwargs: Any
-            ) -> Any:
-                if kwargs.get("cancel_event") is not None or kwargs.get(
-                    "stdout"
-                ) not in (None, subprocess.DEVNULL):
-                    return orig_fn(commands, *args, **kwargs)
-                info = _pipeline_cache_key(commands, bcftools_expected)
-                if info is None:
-                    return orig_fn(commands, *args, **kwargs)
-                cache_key, out_path = info
-                entry = cache_root / cache_key
-                cached_out = entry / "out.vcf.gz"
-                ready = entry / ".ready"
-                if not (ready.is_file() and cached_out.is_file()):
-                    cache_root.mkdir(parents=True, exist_ok=True)
-                    with build_lock(str(entry) + ".lock"):
-                        if not (ready.is_file() and cached_out.is_file()):
-                            res = orig_fn(commands, *args, **kwargs)
-                            if out_path.is_file():
-                                staging = (
-                                    cache_root / f"{cache_key}.staging.{os.getpid()}"
-                                )
-                                if staging.exists():
-                                    shutil.rmtree(staging)
-                                staging.mkdir(parents=True)
-                                try:
-                                    shutil.copy2(out_path, staging / "out.vcf.gz")
-                                    tmp_ready = staging / ".ready.tmp"
-                                    tmp_ready.write_bytes(b"ok\n")
-                                    tmp_ready.replace(staging / ".ready")
-                                    if entry.exists():
-                                        shutil.rmtree(entry)
-                                    staging.rename(entry)
-                                finally:
-                                    if staging.exists():
-                                        shutil.rmtree(staging)
-                            return res
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(cached_out, out_path)
-                return None
-
-            return _cached_run_pipeline
-
-        monkeypatch.setattr(
-            microarray_vcf,
-            "run_pipeline",
-            _make_cached_run_pipeline(orig_vcf_run_pipeline),
-        )
-        monkeypatch.setattr(
-            microarray_indels,
-            "run_pipeline",
-            _make_cached_run_pipeline(orig_indels_run_pipeline),
-        )
 
 
 def _cached_targets_tab(

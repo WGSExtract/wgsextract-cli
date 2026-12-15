@@ -4,8 +4,8 @@ fastVEP write them."""
 
 from __future__ import annotations
 
+import csv
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -23,22 +23,11 @@ from tests.htslib_helpers import needs_tools
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_annotation_helpers import (
-    AM_HEADER,
-    HG38_CHR1,
-    REVEL_HEADER,
-    _sample,
-    _tsv,
-    _vcf,
-)
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.variant_scores import SCORE_COLUMNS
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows
-
-from .test_vcf_table import _record
-from .test_vcf_table import _tsv as _table_tsv
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -47,7 +36,17 @@ SCORES = tuple(column.name for column in SCORE_COLUMNS)
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
-_CONTIG_ID_RE = re.compile(r"(##contig=<[^>]*\bID=)([^,>]+)")
+
+
+def _record(*fields: str) -> str:
+    return "\t".join(fields) + "\n"
+
+
+def _table_tsv(path: Path) -> dict[tuple[str, str], dict[str, str]]:
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        assert tuple(reader.fieldnames or ()) == COLUMN_NAMES
+        return {(row["pos"], row["alt"]): row for row in reader}
 
 
 def _get_pysam() -> Any | None:
@@ -116,9 +115,23 @@ def _same_cwd(cwd: Any) -> bool:
 def _verified_vcf_readable(target: str) -> bool:
     if not target or target.startswith("-") or not Path(target).is_file():
         return False
-    if target.endswith((".gz", ".bgz")):
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    if magic[:2] == b"\x1f\x8b":
         return is_bgzf(target)
-    return True
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
 
 
 def _parse_tabix_col_args(
@@ -155,55 +168,6 @@ def _parse_tabix_col_args(
     return force, cols["-s"], cols["-b"], cols["-e"], target
 
 
-def _rename_chrs_bgzf_vcf(
-    pysam: Any, map_path: str, src_path: str, dst_path: str
-) -> bool:
-    """Emulate ``bcftools annotate --rename-chrs <map> -Oz -o <dst> <src>``."""
-    mp, sp = Path(map_path), Path(src_path)
-    if not mp.is_file() or not sp.is_file() or not is_bgzf(src_path):
-        return False
-    rename_map: dict[str, str] = {}
-    for line in mp.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if not parts:
-            continue
-        if len(parts) != 2:
-            return False
-        rename_map[parts[0]] = parts[1]
-    if not rename_map:
-        return False
-    with _PYSAM_LOCK:
-        prev = pysam.set_verbosity(0)
-        try:
-            with (
-                pysam.BGZFile(src_path, "rb") as fin,
-                pysam.BGZFile(dst_path, "wb") as fout,
-            ):
-                for raw in fin:
-                    line = raw.decode("utf-8")
-                    if not line.endswith("\n"):
-                        line += "\n"
-                    if line.startswith("##contig=<"):
-                        line = _CONTIG_ID_RE.sub(
-                            lambda m: (
-                                m.group(1) + rename_map.get(m.group(2), m.group(2))
-                            ),
-                            line,
-                            count=1,
-                        )
-                    elif not line.startswith("#") and "\t" in line:
-                        chrom, rest = line.split("\t", 1)
-                        new_chrom = rename_map.get(chrom)
-                        if new_chrom is not None:
-                            line = f"{new_chrom}\t{rest}"
-                    fout.write(line.encode("utf-8"))
-            return True
-        except (OSError, ValueError, UnicodeDecodeError):
-            return False
-        finally:
-            pysam.set_verbosity(prev)
-
-
 def _run_score_columns_pysam_op(
     cmd: Sequence[Any],
     *,
@@ -238,7 +202,7 @@ def _run_score_columns_pysam_op(
                 try:
                     with pysam.VariantFile(target) as vf:
                         return (0, str(vf.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -259,7 +223,7 @@ def _run_score_columns_pysam_op(
                         if len(vf.header.samples) != 1:
                             return None
                         return (0, str(vf.header) + "".join(str(r) for r in vf), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -276,57 +240,12 @@ def _run_score_columns_pysam_op(
                         samples = list(vf.header.samples)
                         out = ("\n".join(samples) + "\n") if samples else ""
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
 
-        # Intercept `bcftools annotate --rename-chrs <map> -Oz -o <dst> <src>`.
-        if (
-            len(str_args) == 7
-            and str_args[0] == "annotate"
-            and str_args[1] == "--rename-chrs"
-            and str_args[3:5] == ["-Oz", "-o"]
-        ):
-            map_path, dst_path, src_path = str_args[2], str_args[5], str_args[6]
-            if (
-                not dst_path.startswith("-")
-                and not src_path.startswith("-")
-                and _rename_chrs_bgzf_vcf(pysam, map_path, src_path, dst_path)
-            ):
-                return (0, "", "")
-            return None
-
-        # Intercept index creation on BGZF VCFs only (never `-n`/`--nrecords`/`-s`).
-        if str_args[0] == "index" and len(str_args) in (2, 3, 4):
-            flags = str_args[1:-1]
-            target = str_args[-1]
-            allowed = {"-f", "--force", "-t", "--tbi", "-c", "--csi"}
-            if (
-                all(f in allowed for f in flags)
-                and not ({"-t", "--tbi"} & set(flags) and {"-c", "--csi"} & set(flags))
-                and target
-                and not target.startswith("-")
-                and target.endswith((".vcf.gz", ".vcf.bgz"))
-                and Path(target).is_file()
-                and is_bgzf(target)
-            ):
-                force = bool({"-f", "--force"} & set(flags))
-                use_tbi = bool({"-t", "--tbi"} & set(flags))
-                idx_path = Path(f"{target}.tbi" if use_tbi else f"{target}.csi")
-                if not force and idx_path.exists():
-                    return None
-                with _PYSAM_LOCK:
-                    prev = pysam.set_verbosity(0)
-                    try:
-                        pysam.tabix_index(
-                            target, preset="vcf", csi=not use_tbi, force=force
-                        )
-                        return (0, "", "")
-                    except (OSError, ValueError):
-                        return None
-                    finally:
-                        pysam.set_verbosity(prev)
+        # Always delegate `bcftools annotate`, `bcftools index`, and plain `bcftools view -h`.
         return None
 
     if _matches_tool(exe, tabix_expected, path_env):
@@ -350,7 +269,7 @@ def _run_score_columns_pysam_op(
                             ("\n".join(contigs) + "\n") if contigs else "",
                             "",
                         )
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -374,7 +293,7 @@ def _run_score_columns_pysam_op(
                 try:
                     pysam.tabix_index(target, preset="vcf", force=force)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -399,7 +318,7 @@ def _run_score_columns_pysam_op(
                             force=force,
                         )
                         return (0, "", "")
-                    except (OSError, ValueError):
+                    except _pysam_errors(pysam):
                         return None
                     finally:
                         pysam.set_verbosity(prev)
@@ -683,6 +602,14 @@ pytestmark_tools = needs_tools("bcftools", "bgzip", "tabix")
 def _annotate(tmp_path: Path, sample: str) -> str:
     """Run each score annotator on the last one's output, from its resource
     files in the formats `ref` installs or the user supplies."""
+    from tests.vcf_annotation_helpers import (
+        AM_HEADER,
+        HG38_CHR1,
+        REVEL_HEADER,
+        _tsv,
+        _vcf,
+    )
+
     revel = _tsv(
         tmp_path / "revel.tsv.gz",
         REVEL_HEADER,
@@ -749,6 +676,8 @@ def _annotate(tmp_path: Path, sample: str) -> str:
 
 @pytestmark_tools
 def test_1284_annotator_scores_match_across_tsv_parquet_and_sqlite(tmp_path):
+    from tests.vcf_annotation_helpers import _sample
+
     pq = pytest.importorskip("pyarrow.parquet")
     sample = _sample(tmp_path, [
         "100 snv C T . PASS . GT 0/1",
@@ -849,6 +778,7 @@ def test_1284_normalized_alt_does_not_take_another_original_alts_scores(
 def test_1284_spliceai_refresh_scores_the_normalized_alt_without_reviving_stale_scores(
     tmp_path,
 ):
+    from tests.vcf_annotation_helpers import _vcf
     from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 
     header = FASTVEP_HEADER.replace(

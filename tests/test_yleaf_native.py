@@ -32,7 +32,6 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting, load_schema
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.main import main
 from wgsextract_cli.ydna.yleaf_native import analysis, data, trees
 from wgsextract_cli.ydna.yleaf_native.markers import (
     Call,
@@ -125,9 +124,23 @@ def _same_cwd(cwd: Any) -> bool:
 def _verified_vcf_readable(target: str) -> bool:
     if not target or target.startswith("-") or not Path(target).is_file():
         return False
-    if target.endswith((".gz", ".bgz")):
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    if magic[:2] == b"\x1f\x8b":
         return is_bgzf(target)
-    return True
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
 
 
 def _run_yleaf_pysam_op(
@@ -178,7 +191,7 @@ def _run_yleaf_pysam_op(
                             if rec.chrom in ("Y", "chrY")
                         )
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -201,7 +214,7 @@ def _run_yleaf_pysam_op(
                             str(rec) for rec in vf if rec.chrom in ("Y", "chrY")
                         )
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -214,14 +227,19 @@ def _run_yleaf_pysam_op(
             and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
         ):
             target = str_args[3]
-            if not target or target.startswith("-") or not Path(target).is_file():
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+            ):
                 return None
             with _PYSAM_LOCK:
                 prev = pysam.set_verbosity(0)
                 try:
                     with pysam.AlignmentFile(target, "rb") as af:
                         return (0, str(af.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -232,6 +250,7 @@ def _run_yleaf_pysam_op(
                 not target
                 or target.startswith("-")
                 or not Path(target).is_file()
+                or not is_bgzf(target)
                 or not (
                     Path(f"{target}.bai").is_file()
                     or Path(target).with_suffix(".bai").is_file()
@@ -248,21 +267,26 @@ def _run_yleaf_pysam_op(
                         ]
                         lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
                         return (0, "".join(lines), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
 
         if len(str_args) == 2 and str_args[0] == "index":
             target = str_args[1]
-            if not target or target.startswith("-") or not Path(target).is_file():
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+            ):
                 return None
             with _PYSAM_LOCK:
                 prev = pysam.set_verbosity(0)
                 try:
                     pysam.index(target)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -355,22 +379,29 @@ def _fast_yleaf_native_runtime(
 
 
 def _write_indexed_vcf(path: Path, text: str) -> Path:
-    """Write LF VCF bytes and BGZF+tabix index via pysam when available."""
+    """Write LF VCF bytes and BGZF+tabix index (via pysam or real bgzip/tabix)."""
     path.write_bytes(text.encode("utf-8"))
-    pysam = _get_pysam()
-    if pysam is None:
-        return path
     gz = path.with_name(path.name + ".gz")
-    with _PYSAM_LOCK:
-        prev = pysam.set_verbosity(0)
-        try:
-            pysam.tabix_compress(str(path), str(gz), force=True)
-            pysam.tabix_index(str(gz), preset="vcf", force=True)
-        except (OSError, ValueError):
-            return path
-        finally:
-            pysam.set_verbosity(prev)
-    return gz
+    pysam = _get_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                pysam.tabix_compress(str(path), str(gz), force=True)
+                pysam.tabix_index(str(gz), preset="vcf", force=True)
+                return gz
+            except _pysam_errors(pysam):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
+    bgzip = get_tool_path("bgzip")
+    tabix = get_tool_path("tabix")
+    if bgzip and tabix:
+        with gz.open("wb") as stream:
+            run_command([bgzip, "-c", str(path)], stdout=stream)
+        run_command([tabix, "-f", "-p", "vcf", str(gz)])
+        return gz
+    return path
 
 
 def _cached_y_bam(
@@ -533,6 +564,7 @@ def _y_vcf(
     depth: int | None = 20,
     ancestral: tuple[int, ...] = (),
     low_gq_ad: bool = False,
+    indexed: bool = False,
 ) -> Path:
     """A single-sample VCF with hemizygous calls at A>G markers."""
     fmt, coverage = ("GT:DP", f":{depth}") if depth is not None else ("GT", "")
@@ -554,13 +586,18 @@ def _y_vcf(
             '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
             "#CHROM",
         ).replace("\tGT:DP\t1:2\n", "\tGT:AD:GQ\t1:0,2:10\n")
-    return _write_indexed_vcf(path, text)
+    if indexed:
+        return _write_indexed_vcf(path, text)
+    path.write_bytes(text.encode("utf-8"))
+    return path
 
 
 @needs_tools("samtools", "bcftools")
 def test_2117_y_manifest_reports_marker_counts_for_the_called_branch(
     tmp_path: Path, native_tables: Path
 ) -> None:
+    from tests.fakes.in_process_cli import run_cli_in_process
+
     panel = tmp_path / "panel.txt"
     panel.write_text(
         (native_tables / "hg38/new_positions.txt").read_text(encoding="utf-8")
@@ -574,11 +611,12 @@ def test_2117_y_manifest_reports_marker_counts_for_the_called_branch(
         ancestral=(122, 130, 140, 150),
     )
     output = tmp_path / "output"
-    main([
+    code, stdout, stderr = run_cli_in_process([
         "lineage", "y", "--input", str(vcf), "--build", "hg38",
         "--outdir", str(output), "--no-ref-inference", "--pos-file", str(panel),
         "--min-score", "0.6",
     ])  # fmt: skip
+    assert code == 0, stdout + stderr
     document = json.loads(
         (output / "yleaf/manifests/hg_prediction.hg.manifest.json").read_text(
             encoding="utf-8"
@@ -640,6 +678,7 @@ def test_1729_y_vcf_hint_requires_observed_depth(tmp_path, native_tables, eviden
         (100, 110, 120, 130),
         depth=None if evidence == "no_depth" else 2,
         low_gq_ad=evidence == "low_gq_ad",
+        indexed=True,
     )
     result = CommandResult(command="lineage y")
     with collecting(result), pytest.raises(WGSExtractError, match="passed QC"):
@@ -794,7 +833,7 @@ def test_smoke_cache_gate_needs_only_selected_build_and_shared_tables(
 def test_run_provenance_identifies_the_actual_marker_panel(
     native_tables, tmp_path, ancient, custom
 ):
-    vcf = _y_vcf(tmp_path / "synthetic.vcf", (100, 110, 120, 130))
+    vcf = _y_vcf(tmp_path / "synthetic.vcf", (100, 110, 120, 130), indexed=True)
     selected = trees.ensure_tree("yfull", "hg38").positions("hg38", ancient)
     if custom:
         panel = tmp_path / "custom-panel.txt"
@@ -833,7 +872,7 @@ def test_864_run_records_where_a_trees_rights_were_checked(
 ):
     """Issue #864: FTDNA and ISOGG trees were labelled "license unspecified"
     with no record of their sources' published terms."""
-    vcf = _y_vcf(tmp_path / "synthetic.vcf", (100, 110, 120, 130))
+    vcf = _y_vcf(tmp_path / "synthetic.vcf", (100, 110, 120, 130), indexed=True)
     analysis.analyze(
         vcf, tmp_path / "out", build="hg38", tree=tree, no_ref_inference=True
     )
@@ -1124,18 +1163,18 @@ def test_analyze_extra_trees_shares_extraction_and_handles_primary_na(
         origin="test",
         root=tmp_path,
     )
-    vcf = _write_indexed_vcf(
-        tmp_path / "sample.vcf",
-        "##fileformat=VCFv4.2\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        "##contig=<ID=chrY,length=57227415>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
-        "chrY\t100\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
-        "chrY\t110\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
-        "chrY\t120\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
-        "chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
-        "chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n",
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_bytes(
+        b"##fileformat=VCFv4.2\n"
+        b'##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        b'##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        b"##contig=<ID=chrY,length=57227415>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        b"chrY\t100\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        b"chrY\t110\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        b"chrY\t120\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        b"chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        b"chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
     )
     extract_calls = 0
     from wgsextract_cli.ydna.yleaf_native import vcf_calls as yleaf_vcf_calls
@@ -1183,15 +1222,15 @@ def test_analyze_extra_trees_shares_extraction_and_handles_primary_na(
     assert combined_calls[1]["qc_score"] == solo_b["qc_score"]
 
     # 2. Primary returns NA while secondary succeeds: runner reports secondary tree.
-    vcf_b_only = _write_indexed_vcf(
-        tmp_path / "b_only.vcf",
-        "##fileformat=VCFv4.2\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        "##contig=<ID=chrY,length=57227415>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
-        "chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
-        "chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n",
+    vcf_b_only = tmp_path / "b_only.vcf"
+    vcf_b_only.write_bytes(
+        b"##fileformat=VCFv4.2\n"
+        b'##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        b'##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        b"##contig=<ID=chrY,length=57227415>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        b"chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        b"chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
     )
     real_analyze = analysis.analyze
     monkeypatch.setattr(

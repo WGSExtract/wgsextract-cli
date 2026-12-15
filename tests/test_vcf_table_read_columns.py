@@ -4,6 +4,7 @@ reading of an AD that measures no reads."""
 
 from __future__ import annotations
 
+import csv
 import os
 import shutil
 import sqlite3
@@ -28,13 +29,22 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows
 
-from .test_vcf_table import HEADER, RECORDS, _record, _rows, _tsv
-
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _record(*fields: str) -> str:
+    return "\t".join(fields) + "\n"
+
+
+def _tsv(path: Path) -> dict[tuple[str, str], dict[str, str]]:
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        assert tuple(reader.fieldnames or ()) == COLUMN_NAMES
+        return {(row["pos"], row["alt"]): row for row in reader}
 
 
 def _get_pysam() -> Any | None:
@@ -103,9 +113,23 @@ def _same_cwd(cwd: Any) -> bool:
 def _verified_vcf_readable(target: str) -> bool:
     if not target or target.startswith("-") or not Path(target).is_file():
         return False
-    if target.endswith((".gz", ".bgz")):
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    if magic[:2] == b"\x1f\x8b":
         return is_bgzf(target)
-    return True
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
 
 
 def _run_read_columns_pysam_op(
@@ -142,7 +166,7 @@ def _run_read_columns_pysam_op(
                 try:
                     with pysam.VariantFile(target) as vf:
                         return (0, str(vf.header), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -163,7 +187,7 @@ def _run_read_columns_pysam_op(
                         if len(vf.header.samples) != 1:
                             return None
                         return (0, str(vf.header) + "".join(str(r) for r in vf), "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -180,41 +204,12 @@ def _run_read_columns_pysam_op(
                         samples = list(vf.header.samples)
                         out = ("\n".join(samples) + "\n") if samples else ""
                         return (0, out, "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
 
-        # Intercept index creation on BGZF VCFs only (never `-n`/`--nrecords`/`-s`).
-        if str_args[0] == "index" and len(str_args) in (2, 3, 4):
-            flags = str_args[1:-1]
-            target = str_args[-1]
-            allowed = {"-f", "--force", "-t", "--tbi", "-c", "--csi"}
-            if (
-                all(f in allowed for f in flags)
-                and not ({"-t", "--tbi"} & set(flags) and {"-c", "--csi"} & set(flags))
-                and target
-                and not target.startswith("-")
-                and target.endswith((".vcf.gz", ".vcf.bgz"))
-                and Path(target).is_file()
-                and is_bgzf(target)
-            ):
-                force = bool({"-f", "--force"} & set(flags))
-                use_tbi = bool({"-t", "--tbi"} & set(flags))
-                idx_path = Path(f"{target}.tbi" if use_tbi else f"{target}.csi")
-                if not force and idx_path.exists():
-                    return None
-                with _PYSAM_LOCK:
-                    prev = pysam.set_verbosity(0)
-                    try:
-                        pysam.tabix_index(
-                            target, preset="vcf", csi=not use_tbi, force=force
-                        )
-                        return (0, "", "")
-                    except (OSError, ValueError):
-                        return None
-                    finally:
-                        pysam.set_verbosity(prev)
+        # Always delegate plain `bcftools view -h`, `bcftools index`, and `bcftools annotate`.
         return None
 
     if _matches_tool(exe, tabix_expected, path_env):
@@ -236,7 +231,7 @@ def _run_read_columns_pysam_op(
                 try:
                     pysam.tabix_index(target, preset="vcf", force=force)
                     return (0, "", "")
-                except (OSError, ValueError):
+                except _pysam_errors(pysam):
                     return None
                 finally:
                     pysam.set_verbosity(prev)
@@ -330,8 +325,10 @@ def _fast_vcf_table_read_runtime(
 
 def _read_gnomad_tags(
     vcf: Path, *, want_pairs: bool = False
-) -> tuple[str, set[str], list[tuple[object, object]]]:
-    """Read header text, INFO keys, and optional (GNOMAD_POPMAX_AF, GNOMAD_NHOMALT) pairs."""
+) -> tuple[
+    str, set[str], list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]
+]:
+    """Read header text, INFO keys, and full (GNOMAD_POPMAX_AF, GNOMAD_NHOMALT) vectors."""
     pysam = _get_pysam()
     if pysam is not None and _verified_vcf_readable(str(vcf)):
         with _PYSAM_LOCK:
@@ -340,27 +337,33 @@ def _read_gnomad_tags(
                 with pysam.VariantFile(str(vcf)) as vf:
                     header = str(vf.header)
                     keys: set[str] = set()
-                    pairs: list[tuple[object, object]] = []
+                    pairs: list[
+                        tuple[tuple[float | None, ...], tuple[int | None, ...]]
+                    ] = []
                     for rec in vf:
                         keys.update(rec.info.keys())
                         if want_pairs:
-                            popmax = (
-                                rec.info["GNOMAD_POPMAX_AF"]
-                                if "GNOMAD_POPMAX_AF" in rec.info
-                                else None
-                            )
-                            nhomalt = (
-                                rec.info["GNOMAD_NHOMALT"]
-                                if "GNOMAD_NHOMALT" in rec.info
-                                else None
-                            )
-                            if isinstance(popmax, tuple):
-                                popmax = popmax[0] if popmax else None
-                            if isinstance(nhomalt, tuple):
-                                nhomalt = nhomalt[0] if nhomalt else None
-                            pairs.append((popmax, nhomalt))
+                            if "GNOMAD_POPMAX_AF" in rec.info:
+                                raw_pm = rec.info["GNOMAD_POPMAX_AF"]
+                                pm_vec: tuple[float | None, ...] = (
+                                    tuple(raw_pm)
+                                    if isinstance(raw_pm, tuple)
+                                    else (raw_pm,)
+                                )
+                            else:
+                                pm_vec = ()
+                            if "GNOMAD_NHOMALT" in rec.info:
+                                raw_nh = rec.info["GNOMAD_NHOMALT"]
+                                nh_vec: tuple[int | None, ...] = (
+                                    tuple(raw_nh)
+                                    if isinstance(raw_nh, tuple)
+                                    else (raw_nh,)
+                                )
+                            else:
+                                nh_vec = ()
+                            pairs.append((pm_vec, nh_vec))
                     return header, keys, pairs
-            except (OSError, ValueError):
+            except _pysam_errors(pysam):
                 pass
             finally:
                 pysam.set_verbosity(prev)
@@ -377,7 +380,7 @@ def _read_gnomad_tags(
         for line in info.splitlines()
         for field in line.split(";")
     }
-    pairs: list[tuple[object, object]] = []
+    pairs = []
     if want_pairs:
         values = run_command(
             [
@@ -391,7 +394,17 @@ def _read_gnomad_tags(
         ).stdout
         for line in values.splitlines():
             a, b = line.split("\t", 1)
-            pairs.append((None if a == "." else float(a), None if b == "." else int(b)))
+            pm_vec = (
+                ()
+                if a == "."
+                else tuple(None if v == "." else float(v) for v in a.split(","))
+            )
+            nh_vec = (
+                ()
+                if b == "."
+                else tuple(None if v == "." else int(v) for v in b.split(","))
+            )
+            pairs.append((pm_vec, nh_vec))
     return header, keys, pairs
 
 
@@ -452,6 +465,8 @@ READ_COLUMNS = ("alt_fraction", "ad_ref", "ad_alt", "phase_set")
 @needs_htslib
 @pytest.mark.parametrize("fmt", ["tsv", "parquet"])
 def test_1623_table_exports_only_group_maximum_faf95_per_alt(tmp_path, fmt):
+    from .test_vcf_table import HEADER
+
     parquet = pytest.importorskip("pyarrow.parquet") if fmt == "parquet" else None
     header = HEADER.replace(
         "#CHROM",
@@ -543,11 +558,15 @@ def test_1289_transcript_id_names_only_the_chosen_transcript():
     assert rows["600", "G"]["consequence"] == "regulatory_region_variant"
     assert rows["600", "G"]["transcript_id"] is None
     # SnpEff's Feature_ID, from the main fixture's ANN-only record.
+    from .test_vcf_table import RECORDS, _rows
+
     snpeff = _rows([RECORDS[4]])
     assert snpeff["500", "T"]["transcript_id"] == "NM_5"
 
 
 def test_1289_unannotated_vcf_leaves_the_new_columns_empty(tmp_path):
+    from .test_vcf_table import _rows
+
     record = _record("chr1", "100", ".", "A", "G", "30", "PASS", ".", "GT", "0/1")
     row = _rows([record])["100", "G"]
     new = ("transcript_id", *READ_COLUMNS, "gnomad_popmax_af", "gnomad_nhomalt")
@@ -665,8 +684,9 @@ def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
         first / "gnomad_annotated.vcf.gz", want_pairs=True
     )
     assert len(first_pairs) == 1
-    assert first_pairs[0][0] == pytest.approx(0.08)
-    assert first_pairs[0][1] == 12
+    popmax_vec, nhomalt_vec = first_pairs[0]
+    assert len(popmax_vec) == 1 and popmax_vec[0] == pytest.approx(0.08)
+    assert nhomalt_vec == (12,)
     header, keys, _ = _read_gnomad_tags(second / "gnomad_annotated.vcf.gz")
     defined = {tag for tag in ("GNOMAD_AF", "GNOMAD_POPMAX_AF", "GNOMAD_NHOMALT")
                if f"##INFO=<ID={tag}," in header}  # fmt: skip
