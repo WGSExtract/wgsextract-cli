@@ -2,20 +2,35 @@
 
 import os
 import random
+import shlex
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import parse_wgsextract, run_wgsextract
-from tests.fake_tool_launchers import python_tool
+from tests._vcf_cli_helpers import cached_lazy_parser, fast_run_wgsextract
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.utils import UsageError, run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 TAGS = "\tMM:Z:C+m,0,1;\tML:B:C,255,128"
+
+
+def _copy_bam(src: str | Path, dst: Path) -> str:
+    """Copy a BAM and its .bam.bai sidecar into a test directory."""
+    src_path = Path(src)
+    shutil.copy2(src_path, dst)
+    bai = Path(f"{src_path}.bai")
+    if bai.exists():
+        shutil.copy2(bai, Path(f"{dst}.bai"))
+    return str(dst)
 
 
 def _revcomp(seq: str) -> str:
@@ -27,11 +42,22 @@ def _view(path, *opts):
     return [line.split("\t") for line in out.stdout.splitlines()]
 
 
-@pytest.fixture
-def genome(tmp_path):
+@pytest.fixture(scope="module")
+def genome(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("align-read-files-genome")
     rng = random.Random(447)
     seq = "".join(rng.choice("ACGT") for _ in range(8000))
-    return seq, write_fasta(tmp_path / "ref.fa", {"chr1": seq})
+    return seq, write_fasta(root / "ref.fa", {"chr1": seq})
+
+
+@pytest.fixture(scope="module")
+def bwa_ref(tmp_path_factory: pytest.TempPathFactory, genome):
+    _, ref = genome
+    root = tmp_path_factory.mktemp("align-read-files-bwa-ref")
+    dst = root / "ref.fa"
+    for path in ref.parent.glob("ref.fa*"):
+        shutil.copy2(path, root / path.name)
+    return dst
 
 
 def _hifi_bam(tmp_path, seq, name="hifi.bam", read_group="@RG\tID:r\tPL:PACBIO\tSM:s"):
@@ -48,16 +74,155 @@ def _hifi_bam(tmp_path, seq, name="hifi.bam", read_group="@RG\tID:r\tPL:PACBIO\t
     return bam, reads
 
 
+@pytest.fixture(scope="module")
+def shared_hifi_bam(tmp_path_factory: pytest.TempPathFactory, genome):
+    seq, _ = genome
+    return _hifi_bam(tmp_path_factory.mktemp("align-read-files-hifi"), seq)
+
+
+@pytest.fixture(scope="module")
+def short_read_bam(tmp_path_factory: pytest.TempPathFactory, genome):
+    seq, _ = genome
+    records = []
+    for i, start in enumerate((1000, 3000, 5000)):
+        r1, r2 = seq[start : start + 100], _revcomp(seq[start + 200 : start + 300])
+        records += [
+            f"p{i}\t77\t*\t0\t0\t*\t*\t0\t0\t{r1}\t{'I' * 100}",
+            f"p{i}\t141\t*\t0\t0\t*\t*\t0\t0\t{r2}\t{'I' * 100}",
+        ]
+    root = tmp_path_factory.mktemp("align-read-files-short")
+    return sam_to_bam(["@RG\tID:r\tPL:ILLUMINA\tSM:s", *records], root / "s.bam")
+
+
+@pytest.fixture(scope="module")
+def fake_pbmm2_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """pbmm2 is an optional PacBio tool: this one maps with the real minimap2
+    and, like pbmm2, reads only BAM, FASTQ and FASTA."""
+    bindir = tmp_path_factory.mktemp("fake-pbmm2-bin")
+    samtools = shlex.quote(shutil.which("samtools") or "samtools")
+    minimap2 = shlex.quote(shutil.which("minimap2") or "minimap2")
+    script = bindir / "pbmm2"
+    script.write_text(
+        f"""#!/bin/sh
+set -eu
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+    echo "pbmm2 1.13.0"
+    exit 0
+fi
+if [ "$#" -lt 4 ] || [ "$1" != "align" ]; then
+    echo "pbmm2: unexpected args: $*" >&2
+    exit 2
+fi
+ref="$2"
+reads="$3"
+out="$4"
+case "$ref" in
+    ""|-*)
+        echo "pbmm2: invalid ref operand: $ref" >&2
+        exit 2
+        ;;
+esac
+case "$reads" in
+    ""|-*)
+        echo "pbmm2: invalid reads operand: $reads" >&2
+        exit 2
+        ;;
+esac
+case "$out" in
+    ""|-*)
+        echo "pbmm2: invalid out operand: $out" >&2
+        exit 2
+        ;;
+esac
+shift 4
+median_filter=0
+unmapped=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --sort)
+            shift
+            ;;
+        --preset|--sample|--rg|-j)
+            if [ $# -lt 2 ]; then
+                echo "pbmm2: missing value for $1" >&2
+                exit 2
+            fi
+            case "$2" in
+                ""|-*)
+                    echo "pbmm2: invalid value for $1: $2" >&2
+                    exit 2
+                    ;;
+            esac
+            shift 2
+            ;;
+        --median-filter)
+            median_filter=1
+            shift
+            ;;
+        --unmapped)
+            unmapped=1
+            shift
+            ;;
+        *)
+            echo "pbmm2: unknown flag: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+case "$reads" in
+    *.cram|*.CRAM|*.sam|*.SAM)
+        echo "pbmm2: unsupported input file type: $reads" >&2
+        exit 1
+        ;;
+    *.fq|*.FQ|*.fastq|*.FASTQ)
+        if [ "$median_filter" -eq 1 ]; then
+            if [ "$unmapped" -eq 1 ]; then
+                head -n 4 "$reads" | {minimap2} -ax map-hifi -t 1 "$ref" - | {samtools} sort -o "$out" -
+            else
+                head -n 4 "$reads" | {minimap2} -ax map-hifi -t 1 "$ref" - | {samtools} view -u -F 4 - | {samtools} sort -o "$out" -
+            fi
+        else
+            if [ "$unmapped" -eq 1 ]; then
+                {minimap2} -ax map-hifi -t 1 "$ref" "$reads" | {samtools} sort -o "$out" -
+            else
+                {minimap2} -ax map-hifi -t 1 "$ref" "$reads" | {samtools} view -u -F 4 - | {samtools} sort -o "$out" -
+            fi
+        fi
+        ;;
+    *)
+        if [ "$unmapped" -eq 1 ]; then
+            {samtools} fastq "$reads" | {minimap2} -ax map-hifi -t 1 "$ref" - | {samtools} sort -o "$out" -
+        else
+            {samtools} fastq "$reads" | {minimap2} -ax map-hifi -t 1 "$ref" - | {samtools} view -u -F 4 - | {samtools} sort -o "$out" -
+        fi
+        ;;
+esac
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    script.chmod(0o755)
+    return bindir
+
+
+def _use_fake_pbmm2(fake_pbmm2_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", f"{fake_pbmm2_bin}{os.pathsep}{os.environ['PATH']}")
+    clear_tool_caches()
+
+
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("platform", ["hifi", "clr", "pacbio"])
-def test_minimap2_aligns_long_reads_from_a_bam(tmp_path, genome, platform):
+def test_minimap2_aligns_long_reads_from_a_bam(
+    tmp_path, genome, shared_hifi_bam, platform
+):
     """#447: minimap2 was handed the BAM itself unless the reads were ONT and
     failed with 'failed to parse the FASTA/FASTQ record'."""
     seq, ref = genome
-    bam, reads = _hifi_bam(tmp_path, seq)
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
     out = tmp_path / "out"
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", bam, "--platform", platform, "--aligner", "minimap2",
         "--ref", str(ref), "--outdir", str(out), "--threads", "1",
         "--memory", "256M",
@@ -70,44 +235,12 @@ def test_minimap2_aligns_long_reads_from_a_bam(tmp_path, genome, platform):
     assert all("MM:Z:C+m,0,1;" in r[11:] for r in primary)
 
 
-def _fake_pbmm2(tmp_path, monkeypatch):
-    """pbmm2 is an optional PacBio tool: this one maps with the real minimap2
-    and, like pbmm2, reads only BAM, FASTQ and FASTA."""
-    tools = {t: shutil.which(t) for t in ("samtools", "minimap2")}
-    python_tool(
-        tmp_path / "bin",
-        "pbmm2",
-        f"""import subprocess, sys
-from pathlib import Path
-T = {tools!r}
-_, ref, reads, out = sys.argv[1:5]
-if reads.lower().endswith((".cram", ".sam")):
-    sys.exit("pbmm2: unsupported input file type: " + reads)
-if reads.lower().endswith((".fq", ".fastq")):
-    fq = Path(reads).read_bytes()
-    if "--median-filter" in sys.argv:
-        fq = b"".join(fq.splitlines(keepends=True)[:4])
-else:
-    fq = subprocess.run([T["samtools"], "fastq", reads], capture_output=True, check=True).stdout
-sam = subprocess.run([T["minimap2"], "-ax", "map-hifi", "-t", "1", ref, "-"], input=fq,
-                     capture_output=True, check=True)
-records = sam.stdout
-if "--unmapped" not in sys.argv:
-    records = b"".join(line for line in records.splitlines(keepends=True)
-                       if line.startswith(b"@") or not int(line.split(b"\\t")[1]) & 4)
-subprocess.run([T["samtools"], "sort", "-o", out, "-"], input=records, check=True)
-""",
-    )
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    clear_tool_caches()
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="pbmm2 has no Windows build")
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("platform", ["hifi", "clr"])
 @pytest.mark.parametrize("record_limit", [None, 1])
 def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
-    tmp_path, genome, monkeypatch, platform, record_limit
+    tmp_path, genome, fake_pbmm2_bin, monkeypatch, platform, record_limit
 ):
     """FASTQ inputs must retain unmapped reads and avoid median filtering even
     when prefix validation samples instead of recounting."""
@@ -121,7 +254,7 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
         f"@movie/1/1000_2000\n{'N' * 1000}\n+\n{'I' * 1000}\n",
         encoding="utf-8",
     )
-    _fake_pbmm2(tmp_path, monkeypatch)
+    _use_fake_pbmm2(fake_pbmm2_bin, monkeypatch)
     seen_cmds: list[list[str]] = []
     if record_limit is not None:
         monkeypatch.setattr(
@@ -154,15 +287,18 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pbmm2 has no Windows build")
 @needs_tools("samtools", "minimap2")
-def test_pbmm2_aligns_a_pacbio_bam_without_a_platform(tmp_path, genome, monkeypatch):
+def test_pbmm2_aligns_a_pacbio_bam_without_a_platform(
+    tmp_path, genome, shared_hifi_bam, fake_pbmm2_bin, monkeypatch
+):
     """pbmm2 reads a PacBio BAM itself, so the short-read refusal must not
     stop 'align --r1 x.bam --aligner pbmm2' when --platform is left out."""
-    seq, ref = genome
-    bam, reads = _hifi_bam(tmp_path, seq)
-    _fake_pbmm2(tmp_path, monkeypatch)
+    _, ref = genome
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
+    _use_fake_pbmm2(fake_pbmm2_bin, monkeypatch)
     out = tmp_path / "out"
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", bam, "--aligner", "pbmm2", "--ref", str(ref),
         "--outdir", str(out), "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -176,27 +312,21 @@ def test_pbmm2_aligns_a_pacbio_bam_without_a_platform(tmp_path, genome, monkeypa
 @pytest.mark.parametrize(
     "aligner", [["--aligner", "minimap2", "--preset", "sr"], ["--aligner", "bwa"]]
 )
-def test_short_reads_in_a_bam_are_sent_to_realign(tmp_path, genome, aligner):
+def test_short_reads_in_a_bam_are_sent_to_realign(
+    tmp_path, bwa_ref, short_read_bam, aligner
+):
     """#447: a short-read BAM --r1 reached minimap2 or bwa as if it were FASTQ.
     align refuses it before writing anything, and the realign it names works."""
-    seq, ref = genome
-    records = []
-    for i, start in enumerate((1000, 3000, 5000)):
-        r1, r2 = seq[start : start + 100], _revcomp(seq[start + 200 : start + 300])
-        records += [
-            f"p{i}\t77\t*\t0\t0\t*\t*\t0\t0\t{r1}\t{'I' * 100}",
-            f"p{i}\t141\t*\t0\t0\t*\t*\t0\t0\t{r2}\t{'I' * 100}",
-        ]
-    bam = sam_to_bam(["@RG\tID:r\tPL:ILLUMINA\tSM:s", *records], tmp_path / "s.bam")
+    bam = _copy_bam(short_read_bam, tmp_path / "s.bam")
     out = tmp_path / "out"
-    common = ["--ref", str(ref), "--outdir", str(out), "--threads", "1",
+    common = ["--ref", str(bwa_ref), "--outdir", str(out), "--threads", "1",
               "--memory", "256M"]  # fmt: skip
 
     with pytest.raises(UsageError, match=r"wgsextract reads realign --input"):
-        run_wgsextract("reads", "align", "--r1", bam, *aligner, *common)
+        fast_run_wgsextract("reads", "align", "--r1", bam, *aligner, *common)
     assert not out.exists() or not any(out.iterdir())
 
-    run_wgsextract("reads", "realign", "--input", bam, *common, "--no-preflight")
+    fast_run_wgsextract("reads", "realign", "--input", bam, *common, "--no-preflight")
 
     (aligned,) = out.glob("*_aligned.bam")
     mapped = _view(aligned, "-F", "0x90c")  # primary, mate mapped
@@ -223,13 +353,19 @@ def test_genome_workspace_of_pacbio_reads_aligns(
     bam, reads = _hifi_bam(tmp_path, seq, name, rg)
     library = tmp_path / "genomes"
     (library / "sample").mkdir(parents=True)
-    shutil.copy(bam, library / "sample" / name)
+    shutil.copy2(bam, library / "sample" / name)
+    if Path(f"{bam}.bai").exists():
+        shutil.copy2(f"{bam}.bai", library / "sample" / f"{name}.bai")
     settings["genome_library"] = str(library)
     out = tmp_path / "out"
 
-    args, explicit = parse_wgsextract(
-        "--genome", "sample", "reads", "align", "--aligner", "minimap2", "--ref", str(ref),
-        "--outdir", str(out), "--threads", "1", "--memory", "256M",
+    args, explicit = parse_args(
+        *cached_lazy_parser(),
+        [
+            "--genome", "sample", "reads", "align", "--aligner", "minimap2",
+            "--ref", str(ref), "--outdir", str(out), "--threads", "1",
+            "--memory", "256M",
+        ],
     )  # fmt: skip
     apply_genome_selection(args, explicit)
     args.func(args)
@@ -257,7 +393,7 @@ def test_long_reads_in_fasta_keep_their_missing_qualities(tmp_path, genome, plat
     )
     out = tmp_path / "out"
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", str(fasta), "--platform", platform,
         "--aligner", "minimap2", "--ref", str(ref), "--outdir", str(out),
         "--threads", "1", "--memory", "256M",
@@ -296,14 +432,14 @@ def test_a_cram_of_long_reads_decodes_with_its_own_reference(
               "--memory", "256M"]  # fmt: skip
 
     with pytest.raises(UsageError, match=r"--input-ref"):
-        run_wgsextract("reads", "align", "--r1", cram, "--ref", other, "--outdir",
-                       str(tmp_path / "refused"), *common)  # fmt: skip
+        fast_run_wgsextract("reads", "align", "--r1", cram, "--ref", other, "--outdir",
+                            str(tmp_path / "refused"), *common)  # fmt: skip
     assert not (tmp_path / "refused").exists()
 
     for target, opts in (("chr1", ["--ref", ref]),
                          ("chrA", ["--ref", other, "--input-ref", ref])):  # fmt: skip
         out = tmp_path / target
-        run_wgsextract(
+        fast_run_wgsextract(
             "reads", "align", "--r1", cram, *opts, "--outdir", str(out), *common
         )
 
@@ -317,25 +453,26 @@ def test_a_cram_of_long_reads_decodes_with_its_own_reference(
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("suffix", [".sam", ".cram"])
 def test_pacbio_reads_pbmm2_cannot_read_align_with_minimap2(
-    tmp_path, genome, monkeypatch, suffix
+    tmp_path, genome, shared_hifi_bam, fake_pbmm2_bin, monkeypatch, suffix
 ):
     """#460 re-review: --aligner auto picked pbmm2 for PacBio reads in a CRAM
     or SAM, which pbmm2 can't read. auto now takes minimap2, which decodes them
     with samtools; an explicit --aligner pbmm2 is refused before any output."""
-    seq, ref = genome
-    bam, reads = _hifi_bam(tmp_path, seq)
+    _, ref = genome
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
     path = str(tmp_path / f"hifi{suffix}")
     run_command(["samtools", "view", "-h", "-T", str(ref), "-o", path, bam]
                 + (["-C"] if suffix == ".cram" else []))  # fmt: skip
-    _fake_pbmm2(tmp_path, monkeypatch)
+    _use_fake_pbmm2(fake_pbmm2_bin, monkeypatch)
     common = ["--ref", str(ref), "--threads", "1", "--memory", "256M"]
 
     with pytest.raises(UsageError, match="pbmm2 reads BAM"):
-        run_wgsextract("reads", "align", "--r1", path, "--aligner", "pbmm2",
-                       "--outdir", str(tmp_path / "refused"), *common)  # fmt: skip
+        fast_run_wgsextract("reads", "align", "--r1", path, "--aligner", "pbmm2",
+                            "--outdir", str(tmp_path / "refused"), *common)  # fmt: skip
     assert not (tmp_path / "refused").exists()
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", path, "--outdir", str(tmp_path / "out"), *common
     )
 
