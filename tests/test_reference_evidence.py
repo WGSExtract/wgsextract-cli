@@ -30,6 +30,7 @@ from wgsextract_cli.core.reference_evidence import (
     Span,
     State,
 )
+from wgsextract_cli.core.results import manifest_base_dir
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.main import main
@@ -71,16 +72,19 @@ def _write_bam(lines: list[str], bam_path: Path) -> str:
     return sam_to_bam(lines, bam_path)
 
 
-def _rewrite_paths(value: Any, old_prefix: str, new_prefix: str) -> Any:
+def _rewrite_paths(value: Any, old_prefixes: tuple[str, ...], new_prefix: str) -> Any:
     if isinstance(value, str):
-        if value.startswith(old_prefix):
-            return new_prefix + value[len(old_prefix) :]
+        for old_prefix in old_prefixes:
+            if value == old_prefix:
+                return new_prefix
+            if value.startswith(old_prefix) and value[len(old_prefix)] in ("/", "\\"):
+                return new_prefix + value[len(old_prefix) :]
         return value
     if isinstance(value, list):
-        return [_rewrite_paths(item, old_prefix, new_prefix) for item in value]
+        return [_rewrite_paths(item, old_prefixes, new_prefix) for item in value]
     if isinstance(value, dict):
         return {
-            key: _rewrite_paths(val, old_prefix, new_prefix)
+            key: _rewrite_paths(val, old_prefixes, new_prefix)
             for key, val in value.items()
         }
     return value
@@ -88,9 +92,19 @@ def _rewrite_paths(value: Any, old_prefix: str, new_prefix: str) -> Any:
 
 def _copy_woman_gvcf(src_dir: Path, dst_dir: Path) -> None:
     """Copy a cached gVCF call output directory with isolated manifest paths."""
-    old_prefix = str(src_dir)
-    old_resolved = str(src_dir.resolve())
+    meta = json.loads((src_dir / "_result_roles.json").read_text(encoding="utf-8"))
+    base_prefixes = {
+        str(src_dir),
+        str(src_dir.resolve()),
+        *(
+            str(p)
+            for p in (meta.get("build_root"), meta.get("build_root_resolved"))
+            if p
+        ),
+    }
     new_prefix = str(dst_dir)
+    dst_resolved = dst_dir.resolve()
+    copied_manifests: list[Path] = []
     for src in src_dir.rglob("*"):
         rel = src.relative_to(src_dir)
         if rel.name in {"complete", "_result_roles.json"}:
@@ -102,18 +116,30 @@ def _copy_woman_gvcf(src_dir: Path, dst_dir: Path) -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.name.endswith(".manifest.json"):
             doc = json.loads(src.read_text(encoding="utf-8"))
-            doc = _rewrite_paths(doc, old_prefix, new_prefix)
-            if old_resolved != old_prefix:
-                doc = _rewrite_paths(doc, old_resolved, new_prefix)
+            prefixes = set(base_prefixes)
+            if isinstance(recorded_manifest := doc.get("manifest"), str):
+                recorded_root = manifest_base_dir(recorded_manifest)
+                prefixes.add(str(recorded_root))
+            ordered = tuple(sorted(prefixes, key=len, reverse=True))
+            doc = _rewrite_paths(doc, ordered, new_prefix)
             dst.write_text(json.dumps(doc), encoding="utf-8")
+            copied_manifests.append(dst)
         elif src.suffix == ".toml":
             text = src.read_text(encoding="utf-8")
-            text = text.replace(old_prefix, new_prefix)
-            if old_resolved != old_prefix:
-                text = text.replace(old_resolved, new_prefix)
+            for old_prefix in sorted(base_prefixes, key=len, reverse=True):
+                text = text.replace(old_prefix, new_prefix)
             dst.write_text(text, encoding="utf-8")
         else:
             shutil.copy2(src, dst)
+    assert copied_manifests
+    for manifest_path in copied_manifests:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(doc.get("manifest"), str):
+            assert Path(doc["manifest"]).resolve() == manifest_path.resolve()
+        for output in doc.get("outputs") or []:
+            out_path = Path(output["path"]).resolve()
+            assert out_path.is_file()
+            assert out_path.is_relative_to(dst_resolved)
 
 
 def _read(name: str, chrom: str, start: int, mapq: int, cigar: str, bases: str) -> str:
@@ -130,10 +156,12 @@ def woman(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     unique; chrY has reads but ploidy 0 for a woman."""
 
     def build(root: Path) -> None:
+        sample_dir = root / "reference evidence"
+        sample_dir.mkdir(parents=True, exist_ok=True)
         rng = random.Random(863)
         seq = "".join(rng.choice("ACGT") for _ in range(3000))
         seq = seq[:499] + "G" + seq[500:]
-        ref = write_fasta(root / "ref.fa", {"chr20": seq, "chrY": seq})
+        ref = write_fasta(sample_dir / "ref.fa", {"chr20": seq, "chrY": seq})
         reads = []
         for chrom in ("chr20", "chrY"):
             for i in range(300):
@@ -153,25 +181,26 @@ def woman(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
         lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr20\tLN:3000"]
         lines += ["@SQ\tSN:chrY\tLN:3000", "@RG\tID:r\tSM:s"]
         lines += [_read(f"r{n}", *read) for n, read in enumerate(reads)]
-        bam = _write_bam(lines, root / "woman.bam")
+        bam = _write_bam(lines, sample_dir / "woman.bam")
         run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
         assert ref.is_file()
 
     cached = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "reference-evidence-woman"),
-        b"woman-bam-v1",
+        b"woman-bam-v2-spaces",
         source_files=(_THIS_FILE,),
         tools=("samtools",),
         names=(
-            "ref.fa",
-            "ref.fa.fai",
-            "woman.bam",
-            "woman.bam.bai",
-            "wgsextract.sample.toml",
+            "reference evidence/ref.fa",
+            "reference evidence/ref.fa.fai",
+            "reference evidence/woman.bam",
+            "reference evidence/woman.bam.bai",
+            "reference evidence/wgsextract.sample.toml",
         ),
         build=build,
     )
-    return str(cached / "woman.bam"), str(cached / "ref.fa")
+    sample_dir = cached / "reference evidence"
+    return str(sample_dir / "woman.bam"), str(sample_dir / "ref.fa")
 
 
 @pytest.fixture(scope="module")
@@ -184,12 +213,16 @@ def woman_gvcf(
         with pytest.MonkeyPatch.context() as mp:
             install_tool_version_cache(mp)
             result = _snp(woman, root, "gvcf")
-        roles = {Path(o.path).name: o.role for o in result.outputs}
-        (root / "_result_roles.json").write_text(json.dumps(roles), encoding="utf-8")
+        meta = {
+            "roles": {Path(o.path).name: o.role for o in result.outputs},
+            "build_root": str(root),
+            "build_root_resolved": str(root.resolve()),
+        }
+        (root / "_result_roles.json").write_text(json.dumps(meta), encoding="utf-8")
 
     return atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "reference-evidence-gvcf"),
-        f"woman-gvcf-v2:{woman[0]}:{woman[1]}".encode(),
+        f"woman-gvcf-v3:{woman[0]}:{woman[1]}".encode(),
         source_files=(_THIS_FILE,),
         tools=("samtools", "bcftools", "tabix"),
         names=(
@@ -297,7 +330,8 @@ def test_reference_evidence_gap_keeps_callable_uncovered_and_failed_distinct(
     """Issue #863: a variant-only VCF can't tell confident reference from a
     coverage gap or reads that map anywhere; the gVCF must keep them apart,
     and never claim the bases of an indel as reference."""
-    roles = json.loads((woman_gvcf / "_result_roles.json").read_text(encoding="utf-8"))
+    meta = json.loads((woman_gvcf / "_result_roles.json").read_text(encoding="utf-8"))
+    roles = meta["roles"]
     assert roles["woman_snp.indel.g.vcf.gz"] == ROLE
     assert roles["woman_snp.indel.g.vcf.gz.tbi"] == INDEX_ROLE
     plain = _snp(woman, tmp_path / "plain", "none")

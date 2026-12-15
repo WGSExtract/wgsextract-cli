@@ -287,8 +287,8 @@ def _tiny_bam(tmp_path: Path) -> tuple[Path, Path]:
     """A one-read BAM on a 100 bp chr1, and its reference."""
     seq = "ACGT" * 25
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8")
-    Path(f"{ref}.fai").write_text("chr1\t100\t6\t100\t101\n", encoding="ascii")
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
+    Path(f"{ref}.fai").write_bytes(b"chr1\t100\t6\t100\t101\n")
     bam_path = tmp_path / "tiny.bam"
     if _pysam is not None:
         header = {
@@ -700,21 +700,22 @@ def _cached_batched_header_sample(
         )
         reference = root / "header.fa"
         if _pysam is not None:
-            fasta_parts: list[str] = []
+            fasta_parts: list[bytes] = []
             fai_parts: list[str] = []
             offset = 0
             for name, seq in sequences.items():
-                hdr = f">{name}\n"
+                hdr = f">{name}\n".encode()
                 fasta_parts.append(hdr)
                 offset += len(hdr)
-                seq_len = len(seq)
+                seq_bytes = seq.encode()
+                seq_len = len(seq_bytes)
                 fai_parts.append(
                     f"{name}\t{seq_len}\t{offset}\t{seq_len}\t{seq_len + 1}\n"
                 )
-                fasta_parts.append(f"{seq}\n")
+                fasta_parts.append(seq_bytes + b"\n")
                 offset += seq_len + 1
-            reference.write_text("".join(fasta_parts), encoding="utf-8")
-            Path(f"{reference}.fai").write_text("".join(fai_parts), encoding="ascii")
+            reference.write_bytes(b"".join(fasta_parts))
+            Path(f"{reference}.fai").write_bytes("".join(fai_parts).encode("ascii"))
             header = {
                 "HD": {"VN": "1.6", "SO": "coordinate"},
                 "SQ": [{"SN": name, "LN": len(seq)} for name, seq in sequences.items()],

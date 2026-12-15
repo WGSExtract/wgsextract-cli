@@ -95,8 +95,8 @@ def grch37_y(path: Path, name: str) -> Path:
         if tail:
             stream.write(_A_CHUNK[:tail])
         stream.write(b"\n")
-    Path(f"{path}.fai").write_text(
-        f"{name}\t{Y37}\t{len(header)}\t{Y37}\t{Y37 + 1}\n", encoding="ascii"
+    Path(f"{path}.fai").write_bytes(
+        f"{name}\t{Y37}\t{len(header)}\t{Y37}\t{Y37 + 1}\n".encode("ascii")
     )
     return path
 

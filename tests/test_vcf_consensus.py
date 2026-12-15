@@ -57,19 +57,20 @@ def _vcf_body(vcf: str) -> str:
 
 
 def _write_ref_with_fai(ref_path: Path, contigs: tuple[str, ...], seq: str) -> None:
-    lines: list[str] = []
+    chunks: list[bytes] = []
     fai_lines: list[str] = []
     offset = 0
-    seq_len = len(seq)
+    seq_bytes = seq.encode()
+    seq_len = len(seq_bytes)
     for contig in contigs:
-        header = f">{contig}\n"
-        lines.append(header)
-        offset += len(header)
+        header_bytes = f">{contig}\n".encode()
+        chunks.append(header_bytes)
+        offset += len(header_bytes)
         fai_lines.append(f"{contig}\t{seq_len}\t{offset}\t{seq_len}\t{seq_len + 1}\n")
-        lines.append(f"{seq}\n")
+        chunks.append(seq_bytes + b"\n")
         offset += seq_len + 1
-    ref_path.write_text("".join(lines), encoding="utf-8")
-    Path(f"{ref_path}.fai").write_text("".join(fai_lines), encoding="ascii")
+    ref_path.write_bytes(b"".join(chunks))
+    Path(f"{ref_path}.fai").write_bytes("".join(fai_lines).encode("ascii"))
 
 
 # 1-based position p holds "ACGT"[(p - 1) % 4]: T at 12 and 16, C at 10.
