@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
+import threading
+import time
 from dataclasses import asdict
 
 import pytest
+from jsonschema import ValidationError
 
-from wgsextract_cli.core import download_progress
+from tests.server_contract_validation import validate as validate_server_contract
+from wgsextract_cli.core import download_progress, operation_signals
 from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     PercentProgressLogger,
@@ -17,6 +22,7 @@ from wgsextract_cli.core.download_progress import (
     require_http_url,
 )
 from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.server import worker as server_worker
 
 
 @pytest.mark.parametrize("resource_size", [150, None])
@@ -285,3 +291,196 @@ def test_copy_response_to_file_emits_smoothed_bytes_per_second_on_progress_event
         serialized = {k: v for k, v in asdict(event).items() if v is not None}
         assert serialized["bytes_per_second"] == event.bytes_per_second
     assert any("MB/s" in record.getMessage() for record in caplog.records)
+
+
+def test_transfer_rate_tracker_expires_rate_after_full_stalled_window() -> None:
+    tracker = TransferRateTracker(
+        initial_bytes=0, started_at=0.0, window_seconds=5.0, ema_alpha=0.35
+    )
+    for second in range(1, 6):
+        rate = tracker.update(second * 10_000_000, now=float(second))
+        assert rate == pytest.approx(10_000_000.0, rel=1e-6)
+
+    # Partial quiet spell (< 5s) still smooths, then >= 5s with zero new bytes expires cleanly to None.
+    assert tracker.update(50_000_000, now=9.0) is not None
+    assert tracker.update(50_000_000, now=10.0) is None
+    assert tracker.update(50_000_000, now=15.0) is None
+
+    # Resuming after a stall seeds cleanly from the new transfer rate without pre-stall EMA bias.
+    resumed = tracker.update(54_000_000, now=17.0)
+    assert resumed == pytest.approx(2_000_000.0, rel=1e-6)
+
+
+def test_copy_response_to_file_expires_rate_and_eta_while_read_is_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(download_progress, "RATE_MIN_ELAPSED_SECONDS", 0.01)
+    monkeypatch.setattr(download_progress, "RATE_WINDOW_SECONDS", 0.08)
+    monkeypatch.setattr(download_progress, "STALL_CHECK_INTERVAL_SECONDS", 0.02)
+
+    release_stall = threading.Event()
+    saw_measured = threading.Event()
+    saw_expired = threading.Event()
+    events: list[operation_signals.ProgressEvent] = []
+
+    def on_progress(event: operation_signals.ProgressEvent) -> None:
+        events.append(event)
+        if event.bytes_per_second is not None and event.eta_s is not None:
+            saw_measured.set()
+        elif (
+            saw_measured.is_set()
+            and event.bytes_per_second is None
+            and event.eta_s is None
+        ):
+            saw_expired.set()
+            release_stall.set()
+
+    class StallingResponse:
+        def __init__(self) -> None:
+            self._step = 0
+
+        def info(self) -> dict[str, str]:
+            return {"Content-Length": "4000"}
+
+        def read(self, size: int = -1) -> bytes:
+            self._step += 1
+            if self._step == 1:
+                return b"a" * 1000
+            if self._step == 2:
+                time.sleep(0.03)
+                return b"b" * 1000
+            if self._step == 3:
+                # Block until the stall watchdog expires rate + ETA while read() is blocked.
+                assert release_stall.wait(timeout=5.0), (
+                    "stall watchdog never expired rate"
+                )
+                return b"c" * 2000
+            return b""
+
+    threads_before = set(threading.enumerate())
+    output = io.BytesIO()
+    with bound(progress=on_progress):
+        copy_response_to_file(
+            StallingResponse(),
+            output,
+            progress_label="stalled.fa.gz",
+            chunk_size=1000,
+        )
+
+    assert output.getvalue() == (b"a" * 1000 + b"b" * 1000 + b"c" * 2000)
+    assert saw_measured.is_set()
+    assert saw_expired.is_set()
+    # Stall expiry event happened mid-transfer while read() was blocked at 2000/4000 bytes.
+    stalled_events = [
+        event
+        for event in events
+        if event.bytes_done == 2000
+        and event.bytes_per_second is None
+        and event.eta_s is None
+    ]
+    assert stalled_events
+    # Watchdog thread is always joined cleanly before returning.
+    assert set(threading.enumerate()) <= threads_before
+
+
+def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_schema(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from wgsextract_cli.core.results import CommandResult
+
+    def fake_run(
+        _params: object, *, progress: object, cancel: object, check: bool = False
+    ) -> object:
+        assert callable(progress)
+        with bound(progress=progress):
+            for bad in (float("nan"), float("inf"), float("-inf"), -1.0):
+                operation_signals.report(
+                    "download",
+                    "hs38.fa.gz",
+                    0.25,
+                    step="download:hs38.fa.gz",
+                    bytes_done=250,
+                    bytes_total=1000,
+                    bytes_per_second=bad,
+                )
+            operation_signals.report(
+                "download",
+                "hs38.fa.gz",
+                0.5,
+                step="download:hs38.fa.gz",
+                bytes_done=500,
+                bytes_total=1000,
+                bytes_per_second=42_300_000.0,
+                eta_s=18.0,
+            )
+        return CommandResult("ref download")
+
+    fake_op = type(
+        "_FakeOp",
+        (),
+        {
+            "name": "ref/download",
+            "command": "ref download",
+            "run": staticmethod(fake_run),
+        },
+    )()
+    monkeypatch.setattr(
+        "wgsextract_cli.server.job_invocation.recorded_invocation",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr("wgsextract_cli.server.operations.find", lambda _name: fake_op)
+    monkeypatch.setattr(
+        "wgsextract_cli.server.operations.params_from_json",
+        lambda _op, raw: raw,
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.server.operations.resolved_fastq_outputs",
+        lambda *_args, **_kwargs: (),
+    )
+
+    control_out = io.StringIO()
+    exit_code = server_worker._run(
+        {
+            "op": "ref/download",
+            "params": {},
+            "allowed": [str(tmp_path)],
+            "card": False,
+        },
+        io.StringIO(""),
+        control_out,
+    )
+    assert exit_code == 0
+
+    def forbid_non_standard_json(token: str) -> object:
+        raise AssertionError(f"worker emitted invalid JSON token {token!r}")
+
+    frames = [
+        json.loads(line, parse_constant=forbid_non_standard_json)
+        for line in control_out.getvalue().splitlines()
+        if line.strip()
+    ]
+    downloads = [
+        frame
+        for frame in frames
+        if frame.get("event") == "progress" and frame.get("stage") == "download"
+    ]
+    assert len(downloads) == 5
+    for bad_frame in downloads[:4]:
+        assert "bytes_per_second" not in bad_frame
+    assert downloads[4]["bytes_per_second"] == 42_300_000.0
+
+    # Every emitted progress frame conforms to the JobEvent contract (including minimum: 0).
+    for seq, frame in enumerate(downloads, 1):
+        event_payload = {
+            "seq": seq,
+            "type": "progress",
+            "time": "2026-12-15T00:00:00+00:00",
+            **{k: v for k, v in frame.items() if k != "event"},
+        }
+        validate_server_contract(event_payload, "JobEvent")
+
+    # Negative bytes_per_second is rejected by the regenerated JobProgress schema.
+    with pytest.raises(ValidationError):
+        validate_server_contract(
+            {"stage": "download", "bytes_per_second": -1.0}, "JobProgress"
+        )

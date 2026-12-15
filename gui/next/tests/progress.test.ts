@@ -3,6 +3,7 @@ import test from "node:test";
 import { decodeEvent, readProgress as readJobProgress } from "../src/jobs/api.ts";
 import { transferRate } from "../src/jobs/format.ts";
 import { readProgress } from "../src/library.ts";
+import { setLocale } from "../src/locale.ts";
 
 test("queued, unknown or invalid progress never renders as a measured zero", () => {
   for (const fraction of [null, "0.5", -0.5, 1.5]) {
@@ -80,9 +81,23 @@ test("job api readProgress and decodeEvent validate bytes_per_second", () => {
   });
 });
 
-test("transferRate formats download speed across units", () => {
-  assert.equal(transferRate(500), "500 bytes/s");
+test("transferRate formats download speed across units and locales", () => {
+  assert.equal(transferRate(500), "500 byte/s");
   assert.equal(transferRate(1_500), "1.5 kB/s");
   assert.equal(transferRate(42_300_000), "42.3 MB/s");
   assert.equal(transferRate(1_250_000_000), "1.3 GB/s");
+  assert.equal(transferRate(2_500_000_000_000), "2.5 TB/s");
+
+  try {
+    setLocale("fr");
+    assert.equal(transferRate(500).replace(/\s/g, " "), "500 o/s");
+    assert.equal(transferRate(42_300_000).replace(/\s/g, " "), "42,3 Mo/s");
+    assert.equal(transferRate(2_500_000_000_000).replace(/\s/g, " "), "2,5 To/s");
+
+    setLocale("de");
+    assert.equal(transferRate(500).replace(/\s/g, " "), "500 Byte/s");
+    assert.equal(transferRate(42_300_000).replace(/\s/g, " "), "42,3 MB/s");
+  } finally {
+    setLocale("en");
+  }
 });

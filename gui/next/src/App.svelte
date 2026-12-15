@@ -674,6 +674,7 @@
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
       {remote}
+      disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
       {remoteSignOut}
     />
   {/snippet}
@@ -928,6 +929,7 @@
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
               createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
+              disconnected={jobs.disconnected}
             />
           {/if}
           {#if editor}

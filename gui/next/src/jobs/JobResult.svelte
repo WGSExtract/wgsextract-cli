@@ -114,6 +114,7 @@
   const progress = $derived(job && store.progress(job));
   const transferSummary = $derived.by(() => {
     if (job?.status !== "running" || !progress) return "";
+    const stale = store.disconnected || pollError;
     const parts: string[] = [];
     if (numberReported(progress.bytes_done)) {
       parts.push(
@@ -123,10 +124,10 @@
         )
       );
     }
-    if (!store.disconnected && numberReported(progress.bytes_per_second) && progress.bytes_per_second > 0) {
+    if (!stale && numberReported(progress.bytes_per_second) && progress.bytes_per_second > 0) {
       parts.push(transferRate(progress.bytes_per_second));
     }
-    if (!store.disconnected && numberReported(progress.eta_s)) {
+    if (!stale && numberReported(progress.eta_s)) {
       parts.push(text.estimate(duration(progress.eta_s), progress.fraction_scope === "job"));
     }
     return parts.join(" · ");

@@ -11,8 +11,8 @@ async function openBrowser(t) {
 }
 
 test(
-  "download job cards and detail views show live network speed and omit it when absent, zero or stale",
-  { timeout: 45_000 },
+  "download job cards, detail views and library rows show live speed and hide it when absent, zero, stale or polling fails",
+  { timeout: 60_000 },
   async (t) => {
     const { page, url } = await openBrowser(t);
     page.setDefaultTimeout(15_000);
@@ -33,6 +33,7 @@ test(
       progress: {
         stage: "download",
         step: "download:hs38.fa.gz",
+        message: "hs38.fa.gz",
         fraction: 0.25,
         fraction_scope: "step",
         bytes_done: 250_000_000,
@@ -72,14 +73,56 @@ test(
         bytes_total: 2_000_000,
       },
     };
-    const jobs = [fastDownload, zeroSpeedDownload, noSpeedDownload];
+    const personDownload = {
+      id: "dl-person",
+      op: "reads/realign",
+      kind: "job",
+      status: "running",
+      created: "2026-12-15T00:00:03Z",
+      started: "2026-12-15T00:00:03Z",
+      inputs: { paths: ["/genomes/ada.cram"] },
+      origin: { surface: "person", people: ["ada"] },
+      progress: {
+        stage: "download",
+        message: "hs38.fa.gz",
+        fraction: 0.4,
+        fraction_scope: "step",
+        bytes_done: 400_000_000,
+        bytes_total: 1_000_000_000,
+        bytes_per_second: 42_300_000,
+        eta_s: 18,
+      },
+    };
+    const jobs = [fastDownload, zeroSpeedDownload, noSpeedDownload, personDownload];
     let disconnectList = false;
+    let detailPolls = 0;
 
     await page.route("**/api/next/settings", (route) =>
       route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })
     );
-    await page.route("**/v1/library?include_unlisted=1", (route) =>
-      route.fulfill({ json: { people: [], unassigned: [] } })
+    await page.route(/\/v1\/library(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: [
+                {
+                  id: "ada-cram",
+                  name: "ada.cram",
+                  kind: "CRAM",
+                  status: "ready",
+                  size_bytes: 20_000_000_000,
+                  location: "/genomes/ada.cram",
+                  active_job: "dl-person",
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
     );
     await page.route("**/api/next/jobs?*", (route) => {
       if (disconnectList) return route.abort();
@@ -92,7 +135,11 @@ test(
         body: ": keepalive\n\n",
       })
     );
-    await page.route("**/api/next/jobs/dl-fast?*", (route) => route.fulfill({ json: fastDownload }));
+    await page.route("**/api/next/jobs/dl-fast?*", (route) => {
+      detailPolls += 1;
+      if (detailPolls >= 2) return route.abort();
+      return route.fulfill({ json: fastDownload });
+    });
     await page.route("**/api/next/jobs/dl-fast/log*", (route) =>
       route.fulfill({ status: 200, headers: { "content-type": "text/plain" }, body: "" })
     );
@@ -103,7 +150,7 @@ test(
 
     const fastCard = downloads.getByRole("article", { name: /hs38/ });
     await fastCard.getByText("250 MB of 1 GB transferred", { exact: false }).waitFor();
-    await fastCard.getByText("42.3 MB/s", { exact: true }).waitFor();
+    await fastCard.getByText("42.3 MB/s", { exact: true }).waitFor(); // locator-guard: dynamic computed transfer rate
 
     // Absent or zero speed must never render a rate.
     const zeroCard = downloads.getByRole("article", { name: /example genome/i });
@@ -118,11 +165,26 @@ test(
     disconnectList = true;
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
     await page.getByText("Lost the connection to WGS Extract").waitFor();
-    assert.equal(await fastCard.getByText("42.3 MB/s").count(), 0);
+    assert.equal(await fastCard.getByText("42.3 MB/s").count(), 0); // locator-guard: dynamic computed transfer rate
 
-    // JobResult detail view shows transferred bytes and live speed when connected.
+    // JobResult detail view shows speed + ETA initially, then hides both if the detail poll fails while the list stays healthy.
     disconnectList = false;
     await page.goto(`${url}/next/jobs/dl-fast`);
-    await page.getByText("250 MB of 1 GB transferred · 42.3 MB/s", { exact: false }).waitFor();
+    const main = page.locator("main");
+    await main.getByText("250 MB of 1 GB transferred · 42.3 MB/s", { exact: false }).waitFor(); // locator-guard: dynamic computed transfer bytes and speed
+    await main.getByText("18 sec", { exact: false }).waitFor(); // locator-guard: dynamic computed ETA duration
+    await main.getByText("Couldn’t load this job.").waitFor();
+    await main.getByText("250 MB of 1 GB transferred", { exact: false }).waitFor();
+    assert.equal(await main.getByText("42.3 MB/s").count(), 0); // locator-guard: dynamic computed transfer rate
+    assert.equal(await main.getByText("18 sec").count(), 0); // locator-guard: dynamic computed ETA duration
+
+    // Library row JobProgress shows live speed while connected and hides it when disconnected.
+    await page.goto(`${url}/next/`);
+    const adaRow = page.getByRole("row", { name: /Ada/ });
+    await adaRow.getByText("42.3 MB/s", { exact: false }).waitFor(); // locator-guard: dynamic computed transfer rate
+    disconnectList = true;
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.getByRole("banner").getByRole("status").getByText("Disconnected", { exact: true }).waitFor();
+    assert.equal(await adaRow.getByText("42.3 MB/s").count(), 0); // locator-guard: dynamic computed transfer rate
   }
 );

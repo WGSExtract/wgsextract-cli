@@ -2032,7 +2032,8 @@
           "type": "integer"
         },
         "bytes_per_second": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "eta_s": {
           "type": "number"
@@ -2079,7 +2080,8 @@
           "type": "integer"
         },
         "bytes_per_second": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "eta_s": {
           "type": "number"

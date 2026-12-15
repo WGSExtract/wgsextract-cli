@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,6 +23,12 @@ class WorkingCopyUse:
     key: str
     bytes: int
     idle_hours: float
+
+
+def _sanitize_rate(value: float | None) -> float | None:
+    if value is None or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
 
 
 @dataclass(frozen=True)
@@ -48,6 +55,11 @@ class ProgressEvent:
     eta_s: float | None = None
     working_copy: WorkingCopyUse | None = None
     bytes_per_second: float | None = None
+
+    def __post_init__(self) -> None:
+        sanitized = _sanitize_rate(self.bytes_per_second)
+        if sanitized is not self.bytes_per_second:
+            object.__setattr__(self, "bytes_per_second", sanitized)
 
 
 class ProgressCallback(Protocol):
@@ -148,7 +160,7 @@ def report(
                 bytes_total=bytes_total,
                 eta_s=eta_s,
                 working_copy=working_copy,
-                bytes_per_second=bytes_per_second,
+                bytes_per_second=_sanitize_rate(bytes_per_second),
             )
         )
     except Exception:

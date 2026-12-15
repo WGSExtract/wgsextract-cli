@@ -56,6 +56,7 @@ SEGMENT_SIZE = 256 * 1024**2
 PARTIAL_LABEL = "download partial file"
 ATTEMPTS = 5
 TIMEOUT_SECONDS = 60
+PROGRESS_POLL_SECONDS = 2.0
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
@@ -441,7 +442,7 @@ def download_segmented(
             pending = futures
             while pending:
                 done, pending = wait_for_futures(
-                    pending, timeout=2, return_when=FIRST_EXCEPTION
+                    pending, timeout=PROGRESS_POLL_SECONDS, return_when=FIRST_EXCEPTION
                 )
                 for future in done:
                     future.result()  # raises the piece's error

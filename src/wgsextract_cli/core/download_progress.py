@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
 import time
 import urllib.parse
 from collections import deque
@@ -10,11 +11,17 @@ from collections.abc import Callable, Iterable
 from email.message import Message
 from typing import BinaryIO, Protocol
 
+from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.execution_context import context_thread
+
 ProgressCallback = Callable[[int, int, float], None]
 # Process-wide gate for HEAD size probes before segmented downloads (disabled in
 # tests/conftest.py so tests that mock urlopen stay off the network without
 # conftest importing core.ref_library.segmented).
 SEGMENTED_SIZE_PROBES_ENABLED: bool = True
+RATE_WINDOW_SECONDS: float = 5.0
+RATE_MIN_ELAPSED_SECONDS: float = 0.25
+STALL_CHECK_INTERVAL_SECONDS: float = 1.0
 
 
 def retryable_http_status(code: int) -> bool:
@@ -142,20 +149,27 @@ class TransferRateTracker:
         initial_bytes: int = 0,
         *,
         started_at: float | None = None,
-        window_seconds: float = 5.0,
-        min_elapsed: float = 0.25,
+        window_seconds: float | None = None,
+        min_elapsed: float | None = None,
         ema_alpha: float = 0.35,
     ) -> None:
-        if window_seconds <= 0:
+        resolved_window = (
+            RATE_WINDOW_SECONDS if window_seconds is None else window_seconds
+        )
+        resolved_min_elapsed = (
+            RATE_MIN_ELAPSED_SECONDS if min_elapsed is None else min_elapsed
+        )
+        if resolved_window <= 0:
             raise ValueError("window_seconds must be greater than zero")
-        if min_elapsed < 0:
+        if resolved_min_elapsed < 0:
             raise ValueError("min_elapsed must be non-negative")
         if not 0 < ema_alpha <= 1:
             raise ValueError("ema_alpha must be in (0, 1]")
         self._initial_bytes = max(0, initial_bytes)
         self._started_at = time.monotonic() if started_at is None else started_at
-        self._window_seconds = window_seconds
-        self._min_elapsed = min_elapsed
+        self._last_progress_at = self._started_at
+        self._window_seconds = resolved_window
+        self._min_elapsed = resolved_min_elapsed
         self._ema_alpha = ema_alpha
         self._samples: deque[tuple[float, int]] = deque([(self._started_at, 0)])
         self._ema: float | None = None
@@ -166,8 +180,11 @@ class TransferRateTracker:
         last_time, last_bytes = self._samples[-1]
         if timestamp < last_time:
             timestamp = last_time
+        progressed = transferred > last_bytes
+        if progressed:
+            self._last_progress_at = timestamp
         if timestamp == last_time:
-            if transferred > last_bytes:
+            if progressed:
                 self._samples[-1] = (timestamp, transferred)
         else:
             self._samples.append((timestamp, max(last_bytes, transferred)))
@@ -180,6 +197,11 @@ class TransferRateTracker:
 
         elapsed = timestamp - self._started_at
         if transferred <= 0 or elapsed < self._min_elapsed:
+            return None
+
+        if timestamp - self._last_progress_at >= self._window_seconds:
+            self._ema = None
+            self._samples = deque([(timestamp, transferred)])
             return None
 
         oldest_time, oldest_bytes = self._samples[0]
@@ -350,39 +372,72 @@ def copy_response_to_file(
     )
     last_report = start_time
     last_reported_bytes = bytes_downloaded
+    last_reported_rate: float | None = None
+    state_lock = threading.Lock()
+    stop_watchdog = threading.Event()
+    watchdog = None
+
+    def _watch_stall() -> None:
+        nonlocal last_reported_rate
+        while not stop_watchdog.wait(STALL_CHECK_INTERVAL_SECONDS):
+            with state_lock:
+                if last_reported_rate is None:
+                    continue
+                stalled_rate = rate_tracker.update(bytes_downloaded)
+                if stalled_rate is None:
+                    last_reported_rate = None
+                    report_transfer(progress_label, bytes_downloaded, total_size, None)
 
     report_transfer(progress_label, bytes_downloaded, total_size, None)
-    while True:
-        if cancel_event and cancel_event.is_set():
-            raise DownloadCancelled("Download cancelled by user.")
+    if (
+        execution_context.current().progress is not None
+        and STALL_CHECK_INTERVAL_SECONDS > 0
+    ):
+        watchdog = context_thread(target=_watch_stall, daemon=True)
+        watchdog.start()
+    try:
+        while True:
+            if cancel_event and cancel_event.is_set():
+                raise DownloadCancelled("Download cancelled by user.")
 
-        chunk = response.read(chunk_size)
-        if not chunk:
-            break
+            chunk = response.read(chunk_size)
+            if not chunk:
+                break
 
-        output.write(chunk)
-        bytes_downloaded += len(chunk)
-        now = time.monotonic()
-        rate = rate_tracker.update(bytes_downloaded, now)
-        speed = rate or 0.0
-        more_expected = (
-            bytes_downloaded < total_size
-            if total_size > 0
-            else content_length == 0 or bytes_downloaded - initial_size < content_length
-        )
-        # Emit the first in-progress chunk immediately so a transfer that stalls
-        # or cancels before 0.5 s does not remain reported at initial_size.
-        if now - last_report >= 0.5 or (
-            last_reported_bytes == initial_size and more_expected
-        ):
-            report_transfer(progress_label, bytes_downloaded, total_size, rate)
-            last_report = now
-            last_reported_bytes = bytes_downloaded
+            output.write(chunk)
+            now = time.monotonic()
+            with state_lock:
+                bytes_downloaded += len(chunk)
+                rate = rate_tracker.update(bytes_downloaded, now)
+                speed = rate or 0.0
+                more_expected = (
+                    bytes_downloaded < total_size
+                    if total_size > 0
+                    else content_length == 0
+                    or bytes_downloaded - initial_size < content_length
+                )
+                # Emit the first in-progress chunk immediately so a transfer that stalls
+                # or cancels before 0.5 s does not remain reported at initial_size, and
+                # emit as soon as the first smoothed transfer rate becomes available.
+                if (
+                    now - last_report >= 0.5
+                    or (last_reported_bytes == initial_size and more_expected)
+                    or (last_reported_rate is None and rate is not None)
+                ):
+                    report_transfer(progress_label, bytes_downloaded, total_size, rate)
+                    last_report = now
+                    last_reported_bytes = bytes_downloaded
+                    last_reported_rate = rate
+                current_bytes = bytes_downloaded
 
-        if progress_callback is not None:
-            progress_callback(bytes_downloaded, total_size, speed)
-        if default_progress is not None:
-            default_progress(bytes_downloaded, total_size, speed)
+            if progress_callback is not None:
+                progress_callback(current_bytes, total_size, speed)
+            if default_progress is not None:
+                default_progress(current_bytes, total_size, speed)
+    finally:
+        stop_watchdog.set()
+        if watchdog is not None:
+            watchdog.join()
 
     # http.client returns a short body without raising when the connection
     # closes early, so a cut-off download would otherwise look complete.
