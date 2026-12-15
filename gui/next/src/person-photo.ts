@@ -495,6 +495,28 @@ export async function loadPersonPhoto(
   return entry.url;
 }
 
+export async function fetchPersonPhotoBlob(
+  personId: string,
+  avatar: PersonAvatar,
+  remote: boolean,
+  signal: AbortSignal
+): Promise<Blob> {
+  const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+    credentials: "same-origin",
+    signal,
+    cache: "no-cache",
+  });
+  if (!response.ok) {
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
+  }
+  const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new LibraryError(404, "not_found");
+  }
+  return blob;
+}
+
 export async function uploadPersonPhoto(personId: string, file: File, signal: AbortSignal): Promise<PersonAvatar> {
   if (file.type === "image/svg+xml" || /\.svg$/i.test(file.name)) {
     throw new LibraryError(415, "unsupported_media_type");
