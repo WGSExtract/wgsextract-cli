@@ -25,6 +25,7 @@ async function withSexDetectApp(
   let releasePendingDetect = null;
   let pendingDetectMode = false;
   let customPostHandler = null;
+  let customDetailHandler = null;
 
   try {
     page = await context.newPage();
@@ -82,8 +83,12 @@ async function withSexDetectApp(
       return route.fulfill({ json: { jobs: jobList } });
     });
     await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
-    await page.route(/\/v1\/jobs\/[^/?]+$/, (route) => {
+    await page.route(/\/v1\/jobs\/[^/?]+$/, async (route) => {
       const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+      if (customDetailHandler) {
+        const handled = await customDetailHandler(route, id, jobDetailsById);
+        if (handled) return;
+      }
       const detail = jobDetailsById.get(id);
       if (detail) return route.fulfill({ json: detail });
       const found = jobList.find((j) => j.id === id);
@@ -202,6 +207,9 @@ async function withSexDetectApp(
       },
       setCustomPostHandler(handler) {
         customPostHandler = handler;
+      },
+      setCustomDetailHandler(handler) {
+        customDetailHandler = handler;
       },
       releasePending() {
         if (releasePendingDetect) {
@@ -483,7 +491,100 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.equal(await page.getByText("Determining sample sex…").count(), 0);
   });
 
-  // 8. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
+  // 8. Same-person manual-A / manual-B terminal-detail race: delay manual A's GET /v1/jobs/<idA>,
+  //    run and complete manual B on the SAME person (Toni -> Female), then release A's delayed
+  //    detail with Unknown -> B's Female result and clean status MUST remain intact!
+  await withSexDetectApp(browser, { remote: false, initialPeople }, async (page, ctrl) => {
+    let manualAId = null;
+    let releaseDetailA;
+    const detailARequested = new Promise((resolve) => {
+      ctrl.setCustomDetailHandler(async (route, id, detailsById) => {
+        if (id === manualAId) {
+          resolve();
+          await new Promise((r) => {
+            releaseDetailA = r;
+          });
+          await route.fulfill({
+            json: {
+              id,
+              op: "sample/detect-sex",
+              kind: "job",
+              status: "succeeded",
+              result: {
+                status: "ok",
+                metrics: { sex: "Unknown", sex_method: "thin", sex_confidence: "low", declared: false },
+                details: { observed: { value: "Unknown", method: "thin", confidence: "low", declared: false } },
+              },
+            },
+          });
+          return true;
+        }
+        const existing = detailsById.get(id);
+        if (existing) {
+          await route.fulfill({ json: existing });
+          return true;
+        }
+        return false;
+      });
+    });
+
+    ctrl.setCustomPostHandler(async (route, ctx) => {
+      const isA = !manualAId;
+      if (isA) manualAId = ctx.id;
+      const item = {
+        id: ctx.id,
+        op: "sample/detect-sex",
+        kind: "job",
+        status: "succeeded",
+        created: "2026-04-12T00:00:00+00:00",
+        finished: "2026-04-12T00:00:01+00:00",
+        inputs: { paths: [ctx.params?.input] },
+      };
+      ctx.jobList.push(item);
+      if (!isA) {
+        ctx.jobDetailsById.set(ctx.id, {
+          ...item,
+          result: {
+            status: "ok",
+            metrics: {
+              sex: "Female",
+              sex_method: "microarray sex-chromosome markers",
+              sex_confidence: "medium",
+              declared: false,
+            },
+            details: {
+              observed: {
+                value: "Female",
+                method: "microarray sex-chromosome markers",
+                confidence: "medium",
+                declared: false,
+              },
+            },
+          },
+        });
+        ctx.applyObserved(ctx.params?.input, "Female", "microarray sex-chromosome markers", "medium");
+      }
+      await route.fulfill({ json: { id: ctx.id } });
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    // Trigger manual A -> completes in list, detail GET /v1/jobs/<idA> is held open.
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await detailARequested;
+
+    // Trigger manual B on the SAME person -> completes immediately as Female!
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 2);
+
+    // Release manual A's delayed Unknown detail -> MUST NOT show inconclusive message over B!
+    releaseDetailA();
+    await page.waitForTimeout(200);
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByText("Sample sex could not be determined from this file.").count(), 0);
+  });
+
+  // 9. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
     await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });

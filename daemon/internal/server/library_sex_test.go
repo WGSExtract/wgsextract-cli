@@ -351,9 +351,17 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	origStamp, err := confined.StatInDirNoFollow(personDir, "large.cram")
+	origMeta, err := confined.StatInDirNoFollow(personDir, "large.cram")
 	if err != nil {
 		t.Fatal(err)
+	}
+	origStamp := library.FileStamp{
+		Dev:         origMeta.Dev,
+		Ino:         origMeta.Ino,
+		Size:        origMeta.Size,
+		MtimeNs:     origMeta.MtimeNs,
+		CtimeNs:     origMeta.CtimeNs,
+		BirthTimeNs: origMeta.BirthTimeNs,
 	}
 	origMtime := origInfo.ModTime().UTC().Format(time.RFC3339Nano)
 
@@ -389,7 +397,7 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 				"input_signature": map[string]any{
 					"size":        origStamp.Size,
 					"mtime_ns":    origStamp.MtimeNs,
-					"ctime_ns":    origStamp.CtimeNs,
+					"ctime_ns":    origStamp.PythonTuple()[4],
 					"device":      origStamp.Dev,
 					"inode":       origStamp.Ino,
 					"fingerprint": origFP,

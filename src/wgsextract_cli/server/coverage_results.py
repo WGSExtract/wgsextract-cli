@@ -181,7 +181,13 @@ def _valid_input_signature(
 
 def sex_receipt(job: Job, resolve: PathResolver) -> SexReceipt | None:
     """Normalize a succeeded sample/detect-sex job with full input_signature."""
-    if job["op"] not in SEX_OPERATIONS or job["status"] != "succeeded":
+    job_id = job.get("id")
+    if (
+        not isinstance(job_id, str)
+        or not job_id
+        or job.get("op") not in SEX_OPERATIONS
+        or job.get("status") != "succeeded"
+    ):
         return None
     result = _data(job.get("result"))
     params = _data(job.get("params"))
@@ -306,8 +312,25 @@ def match_sex_receipts(
         if not stamp_matches:
             continue
         stamp_matches.sort(key=lambda c: (c.finished, c.job_id), reverse=True)
-        digest = verify_fingerprint(path)
-        if not digest:
+        try:
+            before_info = path.lstat()
+            if (
+                not stat.S_ISREG(before_info.st_mode)
+                or is_cloud_offline(before_info)
+                or file_stamp(before_info) != stamp
+            ):
+                continue
+            digest = verify_fingerprint(path)
+            if not digest:
+                continue
+            after_info = path.lstat()
+            if (
+                not stat.S_ISREG(after_info.st_mode)
+                or is_cloud_offline(after_info)
+                or file_stamp(after_info) != stamp
+            ):
+                continue
+        except OSError:
             continue
         for cand in stamp_matches:
             if (
@@ -350,7 +373,14 @@ def build_sex_lookup(
                 raw = json.loads(entry.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(raw, dict) and raw.get("op") in SEX_OPERATIONS:
+            if (
+                isinstance(raw, dict)
+                and raw.get("op") in SEX_OPERATIONS
+                and isinstance(raw.get("id"), str)
+                and isinstance(raw.get("status"), str)
+                and isinstance(raw.get("params"), dict)
+                and isinstance(raw.get("result"), dict)
+            ):
                 loaded.append(raw)  # type: ignore[arg-type]
         return match_sex_receipts(loaded, locations, stamps, resolve)
 

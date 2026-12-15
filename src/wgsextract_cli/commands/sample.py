@@ -207,22 +207,31 @@ def _portable_input_signature(path: Path) -> dict[str, int | str] | None:
 
 
 def _cram_header_has_online_only_ref(input_path: Path) -> bool:
-    """Fail closed if any local @SQ UR: reference or its .fai/.gzi is online-only."""
+    """Fail closed if the CRAM header cannot be read or any local @SQ UR:
+    reference (regardless of tag order) or its .fai/.gzi is online-only."""
     with online_only.local_reads_only():
         try:
-            header = read_cram_header(input_path) or ""
+            header = read_cram_header(input_path)
         except (OnlineOnlyError, OSError):
             return True
-    for uri in re.findall(r"^@SQ\t[^\n]*\tUR:([^\t\n]+)", header, re.MULTILINE):
-        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", uri) and not uri.startswith(
-            "file://"
-        ):
+    if header is None:
+        return True
+    for line in header.splitlines():
+        if not line.startswith("@SQ\t"):
             continue
-        local = Path(unquote(uri.removeprefix("file://")))
-        if not read_scope.may_follow(local):
-            continue
-        if is_cloud_offline_path(local) or _has_online_only_fasta_index(local):
-            return True
+        for token in line.split("\t")[1:]:
+            if not token.startswith("UR:"):
+                continue
+            uri = token[3:]
+            if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", uri) and not uri.startswith(
+                "file://"
+            ):
+                continue
+            local = Path(unquote(uri.removeprefix("file://")))
+            if not read_scope.may_follow(local):
+                continue
+            if is_cloud_offline_path(local) or _has_online_only_fasta_index(local):
+                return True
     return False
 
 

@@ -177,7 +177,7 @@
 
   $effect(() => {
     if (!canDetect || !candidate || !needsAutoSexDetection(person)) return;
-    if (jobs && (jobs.loading || jobs.disconnected || jobs.updated === undefined)) return;
+    if (!jobs || jobs.loading || jobs.disconnected || jobs.updated === undefined) return;
     if (busy) return;
     const key = sexDetectAttemptKey(person.id, candidate);
     if (hasAttemptedAutoSexDetect(key)) return;

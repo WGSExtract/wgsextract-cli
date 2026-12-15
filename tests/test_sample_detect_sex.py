@@ -338,6 +338,11 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
     (jobs_root / f"{sex_job['id']}.json").write_text(
         json.dumps(sex_job), encoding="utf-8"
     )
+    # Malformed job JSON alongside valid job must be cleanly skipped without
+    # raising KeyError or aborting lookup for valid receipts!
+    (jobs_root / "malformed-missing-fields.json").write_text(
+        json.dumps({"op": "sample/detect-sex"}), encoding="utf-8"
+    )
 
     def cov_lookup(
         _people: list[LibraryPerson],
@@ -389,6 +394,96 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
     toni_person2, toni_file2 = by_file2["toni_23andme.txt"]
     assert "sex" not in toni_file2
     assert toni_person2["sex_evidence"]["value"] == "Unknown"
+
+
+def test_python_match_sex_receipts_rejects_replacement_between_scan_and_lookup(
+    tmp_path: Path,
+) -> None:
+    """If a file is replaced after scan_library captured its stamp (before or
+    during verify_fingerprint), match_sex_receipts must reject the stale receipt."""
+    toni_raw = _write_microarray_raw(tmp_path / "toni_23andme.txt", male=False)
+    scan_stamp = server_library.file_stamp(toni_raw.lstat())
+    sex_job = _job_for_input(
+        toni_raw,
+        job_id="cccccccc-1111-4222-8333-444444444444",
+        op=coverage_results.DETECT_SEX,
+        kind="txt",
+        params={"raw": True},
+        metrics={
+            "sex": "Female",
+            "sex_method": "microarray sex-chromosome markers",
+            "sex_confidence": "medium",
+            "declared": False,
+        },
+        details={
+            "sex_inference_version": 8,
+            "input_signature": _signature_for(toni_raw),
+            "observed": {
+                "value": "Female",
+                "method": "microarray sex-chromosome markers",
+                "confidence": "medium",
+            },
+        },
+    )
+
+    # 1. Replace file between enumeration (scan_stamp) and lookup -> rejected before fingerprint!
+    orig_st = os.stat(toni_raw)
+    replacement = tmp_path / "swap.txt"
+    replacement.write_bytes(toni_raw.read_bytes())
+    os.utime(replacement, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
+    replacement.replace(toni_raw)
+
+    assert (
+        coverage_results.match_sex_receipts(
+            [sex_job], {"f1": toni_raw}, {"f1": scan_stamp}, _resolve_exact
+        )
+        == {}
+    )
+
+    # 2. Replace file MID-fingerprint (after before_info passed, before after_info) -> rejected!
+    fresh_stamp = server_library.file_stamp(toni_raw.lstat())
+    fresh_job = _job_for_input(
+        toni_raw,
+        job_id="cccccccc-2222-4222-8333-444444444444",
+        op=coverage_results.DETECT_SEX,
+        kind="txt",
+        params={"raw": True},
+        metrics={
+            "sex": "Female",
+            "sex_method": "microarray sex-chromosome markers",
+            "sex_confidence": "medium",
+            "declared": False,
+        },
+        details={
+            "sex_inference_version": 8,
+            "input_signature": _signature_for(toni_raw),
+            "observed": {
+                "value": "Female",
+                "method": "microarray sex-chromosome markers",
+                "confidence": "medium",
+            },
+        },
+    )
+
+    def _swap_during_fingerprint(path: Path) -> str | None:
+        digest = file_fingerprint(path)
+        st = os.stat(path)
+        mid = tmp_path / "mid_swap.txt"
+        mid.write_bytes(path.read_bytes())
+        os.utime(mid, ns=(st.st_atime_ns, st.st_mtime_ns))
+        mid.replace(path)
+        return digest
+
+    assert (
+        coverage_results.match_sex_receipts(
+            [fresh_job],
+            {"f1": toni_raw},
+            {"f1": fresh_stamp},
+            _resolve_exact,
+            verify_fingerprint=_swap_during_fingerprint,
+        )
+        == {}
+    )
 
 
 def test_python_library_coverage_enrichment_respects_declared() -> None:
@@ -676,14 +771,14 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
     assert res1.details is not None
     assert res1.details["input_signature"] is None
 
-    # 2. No explicit --ref, CRAM @SQ UR: points to local FASTA whose .fai is online-only -> fail closed!
+    # 2. No explicit --ref, CRAM @SQ UR:-first header points to local FASTA whose .fai is online-only -> fail closed!
     monkeypatch.setattr(
         "wgsextract_cli.commands.sample.resolve_y_lineage_reference",
         lambda *_a, **_kw: type("_R", (), {"fasta": None})(),
     )
     monkeypatch.setattr(
         "wgsextract_cli.commands.sample.read_cram_header",
-        lambda _p: f"@SQ\tSN:chr1\tLN:1000\tUR:file://{ref.as_posix()}\n",
+        lambda _p: f"@SQ\tUR:file://{ref.as_posix()}\tSN:chr1\tLN:1000\n",
     )
     res2 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram))
     assert res2.status == "ok"
@@ -691,6 +786,18 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
     assert "online-only" in str(res2.metrics["sex_method"])
     assert res2.details is not None
     assert res2.details["input_signature"] is None
+
+    # 3. No explicit --ref and read_cram_header returns None -> fail closed!
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.sample.read_cram_header",
+        lambda _p: None,
+    )
+    res3 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram))
+    assert res3.status == "ok"
+    assert res3.metrics["sex"] == "Unknown"
+    assert "online-only" in str(res3.metrics["sex_method"])
+    assert res3.details is not None
+    assert res3.details["input_signature"] is None
 
 
 def test_sample_detect_sex_unindexed_bam_graceful_unknown_no_index_created(
