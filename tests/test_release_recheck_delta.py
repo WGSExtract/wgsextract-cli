@@ -100,7 +100,9 @@ def _run(
 
 @pytest.fixture(autouse=True)
 def _fast_recheck_probes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
 

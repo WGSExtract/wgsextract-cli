@@ -35,22 +35,19 @@ FIXTURES = Path(__file__).parent / "fixtures" / "methylation_regions"
 needs_samtools = pytest.mark.skipif(
     not shutil.which("samtools"), reason="needs samtools"
 )
+needs_modkit = pytest.mark.skipif(
+    sys.platform == "win32" or not get_tool_path("modkit"),
+    reason="modkit's Pixi environment is not installed or supported",
+)
 
 
 @pytest.fixture(autouse=True)
 def _fast_methylation_regions_probes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
-
-
-@pytest.fixture
-def _require_modkit(_fast_methylation_regions_probes: None) -> None:
-    if sys.platform == "win32" or not get_tool_path("modkit"):
-        pytest.skip("modkit's Pixi environment is not installed or supported")
-
-
-needs_modkit = pytest.mark.usefixtures("_require_modkit")
 
 
 def _faidx_fasta(fasta: Path) -> None:

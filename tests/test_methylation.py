@@ -40,7 +40,9 @@ LENGTHS = {"chr20": 64_444_167, "chr21": 46_709_983}
 
 @pytest.fixture(autouse=True)
 def _fast_methylation_probes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
 
@@ -319,10 +321,10 @@ def test_coverage_median_from_counts(counts, median):
 _FAKE_MODKIT = """\
 import os, signal, subprocess, sys, time
 argv = sys.argv[1:]
-with open({log!r}, "a", encoding="utf-8") as f:
-    if argv:
-        f.write("\\x1f".join(argv) + "\\x1f")
-    f.write("\\x1e")
+with open({log!r}, "ab") as f:
+    f.write(f"{{len(argv)}}\\0".encode("utf-8"))
+    for arg in argv:
+        f.write(arg.encode("utf-8") + b"\\0")
 if argv == ["--version"]:
     print("modkit 0.6.4")
     sys.exit(0)
@@ -412,8 +414,8 @@ def _write_shell_modkit(
         "#!/bin/sh\n"
         "set -eu\n"
         f"LOG={shlex.quote(str(log))}\n"
-        'if [ "$#" -gt 0 ]; then printf \'%s\\037\' "$@" >> "$LOG"; fi\n'
-        "printf '\\036' >> \"$LOG\"\n"
+        'printf \'%d\\0\' "$#" >> "$LOG"\n'
+        'if [ "$#" -gt 0 ]; then printf \'%s\\0\' "$@" >> "$LOG"; fi\n'
         'if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then\n'
         "  printf 'modkit 0.6.4\\n'\n"
         "  exit 0\n"
@@ -470,12 +472,21 @@ def fake_modkit(tmp_path, tmp_path_factory, monkeypatch):
     def calls() -> list[list[str]]:
         if not log.exists():
             return []
-        raw = log.read_text(encoding="utf-8")
-        records = [
-            rec.removesuffix("\x1f").split("\x1f") if rec else []
-            for rec in raw.split("\x1e")
-            if rec
-        ]
+        raw = log.read_bytes()
+        if not raw:
+            return []
+        parts = raw.split(b"\x00")
+        assert parts[-1] == b""
+        parts = parts[:-1]
+        records: list[list[str]] = []
+        index = 0
+        while index < len(parts):
+            count = int(parts[index])
+            index += 1
+            records.append(
+                [part.decode("utf-8") for part in parts[index : index + count]]
+            )
+            index += count
         return [argv for argv in records if argv[:1] == ["pileup"]]
 
     calls.install = install  # type: ignore[attr-defined]
@@ -873,11 +884,12 @@ def _modkit_sample(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 @needs_samtools
-@pytest.mark.skipif(sys.platform == "win32", reason="modkit runs on Linux and macOS")
+@pytest.mark.skipif(
+    sys.platform == "win32" or not get_tool_path("modkit"),
+    reason="modkit's Pixi environment is not installed",
+)
 def test_cram_without_region_matches_bam_and_skips_empty_contigs(tmp_path, no_config):
     """#611: on CRAM, modkit walked every reference contig, reads or not."""
-    if not get_tool_path("modkit"):
-        pytest.skip("modkit's Pixi environment is not installed")
     ref, bam, cram = _modkit_sample(tmp_path)
 
     results = {
