@@ -229,13 +229,11 @@ def _write_plain_dfna(
         + f"\n{seq}\n"
     )
     # The .fai offsets below count LF bytes, even on Windows.
-    path.write_text(header, encoding="utf-8", newline="\n")
+    path.write_bytes(header.encode("utf-8"))
     if make_fai:
         offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
-        Path(f"{path}.fai").write_text(
-            f"{chrom}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
-            encoding="utf-8",
-            newline="\n",
+        Path(f"{path}.fai").write_bytes(
+            f"{chrom}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n".encode()
         )
     return path
 
@@ -1145,12 +1143,10 @@ def test_dfasta_preflight_selects_matching_header_reference_from_library(
         source = case_dir / "sample.dfna"
         seq = "A" * 100
         header = f">chr1 [name=S1] [reference=second] [LN={len(seq)}]\n{seq}\n"
-        source.write_text(header, encoding="utf-8", newline="\n")
+        source.write_bytes(header.encode("utf-8"))
         offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
-        Path(f"{source}.fai").write_text(
-            f"chr1\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
-            encoding="utf-8",
-            newline="\n",
+        Path(f"{source}.fai").write_bytes(
+            f"chr1\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n".encode()
         )
 
         for op, extra in (
