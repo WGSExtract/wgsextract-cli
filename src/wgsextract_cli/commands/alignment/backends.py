@@ -27,7 +27,10 @@ from wgsextract_cli.core.alignment.profiles import (
 from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
-from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
+from wgsextract_cli.core.alignment.samtools_commands import (
+    get_sam_sort_cmd,
+    regular_files_bytes,
+)
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
@@ -52,7 +55,6 @@ from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_sort_cmd,
     run_command,
     run_pipeline,
 )

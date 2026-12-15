@@ -71,3 +71,22 @@ class CodedError(WGSExtractError):
         super().__init__(message)
         self.code = code
         self.artifact = artifact
+
+
+class UsageError(WGSExtractError):
+    """The command was invoked wrongly, e.g. a required option is missing (exit code 2)."""
+
+
+class MissingDependencyError(WGSExtractError):
+    """A required tool, JAR or environment is missing or doesn't run (exit code 3)."""
+
+
+class DownloadRequired(UsageError, CodedError):
+    """Public data is missing and this operation has no download consent."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(PUBLIC_DATA_MISSING, message)
+
+
+class NetworkRestricted(UsageError):
+    """An outbound operation was refused by the selected network mode."""
