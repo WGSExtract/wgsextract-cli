@@ -278,8 +278,9 @@ contributor's branch.
 ### Bugfix red→green check (#2290, #2607)
 
 Ready PRs closing a `bug`-labelled issue in this repository must add or change a
-supported test (pytest under `tests/`, or a New UI unit/browser test directly
-under `gui/next/tests/`) that **fails** on the parent and **passes** on the PR
+supported test (pytest under `tests/`, a New UI unit/browser test directly
+under `gui/next/tests/`, or a desktop app `*.test.mjs` test directly under
+`gui/app/tests/`) that **fails** on the parent and **passes** on the PR
 head, or have an owner-approved exemption. This hosted check contributes to both
 `ready-gate` and `required`. A head-only writer certificate cannot substitute for
 it.
@@ -298,11 +299,15 @@ it.
 - **Replay:** in CI the parent is the merge commit's first parent (the base
   tip used to build the PR merge tree), not the tip of a queued stack.
   Locally, `verify --base origin/main` uses the merge-base of `--base` and
-  `--head`. Preflight selects changed Python targets under `tests/` and changed
+  `--head`. Preflight selects changed Python targets under `tests/`, changed
   New UI targets (`*.test.*` and `*.browser.mjs`) directly under
-  `gui/next/tests/` (up to 50 targets per suite), so CI skips Pixi setup for
-  New UI-only fixes, skips Node/GUI setup for Python-only fixes, and restores
-  the Chromium cache only when a `.browser.mjs` file changes.
+  `gui/next/tests/`, and changed desktop app targets (`*.test.mjs`, matching
+  `gui/app/scripts/run-node-tests.mjs`) directly under `gui/app/tests/` (up to
+  50 targets per suite), so CI skips Pixi setup for New UI-only fixes, enables
+  Pixi for Python or `gui/app` targets (because `gui/app` builds generate
+  server transport contracts with CLI Python), skips Node/GUI setup for
+  Python-only fixes, and restores the Chromium cache only when a
+  `.browser.mjs` file changes.
   - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
     Executable module-level changes can select a whole module; imports,
     comments and docstrings alone don't. A changed helper under `tests/` can
@@ -333,27 +338,33 @@ it.
     reassignment dataflow analysis. Each replay tree installs its own locked
     `gui/next` dependencies (plus locked `gui/app` dependencies when
     `web-path-picker.browser.mjs` changes).
-  After running the selected tests on head, the job overlays head's `tests/`
-  and `gui/next/tests/` changes on a detached parent worktree and reruns the
-  same targets, with a shared 120 s test budget per side (across Python, New UI
-  unit and New UI browser invocations; dependency setup has a separate 180 s
-  timeout per command) and a 15-minute job timeout.
+  - **Desktop app (`gui/app/tests/*.test.mjs`):** shares the same static
+    top-level `node:test` AST case diffing (loaded from the trusted parent's
+    `gui/next` TypeScript 5 parser before running any head build), installs
+    locked `gui/app` dependencies and runs `npm run build` in disposable head
+    and parent worktrees, filters edited/added cases with
+    `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
+  After running the selected tests on head, the job overlays head's `tests/`,
+  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
+  and reruns the same targets, with a shared 120 s test budget per side (across
+  Python, New UI unit, desktop app and New UI browser invocations; dependency
+  setup has a separate 180 s timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
   case that failed on the parent. A collection, import, hook, launch or preview
   error alone does not count, even in the matching module or file. No selected
   tests, all eligible tests passing on both sides, skipped tests without a
-  matching red, moved or cosmetically edited New UI cases, and unresolved New
-  UI declarations (such as dynamically named top-level tests, `describe`/`it`
+  matching red, moved or cosmetically edited GUI cases, and unresolved GUI
+  declarations (such as dynamically named top-level tests, `describe`/`it`
   wrappers, or edits outside static top-level `test(...)` calls) do not pass.
-  When a New UI fix only edits an unresolved test shape or an unsupported test
-  suite (for example `gui/app` tests outside `gui/next/tests/`), add a
-  qualifying Python or static top-level New UI regression test or request an
-  exemption. Test-only, docs-only and native-only fixes with no qualifying
-  regression test, as well as timeouts and infrastructure errors without
-  qualifying evidence, also block readiness.
-- **Exemption:** for an unsupported test harness (such as non-New-UI desktop
+  When a fix only edits an unresolved test shape or an unsupported test suite
+  (for example Go daemon, Rust/Tauri or Windows installer tests), add a
+  qualifying Python, New UI or `gui/app/tests/*.test.mjs` regression test or
+  request an exemption. Test-only, docs-only and native-only fixes with no
+  qualifying regression test, as well as timeouts and infrastructure errors
+  without qualifying evidence, also block readiness.
+- **Exemption:** for an unsupported test harness (such as Go daemon, Rust/Tauri
   or native-only fixes), unresolved dynamic tests that cannot be written as a
   supported regression case, unsupported-runner or otherwise untestable fixes,
   put `No-regression-test: <reason>` in the PR body and have the

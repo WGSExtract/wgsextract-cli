@@ -5,18 +5,31 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import methylation
 from wgsextract_cli.core.config import save_config
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.methylation_annotations import island_regions, promoter_regions
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.main import main
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "methylation_regions"
 needs_samtools = pytest.mark.skipif(
@@ -26,6 +39,36 @@ needs_modkit = pytest.mark.skipif(
     sys.platform == "win32" or not get_tool_path("modkit"),
     reason="modkit's Pixi environment is not installed or supported",
 )
+
+
+@pytest.fixture(autouse=True)
+def _fast_methylation_regions_probes(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _faidx_fasta(fasta: Path) -> None:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            _pysam.faidx(str(fasta))
+        return
+    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+
+
+def _sam_to_indexed_bam(sam: Path, bam: Path) -> None:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            with _pysam.AlignmentFile(str(sam), "r") as reader:
+                with _pysam.AlignmentFile(str(bam), "wb", template=reader) as writer:
+                    for read in reader:
+                        writer.write(read)
+            _pysam.index(str(bam))
+        return
+    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
 
 
 def _hp_regions_input(tmp_path, params, *, edge_ps=49001, with_hp=True, with_hp2=True):
@@ -73,8 +116,7 @@ def _hp_regions_input(tmp_path, params, *, edge_ps=49001, with_hp=True, with_hp2
         add(236555, "CG", hp=2, ps=236500, count=2, prob=0)
     sam, bam = tmp_path / "reads.sam", tmp_path / "reads.bam"
     sam.write_text("".join(records), encoding="utf-8", newline="\n")
-    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
-    subprocess.run(["samtools", "index", str(bam)], check=True)
+    _sam_to_indexed_bam(sam, bam)
     return replace(params, input=bam, partition_hp=True, min_cpgs=1, threads=1)
 
 
@@ -98,8 +140,8 @@ def test_1293_haplotypes_use_common_cpgs_and_keep_unphased_counts(
     # The input basename can match the region summarizer's scratch FASTA.
     ref = tmp_path / "reference-regions.fa"
     ref_size = params.ref.stat().st_size
-    params.ref.rename(ref)
-    params.ref.with_suffix(".fa.fai").rename(ref.with_suffix(".fa.fai"))
+    shutil.copy2(params.ref, ref)
+    shutil.copy2(params.ref.with_suffix(".fa.fai"), ref.with_suffix(".fa.fai"))
     blocks = tmp_path / "phased.blocks.tsv"
     blocks.write_text(
         "contig\tphase_set\tfirst\tlast\tspan_bp\tvariants\n"
@@ -157,7 +199,7 @@ def test_1293_cram_parquet_preserves_absent_haplotype_and_block_bounds(
     compressed_ref = tmp_path / "reference.bgzf"
     with compressed_ref.open("wb") as handle:
         subprocess.run(["bgzip", "-c", str(params.ref)], stdout=handle, check=True)
-    subprocess.run(["samtools", "faidx", str(compressed_ref)], check=True)
+    _faidx_fasta(compressed_ref)
     blocks = tmp_path / "phased.blocks.tsv"
     blocks.write_text(
         "contig\tphase_set\tfirst\tlast\tspan_bp\tvariants\n"
@@ -254,25 +296,49 @@ def test_1293_promoter_choice_and_strand_windows():
         ]
 
 
+def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
+    entry = cache_root / "island"
+    fasta = entry / "reference.fa"
+    fai = entry / "reference.fa.fai"
+    ready = entry / ".ready"
+    if ready.is_file() and fasta.is_file() and fai.is_file():
+        return fasta
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and fasta.is_file() and fai.is_file():
+            return fasta
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            probe = bytearray(b"N" * 236_600)
+            for start in (49616, 49620, 49624, 50089, 236555):
+                probe[start : start + 2] = b"CG"
+            with fasta.open("wb") as out:
+                out.write(b">NC_060945.1\n")
+                first_block = bytes(probe).ljust(1_000_000, b"N")
+                out.writelines(
+                    first_block[i : i + 100] + b"\n"
+                    for i in range(0, len(first_block), 100)
+                )
+                for _ in range(44):
+                    out.write((b"N" * 100 + b"\n") * 10_000)
+                out.write((b"N" * 100 + b"\n") * 906)
+                out.write(b"N" * 82 + b"\n")
+                out.write(b">chrM\n" + b"N" * 16_569 + b"\n")
+            _faidx_fasta(fasta)
+            ready.touch()
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
+    return fasta
+
+
 @pytest.fixture
-def island_params(tmp_path):
+def island_params(tmp_path, tmp_path_factory):
     # Synthetic bases on the correct-length hs1 chr21; the input uses the bare alias.
-    fasta = tmp_path / "reference.fa"
-    probe = bytearray(b"N" * 236_600)
-    for start in (49616, 49620, 49624, 50089, 236555):
-        probe[start : start + 2] = b"CG"
-    with fasta.open("wb") as out:
-        out.write(b">NC_060945.1\n")
-        first_block = bytes(probe).ljust(1_000_000, b"N")
-        out.writelines(
-            first_block[i : i + 100] + b"\n" for i in range(0, len(first_block), 100)
-        )
-        for _ in range(44):
-            out.write((b"N" * 100 + b"\n") * 10_000)
-        out.write((b"N" * 100 + b"\n") * 906)
-        out.write(b"N" * 82 + b"\n")
-        out.write(b">chrM\n" + b"N" * 16_569 + b"\n")
-    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+    fasta = _cached_island_fasta(tmp_path_factory)
     return methylation.MethylationRegionsParams(
         input=FIXTURES / "sites.bedmethyl",
         ref=fasta,
@@ -282,29 +348,56 @@ def island_params(tmp_path):
     )
 
 
+def _cached_imprinted_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
+    entry = cache_root / "imprinted"
+    fasta = entry / "hg38-chr15.fa"
+    fai = entry / "hg38-chr15.fa.fai"
+    ready = entry / ".ready"
+    if ready.is_file() and fasta.is_file() and fai.is_file():
+        return fasta
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and fasta.is_file() and fai.is_file():
+            return fasta
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            start, end, length = 24_954_856, 24_956_829, 101_991_189
+            # Keep the real GRCh38 contig length and DMR boundaries; bases are synthetic.
+            sequence = bytearray(b"N" * 1_000_000)
+            for pos in (start - 2, start, start + 4, start + 8, end):
+                offset = pos % len(sequence)
+                sequence[offset : offset + 2] = b"CG"
+            with fasta.open("wb") as out:
+                out.write(b">chr15\n")
+                blank = (b"N" * 100 + b"\n") * 10_000
+                for mb in range(length // len(sequence)):
+                    if mb == start // len(sequence):
+                        out.writelines(
+                            sequence[i : i + 100] + b"\n"
+                            for i in range(0, len(sequence), 100)
+                        )
+                    else:
+                        out.write(blank)
+                tail = length % len(sequence)
+                out.write((b"N" * 100 + b"\n") * (tail // 100))
+                out.write(b"N" * (tail % 100) + b"\n")
+            _faidx_fasta(fasta)
+            ready.touch()
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
+    return fasta
+
+
 @pytest.fixture
-def imprinted_params(tmp_path: Path) -> methylation.MethylationRegionsParams:
-    fasta = tmp_path / "hg38-chr15.fa"
-    start, end, length = 24_954_856, 24_956_829, 101_991_189
-    # Keep the real GRCh38 contig length and DMR boundaries; bases are synthetic.
-    sequence = bytearray(b"N" * 1_000_000)
-    for pos in (start - 2, start, start + 4, start + 8, end):
-        offset = pos % len(sequence)
-        sequence[offset : offset + 2] = b"CG"
-    with fasta.open("wb") as out:
-        out.write(b">chr15\n")
-        blank = (b"N" * 100 + b"\n") * 10_000
-        for mb in range(length // len(sequence)):
-            if mb == start // len(sequence):
-                out.writelines(
-                    sequence[i : i + 100] + b"\n" for i in range(0, len(sequence), 100)
-                )
-            else:
-                out.write(blank)
-        tail = length % len(sequence)
-        out.write((b"N" * 100 + b"\n") * (tail // 100))
-        out.write(b"N" * (tail % 100) + b"\n")
-    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+def imprinted_params(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> methylation.MethylationRegionsParams:
+    start, end = 24_954_856, 24_956_829
+    fasta = _cached_imprinted_fasta(tmp_path_factory)
     bed = tmp_path / "calls.bedmethyl"
     bed.write_text(
         "".join(
@@ -382,8 +475,7 @@ def test_1583_haplotagged_imprinted_dmr_reports_delta_without_parent_labels(
         encoding="utf-8",
         newline="\n",
     )
-    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
-    subprocess.run(["samtools", "index", str(bam)], check=True)
+    _sam_to_indexed_bam(sam, bam)
     result = methylation.regions(
         replace(imprinted_params, input=bam, partition_hp=True, threads=1)
     )
@@ -526,8 +618,8 @@ def test_1293_absent_modification_is_not_reported_as_low_coverage(island_params)
 @needs_samtools
 def test_1293_absent_ucsc_annotation_requires_explicit_download(tmp_path):
     fasta = tmp_path / "hg38.fa"
-    fasta.write_text(">chrM\n" + "N" * 16_569 + "\n", encoding="utf-8", newline="\n")
-    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+    fasta.write_bytes(b">chrM\n" + b"N" * 16_569 + b"\n")
+    _faidx_fasta(fasta)
     save_config(
         {
             "reference_library": str(tmp_path / "library"),

@@ -7,7 +7,8 @@ const interpreters = [
   windows ? "../../.venv/Scripts/python.exe" : "../../.venv/bin/python",
   windows ? "../../../.pixi/envs/default/python.exe" : "../../../.pixi/envs/default/bin/python",
 ].map((relative) => fileURLToPath(new URL(relative, import.meta.url)));
-const python = interpreters.find(existsSync) ?? (windows ? "python" : "python3");
+const override = process.env.WGSE_PYTHON?.trim();
+const python = override || interpreters.find(existsSync) || (windows ? "python" : "python3");
 const generator = fileURLToPath(new URL("../../../scripts/gen_server_openapi.py", import.meta.url));
 const result = spawnSync(python, [generator, "--gui"], { stdio: "inherit" });
 if (result.status !== 0) {

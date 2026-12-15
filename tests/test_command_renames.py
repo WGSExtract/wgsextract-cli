@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import string
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -981,6 +982,139 @@ def _retired_scanner_tables() -> tuple[
     )
 
 
+@functools.cache
+def _retired_word_tables() -> tuple[
+    tuple[
+        tuple[
+            bytes,
+            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
+            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
+            tuple[
+                tuple[
+                    bytes,
+                    bytes,
+                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
+                ],
+                ...,
+            ],
+        ],
+        ...,
+    ],
+    tuple[tuple[bytes, str, str | None], ...],
+    tuple[tuple[bytes, str], ...],
+    re.Pattern[str],
+    re.Pattern[str],
+]:
+    """Group cmd, op and argv-pair tables by shared first word for byte prefiltering."""
+    (
+        cmd_groups,
+        op_groups,
+        english_phrases,
+        wgse_rx,
+        ops_rx,
+        pair_groups,
+    ) = _retired_scanner_tables()
+    by_word: dict[
+        str,
+        tuple[
+            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
+            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
+            list[
+                tuple[
+                    bytes,
+                    bytes,
+                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
+                ]
+            ],
+        ],
+    ] = {}
+
+    def _bucket(word: str):
+        bucket = by_word.get(word)
+        if bucket is None:
+            bucket = ([], [], [])
+            by_word[word] = bucket
+        return bucket
+
+    for pfx, toks in cmd_groups:
+        word = pfx[:-1]
+        # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
+        guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
+        _bucket(word)[0].append(
+            (pfx.encode("utf-8"), guard, tuple((t.encode("utf-8"), t) for t in toks))
+        )
+    for pfx, toks in op_groups:
+        for sep in _OP_SEPARATORS:
+            if pfx.endswith(sep):
+                word = pfx[: -len(sep)]
+                if word == "panel":
+                    guard = "health" + sep
+                elif pfx == "vcf/":
+                    # Real Python source paths live under src/wgsextract_cli/commands/vcf/*.py.
+                    guard = "commands/"
+                else:
+                    guard = None
+                _bucket(word)[1].append(
+                    (
+                        pfx.encode("utf-8"),
+                        guard,
+                        tuple((t.encode("utf-8"), t) for t in toks),
+                    )
+                )
+                break
+    for (dq_a, sq_a), items in pair_groups:
+        word = dq_a[1:-1]
+        _bucket(word)[2].append(
+            (
+                dq_a.encode("utf-8"),
+                sq_a.encode("utf-8"),
+                tuple(
+                    (label, dq_b.encode("utf-8"), sq_b.encode("utf-8"), rx)
+                    for label, dq_b, sq_b, rx in items
+                ),
+            )
+        )
+    word_tables = tuple(
+        (w.encode("utf-8"), tuple(cmds), tuple(ops), tuple(pairs))
+        for w, (cmds, ops, pairs) in by_word.items()
+    )
+    english_entries = tuple(
+        (tok.encode("utf-8"), tok, "health " if tok.startswith("panel ") else None)
+        for tok in english_phrases
+    )
+    ident_entries = tuple((tok.encode("utf-8"), tok) for tok in _IDENT_ANCHORS)
+    return word_tables, english_entries, ident_entries, wgse_rx, ops_rx
+
+
+@functools.cache
+def _git_grep_prefilter_args() -> tuple[str, ...]:
+    """Return exact POSIX-ERE alternation for multi-threaded git grep prefiltering."""
+    (
+        cmd_groups,
+        op_groups,
+        english_phrases,
+        _wgse_rx,
+        _ops_rx,
+        pair_groups,
+    ) = _retired_scanner_tables()
+    needles = sorted(
+        {
+            *(tok for _, toks in cmd_groups for tok in toks),
+            *(tok for _, toks in op_groups for tok in toks),
+            *english_phrases,
+            *_IDENT_ANCHORS,
+            "wgsextract ",
+            "/ops/",
+            *(dq_a for (dq_a, _), _ in pair_groups),
+            *(sq_a for (_, sq_a), _ in pair_groups),
+        }
+    )
+    ere_pat = "|".join(
+        re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", needle) for needle in needles
+    )
+    return ("grep", "--text", "-l", "-z", "-E", ere_pat)
+
+
 _CLI_ENTRY_RX = re.compile(
     r"(?:(?<![A-Za-z0-9_./-])(?:wgsextract(?:\.exe)?|run-wgsextract\.(?:sh|ps1))"
     r"|python3?\s+-m\s+wgsextract_cli(?:\.main)?"
@@ -1126,112 +1260,192 @@ def _scan_cli_caller_text(
 
 def _find_retired_command_references(root: Path) -> list[str]:
     (
-        cmd_groups,
-        op_groups,
-        english_phrases,
+        word_tables,
+        english_entries,
+        ident_entries,
         wgse_rx,
         ops_rx,
-        pair_groups,
-    ) = _retired_scanner_tables()
+    ) = _retired_word_tables()
     retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
+    root_str = str(root)
+
+    all_rels = [
+        os.fsdecode(name)
+        for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0")
+        if name
+    ]
+    # Multi-threaded C git grep filters large tracked trees to files containing
+    # at least one exact needle; CLI caller files are always scanned too.
+    if len(all_rels) > 50:
+        grep_res = subprocess.run(
+            ["git", *_git_grep_prefilter_args()],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if grep_res.returncode in (0, 1):
+            candidates: set[str] = {
+                os.fsdecode(name) for name in grep_res.stdout.split(b"\0") if name
+            }
+            for rel in all_rels:
+                if _is_cli_caller_file(rel):
+                    candidates.add(rel)
+            tracked_rels = sorted(candidates)
+        else:
+            tracked_rels = all_rels
+    else:
+        tracked_rels = all_rels
 
     # Downloaded reference bundles can contain historical command examples.
-    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
-        if not name:
-            continue
-        rel = os.fsdecode(name)
-        path = root / rel
+    for rel in tracked_rels:
         if (
             _is_allowed(rel)
-            or "vendor" in Path(rel).parts[:-1]
-            or path.suffix.lower() in _BINARY_SUFFIXES
-            or path.is_symlink()
+            or "vendor" in rel.split("/")[:-1]
+            or Path(rel).suffix.lower() in _BINARY_SUFFIXES
         ):
             continue
+        full = os.path.join(root_str, rel)
+        if os.path.islink(full):
+            continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
             continue
         if rel == "contracts/output-contracts.json":
             # Keep this exact stable field meaning from the shipped baseline.
-            text = text.replace("The subcommand path that ran, e.g. 'vcf snp'.", "")
+            raw = raw.replace(b"The subcommand path that ran, e.g. 'vcf snp'.", b"")
         hits: set[str] = set()
-        n = len(text)
-        for pfx, toks in cmd_groups:
-            if pfx in text:
-                # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
-                guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
-                for tok in toks:
-                    if tok in text and _find_literal_bounded(
-                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                    ):
-                        hits.add(tok)
-        for pfx, toks in op_groups:
-            if pfx in text:
-                sep = pfx.removeprefix("panel")
-                if sep in _OP_SEPARATORS:
-                    guard: str | None = "health" + sep
-                elif pfx == "vcf/":
-                    # Real Python source paths live under src/wgsextract_cli/commands/vcf/*.py.
-                    guard = "commands/"
-                else:
-                    guard = None
-                for tok in toks:
-                    if tok in text and _find_literal_bounded(
-                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                    ):
-                        hits.add(tok)
-        if "wgsextract " in text:
-            for m in wgse_rx.finditer(text):
+        text: str | None = None
+        invalid_utf8 = False
+
+        def _ensure_text(payload: bytes = raw) -> str | None:
+            nonlocal text, invalid_utf8
+            if text is not None:
+                return text
+            if invalid_utf8:
+                return None
+            try:
+                text = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError:
+                invalid_utf8 = True
+                return None
+            return text
+
+        is_schema_json = rel.endswith(".schema.json")
+        for w_bytes, cmd_entries, op_entries, pair_entries in word_tables:
+            if w_bytes not in raw:
+                continue
+            for pfx_b, guard, toks in cmd_entries:
+                if pfx_b in raw:
+                    for tok_b, tok in toks:
+                        if tok_b in raw:
+                            decoded = _ensure_text()
+                            if decoded is None:
+                                break
+                            if _find_literal_bounded(
+                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                            ):
+                                hits.add(tok)
+                    if invalid_utf8:
+                        break
+            if invalid_utf8:
+                break
+            for pfx_b, guard, toks in op_entries:
+                if pfx_b in raw:
+                    for tok_b, tok in toks:
+                        if tok_b in raw:
+                            decoded = _ensure_text()
+                            if decoded is None:
+                                break
+                            if _find_literal_bounded(
+                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                            ):
+                                hits.add(tok)
+                    if invalid_utf8:
+                        break
+            if invalid_utf8:
+                break
+            for dq_a_b, sq_a_b, items in pair_entries:
+                if dq_a_b not in raw and sq_a_b not in raw:
+                    continue
+                for label, dq_b_b, sq_b_b, rx in items:
+                    if dq_b_b not in raw and sq_b_b not in raw:
+                        continue
+                    decoded = _ensure_text()
+                    if decoded is None:
+                        break
+                    for m in rx.finditer(decoded):
+                        before = decoded[max(0, m.start() - 40) : m.start()]
+                        if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(
+                            before
+                        ):
+                            continue
+                        # JSON Schema enums, like Literal types, are not argv lists.
+                        if is_schema_json and re.search(r'"enum"\s*:\s*\[\s*$', before):
+                            continue
+                        hits.add(f"argv:{label}")
+                        break
+                if invalid_utf8:
+                    break
+            if invalid_utf8:
+                break
+        if invalid_utf8:
+            continue
+        if b"wgsextract " in raw:
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            for m in wgse_rx.finditer(decoded):
                 hits.add(m.group(1))
-        if "/ops/" in text:
-            for m in ops_rx.finditer(text):
+        if b"/ops/" in raw:
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            for m in ops_rx.finditer(decoded):
                 hits.add(m.group(1))
-        for tok in english_phrases:
-            if tok in text:
-                guard = "health " if tok.startswith("panel ") else None
-                pos = text.find(tok)
+        for tok_b, tok, guard in english_entries:
+            if tok_b in raw:
+                decoded = _ensure_text()
+                if decoded is None:
+                    break
+                n = len(decoded)
+                pos = decoded.find(tok)
                 tlen = len(tok)
                 while pos != -1:
                     end = pos + tlen
                     if (
                         pos > 0
                         and end < n
-                        and text[pos - 1] in _QUOTE_CHARS
-                        and text[end] in _QUOTE_CHARS
+                        and decoded[pos - 1] in _QUOTE_CHARS
+                        and decoded[end] in _QUOTE_CHARS
                     ):
                         if (
                             guard is None
-                            or text[max(0, pos - len(guard)) : pos] != guard
+                            or decoded[max(0, pos - len(guard)) : pos] != guard
                         ):
                             hits.add(tok)
                             break
-                    pos = text.find(tok, pos + 1)
-        for tok in _IDENT_ANCHORS:
-            if tok in text and _find_literal_bounded(
-                text, tok, _IDENT_CHARS, _IDENT_CHARS
-            ):
-                hits.add(tok)
-        for (dq_a, sq_a), items in pair_groups:
-            if dq_a not in text and sq_a not in text:
-                continue
-            for label, dq_b, sq_b, rx in items:
-                if dq_b not in text and sq_b not in text:
-                    continue
-                for m in rx.finditer(text):
-                    before = text[max(0, m.start() - 40) : m.start()]
-                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
-                        continue
-                    # JSON Schema enums, like Literal types, are not argv lists.
-                    if path.name.endswith(".schema.json") and re.search(
-                        r'"enum"\s*:\s*\[\s*$', before
-                    ):
-                        continue
-                    hits.add(f"argv:{label}")
+                    pos = decoded.find(tok, pos + 1)
+        if invalid_utf8:
+            continue
+        for tok_b, tok in ident_entries:
+            if tok_b in raw:
+                decoded = _ensure_text()
+                if decoded is None:
                     break
+                if _find_literal_bounded(decoded, tok, _IDENT_CHARS, _IDENT_CHARS):
+                    hits.add(tok)
+        if invalid_utf8:
+            continue
         if _is_cli_caller_file(rel):
-            hits.update(_scan_cli_caller_text(rel, text, retired_top, global_val_opts))
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            hits.update(
+                _scan_cli_caller_text(rel, decoded, retired_top, global_val_opts)
+            )
         if hits:
             findings.append(f"{rel}: {', '.join(sorted(hits))}")
     return findings
@@ -1320,6 +1534,23 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     assert "cli:realign" in by_file[".github/workflows/smoke.yml"]
     assert "cli:realign" in by_file["pixi.toml"]
     assert "cli:basecall" in by_file["pixi.toml"]
+
+    # Exercise the large-tree (>50 files) git-grep prefilter branch and confirm
+    # Path.suffix filtering still scans dotfiles like `.lock` while skipping `*.lock`.
+    pad_dir = bad / "docs"
+    pad_dir.mkdir()
+    for idx in range(51):
+        (pad_dir / f"note_{idx}.txt").write_text("clean text\n", encoding="utf-8")
+    (bad / ".lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    (bad / "skip.lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    git_bytes("add", "-f", "--", ".", cwd=bad)
+    large_by_file = {
+        entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
+        for entry in _find_retired_command_references(bad)
+    }
+    assert set(large_by_file) == {*by_file, ".lock"}
+    assert "extract ydna-vcf" in large_by_file[".lock"]
+    assert "skip.lock" not in large_by_file
 
     # Control tree with current command paths passes cleanly.
     good = tmp_path / "good"
@@ -1497,23 +1728,41 @@ def test_consolidated_small_call_migrates_the_caller(
     assert migrate_paths([job]).rewritten == 0
 
 
-@pytest.mark.parametrize(
-    ("leaf", "group", "params", "selector"),
-    [
-        ("y-mt-extract", "extract", {}, "ymt"),
-        ("custom", "extract", {"region": "y"}, None),
-        ("custom", "extract", {"region": "/tmp/private.bed"}, None),
-        ("deepvariant", "vcf", {}, "deepvariant"),
-        ("indel", "vcf", {}, "indel"),
-        ("variantqc", "vcf", {}, "variantqc"),
-        ("ftdna-vcf", "repair", {}, "ftdna"),
-    ],
+_MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], ...] = (
+    ("y-mt-extract", "extract", {}, "ymt"),
+    ("custom", "extract", {"region": "y"}, None),
+    ("custom", "extract", {"region": "/tmp/private.bed"}, None),
+    ("deepvariant", "vcf", {}, "deepvariant"),
+    ("indel", "vcf", {}, "indel"),
+    ("variantqc", "vcf", {}, "variantqc"),
+    ("ftdna-vcf", "repair", {}, "ftdna"),
 )
-def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
-    tmp_path, leaf, group, params, selector
-):
+
+
+@pytest.fixture(scope="module")
+def _migrated_job_http_server(tmp_path_factory: pytest.TempPathFactory):
     from tests.server_helpers import _serve
 
+    base = tmp_path_factory.mktemp("migrated-job-http-view")
+    directory = base / "state" / "jobs"
+    directory.mkdir(parents=True)
+    for idx, (leaf, group, params, _selector) in enumerate(_MIGRATED_JOB_VIEW_CASES):
+        job_id = f"saved-job-{idx}"
+        doc = _job_doc(job_id, f"{group}/{leaf}", f"{group} {leaf}")
+        doc["params"] = {"input": "/tmp/sample.cram", **params}
+        (directory / f"{job_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert migrate_paths([directory]).rewritten == len(_MIGRATED_JOB_VIEW_CASES)
+    with _serve(base, [base]) as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    ("leaf", "group", "params", "selector"),
+    list(_MIGRATED_JOB_VIEW_CASES),
+)
+def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
+    tmp_path, _migrated_job_http_server, leaf, group, params, selector
+):
     directory = tmp_path / "state" / "jobs"
     directory.mkdir(parents=True)
     path = directory / "saved-job.json"
@@ -1521,8 +1770,8 @@ def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
     doc["params"] = {"input": "/tmp/sample.cram", **params}
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert migrate_paths([directory]).rewritten == 1
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, saved = client.request("GET", "/jobs/saved-job")
+    idx = _MIGRATED_JOB_VIEW_CASES.index((leaf, group, params, selector))
+    status, saved = _migrated_job_http_server.request("GET", f"/jobs/saved-job-{idx}")
     assert status == 200
     assert saved.get("recipe_selector") == selector
     assert "params" not in saved
