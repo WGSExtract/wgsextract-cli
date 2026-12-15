@@ -81,9 +81,8 @@ function trySnapshotBundle(bundleDir) {
     try {
       names = readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     } catch (error) {
-      if (error && ROOT_MISSING_ERRORS.has(error.code)) return isRoot ? "missing" : "retry";
-      if (error && TRANSIENT_SNAPSHOT_ERRORS.has(error.code)) return "retry";
-      return "error";
+      if (isRoot && error && ROOT_MISSING_ERRORS.has(error.code)) return "missing";
+      return classifyEntryError(error);
     }
     if (!isRoot) hash.update(`d\0${relDir}\n`);
     for (const name of names) {
