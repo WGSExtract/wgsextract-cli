@@ -27,6 +27,7 @@
 <div
   class="dev-build-bar"
   data-testid="dev-build-bar"
+  dir="ltr"
   role="status"
   aria-label="Development build info"
   title={tooltip}

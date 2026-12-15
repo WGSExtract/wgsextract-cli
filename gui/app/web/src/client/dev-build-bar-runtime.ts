@@ -16,6 +16,7 @@ export function mountDevBuildBar(
   const bar = doc.createElement("div");
   bar.className = "dev-build-bar";
   bar.dataset.testid = "dev-build-bar";
+  bar.setAttribute("dir", "ltr");
   bar.setAttribute("role", "status");
   bar.setAttribute("aria-label", "Development build info");
   bar.title = formatDevBuildTooltip(info);

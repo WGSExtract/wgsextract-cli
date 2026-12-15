@@ -6,14 +6,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeClassicBuildBanner } from "../scripts/build-web-assets.mjs";
-import {
-  DEV_BUILD_AGE_REFRESH_MS,
-  formatDevBuildLabel,
-  formatDevBuildLeft,
-  formatDevBuildRight,
-  formatDevBuildTooltip,
-} from "../dist/shared/dev-build-bar.js";
-import { mountDevBuildBar } from "../dist/web/src/client/dev-build-bar-runtime.js";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const tscBin = path.join(appRoot, "node_modules", "typescript", "bin", "tsc");
@@ -51,8 +43,10 @@ function createFakeDocument() {
   }
 
   const body = new FakeElement("body");
+  const documentElement = new FakeElement("html");
   return {
     body,
+    documentElement,
     createElement(tagName) {
       return new FakeElement(tagName);
     },
@@ -63,6 +57,35 @@ function createFakeDocument() {
       return null;
     },
   };
+}
+
+function buildUntaggedClassicDevDist(t, branch = "topic/classic-dev-bar") {
+  const repoDir = mkdtempSync(path.join(os.tmpdir(), "wgse-classic-git-"));
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
+  const cleanGitEnv = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+  };
+  delete cleanGitEnv.GIT_DIR;
+  delete cleanGitEnv.GIT_WORK_TREE;
+  delete cleanGitEnv.GIT_INDEX_FILE;
+  const runFixtureGit = (args) =>
+    execFileSync("git", args, { cwd: repoDir, env: cleanGitEnv, encoding: "utf8" }).trim();
+  runFixtureGit(["init", "-q", "-b", branch]);
+  runFixtureGit(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+  const fixtureSha = runFixtureGit(["rev-parse", "HEAD"]);
+  const distDir = buildClassicToTemp(t, {
+    GIT_DIR: path.join(repoDir, ".git"),
+    GIT_WORK_TREE: repoDir,
+    WGSE_RELEASE_BUILD: "0",
+    WGSE_DEV_BUILD: "1",
+    WGSE_BUILD_BRANCH: branch,
+  });
+  return { distDir, fixtureSha };
 }
 
 function listJsFiles(dir) {
@@ -95,7 +118,19 @@ function buildClassicToTemp(t, env) {
   return distDir;
 }
 
-test("Classic shared formatter splits branch - sha left and age - datetime right", () => {
+test("Classic shared formatter and runtime mount left/right spans with dir=ltr even on RTL documents", async (t) => {
+  const { distDir } = buildUntaggedClassicDevDist(t, "topic/dev-bar-split-and-classic");
+  const {
+    DEV_BUILD_AGE_REFRESH_MS,
+    formatDevBuildLabel,
+    formatDevBuildLeft,
+    formatDevBuildRight,
+    formatDevBuildTooltip,
+  } = await import(`${pathToFileURL(path.join(distDir, "shared/dev-build-bar.js")).href}?fmt=${Date.now()}`);
+  const { mountDevBuildBar } = await import(
+    `${pathToFileURL(path.join(distDir, "web/src/client/dev-build-bar-runtime.js")).href}?rt=${Date.now()}`
+  );
+
   const info = {
     branch: "topic/dev-bar-split-and-classic",
     sha: "b1f5241dd0123456789abcdef0123456789abcde",
@@ -114,12 +149,10 @@ test("Classic shared formatter splits branch - sha left and age - datetime right
     formatDevBuildTooltip(info),
     "topic/dev-bar-split-and-classic @ b1f5241dd0123456789abcdef0123456789abcde (2026-12-15T04:55:00.000Z)",
   );
-});
 
-test("mountDevBuildBar renders left/right spans, ticks live age every 30s, and cleans up", (t) => {
   const builtAt = "2026-12-15T04:55:00.000Z";
   const builtMs = Date.parse(builtAt);
-  const info = {
+  const classicInfo = {
     branch: "topic/classic-bar",
     sha: "b1f5241dd0123456789abcdef0123456789abcde",
     shortSha: "b1f5241dd",
@@ -128,15 +161,17 @@ test("mountDevBuildBar renders left/right spans, ticks live age every 30s, and c
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: builtMs + 10_000 });
 
   const doc = createFakeDocument();
-  const unmount = mountDevBuildBar(info, doc);
+  doc.documentElement.setAttribute("dir", "rtl");
+  const unmount = mountDevBuildBar(classicInfo, doc);
   try {
     assert.equal(doc.body.children.length, 1);
     const bar = doc.querySelector('[data-testid="dev-build-bar"]');
     assert.ok(bar);
     assert.equal(bar.className, "dev-build-bar");
+    assert.equal(bar.getAttribute("dir"), "ltr");
     assert.equal(bar.getAttribute("role"), "status");
     assert.equal(bar.getAttribute("aria-label"), "Development build info");
-    assert.equal(bar.title, formatDevBuildTooltip(info));
+    assert.equal(bar.title, formatDevBuildTooltip(classicInfo));
     assert.equal(bar.children.length, 2);
 
     const [left, right] = bar.children;
@@ -158,39 +193,17 @@ test("mountDevBuildBar renders left/right spans, ticks live age every 30s, and c
 });
 
 test("Classic dev build emits split dev-build-bar banner and mounts left/right spans", async (t) => {
-  const repoDir = mkdtempSync(path.join(os.tmpdir(), "wgse-classic-git-"));
-  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
-  const cleanGitEnv = {
-    ...process.env,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "Test",
-    GIT_AUTHOR_EMAIL: "test@example.invalid",
-    GIT_COMMITTER_NAME: "Test",
-    GIT_COMMITTER_EMAIL: "test@example.invalid",
-  };
-  delete cleanGitEnv.GIT_DIR;
-  delete cleanGitEnv.GIT_WORK_TREE;
-  delete cleanGitEnv.GIT_INDEX_FILE;
-  const runFixtureGit = (args) =>
-    execFileSync("git", args, { cwd: repoDir, env: cleanGitEnv, encoding: "utf8" }).trim();
-  runFixtureGit(["init", "-q", "-b", "topic/classic-dev-bar"]);
-  runFixtureGit(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "fixture"]);
-  const fixtureSha = runFixtureGit(["rev-parse", "HEAD"]);
-
-  const distDir = buildClassicToTemp(t, {
-    GIT_DIR: path.join(repoDir, ".git"),
-    GIT_WORK_TREE: repoDir,
-    WGSE_DEV_BUILD: "1",
-    WGSE_BUILD_BRANCH: "topic/classic-dev-bar",
-  });
+  const { distDir, fixtureSha } = buildUntaggedClassicDevDist(t, "topic/classic-dev-bar");
 
   const bannerUrl = `${pathToFileURL(path.join(distDir, "web/src/client/build-banner.js")).href}?dev=${Date.now()}`;
   const { mountBuildBanner } = await import(bannerUrl);
   const doc = createFakeDocument();
+  doc.documentElement.setAttribute("dir", "rtl");
   const unmount = mountBuildBanner(doc);
   try {
     const bar = doc.querySelector('[data-testid="dev-build-bar"]');
     assert.ok(bar, "Expected Classic dev build to mount dev-build-bar");
+    assert.equal(bar.getAttribute("dir"), "ltr");
     const [left, right] = bar.children;
     assert.match(left.textContent, /^topic\/classic-dev-bar - [0-9a-f]{7,}$/);
     const shortSha = left.textContent.split(" - ")[1];
