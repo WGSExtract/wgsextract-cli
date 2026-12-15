@@ -8,21 +8,17 @@ import hashlib
 import json
 import os
 import shutil
-import signal
-import subprocess
-import sys
 import threading
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
-from tests import server_preflight_client
 from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access
-from tests.consent_worker import recorded_worker as _raw_recorded_worker_command
+from tests.consent_worker import recorded_worker as recorded_worker_command
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
@@ -32,7 +28,6 @@ from tests.online_only_helpers import (
 from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
 from tests.session_probe_cache import install_session_probe_cache
-from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.core import config, execution_context
@@ -57,85 +52,6 @@ _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL: Any = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
 
-_REAL_PREFLIGHT_POPEN = server_preflight_client.subprocess.Popen
-_POSIX_FORK_ZYGOTE = sys.platform != "win32" and hasattr(os, "fork")
-_RECORDED_REGISTRY_LOCK = threading.Lock()
-_RECORDED_WORKERS: dict[tuple[str, ...], tuple[str, list[str], str]] = {}
-
-_ZYGOTE_SCRIPT = """
-import json, os, sys
-import pytest
-from tests import consent_worker, online_only_helpers
-from wgsextract_cli import api as _api
-from wgsextract_cli.commands import extract as _ex, lineage as _lin, raw_info as _ri
-from wgsextract_cli.core import config as _cfg, paths as _paths
-from wgsextract_cli.core.raw import dfasta_evidence as _de, reader as _rd
-from wgsextract_cli.server import operations as _ops, worker as _worker
-
-_ = (
-    pytest, consent_worker, online_only_helpers, _api, _ex, _lin, _ri,
-    _cfg, _paths, _de, _rd, _ops, _worker,
-)
-sys.stdout.write("READY\\n")
-sys.stdout.flush()
-
-for raw_line in sys.stdin:
-    raw_line = raw_line.strip()
-    if not raw_line:
-        continue
-    job = json.loads(raw_line)
-    in_r, in_w = os.pipe()
-    out_r, out_w = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        os.close(in_w)
-        os.close(out_r)
-        try:
-            os.dup2(in_r, 0)
-            os.close(in_r)
-            os.dup2(out_w, 1)
-            os.close(out_w)
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, 2)
-            os.close(devnull)
-            sys.stdin = os.fdopen(0, "r", encoding="utf-8", closefd=False)
-            sys.stdout = os.fdopen(1, "w", encoding="utf-8", buffering=1, closefd=False)
-            os.environ.clear()
-            os.environ.update(job["env"])
-            os.chdir(job["cwd"])
-            _cfg.reload_settings()
-            if job["setup"]:
-                exec(job["setup"], {})
-            rc = consent_worker._run_recorded_worker(
-                job["trace"], job["online_only"], []
-            )
-            os._exit(int(rc))
-        except SystemExit as exc:
-            code = exc.code
-            os._exit(code if isinstance(code, int) else (0 if code is None else 1))
-        except BaseException:
-            os._exit(1)
-    os.close(in_r)
-    os.close(out_w)
-    payload_bytes = job["stdin"].encode("utf-8")
-    written = 0
-    while written < len(payload_bytes):
-        written += os.write(in_w, payload_bytes[written:])
-    sys.stdout.write(json.dumps({"pid": pid}) + "\\n")
-    sys.stdout.flush()
-    try:
-        with os.fdopen(out_r, "r", encoding="utf-8", errors="replace") as pipe_in:
-            for out_line in pipe_in:
-                sys.stdout.write(json.dumps({"line": out_line}) + "\\n")
-                sys.stdout.flush()
-    finally:
-        os.close(in_w)
-    _, status = os.waitpid(pid, 0)
-    rc = os.waitstatus_to_exitcode(status)
-    sys.stdout.write(json.dumps({"done": rc}) + "\\n")
-    sys.stdout.flush()
-""".strip()
-
 
 def _load_pysam() -> Any:
     global _PYSAM_MOD
@@ -153,9 +69,9 @@ def _load_pysam() -> Any:
 def _shared_basetemp_cache(
     tmp_path_factory: pytest.TempPathFactory, namespace: str
 ) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
 
 
 def _bgzip_and_faidx(plain_bytes: bytes, dest: Path) -> None:
@@ -217,7 +133,10 @@ def _cached_bgzf_faidx(
                     ready_tmp.write_bytes(b"ok\n")
                     os.replace(ready_tmp, ready)
                 finally:
-                    shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
     shutil.copy2(cached_ref, dest)
     shutil.copy2(cached_fai, Path(f"{dest}.fai"))
     shutil.copy2(cached_gzi, Path(f"{dest}.gzi"))
@@ -248,295 +167,12 @@ def _query_ref_alt(vcf_path: Path, chrom: str, pos: int) -> str:
     return calls.stdout.strip()
 
 
-class _WarmWorkerZygote:
-    """Single-threaded POSIX child process that forks isolated recorded workers."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._proc: subprocess.Popen[str] | None = None
-        if not _POSIX_FORK_ZYGOTE:
-            return
-        repo_root = Path(__file__).resolve().parents[1]
-        env = dict(os.environ)
-        py_entries = [str(repo_root), str(repo_root / "src")]
-        if existing_py := env.get("PYTHONPATH"):
-            py_entries.append(existing_py)
-        env["PYTHONPATH"] = os.pathsep.join(py_entries)
-        proc = subprocess.Popen(
-            [sys.executable, "-c", _ZYGOTE_SCRIPT],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-            env=env,
-        )
-        assert proc.stdout is not None
-        ready = proc.stdout.readline()
-        if ready.strip() == "READY":
-            self._proc = proc
-        else:
-            with contextlib.suppress(OSError):
-                proc.kill()
-                proc.wait(timeout=3)
-
-    def is_alive(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
-
-    def run_job(
-        self,
-        trace: str,
-        online_only: list[str],
-        setup: str,
-        stdin_text: str,
-        cwd: str,
-        env: dict[str, str],
-        on_pid: Any,
-    ) -> tuple[list[str], int]:
-        with self._lock:
-            proc = self._proc
-            if proc is None or proc.poll() is not None:
-                raise RuntimeError("warm worker zygote is not running")
-            assert proc.stdin is not None and proc.stdout is not None
-            payload = {
-                "trace": trace,
-                "online_only": online_only,
-                "setup": setup,
-                "stdin": stdin_text,
-                "cwd": cwd,
-                "env": env,
-            }
-            proc.stdin.write(json.dumps(payload) + "\n")
-            proc.stdin.flush()
-            lines: list[str] = []
-            rc = 1
-            for raw in proc.stdout:
-                msg = json.loads(raw)
-                if "pid" in msg:
-                    on_pid(msg["pid"])
-                elif "line" in msg:
-                    lines.append(msg["line"])
-                elif "done" in msg:
-                    rc = int(msg["done"])
-                    break
-            return lines, rc
-
-    def close(self) -> None:
-        proc = self._proc
-        self._proc = None
-        if proc is None:
-            return
-        with contextlib.suppress(OSError):
-            if proc.stdin is not None:
-                proc.stdin.close()
-        with contextlib.suppress(OSError):
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3)
-        with contextlib.suppress(OSError):
-            if proc.stdout is not None:
-                proc.stdout.close()
-
-
-class _ZygoteStdin:
-    def __init__(self, owner: _ZygotePopen) -> None:
-        self._owner = owner
-        self._buf: list[str] = []
-        self._closed = False
-
-    def write(self, text: str) -> int:
-        if self._closed:
-            raise ValueError("I/O operation on closed file")
-        self._buf.append(text)
-        return len(text)
-
-    def flush(self) -> None:
-        if self._closed:
-            return
-        data = "".join(self._buf)
-        if "\n" in data:
-            self._owner._start(data)
-
-    def close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            data = "".join(self._buf)
-            if data and not self._owner._started:
-                self._owner._start(data)
-
-
-class _ZygoteStdout:
-    def __init__(self, owner: _ZygotePopen) -> None:
-        self._owner = owner
-        self._closed = False
-
-    def __iter__(self) -> Iterator[str]:
-        self._owner._ensure_finished()
-        yield from self._owner._lines
-
-    def close(self) -> None:
-        self._closed = True
-
-
-class _ZygotePopen:
-    """Minimal ``subprocess.Popen``-compatible wrapper backed by ``_WarmWorkerZygote``."""
-
-    def __init__(
-        self,
-        zygote: _WarmWorkerZygote,
-        entry: tuple[str, list[str], str],
-        *,
-        cwd: str,
-        env: dict[str, str],
-    ) -> None:
-        self._zygote = zygote
-        self._entry = entry
-        self._cwd = cwd
-        self._env = env
-        self._started = False
-        self._done = threading.Event()
-        self._lines: list[str] = []
-        self.returncode: int | None = None
-        self.pid: int | None = None
-        self.stdin = _ZygoteStdin(self)
-        self.stdout = _ZygoteStdout(self)
-        self.stderr = None
-
-    def _on_pid(self, pid: Any) -> None:
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-            self.pid = pid
-
-    def _start(self, stdin_text: str) -> None:
-        if self._started:
-            return
-        self._started = True
-        trace, online_only, setup = self._entry
-
-        def _runner() -> None:
-            try:
-                lines, rc = self._zygote.run_job(
-                    trace,
-                    online_only,
-                    setup,
-                    stdin_text,
-                    self._cwd,
-                    self._env,
-                    self._on_pid,
-                )
-                self._lines = lines
-                self.returncode = rc
-            except Exception:
-                self.returncode = 1
-            finally:
-                self._done.set()
-
-        threading.Thread(target=_runner, daemon=True).start()
-
-    def _ensure_finished(self, timeout: float | None = 120.0) -> None:
-        if not self._started:
-            self._start("")
-        self._done.wait(timeout=timeout)
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        self._ensure_finished(timeout=timeout)
-        if not self._done.is_set():
-            raise subprocess.TimeoutExpired(cmd="recorded_worker", timeout=timeout or 0)
-        return 0 if self.returncode is None else self.returncode
-
-    def _signal_child(self, sig: int) -> None:
-        pid = self.pid
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-            with contextlib.suppress(OSError):
-                os.kill(pid, sig)
-
-    def terminate(self) -> None:
-        self._signal_child(signal.SIGTERM)
-
-    def kill(self) -> None:
-        self._signal_child(getattr(signal, "SIGKILL", signal.SIGTERM))
-
-
-def recorded_worker_command(
-    trace: Path,
-    setup: str = "",
-    *,
-    online_only: Iterable[Path] = (),
-) -> list[str]:
-    cmd = _raw_recorded_worker_command(trace, setup, online_only=online_only)
-    if _POSIX_FORK_ZYGOTE:
-        with _RECORDED_REGISTRY_LOCK:
-            _RECORDED_WORKERS[tuple(cmd)] = (
-                str(trace),
-                list(map(str, online_only)),
-                setup,
-            )
-    return cmd
-
-
-@pytest.fixture(scope="module")
-def _worker_zygote() -> Iterator[_WarmWorkerZygote]:
-    zygote = _WarmWorkerZygote()
-    try:
-        yield zygote
-    finally:
-        zygote.close()
-        with _RECORDED_REGISTRY_LOCK:
-            _RECORDED_WORKERS.clear()
-
-
 @pytest.fixture(autouse=True)
 def _fast_dfasta_runtime(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
-    _worker_zygote: _WarmWorkerZygote,
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
-    if not _worker_zygote.is_alive():
-        return
-
-    def _popen(command: Any, *args: Any, **kwargs: Any) -> Any:
-        if (
-            not args
-            and not kwargs.get("shell")
-            and kwargs.get("executable") is None
-            and isinstance(command, Sequence)
-            and not isinstance(command, (str, bytes))
-            and len(command) >= 1
-            and isinstance(command[0], str)
-            and all(isinstance(part, str) for part in command)
-        ):
-            with _RECORDED_REGISTRY_LOCK:
-                entry = _RECORDED_WORKERS.get(tuple(command))
-            if entry is not None and _worker_zygote.is_alive():
-                raw_env = kwargs.get("env")
-                if raw_env is not None:
-                    if not isinstance(raw_env, Mapping) or not isinstance(
-                        raw_env.get("PATH"), str
-                    ):
-                        return _REAL_PREFLIGHT_POPEN(command, *args, **kwargs)
-                    env = dict(raw_env)
-                else:
-                    env = dict(os.environ)
-                raw_cwd = kwargs.get("cwd")
-                if raw_cwd is not None:
-                    cwd_path = Path(os.fspath(raw_cwd))
-                    if not cwd_path.is_dir():
-                        return _REAL_PREFLIGHT_POPEN(command, *args, **kwargs)
-                    cwd = str(cwd_path.resolve())
-                else:
-                    cwd = os.getcwd()
-                return _ZygotePopen(_worker_zygote, entry, cwd=cwd, env=env)
-        return _REAL_PREFLIGHT_POPEN(command, *args, **kwargs)
-
-    monkeypatch.setattr(server_preflight_client.subprocess, "Popen", _popen)
 
 
 @pytest.fixture(scope="module")
@@ -555,6 +191,13 @@ def _offline_native_daemon(
         yield client, shared_root, shared_config
 
 
+def _remove_tree_if_present(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+
+
 @contextlib.contextmanager
 def _daemon_case(
     daemon: tuple[Any, Path, Path],
@@ -563,11 +206,10 @@ def _daemon_case(
     case_dir = shared_root / f"case_{uuid4().hex}"
     case_dir.mkdir()
     shared_config.write_text("", encoding="utf-8")
-    try:
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_tree_if_present, case_dir)
+        stack.callback(shared_config.write_text, "", encoding="utf-8")
         yield client, case_dir, shared_config
-    finally:
-        shared_config.write_text("", encoding="utf-8")
-        shutil.rmtree(case_dir, ignore_errors=True)
 
 
 def _write_plain_dfna(
@@ -606,7 +248,7 @@ def test_dfasta_preflight_ready_and_missing_index_warns(
         indexed = _write_plain_dfna(case_dir / "indexed.dfna", make_fai=True)
         unindexed = _write_plain_dfna(case_dir / "unindexed.dfna", make_fai=False)
         broken = case_dir / "broken.dfna"
-        broken.write_text("not a fasta header\nACGT\n", encoding="utf-8")
+        broken.write_bytes(b"not a fasta header\nACGT\n")
 
         status, report = client.request(
             "POST",
@@ -649,8 +291,9 @@ def test_dfasta_preflight_stale_index_and_plain_gzip(
         os.utime(fai, (now - 120, now - 120))
 
         plain_gz = case_dir / "plain.dfna.gz"
-        with gzip.open(plain_gz, "wt", encoding="utf-8") as stream:
-            stream.write(">chr1 [name=S1] [reference=GRCh38] [LN=8]\nACGTACGT\n")
+        plain_gz.write_bytes(
+            gzip.compress(b">chr1 [name=S1] [reference=GRCh38] [LN=8]\nACGTACGT\n")
+        )
 
         status, report = client.request(
             "POST",
@@ -791,7 +434,6 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(
         )
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @pytest.mark.parametrize("filename", ["consensus.txt", "consensus.vcf"])
 @pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
 def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
@@ -839,7 +481,6 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         assert access.opened_paths == {path.resolve() for path in placeholders}
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @pytest.mark.parametrize(
     ("op", "options", "offline_file", "input_name"),
     [
@@ -977,7 +618,6 @@ def test_relate_does_not_decompress_unapproved_dfasta_reference(
     access.assert_disclosed()
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1137,7 +777,6 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
         assert refused["online_only"]["references"] == [source.name]
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @pytest.mark.parametrize(
     ("ref_online_only", "large_library"),
     [
@@ -1208,7 +847,6 @@ def test_dfasta_reference_probe_limit_requires_approval(
     }
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @needs_tools("bcftools", "bgzip", "samtools", "tabix")
 @pytest.mark.parametrize("bgzf", [False, True], ids=["plain", "bgzf"])
 def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
@@ -1290,7 +928,6 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
     assert _query_ref_alt(output, "chr1", 1) == "A\tT"
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 def test_raw_info_ignores_online_only_gzi_for_plain_dfasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1334,7 +971,6 @@ def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
         access.assert_disclosed()
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @needs_tools("bgzip", "samtools")
 @pytest.mark.parametrize("filename", ["sample.dfna.gz", "sample.dfna", "sample.fa"])
 def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
@@ -1410,7 +1046,6 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
         access.assert_disclosed(paths=approved)
 
 
-@pytest.mark.xdist_group("dfasta_preflight_worker_zygote")
 @needs_tools("bcftools", "bgzip", "samtools")
 @pytest.mark.parametrize(
     "name", ["reference.fa", "reference"], ids=["fa", "suffixless"]
@@ -1421,6 +1056,8 @@ def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
     tmp_path_factory: pytest.TempPathFactory,
     name: str,
 ) -> None:
+    from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
+
     rcrs, _ = pinned_sequences()
     source = _write_plain_dfna(
         tmp_path / "sample.dfna", chrom="chrM", seq=rcrs, ref_md5=RCRS_MD5

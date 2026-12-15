@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -51,9 +52,9 @@ def _load_pysam() -> Any:
 def _shared_basetemp_cache(
     tmp_path_factory: pytest.TempPathFactory, namespace: str
 ) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
 
 
 @pytest.fixture(autouse=True)
@@ -175,7 +176,10 @@ def _ensure_cached_ftdna_bam() -> tuple[Path, Path] | None:
                     ready_tmp.write_bytes(b"ok\n")
                     os.replace(ready_tmp, ready)
                 finally:
-                    shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
     return cached_bam, cached_bai
 
 
@@ -342,27 +346,25 @@ def test_repair_bam_unreadable_input_names_the_reader(tmp_path):
 @pytest.mark.skipif(
     sys.platform == "win32" or os.geteuid() == 0, reason="POSIX non-root"
 )
-def test_repair_bam_writer_failure_is_reported(tmp_path, capsys):
+def test_repair_bam_writer_failure_is_reported(tmp_path):
     bam = _ftdna_bam(tmp_path / "ok.bam")
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o500)
     output = locked / "y.bam"
     try:
-        with pytest.raises(SystemExit) as exit_info:
-            main(
-                [
-                    "reads",
-                    "repair",
-                    "--input",
-                    bam,
-                    "--output",
-                    str(output),
-                ]
-            )
+        code, _, message = run_cli_in_process(
+            [
+                "reads",
+                "repair",
+                "--input",
+                bam,
+                "--output",
+                str(output),
+            ]
+        )
     finally:
         locked.chmod(0o700)
-    assert exit_info.value.code == 1
-    message = capsys.readouterr().err
+    assert code == 1
     assert "Permission denied" in message and str(output) in message
     assert list(locked.iterdir()) == []
 
@@ -372,20 +374,22 @@ def test_repair_bam_requires_existing_input(tmp_path):
         run_wgsextract("reads", "repair", "--input", str(tmp_path / "x.bam"))
 
 
-def test_1087_repair_cli_streams_stdin_to_stdout_without_input(monkeypatch, tmp_path):
+def test_1087_repair_cli_streams_stdin_to_stdout_without_input(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text("", encoding="utf-8")
     sam = "@SQ\tSN:chrY\tLN:300\nA B C\t4\t*\t0\t0\t*\t*\t0\t0\tAC\tII\n"
-    monkeypatch.setattr(sys, "stdin", io.StringIO(sam))
-    monkeypatch.setattr(sys, "stdout", out := io.StringIO())
-    main(["--config", str(config), "reads", "repair"])
-    assert out.getvalue() == sam.replace("A B C", "A:B:C")
+    code, out, err = run_cli_in_process(
+        ["--config", str(config), "reads", "repair"], stdin_str=sam
+    )
+    assert code == 0, err
+    assert out == sam.replace("A B C", "A:B:C")
 
     vcf = "##x=a b\n#CHROM\tPOS\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n"
-    monkeypatch.setattr(sys, "stdin", io.StringIO(vcf))
-    monkeypatch.setattr(sys, "stdout", out := io.StringIO())
-    main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
-    lines = out.getvalue().splitlines()
+    code, out, err = run_cli_in_process(
+        ["--config", str(config), "vcf", "repair", "--source", "ftdna"], stdin_str=vcf
+    )
+    assert code == 0, err
+    lines = out.splitlines()
     assert lines[0] == "##x=a b" and lines[-1].split("\t")[6:8] == [
         "DP1",
         "FTDNA_FILTER=DP%3D1",
@@ -410,15 +414,18 @@ def _filters(vcf: Path) -> list[str]:
     pysam = _load_pysam()
     if pysam is not None:
         with pysam.VariantFile(str(vcf)) as vf:
-            rows = []
-            for rec in vf:
-                flt = ";".join(rec.filter.keys()) or "."
-                dp = rec.info.get("DP", ".")
-                sample = rec.samples[0]
-                sep = "|" if sample.phased else "/"
-                gt = sep.join(str(a) if a is not None else "." for a in sample["GT"])
-                rows.append(f"{rec.pos} {flt} {dp} {gt}")
-            return rows
+            if len(vf.header.samples) == 1:
+                rows = []
+                for rec in vf:
+                    flt = ";".join(rec.filter.keys()) or "."
+                    dp = rec.info.get("DP", ".")
+                    sample = rec.samples[0]
+                    sep = "|" if sample.phased else "/"
+                    gt = sep.join(
+                        str(a) if a is not None else "." for a in sample["GT"]
+                    )
+                    rows.append(f"{rec.pos} {flt} {dp} {gt}")
+                return rows
     return _tool(
         "bcftools", "query", "-f", "%POS %FILTER %INFO/DP [%GT]\n", str(vcf)
     ).splitlines()
@@ -477,7 +484,10 @@ def _cached_valid_bcf(dest: Path) -> Path:
                     ready_tmp.write_bytes(b"ok\n")
                     os.replace(ready_tmp, ready)
                 finally:
-                    shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
     shutil.copy2(cached_bcf, dest)
     return dest
 
@@ -574,7 +584,7 @@ def test_repair_vcf_in_place_keeps_the_records(tmp_path):
 
 
 @pytest.mark.parametrize("link_kind", ["hardlink", "symlink"])
-def test_1224_repair_vcf_refuses_output_linked_to_input(tmp_path, capsys, link_kind):
+def test_1224_repair_vcf_refuses_output_linked_to_input(tmp_path, link_kind):
     source = tmp_path / "kit.vcf"
     original = _VCF.encode()
     source.write_bytes(original)
@@ -587,27 +597,26 @@ def test_1224_repair_vcf_refuses_output_linked_to_input(tmp_path, capsys, link_k
         except OSError as error:
             pytest.skip(f"Symlinks unavailable: {error}")
 
-    with pytest.raises(SystemExit) as exit_info:
-        main(
-            [
-                "vcf",
-                "repair",
-                "--source",
-                "ftdna",
-                "--input",
-                str(source),
-                "--output",
-                str(output),
-            ]
-        )
+    code, _, err = run_cli_in_process(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+        ]
+    )
 
-    assert exit_info.value.code == 1
-    assert "overwrite the input" in capsys.readouterr().err
+    assert code == 1
+    assert "overwrite the input" in err
     assert output.samefile(source)
     assert source.read_bytes() == output.read_bytes() == original
 
 
-def test_1224_failed_vcf_repair_preserves_previous_output(tmp_path, capsys):
+def test_1224_failed_vcf_repair_preserves_previous_output(tmp_path):
     source = tmp_path / "bad.vcf"
     source.write_text(_VCF + "chrY\t200\t.\tA\n", encoding="utf-8")
     dest = tmp_path / "dest"
@@ -616,27 +625,26 @@ def test_1224_failed_vcf_repair_preserves_previous_output(tmp_path, capsys):
     original = _VCF.replace("Low Qual;q<10", "LowQual").encode()
     output.write_bytes(original)
 
-    with pytest.raises(SystemExit) as exit_info:
-        main(
-            [
-                "vcf",
-                "repair",
-                "--source",
-                "ftdna",
-                "--input",
-                str(source),
-                "--output",
-                str(output),
-            ]
-        )
+    code, _, err = run_cli_in_process(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+        ]
+    )
 
-    assert exit_info.value.code == 1
-    assert "columns" in capsys.readouterr().err
+    assert code == 1
+    assert "columns" in err
     assert output.read_bytes() == original
     assert list(dest.iterdir()) == [output]
 
 
-def test_1224_repair_vcf_refuses_to_replace_output_symlink(tmp_path, capsys):
+def test_1224_repair_vcf_refuses_to_replace_output_symlink(tmp_path):
     source = tmp_path / "kit.vcf"
     source.write_text(_VCF, encoding="utf-8")
     target = tmp_path / "saved.vcf"
@@ -647,22 +655,21 @@ def test_1224_repair_vcf_refuses_to_replace_output_symlink(tmp_path, capsys):
     except OSError as error:
         pytest.skip(f"Symlinks unavailable: {error}")
 
-    with pytest.raises(SystemExit) as exit_info:
-        main(
-            [
-                "vcf",
-                "repair",
-                "--source",
-                "ftdna",
-                "--input",
-                str(source),
-                "--output",
-                str(output),
-            ]
-        )
+    code, _, err = run_cli_in_process(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+        ]
+    )
 
-    assert exit_info.value.code == 1
-    assert "regular file" in capsys.readouterr().err
+    assert code == 1
+    assert "regular file" in err
     assert output.is_symlink()
     assert target.read_bytes() == b"existing output"
 
@@ -689,9 +696,11 @@ def test_1224_bam_repair_is_reproducible_at_the_same_destination(tmp_path):
     output = tmp_path / "fixed.bam"
     args = ["reads", "repair", "--input", source, "--output", str(output)]
 
-    main(args)
+    code, _, err = run_cli_in_process(args)
+    assert code == 0, err
     first = output.read_bytes()
-    main(args)
+    code, _, err = run_cli_in_process(args)
+    assert code == 0, err
 
     assert output.read_bytes() == first
     assert _records(str(output))[0][0] == "FTDNA:read:7"
@@ -705,7 +714,7 @@ def test_1224_vcf_repair_leaves_index_like_neighbors_alone(tmp_path):
     other = tmp_path / "fixed.vcf.tbi"
     other.mkdir()
 
-    main(
+    code, _, err = run_cli_in_process(
         [
             "vcf",
             "repair",
@@ -717,6 +726,7 @@ def test_1224_vcf_repair_leaves_index_like_neighbors_alone(tmp_path):
             str(output),
         ]
     )
+    assert code == 0, err
 
     assert source.read_bytes() == original
     assert other.is_dir()
@@ -731,7 +741,7 @@ def test_1224_vcf_replacement_preserves_private_mode_and_accepts_long_names(tmp_
     output.write_bytes(b"previous output")
     output.chmod(0o600)
 
-    main(
+    code, _, err = run_cli_in_process(
         [
             "vcf",
             "repair",
@@ -743,6 +753,7 @@ def test_1224_vcf_replacement_preserves_private_mode_and_accepts_long_names(tmp_
             str(output),
         ]
     )
+    assert code == 0, err
 
     assert _filters(output) == ["101 PASS 7 1", "105 FTDNA_UNKNOWN 2 1"]
     assert output.stat().st_mode & 0o777 == 0o600
@@ -771,23 +782,21 @@ _CORPUS = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf
 
 
 def _repair_json(capsys, src: Path, out: Path) -> dict:
-    try:
-        main(
-            [
-                "vcf",
-                "repair",
-                "--source",
-                "ftdna",
-                "--input",
-                str(src),
-                "--output",
-                str(out),
-                "--json",
-            ]
-        )
-    except SystemExit:
-        pass
-    return json.loads(capsys.readouterr().out)
+    del capsys
+    _, stdout, _ = run_cli_in_process(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(src),
+            "--output",
+            str(out),
+            "--json",
+        ]
+    )
+    return json.loads(stdout)
 
 
 def _bcftools(*args: str) -> subprocess.CompletedProcess[str]:
@@ -804,11 +813,11 @@ def _filter_descriptions(vcf: Path) -> dict[str, str]:
     pysam = _load_pysam()
     if pysam is not None:
         with pysam.VariantFile(str(vcf)) as vf:
-            return {
-                flt.name: flt.description or "" for flt in vf.header.filters.values()
-            }
+            header_lines = str(vf.header).splitlines()
+    else:
+        header_lines = _bcftools("view", "-h", str(vcf)).stdout.splitlines()
     meanings = {}
-    for line in _bcftools("view", "-h", str(vcf)).stdout.splitlines():
+    for line in header_lines:
         if line.startswith("##FILTER=<"):
             filter_id = re.search(r"[<,]ID=([^,>]+)", line)
             description = re.search(r'Description="([^"]*)"', line)
@@ -912,11 +921,11 @@ def test_1185_malformed_record_fails_without_partial_output(
 
     config = tmp_path / "config.toml"
     config.write_text("", encoding="utf-8")
-    monkeypatch.setattr(sys, "stdin", io.StringIO(bad.read_text(encoding="utf-8")))
-    monkeypatch.setattr(sys, "stdout", stream := io.StringIO())
-    with pytest.raises(SystemExit) as exit_info:
-        main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
-    assert exit_info.value.code != 0 and stream.getvalue() == ""
+    code, stream_out, _ = run_cli_in_process(
+        ["--config", str(config), "vcf", "repair", "--source", "ftdna"],
+        stdin_str=bad.read_text(encoding="utf-8"),
+    )
+    assert code != 0 and stream_out == ""
 
 
 def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(

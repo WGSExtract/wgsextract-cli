@@ -28,7 +28,7 @@ def _home_relative_daemon(
     home_root = tmp_path_factory.mktemp("server_paths_resources_home")
     genomes = home_root / "lib" / "genomes"
     genomes.mkdir(parents=True)
-    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
+    (genomes / "x.fa").write_bytes(b">chr1\nA\n")
     shared_config = home_root / "config.toml"
     shared_config.write_text("", encoding="utf-8")
     with contextlib.ExitStack() as stack:
@@ -45,6 +45,16 @@ def _home_relative_daemon(
                 else:
                     os.environ[name] = old
         yield shared_client, home_root, genomes
+
+
+def _remove_path_if_present(path: Path) -> None:
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -341,18 +351,21 @@ def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(
     case_id = uuid4().hex
     library = shared_allowed / f"lib_{case_id}"
     outside = shared_root / f"outside_{case_id}"
-    link = library / relative_path
-    link.parent.mkdir(parents=True)
-    genomes = library / "genomes"
-    genomes.mkdir(exist_ok=True)
-    (genomes / "b37.fa").write_text(">Y\nA\n", encoding="ascii")
-    is_directory = relative_path.endswith("/hg19")
-    if is_directory:
-        outside.mkdir()
-    else:
-        outside.touch()
-    shared_config.write_text("", encoding="utf-8")
-    try:
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_path_if_present, outside)
+        stack.callback(_remove_path_if_present, library)
+        stack.callback(shared_config.write_text, "", encoding="utf-8")
+        link = library / relative_path
+        link.parent.mkdir(parents=True)
+        genomes = library / "genomes"
+        genomes.mkdir(exist_ok=True)
+        (genomes / "b37.fa").write_bytes(b">Y\nA\n")
+        is_directory = relative_path.endswith("/hg19")
+        if is_directory:
+            outside.mkdir()
+        else:
+            outside.touch()
+        shared_config.write_text("", encoding="utf-8")
         try:
             link.symlink_to(outside, target_is_directory=is_directory)
         except OSError:
@@ -360,13 +373,6 @@ def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(
         request = {"ref": str(library), "grch37": True}
         status, body = shared_client.request("POST", "/ops/ref/ybrowse", request)
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
-    finally:
-        shared_config.write_text("", encoding="utf-8")
-        shutil.rmtree(library, ignore_errors=True)
-        if outside.is_dir():
-            shutil.rmtree(outside, ignore_errors=True)
-        else:
-            outside.unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize(
@@ -550,31 +556,34 @@ def test_a_library_list_request_checks_the_library_it_falls_back_to(
     )
     case_id = uuid4().hex
     case_work = shared_allowed / f"work_{case_id}"
-    case_work.mkdir()
     case_outside_root = shared_root / f"case_{case_id}"
-    fasta = case_outside_root / "outside" / "genomes" / "hg38.fa"
-    fasta.parent.mkdir(parents=True)
-    fasta.write_text(">chr1\nA\n", encoding="utf-8")
-    # The FASTA's library comes first, even when reference_library is allowed.
-    monkeypatch.setitem(settings, "reference_library", str(case_work))
-    monkeypatch.setitem(settings, key, str(case_outside_root / value))
-    config_lines = [f"reference_library = {json.dumps(str(case_work))}"]
-    if key == "reference_library":
-        config_lines = [
-            f"reference_library = {json.dumps(str(case_outside_root / value))}"
-        ]
-    else:
-        config_lines.append(f"{key} = {json.dumps(str(case_outside_root / value))}")
-    shared_config.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
-    try:
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_path_if_present, case_outside_root)
+        stack.callback(_remove_path_if_present, case_work)
+        stack.callback(shared_config.write_text, "", encoding="utf-8")
+        case_work.mkdir()
+        fasta = case_outside_root / "outside" / "genomes" / "hg38.fa"
+        fasta.parent.mkdir(parents=True)
+        fasta.write_bytes(b">chr1\nA\n")
+        # The FASTA's library comes first, even when reference_library is allowed.
+        monkeypatch.setitem(settings, "reference_library", str(case_work))
+        monkeypatch.setitem(settings, key, str(case_outside_root / value))
+        config_lines = [f"reference_library = {json.dumps(str(case_work))}"]
+        if key == "reference_library":
+            config_lines = [
+                f"reference_library = {json.dumps(str(case_outside_root / value))}"
+            ]
+        else:
+            config_lines.append(f"{key} = {json.dumps(str(case_outside_root / value))}")
+        shared_config.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
         status, body = shared_client.request("POST", "/ops/ref/library-list", {})
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
         status, body = shared_client.request(
             "POST", "/ops/ref/library-list", {"ref": str(case_work)}
         )
         assert status == 202, body
-    finally:
-        shared_config.write_text("", encoding="utf-8")
+        # Await completion before ExitStack resets shared_config and removes trees.
+        shared_client.events(body["id"])
 
 
 @pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])

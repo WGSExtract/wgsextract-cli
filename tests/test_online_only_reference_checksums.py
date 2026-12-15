@@ -23,13 +23,13 @@ from uuid import uuid4
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
 from tests.online_only_helpers import _forbid_reads, _offline
 from tests.prepared_data import cacheable_tool
 from tests.server_helpers import _serve, estimate_adapter, review_download_plan
 from tests.session_probe_cache import install_session_probe_cache
-from tests.test_pharmcat_resources import reference_archive
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api import (
@@ -108,7 +108,6 @@ from wgsextract_cli.core.resource_mirrors import (
 from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.results import CommandResult, manifest_path_for
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.online_only_approval import online_only_digest
@@ -165,18 +164,26 @@ def _is_real_bgzf(path: Path) -> bool:
 
 
 def _resolve_expected_tool(
-    exe: str, tool_name: str, *, path_env: str | None
+    exe: str, tool_name: str, *, path_env: str | None, cwd_differs: bool
 ) -> Path | None:
     configured = get_tool_path(tool_name)
     if not configured or not cacheable_tool(configured):
         return None
+    has_sep = (
+        os.sep in exe or "/" in exe or (os.altsep is not None and os.altsep in exe)
+    )
+    if cwd_differs:
+        if has_sep:
+            if not Path(exe).is_absolute():
+                return None
+        elif not path_env or any(
+            not entry or not Path(entry).is_absolute()
+            for entry in path_env.split(os.pathsep)
+        ):
+            return None
     try:
         expected = Path(configured).resolve()
-        candidate = (
-            shutil.which(exe, path=path_env)
-            if os.sep not in exe and "/" not in exe
-            else exe
-        )
+        candidate = shutil.which(exe, path=path_env) if not has_sep else exe
         if candidate and Path(candidate).resolve() == expected:
             return expected
     except OSError:
@@ -223,6 +230,7 @@ def _try_in_process_htslib(
     cmd: list[str],
     *,
     base_cwd: Path,
+    cwd_differs: bool,
     path_env: str | None,
     stdout_target: Any,
     stderr_target: Any,
@@ -242,7 +250,12 @@ def _try_in_process_htslib(
     exe = cmd[0]
     stem = Path(exe).stem.lower()
     if stem == "tabix":
-        if _resolve_expected_tool(exe, "tabix", path_env=path_env) is None:
+        if (
+            _resolve_expected_tool(
+                exe, "tabix", path_env=path_env, cwd_differs=cwd_differs
+            )
+            is None
+        ):
             return None
         args = cmd[1:]
         # tabix -l <file>
@@ -334,7 +347,12 @@ def _try_in_process_htslib(
         return None
 
     if stem == "bcftools":
-        if _resolve_expected_tool(exe, "bcftools", path_env=path_env) is None:
+        if (
+            _resolve_expected_tool(
+                exe, "bcftools", path_env=path_env, cwd_differs=cwd_differs
+            )
+            is None
+        ):
             return None
         args = cmd[1:]
         # Only exact read-only query: bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\n' <vcf>
@@ -376,9 +394,9 @@ def _try_in_process_htslib(
 def _shared_basetemp_cache(
     tmp_path_factory: pytest.TempPathFactory, namespace: str
 ) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
 
 
 @pytest.fixture(autouse=True)
@@ -418,6 +436,7 @@ def _fast_online_only_checksum_probes(
             path_env: str | None = env["PATH"]
         else:
             path_env = os.environ.get("PATH")
+        proc_cwd = Path.cwd().resolve()
         raw_cwd = kwargs.get("cwd")
         if raw_cwd is not None:
             cwd_path = Path(os.fspath(raw_cwd))
@@ -426,8 +445,10 @@ def _fast_online_only_checksum_probes(
                     self, key, command, new_group=new_group, factory=factory, **kwargs
                 )
             base_cwd = cwd_path.resolve()
+            cwd_differs = base_cwd != proc_cwd
         else:
-            base_cwd = Path.cwd()
+            base_cwd = proc_cwd
+            cwd_differs = False
         try:
             cmd = [os.fspath(part) for part in command]
         except TypeError:
@@ -447,6 +468,7 @@ def _fast_online_only_checksum_probes(
         completed = _try_in_process_htslib(
             cmd,
             base_cwd=base_cwd,
+            cwd_differs=cwd_differs,
             path_env=path_env,
             stdout_target=kwargs.get("stdout"),
             stderr_target=kwargs.get("stderr"),
@@ -567,7 +589,10 @@ def _cached_bgzip_indexed(
                     ready_tmp.write_bytes(b"ok\n")
                     os.replace(ready_tmp, ready)
                 finally:
-                    shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
     shutil.copy2(cached_gz, target)
     for ext in suffixes:
         shutil.copy2(Path(f"{cached_gz}{ext}"), Path(f"{target}{ext}"))
@@ -723,10 +748,9 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
             ["--allow-online-only", str(library)],
             ["--allow-online-only", str(tmp_path / table.name)],
         ):
-            with pytest.raises(SystemExit) as exit_info:
-                main([*approvals, *cmd])
-            assert exit_info.value.code == 2
-            message = json.loads(capsys.readouterr().out)["error"]["message"]
+            code, out, _ = run_cli_in_process([*approvals, *cmd])
+            assert code == 2
+            message = json.loads(out)["error"]["message"]
             assert "Make " in message and "available on this device first" in message
             assert "--allow-online-only PATH" in message
             assert {str(table), str(receipt)} <= {
@@ -737,29 +761,49 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
     table_path = str(table.relative_to(tmp_path))
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, {receipt})
-        with pytest.raises(SystemExit) as exit_info:
-            main([*cmd, f"--allow-online-only={table_path}"])
-        assert exit_info.value.code == 2
-        message = json.loads(capsys.readouterr().out)["error"]["message"]
+        code, out, _ = run_cli_in_process([*cmd, f"--allow-online-only={table_path}"])
+        assert code == 2
+        message = json.loads(out)["error"]["message"]
         assert str(receipt) in message
         assert str(table) not in {line.strip() for line in message.splitlines()}
         assert attempts == []
 
-    # Repeatable global options combine even when split across command levels.
-    main(["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"])
-    result = json.loads(capsys.readouterr().out)
+    # Repeatable global options combine even when split across command levels,
+    # and approval is scoped to one run — never leaked into context or config.
+    from wgsextract_cli.cli import dispatch as cli_dispatch
+
+    real_dispatch = cli_dispatch.dispatch_command
+    post_dispatch_state: list[tuple[frozenset[str], bool]] = []
+
+    def _spy_dispatch(*args: Any, **kwargs: Any) -> Any:
+        result_val = real_dispatch(*args, **kwargs)
+        post_dispatch_state.append(
+            (
+                execution_context.current().approved_online_only,
+                any("online" in key.lower() for key in settings),
+            )
+        )
+        return result_val
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli_dispatch, "dispatch_command", _spy_dispatch)
+        code, out, err = run_cli_in_process(
+            ["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"]
+        )
+    assert code == 0, err
+    result = json.loads(out)
     assert result["status"] == "ok"
     assert result["details"]["gtex_source"]["database_sha256"] == digest
+    assert post_dispatch_state == [(frozenset(), False)]
 
     # Approval is scoped to one run, never saved in config or process state.
-    with pytest.raises(SystemExit) as exit_info:
-        main(cmd)
-    assert exit_info.value.code == 2
+    code, _, _ = run_cli_in_process(cmd)
+    assert code == 2
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plain = write_build_vcf(tmp_path / "sample.vcf")
     sample_path = _cached_bgzip_indexed(
@@ -771,7 +815,7 @@ def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
     _write_gtex_track(gtex_data.path(str(library)))
     _offline(monkeypatch, Path(sample), Path(f"{sample}.tbi"))
 
-    main(
+    code, out, err = run_cli_in_process(
         [
             "annotate",
             "gtex",
@@ -787,7 +831,8 @@ def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
         ]
     )
 
-    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert code == 0, err
+    assert json.loads(out)["status"] == "ok"
     assert (tmp_path / "annotated" / "gtex_eqtl.tsv").is_file()
 
 
@@ -1007,6 +1052,8 @@ def test_detailed_mask_requires_exact_approval(
 def test_ensure_pharmcat_reference_requires_exact_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.test_pharmcat_resources import reference_archive
+
     fasta = pharmcat_resources.REFERENCE_FASTA
     data = reference_archive(
         {
