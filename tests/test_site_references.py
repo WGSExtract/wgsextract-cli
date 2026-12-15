@@ -1,20 +1,23 @@
 """The site build publishes generated references without committed copies."""
 
-import subprocess
+import runpy
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_1531_site_build_publishes_live_references_and_cli_cards(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    subprocess.run(
-        [sys.executable, "scripts/build_site.py", "--output", str(tmp_path)],
-        cwd=ROOT,
-        check=True,
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(
+        sys, "argv", ["scripts/build_site.py", "--output", str(tmp_path)]
     )
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    runpy.run_path(str(ROOT / "scripts" / "build_site.py"), run_name="__main__")
     pages = {
         name: (tmp_path / f"{name}.html").read_text(encoding="utf-8")
         for name in (

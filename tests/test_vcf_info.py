@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import json
 import os
 import shlex
@@ -10,13 +11,20 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, install_cached_build_parser
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     QcVcfParams,
@@ -26,6 +34,7 @@ from wgsextract_cli.api import (
     VcfInfoParams,
     VcfUnindexParams,
 )
+from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.atomic_output import (
     output_publication_scope,
@@ -41,6 +50,177 @@ from wgsextract_cli.core.dependencies import (
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_reference import DIAGNOSTIC_RSIDS, identify_vcf_reference
+from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _env_allows_intercept(executable: str, env: Any) -> bool:
+    if env is None:
+        return True
+    if not isinstance(env, Mapping):
+        return False
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+        return False
+    if os.name == "nt":
+        path_env = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    else:
+        path_env = env.get("PATH")
+    if not os.path.isabs(executable) and path_env != os.environ.get("PATH"):
+        return False
+    return True
+
+
+def _completed_in_process(
+    cmd_list: list[str],
+    code: int,
+    stdout_text: str,
+    stderr_text: str,
+    kwargs: Mapping[str, Any],
+) -> _CompletedProcess:
+    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+    stdout_target = kwargs.get("stdout")
+    stderr_target = kwargs.get("stderr")
+    if stderr_target == subprocess.STDOUT:
+        stdout_text += stderr_text
+        stderr_text = ""
+        stderr_target = None
+    out_stream, out_data = _deliver_stream(
+        stdout_target,
+        stdout_text,
+        text=text,
+        fallback_stream=None,
+    )
+    err_stream, err_data = _deliver_stream(
+        stderr_target,
+        stderr_text,
+        text=text,
+        fallback_stream=None,
+    )
+    proc = _CompletedProcess(
+        cmd_list,
+        code,
+        out_stream,
+        err_stream,
+        stdout_data=out_data,
+        stderr_data=err_data,
+    )
+    proc.pid = -1
+    return proc
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_info_runtime(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Reuse cached CLI parser and accelerate safe read-only htslib/tabix calls."""
+    install_cached_build_parser(monkeypatch)
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    for module in list(sys.modules.values()):
+        if (
+            module is not None
+            and getattr(module, "terminate_trees", None) is real_terminate_trees
+        ):
+            monkeypatch.setattr(module, "terminate_trees", _safe_terminate_trees)
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is not orig_spawn:
+        # Keep real tabix execution when testing POSIX permission inheritance.
+        allow_tabix = "1993" not in request.node.name
+
+        def _guarded_spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            parts = [os.fspath(part) for part in cmd]
+            if not parts or not _env_allows_intercept(parts[0], kwargs.get("env")):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            exe_name = _executable_stem(parts[0])
+            args = parts[1:]
+            if exe_name not in ("bcftools", "tabix") or "--version" in args:
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            if exe_name == "tabix" and not allow_tabix:
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            if exe_name == "bcftools" and args[:1] == ["view"]:
+                # Only intercept explicit --no-version header queries so
+                # plain `bcftools view -h` keeps its version/command lines.
+                if len(args) == 4 and args[1] == "-h" and args[2] == "--no-version":
+                    return fast_spawn(
+                        self,
+                        name,
+                        [parts[0], "view", "--no-version", "-h", args[3]],
+                        factory=factory,
+                        **kwargs,
+                    )
+                if not (
+                    len(args) == 4 and args[1] == "--no-version" and args[2] == "-h"
+                ):
+                    return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+    try:
+        yield
+    finally:
+        for module in list(sys.modules.values()):
+            if (
+                module is not None
+                and getattr(module, "terminate_trees", None) is _safe_terminate_trees
+            ):
+                module.__dict__["terminate_trees"] = real_terminate_trees
+
+
+def _write_bgzf_vcf(plain: Path, dest: Path) -> Path:
+    fast_bgzip_bytes(dest, plain.read_bytes())
+    return dest
+
+
+def _index_vcf_fast(vcf_gz: Path) -> None:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                _pysam.tabix_index(str(vcf_gz), preset="vcf", force=True)
+                return
+            finally:
+                _pysam.set_verbosity(prev)
+    subprocess.run(["tabix", "-p", "vcf", str(vcf_gz)], check=True)
 
 
 def _write_vcf(path: Path, header_lines: list[str], records: list[str]) -> Path:
@@ -253,9 +433,8 @@ def test_vcf_info_reports_indexed_counts_samples_and_build(tmp_path):
             "chrX\t5000\trs3\tG\tA\t40\tPASS\t.\tGT\t0/1",
         ],
     )
-    gz = tmp_path / "sample.vcf.gz"
-    subprocess.run(["bgzip", "-c", str(plain)], stdout=gz.open("wb"), check=True)
-    subprocess.run(["tabix", "-p", "vcf", str(gz)], check=True)
+    gz = _write_bgzf_vcf(plain, tmp_path / "sample.vcf.gz")
+    _index_vcf_fast(gz)
 
     result = api.vcf.info(VcfInfoParams(vcf_input=gz))
     assert result.details is not None
@@ -359,6 +538,63 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
             else t
         ),
     )
+    monkeypatch.setattr(
+        dependency_checks,
+        "get_tool_path",
+        lambda t: None if t in ("discvrseq", "granite") else get_tool_path(t),
+    )
+
+    resolved_discvrseq = discvrseq_exe.resolve()
+    resolved_granite = granite_exe.resolve()
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _dispatch_fake_qc_tools(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if (
+            parts
+            and same_cwd
+            and stdin in (None, subprocess.DEVNULL)
+            and _env_allows_intercept(parts[0], kwargs.get("env"))
+        ):
+            try:
+                resolved = Path(parts[0]).resolve()
+            except OSError:
+                resolved = None
+            if resolved == resolved_discvrseq:
+                assert parts[1] == "VariantQC"
+                out = parts[parts.index("-O") + 1]
+                Path(out).write_text(
+                    "<html><body>VariantQC OK</body></html>", encoding="utf-8"
+                )
+                return _completed_in_process(parts, 0, "", "", kwargs)
+            if resolved == resolved_granite:
+                assert parts[1] == "qcVCF"
+                ped = json.loads(
+                    Path(parts[parts.index("-p") + 1]).read_text(encoding="utf-8")
+                )
+                assert ped[0]["sample_name"] == "HG002"
+                assert "--ti_tv" in parts and "--het_hom" in parts
+                out = parts[parts.index("-o") + 1]
+                Path(out).write_text(
+                    json.dumps({"HG002": {"TiTv": 2.08, "HetHom": 1.54}}),
+                    encoding="utf-8",
+                )
+                return _completed_in_process(parts, 0, "", "", kwargs)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(
+        process_registry.ProcessRegistry, "spawn", _dispatch_fake_qc_tools
+    )
 
     vqc_result = api.qc.vcf(
         QcVcfParams(engine="variantqc", vcf_input=vcf, ref=ref, outdir=tmp_path)
@@ -445,11 +681,24 @@ def _real_java17() -> str | None:
 
 # Found now, at collection: the autouse fixtures then hide the user's config
 # and data folders, where DISCVRSeq or Java 17 may have been found.
+# Short-circuit before probing optional Pixi java17 when discvrseq is absent.
 _REAL_DISCVRSEQ_JAR = find_discvrseq_jar()
-_REAL_JAVA17 = _real_java17()
 
 
-@needs_tools("bgzip", "tabix", "samtools", "discvrseq", "java17")
+def _missing_real_discvrseq_tools() -> str:
+    for tool in ("bgzip", "tabix", "samtools", "discvrseq"):
+        if not get_tool_path(tool):
+            return f"{tool} missing"
+    if not get_tool_path("java17"):
+        return "java17 missing"
+    return ""
+
+
+_MISSING_REAL_DISCVRSEQ = _missing_real_discvrseq_tools()
+_REAL_JAVA17 = None if _MISSING_REAL_DISCVRSEQ else _real_java17()
+
+
+@pytest.mark.skipif(bool(_MISSING_REAL_DISCVRSEQ), reason=_MISSING_REAL_DISCVRSEQ)
 @pytest.mark.parametrize("index", ["none", "csi", "short-tbi"])
 def test_vcf_variantqc_real_discvrseq_reads_any_indexed_bgzipped_vcf(
     tmp_path, monkeypatch, index
@@ -522,9 +771,7 @@ def _gvcf(tmp_path: Path, ref_alt: str, extra_header: list[str]) -> Path:
     ]
     header = [_GVCF_HEADER[0], *extra_header, *_GVCF_HEADER[1:]]
     plain = _write_vcf(tmp_path / "s.g.vcf", header, records)
-    gz = tmp_path / "s.g.vcf.gz"
-    subprocess.run(["bgzip", "-c", str(plain)], stdout=gz.open("wb"), check=True)
-    return gz
+    return _write_bgzf_vcf(plain, tmp_path / "s.g.vcf.gz")
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
@@ -553,13 +800,7 @@ def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_heade
     )
     out = tmp_path / "o" / "s.vcf.gz"
     assert result.outputs[0].metrics["records"] == 2
-    view = subprocess.run(
-        ["bcftools", "view", str(out)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout
+    view = gzip.decompress(out.read_bytes()).decode("utf-8")
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     # The calls keep their genotype, their symbolic allele and its likelihoods go.
     assert [(c[1], c[4], c[9]) for c in calls] == [
@@ -609,8 +850,6 @@ def test_vcf_index_refuses_text_it_cannot_index(tmp_path):
 @needs_tools("bcftools", "bgzip")
 @pytest.mark.parametrize("vendor", ["gzip", "plain"])
 def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor):
-    import gzip
-
     from wgsextract_cli.core.bgzf import is_bgzf
 
     plain = _gvcf(tmp_path, "<*>", []).with_suffix("")  # s.g.vcf
@@ -639,21 +878,20 @@ def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp
     target = tmp_path / "public.vcf.gz"
     target.write_bytes(compressed.read_bytes())
     target.chmod(0o644)
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "wgsextract_cli.main",
-            "vcf",
-            "compress",
-            "--input",
-            source,
-            "--output",
-            target,
-        ],
-        check=True,
-        umask=0o022,
-    )
+    old_umask = os.umask(0o022)
+    try:
+        main(
+            [
+                "vcf",
+                "compress",
+                "--input",
+                str(source),
+                "--output",
+                str(target),
+            ]
+        )
+    finally:
+        os.umask(old_umask)
     assert target.stat().st_mode & 0o777 == 0o644
     assert Path(f"{target}.tbi").stat().st_mode & 0o777 == 0o644
 
@@ -740,8 +978,6 @@ def test_vcf_index_refuses_a_short_index_name_another_vcf_shares(tmp_path):
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path, caplog):
     # PR #1740 review: an index from an earlier output would describe other offsets.
-    import gzip
-
     lines = _GVCF_HEADER + [
         "chr1\t300\t.\tA\tG\t60\t.\t.\tGT:PL\t1/1:90,30,0",
         "chr1\t100\t.\tC\tT\t50\t.\t.\tGT:PL\t0/1:50,0,40",  # unsorted
@@ -773,16 +1009,9 @@ def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
         "chr1\t100\t.\tC\t<DEL>,<*>\t50\t.\tEND=200\tGT:PL\t0/1:50,0,40,60,70,80",
     ]
     plain = _write_vcf(tmp_path / "sv.g.vcf", header, records)
-    gvcf = tmp_path / "sv.g.vcf.gz"
-    subprocess.run(["bgzip", "-c", str(plain)], stdout=gvcf.open("wb"), check=True)
+    gvcf = _write_bgzf_vcf(plain, tmp_path / "sv.g.vcf.gz")
     api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
-    view = subprocess.run(
-        ["bcftools", "view", str(tmp_path / "o" / "sv.vcf.gz")],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout
+    view = gzip.decompress((tmp_path / "o" / "sv.vcf.gz").read_bytes()).decode("utf-8")
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     assert [(c[1], c[4], c[7]) for c in calls] == [
         ("100", "<DEL>", "END=200;AC=1;AN=2")
