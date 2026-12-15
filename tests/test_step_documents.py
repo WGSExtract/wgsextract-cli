@@ -1,10 +1,11 @@
 """Step writer contracts and tolerant resume boundaries (#929)."""
 
 import json
-import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
 from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
@@ -13,23 +14,32 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_FILE = ROOT / "src/wgsextract_cli/assets/schemas/wgsextract.steps.1.schema.json"
 
 
-def validate(value: object, definition: str | None = None) -> None:
-    schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+@cache
+def _load_schema_doc() -> dict[str, object]:
+    return json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+
+
+@cache
+def _validator(definition: str | None = None) -> Draft202012Validator:
+    schema = _load_schema_doc()
     if definition is not None:
         schema = {
             "$ref": f"#/$defs/{definition}",
             "$defs": schema["$defs"],
         }
     Draft202012Validator.check_schema(schema)
-    Draft202012Validator(schema).validate(value)
+    return Draft202012Validator(schema)
 
 
-def test_929_step_schema_tracks_writer_models() -> None:
-    subprocess.run(
-        [sys.executable, "scripts/gen_output_schemas.py", "--check"],
-        cwd=ROOT,
-        check=True,
-    )
+def validate(value: object, definition: str | None = None) -> None:
+    _validator(definition).validate(value)
+
+
+def test_929_step_schema_tracks_writer_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import gen_output_schemas
+
+    monkeypatch.setattr(sys, "argv", ["gen_output_schemas.py", "--check"])
+    gen_output_schemas.main()
 
 
 def test_929_running_complete_identities_and_extensions_validate_and_resume(

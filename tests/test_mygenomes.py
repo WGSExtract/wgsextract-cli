@@ -4,30 +4,26 @@ files."""
 
 from __future__ import annotations
 
-import io
 import json
 import os
-import sys
-from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
-from wgsextract_cli.main import main
+from tests.fakes.in_process_cli import run_cli_in_process
+
+
+@pytest.fixture(autouse=True)
+def _fast_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests._vcf_cli_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
 
 
 def _cli(*argv: str) -> tuple[int, dict[str, Any]]:
-    out = io.StringIO()
-    code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
-        try:
-            main()
-        except SystemExit as e:
-            code = int(e.code or 0)
-    text = out.getvalue()
+    code, text, _stderr = run_cli_in_process(list(argv))
     return code, (json.loads(text) if text.strip().startswith("{") else {})
 
 
