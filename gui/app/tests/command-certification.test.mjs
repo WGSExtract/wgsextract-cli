@@ -9,12 +9,14 @@ import { renderCertificationBadge } from "../dist/web/src/client/view/certificat
 import { loadManifestFromRoot } from "./manifest-fixture.mjs";
 
 const bundle = fileURLToPath(new URL("../../examples/WGSExtract", import.meta.url));
+const [manifest, catalog] = await Promise.all([
+    loadManifestFromRoot(bundle),
+    readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"),
+]);
+const { certificationStrings } = localizationLabels(parseTomlStrings(catalog));
 
 for (const mode of ["basic", "advanced"]) {
-    test(`#1974: ${mode} only shows the intended levels of CLI certification`, async () => {
-        const manifest = await loadManifestFromRoot(bundle);
-        const catalog = await readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8");
-        const { certificationStrings } = localizationLabels(parseTomlStrings(catalog));
+    test(`#1974: ${mode} only shows the intended levels of CLI certification`, () => {
         const checked = new Set();
         const hidden = new Set();
         for (const page of visiblePages(manifest, mode)) {

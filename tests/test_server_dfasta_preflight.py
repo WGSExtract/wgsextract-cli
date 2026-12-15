@@ -19,9 +19,9 @@ from tests.online_only_helpers import (
     _cloud_stat_key,
     _patch_cloud_stats,
 )
+from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
-from tests.test_server_contracts import validate
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.config import get_config_path, reload_settings

@@ -25,7 +25,7 @@ export async function loadManifestFromRoot(bundleRoot) {
       )
     );
   }
-  for (const step of manifest.setup?.steps ?? []) {
+  await Promise.all((manifest.setup?.steps ?? []).map(async (step) => {
     if (step.toolVersionFile && !step.toolVersion) {
       try {
         const version = (await readFile(path.join(bundleRoot, step.toolVersionFile), "utf8")).trim();
@@ -34,7 +34,7 @@ export async function loadManifestFromRoot(bundleRoot) {
         // Optional version file.
       }
     }
-  }
+  }));
   const existingCodes = new Set((manifest.exitCodeReference ?? []).map((entry) => entry.code));
   manifest.exitCodeReference = [
     ...(manifest.exitCodeReference ?? []),
@@ -43,9 +43,18 @@ export async function loadManifestFromRoot(bundleRoot) {
   return manifest;
 }
 
+const parsedTomlCache = new Map();
+
 async function readOptionalStrings(filePath) {
   try {
-    return parseTomlStrings(await readFile(filePath, "utf8"));
+    const raw = await readFile(filePath, "utf8");
+    const cached = parsedTomlCache.get(filePath);
+    if (cached && cached.raw === raw) {
+      return cached.table;
+    }
+    const table = parseTomlStrings(raw);
+    parsedTomlCache.set(filePath, { raw, table });
+    return table;
   } catch {
     return {};
   }
@@ -55,14 +64,16 @@ export async function loadLocalizedBundleFixture(locale, repoRoot, bundleRoot) {
   const rawManifest = await loadManifestFromRoot(bundleRoot);
   const defaultCode = rawManifest.defaultLocalizationCode ?? "en";
   const builtinDir = path.join(repoRoot, "resources", "BuiltinStrings");
-  const builtinBase = await readOptionalStrings(path.join(builtinDir, `strings.${defaultCode}.toml`));
-  const builtinOverlay = locale === defaultCode
-    ? {}
-    : await readOptionalStrings(path.join(builtinDir, `strings.${locale}.toml`));
-  const bundleBase = await readOptionalStrings(path.join(bundleRoot, "strings", `strings.${defaultCode}.toml`));
-  const bundleOverlay = locale === defaultCode
-    ? {}
-    : await readOptionalStrings(path.join(bundleRoot, "strings", `strings.${locale}.toml`));
+  const [builtinBase, builtinOverlay, bundleBase, bundleOverlay] = await Promise.all([
+    readOptionalStrings(path.join(builtinDir, `strings.${defaultCode}.toml`)),
+    locale === defaultCode
+      ? {}
+      : readOptionalStrings(path.join(builtinDir, `strings.${locale}.toml`)),
+    readOptionalStrings(path.join(bundleRoot, "strings", `strings.${defaultCode}.toml`)),
+    locale === defaultCode
+      ? {}
+      : readOptionalStrings(path.join(bundleRoot, "strings", `strings.${locale}.toml`)),
+  ]);
   const merged = { ...builtinBase, ...builtinOverlay, ...bundleBase, ...bundleOverlay };
   const manifest = localizeManifest(rawManifest, merged);
   const configValues = Object.fromEntries(

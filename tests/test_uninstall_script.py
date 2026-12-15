@@ -10,12 +10,43 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 UNINSTALL_SH = ROOT / "uninstall.sh"
+_UNINSTALL_BYTES = UNINSTALL_SH.read_bytes()
 SH = shutil.which("sh") or "sh"
+
+
+def _fast_posix_path() -> str:
+    """Put the system POSIX utilities directory ahead of Pixi's large PATH."""
+    existing = os.environ.get("PATH", "")
+    dirname_exe = shutil.which("dirname")
+    if not dirname_exe:
+        return existing
+    posix_bin = str(Path(dirname_exe).resolve().parent)
+    parts = [p for p in existing.split(os.pathsep) if p and p != posix_bin]
+    return os.pathsep.join([posix_bin, *parts])
+
+
+_FAST_PATH = _fast_posix_path()
 
 pytestmark = pytest.mark.skipif(
     shutil.which("sh") is None or sys.platform == "win32",
     reason="uninstall.sh is the macOS and Linux uninstaller (POSIX sh)",
 )
+
+
+@pytest.fixture
+def tmp_path(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Use a short temp directory under pytest's basetemp and short HOME so
+    uninstall.sh's per-component symlink walk forks fewer ``dirname`` processes."""
+    root = tmp_path_factory.mktemp("u")
+    default_home = root / "h"
+    default_home.mkdir()
+    monkeypatch.setenv("HOME", str(default_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(default_home / ".config"))
+    monkeypatch.setenv("PATH", _FAST_PATH)
+    monkeypatch.setenv("LC_ALL", "C")
+    return root
 
 
 def make_fake_install(root: Path) -> Path:
@@ -27,7 +58,7 @@ def make_fake_install(root: Path) -> Path:
     (pixi_dir / "cache").mkdir(parents=True)
     (pixi_dir / "envs").mkdir(parents=True)
     (install_dir / "wgsextract").write_text("#!/bin/sh\n", encoding="utf-8")
-    shutil.copy(UNINSTALL_SH, install_dir / "uninstall.sh")
+    (install_dir / "uninstall.sh").write_bytes(_UNINSTALL_BYTES)
     return install_dir
 
 

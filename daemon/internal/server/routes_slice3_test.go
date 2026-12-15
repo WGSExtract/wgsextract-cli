@@ -308,6 +308,7 @@ fi
 }
 
 func TestManagedJobServerRestartWiredToAllowedRoots(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	cfgPath := filepath.Join(wsDir, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte("server_allowed_paths = []\n"), 0o600); err != nil {
@@ -450,6 +451,7 @@ func TestManagedJobServerRestartWiredToAllowedRoots(t *testing.T) {
 }
 
 func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script fixture test runs on Unix")
 	}
@@ -773,6 +775,7 @@ func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
 }
 
 func TestRemoteSessionRefusalOnAllDesktopOnlyClassicRoutes(t *testing.T) {
+	t.Parallel()
 	bundleDir := writeTestClassicBundle(t)
 	hashFn := func(password string) (string, error) {
 		if err := auth.ValidateRemotePassword(password); err != nil {

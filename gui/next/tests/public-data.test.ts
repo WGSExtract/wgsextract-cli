@@ -16,6 +16,7 @@ import {
   unresolvedDownload,
   waitForDownload,
 } from "../src/tools/public-data.ts";
+import { expectFulfilled, expectRejected, exploreSchedules, installControlledTimers } from "./schedule.ts";
 
 test("#2202: downloadTarget accepts only missing-data diagnostics with valid targets", () => {
   assert.equal(downloadTarget(undefined), undefined);
@@ -232,4 +233,58 @@ test("#2224: an unresolved download outlives its prompt until its own job resolv
   assert.equal(unresolvedDownload(key), "approval-1");
   forgetUnresolvedDownload(key, "approval-1");
   assert.equal(unresolvedDownload(key), undefined);
+});
+
+test("#2224: waitForDownload rejects on abort even when api.get resolves to a terminal status", async (t) => {
+  const timers = installControlledTimers(t);
+  let sawSucceeded = false;
+  let sawAborted = false;
+
+  const waitSchedules = await exploreSchedules(({ hold }) => {
+    timers.clearAll();
+    const waitController = new AbortController();
+    let polls = 0;
+    const api = {
+      get: async (id: string) => {
+        const n = ++polls;
+        await hold(`poll:${n}`);
+        return {
+          id,
+          op: "ref/clinvar",
+          status: n === 1 ? "running" : "succeeded",
+          created: "2026-01-01",
+        } as Job;
+      },
+    } as unknown as JobsApi;
+
+    return {
+      operations: {
+        wait: () => waitForDownload(api, "dl-race", waitController.signal, 100),
+        tick: () => {
+          timers.fireAll();
+        },
+        abort: () => {
+          waitController.abort();
+        },
+      },
+      check(outcomes, trace) {
+        const abortIdx = trace.indexOf("abort:start");
+        const poll2Idx = trace.indexOf("poll:2");
+        if (poll2Idx === -1 || abortIdx < poll2Idx) {
+          expectRejected(
+            outcomes.wait,
+            "waitForDownload must reject with AbortError when aborted before terminal poll settles"
+          );
+          sawAborted = true;
+        } else {
+          assert.equal(expectFulfilled(outcomes.wait), "succeeded");
+          sawSucceeded = true;
+        }
+        assert.equal(timers.pending().length, 0, "waitForDownload must clear its pause timer on abort or exit");
+      },
+    };
+  });
+  assert.ok(waitSchedules > 1);
+  assert.equal(sawAborted, true, "must exercise aborted schedules");
+  assert.equal(sawSucceeded, true, "must exercise non-aborted completion schedules");
 });

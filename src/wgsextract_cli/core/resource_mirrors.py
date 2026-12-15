@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import shutil
 from collections.abc import Callable, Iterator
-from functools import cache
 from pathlib import Path
 from typing import IO, Any
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core._resource_mirror_catalog import (
+    MANIFEST as MANIFEST,
+)
+from wgsextract_cli.core._resource_mirror_catalog import (
+    _load_manifest as _load_manifest,
+)
+from wgsextract_cli.core._resource_mirror_catalog import (
+    resources as resources,
+)
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read
@@ -20,15 +27,7 @@ from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.utils import WGSExtractError
 
-MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
 MAX_ASSET_BYTES = 1_900_000_000
-
-
-@cache
-def resources() -> dict[str, dict[str, Any]]:
-    """Load local pins only; inspecting the catalog never reaches the network."""
-    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    return {entry["upstream_url"]: entry for entry in data["resources"]}
 
 
 def mirror_for(url: str) -> dict[str, Any] | None:

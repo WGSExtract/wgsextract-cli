@@ -23,9 +23,9 @@ before(
 );
 
 async function stopsAnswering(url) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     if (!(await fetch(`${url}/v1/library`).catch(() => null))) return true;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return false;
 }
@@ -107,7 +107,7 @@ test(
     };
     try {
       await assert.rejects(
-        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }),
+        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 5 }),
         /Preview did not start:/
       );
     } finally {
@@ -154,43 +154,13 @@ test("exit hooks stop child previews before removing Vite cache run dirs (#2156)
 });
 
 test(
-  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
-  { timeout: 60_000 },
-  async (t) => {
-    const [urlA, urlB] = await Promise.all([
-      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
-      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
-    ]);
-    const fetchOptimizedSvelte = async (baseUrl) => {
-      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
-      assert.equal(mainRes.status, 200);
-      const mainCode = await mainRes.text();
-      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
-      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
-      const depRes = await fetch(`${baseUrl}${match[1]}`);
-      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
-      return match[1];
-    };
-    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
-    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    assert.ok(cacheDirA && cacheDirB);
-    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
-  }
-);
-
-test(
   "preview reuses the warmed Vite seed without re-optimizing dependencies (#2156)",
   { timeout: 60_000 },
   async (t) => {
-    const nodeModules = path.join(nextRoot, "node_modules");
-    const seedName = `.vite-test-reuse-seed-${process.pid}-${Date.now()}`;
-    const seedDir = path.join(nodeModules, seedName);
-    t.after(() => {
-      rmSync(seedDir, { recursive: true, force: true });
-    });
+    const { cacheSeedPath } = await import("./vite-cache.mjs");
+    const seedDir = cacheSeedPath(nextRoot);
 
-    const clone = await preparePreviewCache(nextRoot, t.signal, { seedDir });
+    const clone = await preparePreviewCache(nextRoot, t.signal);
     t.after(() => clone.cleanup());
 
     const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
@@ -237,6 +207,32 @@ test(
     assert.deepEqual(runSvelte, seedSvelte);
     assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
     assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);
+
+test(
+  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const [urlA, urlB] = await Promise.all([
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+    ]);
+    const fetchOptimizedSvelte = async (baseUrl) => {
+      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+      assert.equal(mainRes.status, 200);
+      const mainCode = await mainRes.text();
+      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+      const depRes = await fetch(`${baseUrl}${match[1]}`);
+      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
+      return match[1];
+    };
+    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
+    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    assert.ok(cacheDirA && cacheDirB);
+    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
   }
 );
 

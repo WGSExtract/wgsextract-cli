@@ -6,13 +6,21 @@ import struct
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli.core import output_checks
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = needs_htslib
 
@@ -28,7 +36,42 @@ def _vcf(path: Path, records: list[str], tags: tuple[str, ...] = ("SCORE",)) -> 
         + "".join(records),
         encoding="utf-8",
     )
-    return bgzip_index(plain)
+    return bgzip_index_fast(plain) if _pysam is not None else bgzip_index(plain)
+
+
+def _write_bam(
+    path: Path, contig: str, length: int, *, with_read: bool = False
+) -> Path:
+    if _pysam is not None:
+        header = {"HD": {"VN": "1.6"}, "SQ": [{"SN": contig, "LN": length}]}
+        with _pysam.AlignmentFile(str(path), "wb", header=header) as out:
+            if with_read:
+                rec = _pysam.AlignedSegment(out.header)
+                rec.query_name = "r1"
+                rec.flag = 0
+                rec.reference_id = 0
+                rec.reference_start = 9
+                rec.mapping_quality = 60
+                rec.cigar = ((0, 4),)
+                rec.query_sequence = "ACGT"
+                rec.query_qualities = _pysam.qualitystring_to_array("IIII")
+                out.write(rec)
+        return path
+    sam = path.with_suffix(".sam")
+    body = f"r1\t0\t{contig}\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n" if with_read else ""
+    sam.write_text(f"@SQ\tSN:{contig}\tLN:{length}\n{body}", encoding="utf-8")
+    subprocess.run(
+        [get_tool_path("samtools"), "view", "-b", "-o", str(path), str(sam)],
+        check=True,
+    )
+    return path
+
+
+def _index_bam(path: Path) -> None:
+    if _pysam is not None:
+        _pysam.index(str(path))
+    else:
+        subprocess.run([get_tool_path("samtools"), "index", str(path)], check=True)
 
 
 def _records(n: int, scored: set[int] = frozenset()) -> list[str]:
@@ -52,7 +95,10 @@ def test_no_variants_warns_naming_the_reference(tmp_path, caplog):
 def _htsjdk_index(vcf: str) -> str:
     """Re-index ``vcf`` like htsjdk (GATK), whose .tbi has no record counts:
     htslib's index less its per-contig pseudo-bins, so --nrecords reports 0."""
-    run_command([get_tool_path("tabix"), "-f", "-p", "vcf", vcf])
+    if _pysam is not None:
+        _pysam.tabix_index(vcf, preset="vcf", force=True)
+    else:
+        run_command([get_tool_path("tabix"), "-f", "-p", "vcf", vcf])
     data = gzip.decompress(Path(f"{vcf}.tbi").read_bytes())
     n_ref, *_, l_nm = struct.unpack_from("<8i", data, 4)
     pos = 36 + l_nm
@@ -98,12 +144,14 @@ def test_a_zero_count_is_confirmed_from_the_first_record_alone(tmp_path):
     """Confirming an htsjdk zero must not decode the whole VCF: this one holds
     40 million records in a few MB (one BGZF block repeated)."""
     vcf = Path(_htsjdk_index(_vcf(tmp_path / "big.vcf.gz", _records(1))))
-    block = tmp_path / "block.txt"
-    block.write_text("".join(_records(2000)), encoding="utf-8")
-    run_command([get_tool_path("bgzip"), "-f", str(block)])
-    eof = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
-    body = Path(f"{block}.gz").read_bytes().removesuffix(eof)
-    vcf.write_bytes(vcf.read_bytes().removesuffix(eof) + body * 20_000 + eof)
+    body = bgzf_block("".join(_records(2000)).encode("utf-8"))
+    prefix = vcf.read_bytes().removesuffix(BGZF_EOF)
+    chunk = body * 200
+    with vcf.open("wb") as stream:
+        stream.write(prefix)
+        for _ in range(100):
+            stream.write(chunk)
+        stream.write(BGZF_EOF)
 
     start = time.monotonic()
     assert output_checks.vcf_record_count(vcf) is None
@@ -117,7 +165,10 @@ def test_a_counted_index_is_trusted_without_reading_records(tmp_path):
         gzip.decompress(Path(vcf).read_bytes()).decode().replace("\t2\t", "\tx\t"),
         encoding="utf-8",
     )
-    run_command([get_tool_path("bgzip"), "-f", "-o", vcf, str(plain)])
+    if _pysam is not None:
+        _pysam.tabix_compress(str(plain), str(vcf), force=True)
+    else:
+        run_command([get_tool_path("bgzip"), "-f", "-o", vcf, str(plain)])
     assert output_checks.vcf_record_count(vcf) == 3
 
 
@@ -128,12 +179,7 @@ def test_unreadable_vcf_does_not_warn(tmp_path, caplog):
 
 
 def test_no_reads_warns(tmp_path, caplog):
-    sam = tmp_path / "x.sam"
-    sam.write_text("@SQ\tSN:chrY\tLN:1000\n", encoding="utf-8")
-    bam = tmp_path / "x.bam"
-    subprocess.run(
-        [get_tool_path("samtools"), "view", "-b", "-o", str(bam), str(sam)], check=True
-    )
+    bam = _write_bam(tmp_path / "x.bam", "chrY", 1000, with_read=False)
     with caplog.at_level(logging.WARNING):
         output_checks.warn_if_no_reads(bam, "chrY reads", "a female sample has none")
     assert "has no reads" in caplog.text and "female" in caplog.text
@@ -172,22 +218,13 @@ def test_nothing_annotated_reads_each_callers_column_form(
 
 
 def test_read_presence_uses_the_index_or_stops_at_the_first_read(tmp_path):
-    samtools = get_tool_path("samtools")
-    sam = tmp_path / "x.sam"
-    sam.write_text(
-        "@SQ\tSN:chr1\tLN:1000\nr1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
-        encoding="utf-8",
-    )
-    full, empty = tmp_path / "full.bam", tmp_path / "empty.bam"
-    subprocess.run([samtools, "view", "-b", "-o", str(full), str(sam)], check=True)
-    header = tmp_path / "h.sam"
-    header.write_text("@SQ\tSN:chr1\tLN:1000\n", encoding="utf-8")
-    subprocess.run([samtools, "view", "-b", "-o", str(empty), str(header)], check=True)
+    full = _write_bam(tmp_path / "full.bam", "chr1", 1000, with_read=True)
+    empty = _write_bam(tmp_path / "empty.bam", "chr1", 1000, with_read=False)
     # Unindexed: the first-read probe.
     assert output_checks.bam_has_reads(full) is True
     assert output_checks.bam_has_reads(empty) is False
     # Indexed: idxstats, where zero reads is a valid answer.
     for bam in (full, empty):
-        subprocess.run([samtools, "index", str(bam)], check=True)
+        _index_bam(bam)
     assert output_checks.bam_has_reads(full) is True
     assert output_checks.bam_has_reads(empty) is False

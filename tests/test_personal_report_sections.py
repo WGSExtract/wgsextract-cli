@@ -5,10 +5,10 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests import test_panel_spec as _panel_spec_mod
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.test_panel_spec import _audit_inputs
 from tests.test_personal_report import (
     _acmg_run as _acmg_run,
@@ -29,16 +29,54 @@ from tests.test_personal_report import (
     _touch as _touch,
 )
 from tests.test_personal_report import (
+    _validate_report as _validate_report,
+)
+from tests.test_personal_report import (
     sample as sample,
 )
 from tests.test_personal_report import (
     served_lists as served_lists,
 )
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index,
+    install_cached_build_parser,
+)
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.utils import run_command
+
+
+@pytest.fixture(autouse=True)
+def _fast_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _sections_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "personal-report-sections")
+
+
+def _cached_audit_inputs(dest: Path, cache_dir: Path) -> tuple[Path, Path, Path]:
+    bgzip = get_tool_path("bgzip")
+    tabix = get_tool_path("tabix")
+    if bgzip is None or tabix is None:
+        return _audit_inputs(dest, phase_set="1")
+    cached = atomic_fixture_cache(
+        cache_dir,
+        b"audit-inputs-phase-set-1",
+        source_files=(Path(__file__), Path(_panel_spec_mod.__file__)),
+        tools=(bgzip, tabix),
+        names=("panel.json", "audit.vcf.gz", "audit.vcf.gz.tbi", "audit.g.vcf"),
+        build=lambda root: _audit_inputs(root, phase_set="1"),
+    )
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("panel.json", "audit.vcf.gz", "audit.vcf.gz.tbi", "audit.g.vcf"):
+        shutil.copy2(cached / name, dest / name)
+    return dest / "panel.json", dest / "audit.vcf.gz", dest / "audit.g.vcf"
 
 
 def test_pgx_and_lineage_labels_come_from_the_callers_evidence(sample):
@@ -252,9 +290,9 @@ def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(
 @needs_htslib
 @pytest.mark.parametrize("weighted", [False, True])
 def test_1287_1617_report_shows_the_samples_matched_research_statistic(
-    tmp_path: Path, weighted: bool
+    tmp_path: Path, weighted: bool, _sections_cache_dir: Path
 ) -> None:
-    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    panel, vcf, _ = _cached_audit_inputs(tmp_path, _sections_cache_dir)
     if weighted:
         spec = json.loads(panel.read_text(encoding="utf-8"))
         spec["defaults"]["qualify"][0]["weight"] = 0.5
@@ -299,7 +337,7 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
     result = api.report.build(api.ReportParams(input=vcf, outdir=tmp_path))
     outputs = {output.role: Path(output.path) for output in result.outputs}
     report = json.loads(outputs["report_json"].read_text(encoding="utf-8"))
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
     section = report["sections"]["panel_audit"]
     assert section["research_only"] is True
     (source,) = section["sources"]
@@ -329,7 +367,7 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
 
 @needs_htslib
 def test_1287_shared_panel_file_never_connects_another_samples_audit(
-    tmp_path: Path,
+    tmp_path: Path, _sections_cache_dir: Path
 ) -> None:
     alice = tmp_path / "alice"
     bob = tmp_path / "bob"
@@ -338,7 +376,7 @@ def test_1287_shared_panel_file_never_connects_another_samples_audit(
     bob.mkdir()
     (alice / "genome-config.toml").touch()
     alignment = _touch(alice / "alice.bam")
-    panel, calls, gvcf = _audit_inputs(bob, phase_set="1")
+    panel, calls, gvcf = _cached_audit_inputs(bob, _sections_cache_dir)
     panel = panel.rename(alice / "shared-panel.json")
     api.health.panel_audit(
         api.HealthPanelAuditParams(
@@ -461,7 +499,7 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
         "chr1\t107\t.\tA\t<NON_REF>\t.\tPASS\tEND=200\tGT:DP:GQ\t0/0:40:2\n",
         encoding="utf-8",
     )
-    vcf = bgzip_index(plain, sample / "HG002.vcf.gz")
+    vcf = fast_bgzip_index(plain, sample / "HG002.vcf.gz")
     work = sample / "work"
     work.mkdir()
     prepare_input(vcf, str(release), str(reference), str(work))
@@ -559,7 +597,7 @@ def test_843_ambiguous_pgx_is_one_gene_without_definitive_conflicting_guidance(
         assert "Ambiguous:" in pr.render_html(report)
     if not consistent:
         assert "no definitive guidance" in gene["detail"]
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
 
 
 def test_low_coverage_warning_lowers_a_haplogroup_label(sample):
@@ -609,7 +647,7 @@ def test_outside_a_workspace_the_overview_falls_back_to_info(tmp_path):
     assert facts["mean_coverage"]["text"] == "39x"
     assert "| Sex | Male |" in pr.render_markdown(report)
     assert "not recorded" in pr.render_markdown(report)
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
 
 
 @needs_htslib
@@ -724,7 +762,7 @@ def test_report_falls_back_to_the_contamination_run_without_a_workspace(tmp_path
 def test_629_acmg_section_lists_listed_genes_plp_calls_as_research_only(sample):
     _acmg_run(sample)
     report = pr.build_report(sample)
-    jsonschema.validate(json.loads(json.dumps(report)), pr.load_schema())
+    _validate_report(json.loads(json.dumps(report)))
 
     section = report["sections"]["acmg_research"]
     assert section["disclaimer"].startswith("Research use only; not a diagnosis")
@@ -769,7 +807,7 @@ def test_1023_a_damaged_acmg_vcf_leaves_the_rest_of_the_report(sample):
     vcf = _acmg_run(sample)
     vcf.write_bytes(vcf.read_bytes()[:-60])  # cut off the BGZF EOF and more
     report = pr.build_report(sample)
-    jsonschema.validate(json.loads(json.dumps(report)), pr.load_schema())
+    _validate_report(json.loads(json.dumps(report)))
     section = report["sections"]["acmg_research"]
     assert "unreadable_evidence" in {w["code"] for w in section["warnings"]}
     assert section["findings"] == []

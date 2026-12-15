@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
@@ -26,13 +26,13 @@ from tests.htslib_helpers import (
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_lazy_parser,
-    fast_bgzip_index_text,
-    read_vcf_gt,
-    read_vcf_rows,
+    fast_bgzip_index as bgzip_index,
 )
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index as bgzip_index,
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+    read_vcf_gt,
+    read_vcf_rows,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
@@ -40,7 +40,6 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -54,7 +53,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_PARSING_CACHE = threading.local()
 _SAMTOOLS_LOCK = threading.Lock()
 
 
@@ -199,18 +197,7 @@ def _fast_vcf_call_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     install_fast_htslib_queries(monkeypatch)
-    real_build = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False):
-        if lazy and not getattr(_PARSING_CACHE, "active", False):
-            _PARSING_CACHE.active = True
-            try:
-                return cached_lazy_parser()
-            finally:
-                _PARSING_CACHE.active = False
-        return real_build(lazy=lazy)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None:
         return

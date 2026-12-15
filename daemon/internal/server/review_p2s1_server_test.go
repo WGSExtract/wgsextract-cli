@@ -24,6 +24,7 @@ import (
 // P0 #1 + P2: Inspect actual serialized HTTP REST bodies and live/replayed SSE payloads
 // for zero local-path leaks on remote sessions, and full analysis_key / reference_download on desktop.
 func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	allowedDir := filepath.Join(base, "allowed")
 	refLibDir := filepath.Join(allowedDir, "ref_library")
@@ -337,6 +338,7 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 // P1 #13: Native SSE streams disconnect when workspace switches with cancelExistingStreams=true,
 // and subsequent requests use the newly installed NativeJobManager.
 func TestNativeSSEDisconnectsOnWorkspaceSwitchWithCancel(t *testing.T) {
+	t.Parallel()
 	releaseCh := make(chan struct{})
 	startedCh := make(chan struct{}, 2)
 	makeMgr := func() *jobs.Manager {
@@ -444,6 +446,7 @@ func TestNativeSSEDisconnectsOnWorkspaceSwitchWithCancel(t *testing.T) {
 // P1 #14: Next log preview forces tail=200&max_bytes=262144 + X-WGSE-Full-Log ticket,
 // /next-job-log/{id}/{ticket} streams full download, and /v1 raw=1/HEAD supports byte ranges.
 func TestNativeLogNextPreviewTicketFullDownloadAndV1RawRange(t *testing.T) {
+	t.Parallel()
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -592,6 +595,7 @@ func TestNativeLogNextPreviewTicketFullDownloadAndV1RawRange(t *testing.T) {
 
 // P1 #15: Native router does not intercept POST /v1/jobs/analysis-batch or GET /v1/jobs?source=...
 func TestNativeV1RouterPreservesAnalysisBatchAndSourceQueryProxy(t *testing.T) {
+	t.Parallel()
 	var batchHits, sourceHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer upstream-secret" {

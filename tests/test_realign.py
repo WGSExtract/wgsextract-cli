@@ -34,7 +34,7 @@ from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import sparse_truncate as sparse_truncate
-from tests.server_helpers import _serve
+from tests.server_preflight_client import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,

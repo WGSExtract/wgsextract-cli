@@ -19,6 +19,7 @@ import (
 )
 
 func TestCLIOnlyProfileEnforcesBearerAuthAndBlocksDesktopAdminRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowed := filepath.Join(tmp, "allowed")
 	opOnly := filepath.Join(tmp, "op-only")
@@ -218,6 +219,7 @@ func TestCLIOnlyProfileEnforcesBearerAuthAndBlocksDesktopAdminRoutes(t *testing.
 }
 
 func TestCLIOnlyMCPModeBlocksV1AndDesktopRoutes(t *testing.T) {
+	t.Parallel()
 	token, _ := auth.GenerateAPIToken()
 	mcpToken, _ := auth.GenerateAPIToken()
 	srv, err := server.New(server.Config{
@@ -251,6 +253,7 @@ func TestCLIOnlyMCPModeBlocksV1AndDesktopRoutes(t *testing.T) {
 }
 
 func TestTrailingSpaceBrowseRootDoesNotAuthorizeTrimmedSibling(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("trailing spaces in directory names are not distinct on Windows")
 	}
@@ -293,6 +296,7 @@ func TestTrailingSpaceBrowseRootDoesNotAuthorizeTrimmedSibling(t *testing.T) {
 }
 
 func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
+	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
 		t.Fatal(err)

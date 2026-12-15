@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -25,6 +24,7 @@ var (
 )
 
 func TestSniffImageTypeAndRejectsSVG(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		data []byte
@@ -282,14 +282,18 @@ func TestAvatarDetectionRespectsScanEntryBudget(t *testing.T) {
 func makeTestJPEG(t *testing.T, w, h int, orient int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	wDen := max(1, w-1)
+	hDen := max(1, h-1)
+	whDen := max(1, w+h-2)
 	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		g := uint8((y * 255) / hDen)
 		for x := 0; x < w; x++ {
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8((x * 255) / max(1, w-1)),
-				G: uint8((y * 255) / max(1, h-1)),
-				B: uint8(((x + y) * 127) / max(1, w+h-2)),
-				A: 255,
-			})
+			off := x * 4
+			row[off] = uint8((x * 255) / wDen)
+			row[off+1] = g
+			row[off+2] = uint8(((x + y) * 127) / whDen)
+			row[off+3] = 255
 		}
 	}
 	var buf bytes.Buffer
@@ -326,13 +330,19 @@ func makeTestJPEG(t *testing.T, w, h int, orient int) []byte {
 func makeTestAlphaPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	halfW := w / 2
 	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
 		for x := 0; x < w; x++ {
 			alpha := uint8(255)
-			if x < w/2 {
+			if x < halfW {
 				alpha = 128
 			}
-			img.SetNRGBA(x, y, color.NRGBA{R: 40, G: 160, B: 220, A: alpha})
+			off := x * 4
+			row[off] = 40
+			row[off+1] = 160
+			row[off+2] = 220
+			row[off+3] = alpha
 		}
 	}
 	var buf bytes.Buffer
@@ -343,6 +353,7 @@ func makeTestAlphaPNG(t *testing.T, w, h int) []byte {
 }
 
 func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
+	t.Parallel()
 	// 1. Opaque 600x400 JPEG -> 64x43 JPEG thumbnail.
 	bigJPEG := makeTestJPEG(t, 600, 400, 1)
 	thumb64 := GeneratePhotoThumbnail(bigJPEG, 64)

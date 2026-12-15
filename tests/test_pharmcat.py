@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 import tempfile
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import replace
 from functools import cache
@@ -14,10 +15,11 @@ from typing import Any
 import pytest
 
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
-from tests.test_pharmcat_resources import reference_archive, update_positions
+from tests.test_pharmcat_resources import reference_archive
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.health import pharmcat
@@ -27,16 +29,45 @@ from wgsextract_cli.commands.health.pharmcat import (
     summarize,
 )
 from wgsextract_cli.core import pharmcat_resources as resources
-from wgsextract_cli.core import runtime
+from wgsextract_cli.core import process_registry, runtime
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _is_real_pid(proc: Any) -> bool:
+    pid = getattr(proc, "pid", None)
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+
+
+def _guard_fake_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Filter out in-process fake processes (pid <= 0) before terminate_trees."""
+    orig_pr_terminate = process_registry.terminate_trees
+    orig_utils_terminate = core_utils.terminate_trees
+
+    def _wrap(orig: Any) -> Any:
+        def _filtered(processes: Sequence[Any]) -> None:
+            real = [p for p in processes if _is_real_pid(p)]
+            if real:
+                orig(real)
+
+        return _filtered
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _wrap(orig_pr_terminate))
+    monkeypatch.setattr(core_utils, "terminate_trees", _wrap(orig_utils_terminate))
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _guard_fake_terminate_trees(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
 
 
@@ -176,6 +207,13 @@ _RELEASE_TEMPLATE_CACHE: dict[tuple[str | None, str | None], dict[str, bytes]] =
 _VCF_CACHE: dict[tuple[str, str | None, str | None], tuple[bytes, bytes]] = {}
 
 
+def _append_positions(directory: Path, text: str) -> None:
+    definitions = directory / "pharmcat_positions.vcf"
+    with definitions.open("a", encoding="utf-8") as stream:
+        stream.write(text)
+    fast_bgzip_bytes(directory / "pharmcat_positions.vcf.bgz", definitions.read_bytes())
+
+
 def _release(directory: Path) -> Path:
     """A PharmCAT release whose pipeline is FAKE_PIPELINE, with gene regions
     chr1:101-200 and chr2:11-50 and its GRCh38 reference already fetched."""
@@ -185,15 +223,26 @@ def _release(directory: Path) -> Path:
     if cached is None:
         with tempfile.TemporaryDirectory() as stage_name:
             stage = Path(stage_name)
-            update_positions(
+            _append_positions(
                 stage,
                 "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
                 "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
             )
-            plain = write_fasta(stage / "reference.fna", REF_SEQS)
-            with open(stage / REFERENCE_FASTA, "wb") as f:
-                run_command(["bgzip", "-c", str(plain)], stdout=f)
-            run_command(["samtools", "faidx", str(stage / REFERENCE_FASTA)])
+            plain = stage / "reference.fna"
+            ref_bgz = stage / REFERENCE_FASTA
+            if _pysam is not None:
+                plain.write_text(
+                    "".join(f">{name}\n{seq}\n" for name, seq in REF_SEQS.items()),
+                    encoding="utf-8",
+                )
+                _pysam.faidx(str(plain))
+                fast_bgzip_bytes(ref_bgz, plain.read_bytes())
+                _pysam.faidx(str(ref_bgz))
+            else:
+                write_fasta(plain, REF_SEQS)
+                with open(ref_bgz, "wb") as f:
+                    run_command(["bgzip", "-c", str(plain)], stdout=f)
+                run_command(["samtools", "faidx", str(ref_bgz)])
             cached = {
                 name: (stage / name).read_bytes()
                 for name in (
@@ -245,7 +294,7 @@ def _vcf(
     if cached is None:
         plain = path.with_suffix("")
         plain.write_text(text, encoding="utf-8")
-        out = bgzip_index(plain, path)
+        out = fast_bgzip_index(plain, path)
         _VCF_CACHE[key] = (
             Path(out).read_bytes(),
             Path(f"{out}.tbi").read_bytes(),
@@ -540,7 +589,7 @@ def _span_definition(release):
     (release / "pharmcat_regions.bed").write_text(
         "chr1\t100\t110\tPX=CYP2C19\n", encoding="utf-8"
     )
-    update_positions(
+    _append_positions(
         release, f"chr1\t105\t.\t{_base(105)}{_base(106)}\t{_base(105)}\t.\tPASS\t.\n"
     )
 
@@ -645,7 +694,7 @@ def test_842_overlapping_no_call_keeps_worst_quality_for_single_and_multibase_de
 ):
     release = _release(tmp_path / "pharmcat")
     _span_definition(release)
-    update_positions(release, f"chr1\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\n")
+    _append_positions(release, f"chr1\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\n")
     rows = [
         f"{{c}}\t105\t.\t{_base(105)}\t<NON_REF>\t.\tPASS\tEND=110\tGT:DP:GQ\t0/0:40:60\n",
         f"{{c}}\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\tGT:DP:GQ\t./.:2:1\n",

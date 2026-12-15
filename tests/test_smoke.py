@@ -5,14 +5,48 @@ against real tools on synthetic data is covered by tests/test_smoke_real_*.py.
 """
 
 import argparse
+import functools
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.cli.parser import build_parser
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.main import main
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(
+    *, lazy: bool = False
+) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+@pytest.fixture(autouse=True)
+def _reuse_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    monkeypatch.setattr(sys.modules[__name__], "build_parser", _fast_build_parser)
+
 
 COMMANDS: list[tuple[str, list[str]]] = [
     ("info", ["info", "--input", "{bam}"]),

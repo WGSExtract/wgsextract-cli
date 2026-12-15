@@ -474,3 +474,18 @@ def test_1663_refuses_to_replace_input_through_symlinked_outdir(
             )
         )
     assert vcf.read_bytes() == original
+
+
+def test_2606_resolver_discovers_screen_installed_with_patched_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ReferenceLibrary.regulatory_file uses the same live regulatory_data pins."""
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    library = tmp_path / "library"
+    with serving(BED) as source:
+        monkeypatch.setattr(regulatory_data, "URL", source.url)
+        monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
+        api.ref.regulatory(RefRegulatoryParams(ref=library, download=True))
+        discovered = ReferenceLibrary(str(library)).regulatory_file
+        assert discovered == str(regulatory_data.path(str(library)))

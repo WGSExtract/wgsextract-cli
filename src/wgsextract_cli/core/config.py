@@ -239,12 +239,20 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     if settings.get("result_card", False):
         args.append("--no-card")
     from wgsextract_cli.core.temp_directory import configured_temp_directory
-    from wgsextract_cli.core.working_copies import working_copy_args
+
+    wc_mod = sys.modules.get(f"{__package__}.working_copies")
+    patched_wc_args = getattr(wc_mod, "working_copy_args", None)
+    if callable(patched_wc_args):
+        wc_args: list[str] = list(patched_wc_args())
+    else:
+        from wgsextract_cli.core.working_copy_options import working_copy_args
+
+        wc_args = working_copy_args()
 
     temporary = configured_temp_directory()
     if temporary:
         args += ["--tmp-dir", temporary]
-    return args + working_copy_args() + read_scope.child_args()
+    return args + wc_args + read_scope.child_args()
 
 
 def legacy_config_paths() -> list[Path]:

@@ -17,20 +17,51 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_annotation_helpers import (
+    AM_HEADER as AM_HEADER,
+)
+from tests.vcf_annotation_helpers import (
+    HG19_CHR1 as HG19_CHR1,
+)
+from tests.vcf_annotation_helpers import (
+    HG38_CHR1 as HG38_CHR1,
+)
+from tests.vcf_annotation_helpers import (
+    INFO_HEADERS as INFO_HEADERS,
+)
+from tests.vcf_annotation_helpers import (
+    REVEL_HEADER as REVEL_HEADER,
+)
+from tests.vcf_annotation_helpers import (
+    SAMPLE_ROWS as SAMPLE_ROWS,
+)
+from tests.vcf_annotation_helpers import (
+    _bgzip as _bgzip,
+)
+from tests.vcf_annotation_helpers import (
+    _query as _query,
+)
+from tests.vcf_annotation_helpers import (
+    _sample as _sample,
+)
+from tests.vcf_annotation_helpers import (
+    _tsv as _tsv,
+)
+from tests.vcf_annotation_helpers import (
+    _vcf as _vcf,
+)
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip,
     fast_bgzip_bytes,
     fast_bgzip_index_text,
     fast_tabix_tsv,
     install_cached_build_parser,
-    query_vcf_colon_format,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
@@ -180,74 +211,6 @@ def _multi_hg38_ref(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return reference_for_vcf(root / "hg38.fa.gz", sample)
 
 
-# chr1's length identifies the build of a VCF to the reference library.
-HG38_CHR1 = 248956422
-HG19_CHR1 = 249250621
-
-INFO_HEADERS = {
-    "CLNSIG": '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="s">',
-    "OLD_MULTIALLELIC": '##INFO=<ID=OLD_MULTIALLELIC,Number=1,Type=String,Description="Original record">',
-    "CLNDN": '##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">',
-    "SpliceAI": '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="s">',
-    "AF": '##INFO=<ID=AF,Number=A,Type=Float,Description="f">',
-    "PHARMGKB": '##INFO=<ID=PHARMGKB,Number=.,Type=String,Description="p">',
-    "REVEL": '##INFO=<ID=REVEL,Number=1,Type=Float,Description="r">',
-    "PHYLOP": '##INFO=<ID=PHYLOP,Number=1,Type=Float,Description="p">',
-    "am_pathogenicity": '##INFO=<ID=am_pathogenicity,Number=1,Type=Float,Description="a">',
-    "am_class": '##INFO=<ID=am_class,Number=1,Type=String,Description="c">',
-}
-
-
-def _bgzip(path: Path, text: str) -> str:
-    """bgzip text to path (no index)."""
-    return fast_bgzip(path, text)
-
-
-def _vcf(
-    path: Path,
-    rows: list[str],
-    contig: str = "chr1",
-    length: int = HG38_CHR1,
-    info: tuple[str, ...] = (),
-) -> str:
-    """A bgzipped, indexed one-sample VCF; rows are tab-joined from spaces."""
-    text = (
-        "##fileformat=VCFv4.2\n"
-        f"##contig=<ID={contig},length={length}>\n"
-        '##INFO=<ID=END,Number=1,Type=Integer,Description="e">\n'
-        + "".join(INFO_HEADERS[tag] + "\n" for tag in info)
-        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join(f"{contig}\t" + "\t".join(r.split()) + "\n" for r in rows)
-    )
-    return fast_bgzip_index_text(path, text)
-
-
-def _tsv(path: Path, header: str, rows: list[str]) -> str:
-    """A bgzipped (not indexed) TSV; rows are tab-joined from spaces."""
-    lines = [header, *("\t".join(r.split()) for r in rows)]
-    return _bgzip(path, "\n".join(lines) + "\n")
-
-
-def _query(vcf: str | Path, fmt: str = "%ID:%INFO\n") -> list[str]:
-    return query_vcf_colon_format(vcf, fmt)
-
-
-def _sample(tmp_path: Path, rows: list[str], **kwargs) -> str:
-    sample_dir = tmp_path / "in"
-    sample_dir.mkdir(exist_ok=True)
-    return _vcf(sample_dir / "sample.vcf.gz", rows, **kwargs)
-
-
-# A SNV, a multiallelic site, a gVCF reference block and an indel.
-SAMPLE_ROWS = [
-    "100 snv C T . PASS . GT 0/1",
-    "200 diffalt A G . PASS . GT 0/1",
-    "300 block G <NON_REF> . PASS END=310 GT 0/0",
-    "400 del CA C . PASS . GT 1/1",
-]
-
-
 # --- SpliceAI / PharmGKB / AlphaMissense (vcf/splicing.py) ------------------------
 
 
@@ -334,13 +297,6 @@ def test_spliceai_without_scores_names_the_ref_command(tmp_path):
         run_wgsextract("annotate", "spliceai", "--input", sample,
                        "--ref", str(tmp_path / "lib"))  # fmt: skip
     assert sorted(os.listdir(tmp_path / "in")) == ["sample.vcf.gz", "sample.vcf.gz.tbi"]
-
-
-AM_HEADER = (
-    "# Copyright 2023 DeepMind Technologies Limited\n"
-    "#CHROM\tPOS\tREF\tALT\tgenome\tuniprot_id\ttranscript_id\tprotein_variant\t"
-    "am_pathogenicity\tam_class"
-)
 
 
 @needs_bcftools
@@ -447,9 +403,6 @@ def test_clinvar_picks_the_builds_file_and_filters_pathogenic_classes(tmp_path):
         "%ID:%CLNSIG:%CLNDN:%WGSE_CLINVAR_GERMLINE\n",
     ) == [f"v{i}:{sig}:D{i}:{sig if i != 5 else '.'}" for i, sig in enumerate(sigs)]
     assert _query(outdir / "clinvar_pathogenic.vcf.gz", "%ID\n") == ["v0", "v1", "v2"]
-
-
-REVEL_HEADER = "#Chr\tStart\tEnd\tRef\tAlt\tREVEL"
 
 
 @needs_bcftools

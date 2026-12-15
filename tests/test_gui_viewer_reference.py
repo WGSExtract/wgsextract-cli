@@ -1,12 +1,18 @@
 """The desktop viewer must use local CLI reference evidence, never CRAM URs."""
 
+import contextlib
+import importlib.util
+import io
 import json
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from wgsextract_cli.core import config as core_config
 from wgsextract_cli.core.ref_library.mitochondrial import RCRS_ORIGIN
 from wgsextract_cli.core.utils import run_command
 
@@ -16,15 +22,54 @@ SCRIPT = (
 )
 
 
-def resolve_viewer(source: Path, config: Path, *flags: str) -> dict[str, str]:
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(source), str(config), *flags],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    parsed: object = json.loads(result.stdout)
+@cache
+def _viewer_reference_module() -> ModuleType:
+    saved_path = list(sys.path)
+    script_dir = str(SCRIPT.parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    try:
+        spec = importlib.util.spec_from_file_location("_wgse_viewer_reference", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path[:] = saved_path
+
+
+def resolve_viewer(
+    source: Path, config: Path, *flags: str, via_subprocess: bool = False
+) -> dict[str, str]:
+    if via_subprocess:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(source), str(config), *flags],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        stdout = result.stdout
+    else:
+        module = _viewer_reference_module()
+        prev_args = core_config.config_args()
+        prev_config = (
+            prev_args[1] if len(prev_args) >= 2 and prev_args[0] == "--config" else None
+        )
+        saved_path = list(sys.path)
+        script_dir = str(SCRIPT.parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                module.main([str(source), str(config), *flags])
+        finally:
+            sys.path[:] = saved_path
+            core_config.set_config_path(prev_config)
+            core_config.reload_settings()
+        stdout = buf.getvalue()
+    parsed: object = json.loads(stdout)
     assert isinstance(parsed, dict)
     assert all(
         isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()
@@ -73,8 +118,8 @@ def test_1090_viewer_matches_bam_cram_vcf_with_cli_library(tmp_path: Path) -> No
     )
     gvcf = tmp_path / "variants.gvcf.gz"
     run_command(["bcftools", "view", "-Oz", "-o", str(gvcf), str(vcf)])
-    for source in [bam, cram]:
-        result = resolve_viewer(source, config)
+    for idx, source in enumerate([bam, cram]):
+        result = resolve_viewer(source, config, via_subprocess=idx == 0)
         assert Path(result["fasta"]) == fasta
         assert result["locus"] == "chrT:101-200"
     for source in [vcf, gvcf]:

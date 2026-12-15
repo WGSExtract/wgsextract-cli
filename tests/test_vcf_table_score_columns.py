@@ -9,7 +9,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools
-from tests.test_vcf_annotations import (
+from tests.vcf_annotation_helpers import (
     AM_HEADER,
     HG38_CHR1,
     REVEL_HEADER,

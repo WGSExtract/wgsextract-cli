@@ -10,8 +10,8 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve
-from tests.test_server_contracts import validate
+from tests.server_contract_validation import validate
+from tests.server_preflight_client import _serve
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import dependencies, read_scope, yfull_realign

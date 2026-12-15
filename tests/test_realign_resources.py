@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import cacheable_tool, sparse_truncate
@@ -61,9 +61,8 @@ from tests.test_realign import (
 from tests.test_realign import (
     source as source,
 )
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
@@ -84,7 +83,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
-_PARSING_CACHE = threading.local()
 _SAMTOOLS_LOCK = threading.Lock()
 _BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 
@@ -177,18 +175,7 @@ def _run_pysam_samtools_query(
 
 @pytest.fixture(autouse=True)
 def _fast_realign_resources_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_build = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False):
-        if lazy and not getattr(_PARSING_CACHE, "active", False):
-            _PARSING_CACHE.active = True
-            try:
-                return cached_lazy_parser()
-            finally:
-                _PARSING_CACHE.active = False
-        return real_build(lazy=lazy)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None:
         return

@@ -15,6 +15,18 @@ from wgsextract_cli.api.vcf_specs.annotations import (
 )
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams
+from wgsextract_cli.commands.annotate._chain_metadata import (
+    _STEP_DATA_ATTRS,
+)
+from wgsextract_cli.commands.annotate._chain_metadata import (
+    dataset as dataset,
+)
+from wgsextract_cli.commands.annotate._chain_metadata import (
+    skip_reason as skip_reason,
+)
+from wgsextract_cli.commands.annotate._chain_metadata import (
+    vep_step_engine as vep_step_engine,
+)
 from wgsextract_cli.commands.annotate.chain_progress import AnnotationProgress
 from wgsextract_cli.commands.annotate.chain_publish import (
     GtexAnnotationError,
@@ -38,8 +50,6 @@ from wgsextract_cli.commands.annotate.deleteriousness import (
 from wgsextract_cli.commands.annotate.gtex import (
     GTEX_PAIRS_TSV,
     GTEX_TSV,
-    grch38_reference,
-    protect_output,
 )
 from wgsextract_cli.commands.annotate.population import (
     GNOMAD_ANNOTATED,
@@ -57,7 +67,6 @@ from wgsextract_cli.commands.vcf.basic import (
     require_vcf_input,
     vcf_input_handler,
 )
-from wgsextract_cli.commands.vcf.export import run_table
 from wgsextract_cli.core import (
     gtex_data,
     online_only,
@@ -70,7 +79,7 @@ from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.config import config_args
-from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, same_path
@@ -96,13 +105,20 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_files import calculate_bam_md5, ensure_vcf_indexed
 from wgsextract_cli.core.vcf_build import require_grch38
-from wgsextract_cli.core.vep_engines import VepEngine, configured_engine
+from wgsextract_cli.core.vep_engines import VepEngine as VepEngine
+from wgsextract_cli.core.vep_engines import configured_engine as configured_engine
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 from wgsextract_cli.policy import (
-    configured_use_type,
-    format_use_type_refusal,
+    configured_use_type as configured_use_type,
+)
+from wgsextract_cli.policy import (
+    format_use_type_refusal as format_use_type_refusal,
+)
+from wgsextract_cli.policy import (
     require_allowed_use_if_listed,
-    use_restriction,
+)
+from wgsextract_cli.policy import (
+    use_restriction as use_restriction,
 )
 
 _JOURNAL = "chain_annotate.steps.json"
@@ -115,16 +131,16 @@ class _AnnotationStepError(WGSExtractError):
 
 # annotation -> (ReferenceLibrary attribute holding its data, step output name)
 _VCF_STEPS = {
-    "clinvar": ("clinvar_vcf", CLINVAR_ANNOTATED),
-    "revel": ("revel_file", REVEL_ANNOTATED),
-    "phylop": ("phylop_file", PHYLOP_ANNOTATED),
-    "cadd": ("cadd_file", CADD_ANNOTATED),
-    "gerp": ("gerp_file", GERP_ANNOTATED),
-    "gnomad": ("gnomad_vcf", GNOMAD_ANNOTATED),
-    "spliceai": ("spliceai_vcf", SPLICEAI_ANNOTATED),
-    "alphamissense": ("alphamissense_vcf", ALPHAMISSENSE_ANNOTATED),
-    "pharmgkb": ("pharmgkb_vcf", PHARMGKB_ANNOTATED),
-    "regulatory": ("regulatory_file", REGULATORY_ANNOTATED),
+    "clinvar": (_STEP_DATA_ATTRS["clinvar"], CLINVAR_ANNOTATED),
+    "revel": (_STEP_DATA_ATTRS["revel"], REVEL_ANNOTATED),
+    "phylop": (_STEP_DATA_ATTRS["phylop"], PHYLOP_ANNOTATED),
+    "cadd": (_STEP_DATA_ATTRS["cadd"], CADD_ANNOTATED),
+    "gerp": (_STEP_DATA_ATTRS["gerp"], GERP_ANNOTATED),
+    "gnomad": (_STEP_DATA_ATTRS["gnomad"], GNOMAD_ANNOTATED),
+    "spliceai": (_STEP_DATA_ATTRS["spliceai"], SPLICEAI_ANNOTATED),
+    "alphamissense": (_STEP_DATA_ATTRS["alphamissense"], ALPHAMISSENSE_ANNOTATED),
+    "pharmgkb": (_STEP_DATA_ATTRS["pharmgkb"], PHARMGKB_ANNOTATED),
+    "regulatory": (_STEP_DATA_ATTRS["regulatory"], REGULATORY_ANNOTATED),
 }
 
 
@@ -158,20 +174,6 @@ def _forward_step_warnings(step: str, ann: str, step_outdir: str) -> None:
                 )
 
 
-def dataset(ann: str, lib: ReferenceLibrary) -> str | None:
-    """The reference data an annotation step reads: a file, or VEP's cache
-    directory; None when it isn't installed."""
-    # chain-annotate is meant to run offline, so VEP also needs its cache: the
-    # configured engine's (vep-rs keeps its own in the cache's vep-rs folder).
-    if ann == "vep":
-        if not lib.vep_cache:
-            return None
-        cache = vep_step_engine(lib).cache_root(Path(lib.vep_cache))
-        return str(cache) if cache.is_dir() else None
-    attribute = "gtex_file" if ann == "gtex" else _VCF_STEPS[ann][0]
-    return getattr(lib, attribute, None) or None
-
-
 def _step_resource_args(ann: str, lib: ReferenceLibrary) -> list[str]:
     if ann == "regulatory":
         return []
@@ -188,35 +190,6 @@ def _step_resource_args(ann: str, lib: ReferenceLibrary) -> list[str]:
     if ann == "cadd" and lib.cadd_indel_file:
         args += ["--cadd-indel-file", lib.cadd_indel_file]
     return args
-
-
-def vep_step_engine(lib: ReferenceLibrary) -> VepEngine:
-    """The engine the VEP step's `annotate vep` will use with this library's cache."""
-    return configured_engine([Path(lib.vep_cache)] if lib.vep_cache else [])
-
-
-def skip_reason(ann: str, lib: ReferenceLibrary) -> str | None:
-    """Why an annotation step can't run here, or None if it can."""
-    restriction = use_restriction(ann)
-    if restriction is not None:
-        active = configured_use_type()
-        if restriction.decision_for(active) == "disallowed":
-            return format_use_type_refusal(restriction, active, label=ann)
-    tool = "bcftools"
-    if ann == "vep":
-        tool = "vep-rs" if vep_step_engine(lib).name == "vep-rs" else "vep"
-    if not get_tool_path(tool):
-        return f"{tool} is not installed."
-    if not dataset(ann, lib):
-        if ann == "regulatory":
-            return regulatory_data.missing(regulatory_data.path(lib.root))
-        return (
-            "required reference data not found. "
-            f"Run 'wgsextract ref {ann}' to download."
-        )
-    if ann == "clinvar" and not getattr(lib, "fasta", None):
-        return "matching reference FASTA not found; pass --ref with an indexed FASTA."
-    return None
 
 
 def _annotations(params: AnnotateChainParams) -> list[str]:
@@ -654,6 +627,8 @@ def run_chain_annotate(
         if input_file.lower().endswith((".bam", ".cram"))
         else None
     )
+    from wgsextract_cli.commands.annotate.gtex import protect_output
+
     lib = ReferenceLibrary(params.ref, md5_sig, input_path=input_file)
     if params.continue_on_error and not params.dry_run:
         protected = _chain_inputs(params, input_file, lib, annotations)
@@ -750,6 +725,8 @@ def run_chain_annotate(
                 progress,
             )
             if gtex_table is not None:
+                from wgsextract_cli.commands.annotate.gtex import grch38_reference
+
                 try:
                     publish_gtex(
                         journal,
@@ -796,6 +773,8 @@ def run_chain_annotate(
                     path=str(final_out),
                 )
             if params.to_table:
+                from wgsextract_cli.commands.vcf.export import run_table
+
                 run_table(
                     VcfExportParams(
                         input=final_out,

@@ -19,9 +19,9 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.gatk import FakeGatk
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
@@ -31,9 +31,12 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.cli.parser import parse_args
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    install_cached_build_parser,
+)
 from wgsextract_cli.commands.vcf import callers, gatk_scatter
 from wgsextract_cli.core import paths, process_registry, resource_estimates, utils
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -48,9 +51,7 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_PARSER_LOCK = threading.Lock()
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
 
 
 @pytest.fixture(autouse=True)
@@ -65,25 +66,7 @@ def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
     install_in_process_caller_fakes(monkeypatch)
-    cached_lazy_parser()
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        with _PARSER_LOCK:
-            saved = cli_parser.build_parser
-            cli_parser.build_parser = _REAL_BUILD_PARSER
-            try:
-                return cached_lazy_parser()
-            finally:
-                cli_parser.build_parser = saved
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
-
-
-def run_wgsextract(*argv: str) -> None:
-    args, _ = parse_args(*cached_lazy_parser(), list(argv))
-    args.func(args)
+    install_cached_build_parser(monkeypatch)
 
 
 def _reference(tmp_path):

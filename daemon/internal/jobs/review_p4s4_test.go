@@ -13,6 +13,7 @@ import (
 )
 
 func TestSubmitBatchShutdownRollbackCompletesBeforeHistoryClose(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	mgr, err := NewManager(ManagerOptions{
 		StateDir: stateDir,
@@ -110,6 +111,7 @@ func TestSubmitBatchShutdownRollbackCompletesBeforeHistoryClose(t *testing.T) {
 }
 
 func TestValidateBatchAdmissionPerMemberOnlineOnlyAndCoverageCheck(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	keyA := filepath.Join(root, "a.bam")
 	keyB := filepath.Join(root, "b.bam")

@@ -18,9 +18,8 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
-from tests.online_only_helpers import _forbid_reads
+from tests.online_only_helpers import _forbid_reads, _offline
 from tests.server_helpers import _serve, estimate_adapter, review_download_plan
-from tests.test_online_only_approvals import _offline
 from tests.test_pharmcat_resources import reference_archive
 from wgsextract_cli import api
 from wgsextract_cli.api import (

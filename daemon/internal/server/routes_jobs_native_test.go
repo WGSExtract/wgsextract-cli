@@ -102,6 +102,7 @@ func (s *serverFakeSpawner) Spawn(_ context.Context, spec jobs.WorkerLaunchSpec)
 }
 
 func TestNativeV1JobsRoutesCancelSSEAndNoWorkspaceLock(t *testing.T) {
+	t.Parallel()
 	releaseCh := make(chan struct{})
 	startedCh := make(chan string, 8)
 
@@ -303,6 +304,7 @@ func TestNativeV1JobsRoutesCancelSSEAndNoWorkspaceLock(t *testing.T) {
 }
 
 func TestRemoteSessionRedactionAndRevocationDisconnectsNativeSSE(t *testing.T) {
+	t.Parallel()
 	startedCh := make(chan string, 4)
 	releaseCh := make(chan struct{})
 	defer close(releaseCh)

@@ -105,27 +105,32 @@ test("development runner finds the bundle folder it serves", () => {
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Wait until `check()` holds, or `ms` pass: file events arrive late on macOS (FSEvents). */
-async function eventually(check, ms = 5000) {
-  for (const end = Date.now() + ms; Date.now() < end && !check();) await pause(50);
+async function eventually(check, ms = 5000, pollMs = 50) {
+  for (const end = Date.now() + ms; Date.now() < end && !check();) await pause(pollMs);
 }
 
 test("a bundle edit restarts the development server once it settles", { timeout: 20000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dev-bundle-"));
   await mkdir(path.join(dir, "pages"));
+  const isDarwin = process.platform === "darwin";
+  const debounceMs = isDarwin ? 400 : 80;
+  const initialSettleMs = isDarwin ? 1000 : 30;
+  const quietMs = isDarwin ? 1000 : 180;
+  const pollMs = isDarwin ? 50 : 15;
   let changes = 0;
-  const watcher = watchBundle(dir, () => { changes += 1; }, { debounceMs: 400 });
+  const watcher = watchBundle(dir, () => { changes += 1; }, { debounceMs });
   try {
     // FSEvents may still report the folder being made; count only from here.
-    await pause(1000);
+    await pause(initialSettleMs);
     changes = 0;
     await writeFile(path.join(dir, ".workspace-sync.json"), "{}"); // not bundle content
-    await pause(1000);
+    await pause(quietMs);
     assert.equal(changes, 0);
     // A page and its strings saved together are one restart, not two.
     await writeFile(path.join(dir, "pages", "extract-vcf.json"), "{}");
     await writeFile(path.join(dir, "strings.en.toml"), "");
-    await eventually(() => changes > 0);
-    await pause(1000);
+    await eventually(() => changes > 0, 5000, pollMs);
+    await pause(quietMs);
     assert.equal(changes, 1);
   } finally {
     watcher.close();
