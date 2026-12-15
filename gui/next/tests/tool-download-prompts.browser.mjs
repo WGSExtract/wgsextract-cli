@@ -97,27 +97,49 @@ async function triggerDebouncedEstimate(page, trigger, expectedDelayMs = 400, ma
     { timeout: 5_000 }
   );
   void response.catch(() => undefined);
+  let paused = false;
   try {
     await trigger();
     await page.evaluate(
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
-    let advanced = 0;
-    while (!startedRequest && advanced < maxBudgetMs) {
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (startedRequest) break;
-    }
     if (!startedRequest) {
-      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+      const startTime = await page.evaluate(() => Date.now());
+      const deadlineTime = startTime + maxBudgetMs;
+      let currentTime = startTime;
+      while (!startedRequest && currentTime < deadlineTime) {
+        const nextTime = Math.min(deadlineTime, currentTime + tickMs);
+        if (!paused) {
+          try {
+            await page.clock.pauseAt(nextTime);
+            paused = true;
+            currentTime = nextTime;
+          } catch (error) {
+            if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+            currentTime = await page.evaluate(() => Date.now());
+            continue;
+          }
+        } else {
+          await page.clock.fastForward(nextTime - currentTime);
+          currentTime = nextTime;
+        }
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (startedRequest) break;
+      }
+      if (!startedRequest && paused) {
+        startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+      }
     }
     assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
+    if (paused) {
+      await page.clock.resume();
+      paused = false;
+    }
     const settled = await response;
     await settled.finished();
     return settled;
   } finally {
+    if (paused) await page.clock.resume().catch(() => undefined);
     page.off("request", onRequest);
   }
 }

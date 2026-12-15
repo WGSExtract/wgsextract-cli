@@ -18,6 +18,40 @@ async function runConcurrent(promises) {
   return results.map((result) => result.value);
 }
 
+async function advancePausedClockUntilRequest(page, getStarted, matchRequest, tickMs, maxBudgetMs) {
+  const startTime = await page.evaluate(() => Date.now());
+  const deadlineTime = startTime + maxBudgetMs;
+  let paused = false;
+  let currentTime = startTime;
+  try {
+    while (!getStarted() && currentTime < deadlineTime) {
+      const nextTime = Math.min(deadlineTime, currentTime + tickMs);
+      if (!paused) {
+        try {
+          await page.clock.pauseAt(nextTime);
+          paused = true;
+          currentTime = nextTime;
+        } catch (error) {
+          if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+          currentTime = await page.evaluate(() => Date.now());
+          continue;
+        }
+      } else {
+        await page.clock.fastForward(nextTime - currentTime);
+        currentTime = nextTime;
+      }
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getStarted()) break;
+    }
+    if (!getStarted() && paused) {
+      return await page.waitForRequest(matchRequest, { timeout: 150 }).catch(() => null);
+    }
+    return getStarted();
+  } finally {
+    if (paused) await page.clock.resume().catch(() => undefined);
+  }
+}
+
 async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
   const isSavedRequest = (request) => {
     const target = new URL(request.url());
@@ -46,16 +80,14 @@ async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
     const maxBudgetMs = 500;
-    let advanced = 0;
-    while (!startedRequest && advanced < maxBudgetMs) {
-      const step = Math.min(125, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (startedRequest) break;
-    }
     if (!startedRequest) {
-      startedRequest = await page.waitForRequest(isSavedRequest, { timeout: 150 }).catch(() => null);
+      startedRequest = await advancePausedClockUntilRequest(
+        page,
+        () => startedRequest,
+        isSavedRequest,
+        125,
+        maxBudgetMs
+      );
     }
     assert.ok(startedRequest, `Expected /v1/jobs?source=* to start within ${maxBudgetMs}ms of fake time`);
     const settled = await savedResponse;
@@ -84,16 +116,14 @@ async function triggerDebouncedResponse(page, trigger, matchRequest, expectedDel
     await page.evaluate(
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
-    let advanced = 0;
-    while (!startedRequest && advanced < maxBudgetMs) {
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (startedRequest) break;
-    }
     if (!startedRequest) {
-      startedRequest = await page.waitForRequest(matchRequest, { timeout: 150 }).catch(() => null);
+      startedRequest = await advancePausedClockUntilRequest(
+        page,
+        () => startedRequest,
+        matchRequest,
+        tickMs,
+        maxBudgetMs
+      );
     }
     assert.ok(startedRequest, `Expected debounced request to start within ${maxBudgetMs}ms of fake time`);
     const settled = await response;
