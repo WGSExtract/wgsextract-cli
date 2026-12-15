@@ -4979,6 +4979,7 @@ ARM64_PLATFORM_FILES = frozenset(
         "src/wgsextract_cli/commands/clair3_onnx.py",
         "src/wgsextract_cli/commands/deps.py",
         "src/wgsextract_cli/commands/vcf/callers.py",
+        "src/wgsextract_cli/core/_managed_binary_paths.py",
         "src/wgsextract_cli/core/_resource_callers.py",
         "src/wgsextract_cli/core/dependencies.py",
         "src/wgsextract_cli/core/dependency_checks.py",

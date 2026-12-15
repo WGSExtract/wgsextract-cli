@@ -35,6 +35,9 @@ from wgsextract_cli.core.tool_catalog import (
     WINDOWS_PIXI_SCRIPT_LAUNCHERS,
     _tool_executable_names,
 )
+from wgsextract_cli.core.tool_commands import (
+    windows_gatk_java_options as windows_gatk_java_options,
+)
 
 
 def is_pixi_tool_command(path: str) -> bool:
@@ -472,13 +475,34 @@ def pixi_install_command(tool: str) -> str | None:
     env = PIXI_TOOL_ENVS.get(tool)
     if env is None:
         return None
-    from wgsextract_cli.core import managed_binary_catalog
+    catalog_mod = sys.modules.get(f"{__package__}.managed_binary_catalog")
+    catalog_binary = (
+        getattr(catalog_mod, "managed_binary", None)
+        if catalog_mod is not None
+        else None
+    )
+    catalog_map = (
+        getattr(catalog_mod, "MANAGED_BINARIES", None)
+        if catalog_mod is not None
+        else None
+    )
+    if callable(catalog_binary) and isinstance(catalog_map, dict):
+        if catalog_binary(tool):
+            return f"wgsextract deps install {tool}"
+        if tool in catalog_map and runtime.is_windows_host():
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
+    else:
+        from wgsextract_cli.core import _managed_binary_paths
 
-    if managed_binary_catalog.managed_binary(tool):
-        return f"wgsextract deps install {tool}"
-    if tool in managed_binary_catalog.MANAGED_BINARIES and runtime.is_windows_host():
-        # A release replaces the Pixi build only where Pixi has none.
-        return None
+        if _managed_binary_paths.has_managed_binary(tool):
+            return f"wgsextract deps install {tool}"
+        if (
+            _managed_binary_paths.is_managed_binary_tool(tool)
+            and runtime.is_windows_host()
+        ):
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
     pixi_cmd = _resolve_pixi_command()
     if pixi_cmd and not _locked_package_available(pixi_cmd, env, tool):
         return None
@@ -801,33 +825,6 @@ def _host_pixi_tool_command(tool: str) -> str | None:
 def pixi_env_tool(tool: str) -> str | None:
     """How to run a tool from its Pixi environment only (not from PATH)."""
     return _host_pixi_tool_command(tool)
-
-
-def windows_gatk_java_options(command: list[str]) -> list[str]:
-    """Move launcher-only options before Main for direct Windows Java launches."""
-    main = "org.broadinstitute.hellbender.Main"
-    if (
-        not runtime.is_windows_host()
-        or main not in command
-        or "--java-options" not in command
-    ):
-        return command
-    index = command.index(main)
-    arguments = command[index + 1 :]
-    options: list[str] = []
-    remaining: list[str] = []
-    i = 0
-    while i < len(arguments):
-        if arguments[i] == "--java-options":
-            if i + 1 == len(arguments):
-                raise ValueError("GATK --java-options requires an option string.")
-            # Match the upstream gatk Python launcher's whitespace splitting.
-            options.extend(arguments[i + 1].split())
-            i += 2
-        else:
-            remaining.append(arguments[i])
-            i += 1
-    return [*command[:index], *options, main, *remaining]
 
 
 def pixi_env_prefix(env: str) -> Path | None:
