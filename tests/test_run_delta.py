@@ -1,22 +1,96 @@
 """Semantic genotype and source-status regressions for report delta."""
 
+import contextlib
+import os
+import shutil
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.test_release_recheck_delta import (
+    NOVEMBER,
+    _clinvar,
     _clinvar_section,
     _delta,
     _edited,
+    _run,
     _variant_finding,
 )
-from tests.test_release_recheck_delta import (
-    runs as runs,
-)
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.cli import parser as cli_parser
 
 pytestmark = needs_htslib
+
+
+@contextlib.contextmanager
+def _worker_lock(lock_path: Path) -> Iterator[None]:
+    """Serialize xdist workers on POSIX via flock; Windows relies on atomic publish."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        yield
+        return
+    import fcntl
+
+    with lock_path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_run_delta_env() -> Iterator[None]:
+    mp = pytest.MonkeyPatch()
+    install_tool_version_cache(mp)
+    install_fast_htslib_queries(mp)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    mp.setattr(cli_parser, "build_parser", _build_parser)
+    try:
+        yield
+    finally:
+        mp.undo()
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Build only the read-only November baseline run, shared across xdist workers."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "run-delta-november")
+    manifest_ptr = cache_dir / "november.path"
+    if manifest_ptr.is_file():
+        manifest = Path(manifest_ptr.read_text(encoding="utf-8").strip())
+        if manifest.is_file():
+            return {"november": manifest}
+
+    with _worker_lock(cache_dir / "build.lock"):
+        if manifest_ptr.is_file():
+            manifest = Path(manifest_ptr.read_text(encoding="utf-8").strip())
+            if manifest.is_file():
+                return {"november": manifest}
+        root = cache_dir / f"bundle.{os.getpid()}"
+        if root.exists():
+            shutil.rmtree(root)
+        root.mkdir(parents=True)
+        november = _clinvar(root / "clinvar_nov.vcf", "2026-11-15", NOVEMBER)
+        manifest = _run(root, "november", november)
+        tmp_ptr = cache_dir / f"november.{os.getpid()}.path"
+        tmp_ptr.write_text(str(manifest), encoding="utf-8")
+        os.replace(tmp_ptr, manifest_ptr)
+        return {"november": manifest}
 
 
 @pytest.mark.parametrize(
