@@ -2,16 +2,58 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
+import hashlib
+import io
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 BUILD = Path(__file__).resolve().parents[1] / "scripts/ancestry_reference/build.py"
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+
+def _run_build(*argv: str) -> subprocess.CompletedProcess[str]:
+    from scripts.ancestry_reference import build as build_mod
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    saved_argv = list(sys.argv)
+    returncode = 0
+    try:
+        sys.argv = [str(BUILD), *argv]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            build_mod.main()
+    except SystemExit as exc:
+        if exc.code is None:
+            returncode = 0
+        elif isinstance(exc.code, int):
+            returncode = exc.code
+        else:
+            stderr.write(f"{exc.code}\n")
+            returncode = 1
+    except Exception as exc:
+        stderr.write(f"{type(exc).__name__}: {exc}\n")
+        returncode = 1
+    finally:
+        sys.argv[:] = saved_argv
+    return subprocess.CompletedProcess(
+        [sys.executable, str(BUILD), *argv],
+        returncode,
+        stdout.getvalue(),
+        stderr.getvalue(),
+    )
 
 
 @pytest.mark.parametrize(
@@ -25,7 +67,7 @@ BUILD = Path(__file__).resolve().parents[1] / "scripts/ancestry_reference/build.
 def test_package_reports_missing_local_reference_inputs(
     tmp_path: Path, input_state: str, error: str
 ) -> None:
-    args = [sys.executable, str(BUILD), "package", "--work", str(tmp_path)]
+    args = ["package", "--work", str(tmp_path)]
     if input_state != "no-config":
         config = tmp_path / "config.toml"
         config.write_text(
@@ -33,10 +75,8 @@ def test_package_reports_missing_local_reference_inputs(
         )
         args.extend(["--config", str(config)])
     if input_state == "no-index":
-        (tmp_path / "assembly.fa").write_text(">chr1\nA\n", encoding="utf-8")
-    result = subprocess.run(
-        args, capture_output=True, text=True, encoding="utf-8", timeout=30
-    )
+        (tmp_path / "assembly.fa").write_bytes(b">chr1\nA\n")
+    result = _run_build(*args)
     assert result.returncode == 2
     assert error in result.stderr
 
@@ -54,9 +94,12 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
     entries = ["[ancestry_reference.fasta]"]
     for build, contig in (("GRCh38", "1"), ("GRCh37", "chr1"), ("CHM13", "1")):
         fasta = tmp_path / f"{build}.fa"
-        fasta.write_text(f">{contig}\n{'A' * 12}\n", encoding="utf-8")
-        subprocess.run(["samtools", "faidx", str(fasta)], check=True)
-        entries.append(f'{build} = "{fasta.name}"')
+        fasta.write_bytes(f">{contig}\n{'A' * 12}\n".encode("ascii"))
+        if _pysam is not None:
+            _pysam.faidx(str(fasta))
+        else:
+            subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+        entries.append(f"{build} = {json.dumps(fasta.name)}")
     config.write_text("\n".join(entries), encoding="utf-8")
     for chain in ("hg38ToHg19.over.chain.gz", "hg38ToHs1.over.chain.gz"):
         with gzip.open(work / "chains" / chain, "wt", encoding="utf-8") as stream:
@@ -94,24 +137,16 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(BUILD),
-            "package",
-            "--work",
-            str(work),
-            "--config",
-            str(config),
-            "--k",
-            "7",
-        ],  # fmt: skip
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        check=True,
-        timeout=30,
+    result = _run_build(
+        "package",
+        "--work",
+        str(work),
+        "--config",
+        str(config),
+        "--k",
+        "7",
     )
+    assert result.returncode == 0, result.stderr
     assert json.JSONDecoder().raw_decode(result.stdout)[0]["lifted"] == {
         "GRCh37": 12,
         "CHM13": 12,
@@ -175,17 +210,12 @@ def test_regions_step_builds_supervised_frequencies_pinned_to_the_base(
         pos_GRCh38=np.array([p for _, p in sites], dtype=np.int32),
     )
 
-    result = subprocess.run(
-        [sys.executable, str(BUILD), "regions", "--work", str(work), "--base", str(base)],
-        text=True, encoding="utf-8", capture_output=True, timeout=60,
-    )  # fmt: skip
+    result = _run_build("regions", "--work", str(work), "--base", str(base))
     assert result.returncode == 0, result.stderr
     with np.load(work / NAME, allow_pickle=False) as data:
         p = data["P"].astype(float) / 65535
         info = json.loads(str(data["info"]))
     assert p.shape == (3, len(REGIONS))
-    import hashlib
-
     assert info["base_sha256"] == hashlib.sha256(base.read_bytes()).hexdigest()
     assert [r["name"] for r in info["regions"]] == [name for name, _, _ in REGIONS]
     # Admixed populations are not sources.
@@ -212,17 +242,12 @@ def test_regions_step_refuses_a_base_with_other_sites(tmp_path: Path) -> None:
     base = tmp_path / "base.npz"
     np.savez(base, chrom_GRCh38=np.array([1, 1], dtype=np.uint8),
              pos_GRCh38=np.array([100, 201], dtype=np.int32))  # fmt: skip
-    result = subprocess.run(
-        [sys.executable, str(BUILD), "regions", "--work", str(work), "--base", str(base)],
-        text=True, encoding="utf-8", capture_output=True, timeout=60,
-    )  # fmt: skip
+    result = _run_build("regions", "--work", str(work), "--base", str(base))
     assert result.returncode != 0
     assert "doesn't hold base.npz's sites" in result.stderr
 
 
 def _npz(path: Path, **arrays) -> str:
-    import hashlib
-
     import numpy as np
 
     np.savez_compressed(path, **arrays)
@@ -267,12 +292,17 @@ def test_painting_continental_step_derives_the_groups_from_the_v1_files(
     )  # fmt: skip
     work = tmp_path / "work"
     work.mkdir()
-    result = subprocess.run(
-        [sys.executable, str(BUILD), "painting-continental", "--work", str(work),
-         "--base", str(base), "--regions-file", str(regions_file),
-         "--painting-v1", str(painting_v1)],
-        text=True, encoding="utf-8", capture_output=True, timeout=60,
-    )  # fmt: skip
+    result = _run_build(
+        "painting-continental",
+        "--work",
+        str(work),
+        "--base",
+        str(base),
+        "--regions-file",
+        str(regions_file),
+        "--painting-v1",
+        str(painting_v1),
+    )
     assert result.returncode == 0, result.stderr
     with np.load(work / "wgsextract-ancestry-painting-hgdp1kg-v2.npz") as data:
         info = json.loads(str(data["info"]))
@@ -291,11 +321,16 @@ def test_painting_continental_step_derives_the_groups_from_the_v1_files(
     # A chip file built for another regions file is refused.
     _npz(painting_v1, P=chip, info=np.array(json.dumps({"regions_sha256": "x"})),
          **{k: v[:2] for k, v in sites.items()})  # fmt: skip
-    refused = subprocess.run(
-        [sys.executable, str(BUILD), "painting-continental", "--work", str(work),
-         "--base", str(base), "--regions-file", str(regions_file),
-         "--painting-v1", str(painting_v1)],
-        text=True, encoding="utf-8", capture_output=True, timeout=60,
-    )  # fmt: skip
+    refused = _run_build(
+        "painting-continental",
+        "--work",
+        str(work),
+        "--base",
+        str(base),
+        "--regions-file",
+        str(regions_file),
+        "--painting-v1",
+        str(painting_v1),
+    )
     assert refused.returncode != 0
     assert "wasn't built for regions-v1.npz" in refused.stderr
