@@ -13,6 +13,8 @@ from pathlib import Path
 import jsonschema
 import pytest
 
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.policy import (
     SUPPORTED_LOCALES,
     SUPPORTED_REGIONS,
@@ -63,7 +65,7 @@ def _policy_json_files(
 
 @pytest.fixture(scope="module")
 def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Compile gui/app/shared/policy.ts fresh into a temp dir (never uses stale dist/)."""
+    """Compile gui/app/shared/policy.ts fresh once per test run (never uses stale dist/)."""
     if shutil.which("node") is None:
         pytest.skip("node runtime not installed on PATH")
     app_root = TS_POLICY_SOURCE.parents[1]
@@ -76,56 +78,101 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if not tsc_bin.is_file():
         pytest.skip("TypeScript compiler not installed")
 
-    out_dir = tmp_path_factory.mktemp("ts_policy_fresh")
-    tsconfig_path = out_dir / "tsconfig.json"
-    tsconfig_path.write_text(
-        json.dumps(
-            {
-                "extends": str(TS_APP_CONFIG),
-                "compilerOptions": {
-                    "rootDir": str(app_root),
-                    "outDir": str(out_dir / "dist"),
-                    "typeRoots": [str(app_root / "node_modules" / "@types")],
-                    "noEmit": False,
-                },
-                "include": [
-                    str(TS_POLICY_SOURCE),
-                    str(TS_POLICY_BUNDLE),
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    proc = subprocess.run(
-        [str(tsc_bin), "-p", str(tsconfig_path)],
-        cwd=app_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, f"tsc failed:\n{proc.stdout}\n{proc.stderr}"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "policy-ts-fresh")
+    out_dir = cache_dir / "bundle"
     compiled = out_dir / "dist" / "shared" / "policy.js"
+    marker = out_dir / "complete"
+    if marker.is_file() and compiled.is_file():
+        return compiled
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "build.lock")):
+        if marker.is_file() and compiled.is_file():
+            return compiled
+        staging = cache_dir / f"staging.{os.getpid()}"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            tsconfig_path = staging / "tsconfig.json"
+            tsconfig_path.write_text(
+                json.dumps(
+                    {
+                        "extends": str(TS_APP_CONFIG),
+                        "compilerOptions": {
+                            "rootDir": str(app_root),
+                            "outDir": str(staging / "dist"),
+                            "typeRoots": [str(app_root / "node_modules" / "@types")],
+                            "noEmit": False,
+                        },
+                        "include": [
+                            str(TS_POLICY_SOURCE),
+                            str(TS_POLICY_BUNDLE),
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [str(tsc_bin), "-p", str(tsconfig_path)],
+                cwd=app_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert proc.returncode == 0, f"tsc failed:\n{proc.stdout}\n{proc.stderr}"
+            staged_compiled = staging / "dist" / "shared" / "policy.js"
+            assert staged_compiled.is_file(), (
+                f"Expected freshly compiled TS module at {staged_compiled}"
+            )
+            (staging / "complete").touch()
+            if out_dir.exists():
+                shutil.rmtree(out_dir)
+            staging.rename(out_dir)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
     assert compiled.is_file(), f"Expected freshly compiled TS module at {compiled}"
     return compiled
 
 
 @pytest.fixture(scope="module")
 def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Compile the Go policy test binary once per module with CGO_ENABLED=0."""
+    """Compile the Go policy test binary once per test run with CGO_ENABLED=0."""
     if shutil.which("go") is None:
         pytest.skip("go toolchain not installed on PATH")
-    out_dir = tmp_path_factory.mktemp("go_policy_bin")
-    bin_path = out_dir / (
-        "policy_test.exe" if sys.platform.startswith("win") else "policy_test"
-    )
-    subprocess.run(
-        ["go", "test", "-c", "-o", str(bin_path), "./internal/policy"],
-        cwd=REPO_ROOT / "daemon",
-        env={**os.environ, "CGO_ENABLED": "0"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "policy-go-test-bin")
+    bin_name = "policy_test.exe" if sys.platform.startswith("win") else "policy_test"
+    bin_path = cache_dir / bin_name
+    if bin_path.is_file():
+        return bin_path
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    go_cache = cache_dir / "gocache"
+    go_cache.mkdir(parents=True, exist_ok=True)
+    build_env = {
+        **os.environ,
+        "CGO_ENABLED": "0",
+        "GOPROXY": "off",
+        "GOCACHE": str(go_cache),
+    }
+
+    with build_lock(str(cache_dir / "build.lock")):
+        if bin_path.is_file():
+            return bin_path
+        tmp_bin = cache_dir / f"{bin_name}.{os.getpid()}.tmp"
+        try:
+            subprocess.run(
+                ["go", "test", "-c", "-o", str(tmp_bin), "./internal/policy"],
+                cwd=REPO_ROOT / "daemon",
+                env=build_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            os.replace(tmp_bin, bin_path)
+        finally:
+            tmp_bin.unlink(missing_ok=True)
     return bin_path
 
 
