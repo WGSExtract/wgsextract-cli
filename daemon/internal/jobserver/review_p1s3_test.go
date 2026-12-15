@@ -156,10 +156,16 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 	})
 	defer mgr.Close(context.Background())
 
+	const callers = 3
+	joined := make(chan struct{}, callers-1)
+	mgr.onJoinInFlightStart = func() {
+		joined <- struct{}{}
+	}
+
 	var wg sync.WaitGroup
-	errs := make([]error, 3)
-	addrs := make([]*Address, 3)
-	for i := 0; i < 3; i++ {
+	errs := make([]error, callers)
+	addrs := make([]*Address, callers)
+	for i := 0; i < callers; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -167,8 +173,22 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 		}(i)
 	}
 
-	// Wait until startup child is actually in-flight, then Stop().
+	// Wait until both non-starter waiters have joined the in-flight startAttempt
+	// AND the startup child is actually active, then Stop().
 	startDeadline := time.Now().Add(3 * time.Second)
+	for i := 0; i < callers-1; i++ {
+		remaining := time.Until(startDeadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for waiter %d to join in-flight start", i+1)
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-joined:
+			timer.Stop()
+		case <-timer.C:
+			t.Fatalf("timed out waiting for waiter %d to join in-flight start", i+1)
+		}
+	}
 	for time.Now().Before(startDeadline) && pm.ActiveCount() == 0 {
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -180,7 +200,7 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 	}
 
 	wg.Wait()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < callers; i++ {
 		if addrs[i] != nil || errs[i] == nil {
 			t.Fatalf("waiter %d expected error after Stop during start, got addr=%v err=%v", i, addrs[i], errs[i])
 		}
