@@ -1,6 +1,5 @@
 import argparse
 import gzip
-import json
 import logging
 import os
 import shlex
@@ -16,15 +15,52 @@ import pytest
 
 from tests.cli_helpers import parse_wgsextract
 from tests.fake_tool_launchers import python_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.methylation import MethylationPileupParams
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands import methylation
 from wgsextract_cli.core import dependency_checks, pixi_tools
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 LENGTHS = {"chr20": 64_444_167, "chr21": 46_709_983}
+
+
+@pytest.fixture(autouse=True)
+def _fast_methylation_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _sam_to_sorted_indexed_bam(sam: Path, bam: Path) -> None:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            unsorted = bam.with_suffix(".unsorted.bam")
+            with _pysam.AlignmentFile(str(sam), "r") as reader:
+                with _pysam.AlignmentFile(
+                    str(unsorted), "wb", template=reader
+                ) as writer:
+                    for read in reader:
+                        writer.write(read)
+            _pysam.sort("-o", str(bam), str(unsorted))
+            unsorted.unlink(missing_ok=True)
+            _pysam.index(str(bam))
+        return
+    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
 
 
 def parse(*argv: str) -> argparse.Namespace:
@@ -281,10 +317,15 @@ def test_coverage_median_from_counts(counts, median):
 # samtools reads the tags, and tabix indexes what the fake writes.
 
 _FAKE_MODKIT = """\
-import json, os, signal, subprocess, sys, time
+import os, signal, subprocess, sys, time
 argv = sys.argv[1:]
-with open({log!r}, "a") as f:
-    f.write(json.dumps(argv) + "\\n")
+with open({log!r}, "a", encoding="utf-8") as f:
+    if argv:
+        f.write("\\x1f".join(argv) + "\\x1f")
+    f.write("\\x1e")
+if argv == ["--version"]:
+    print("modkit 0.6.4")
+    sys.exit(0)
 if {crash}:
     # modkit 0.6.4 segfaulting on a CRAM (#608); "probabilites" (sic: modkit's spelling).
     print("> calculating threshold value with probabilites from reads", file=sys.stderr)
@@ -292,6 +333,9 @@ if {crash}:
     sys.stdout.flush()
     sys.stderr.flush()
     os.kill(os.getpid(), signal.SIGSEGV)
+if len(argv) < 3 or argv[0] != "pileup" or not argv[1] or not argv[2]:
+    print("invalid modkit arguments", file=sys.stderr)
+    sys.exit(2)
 codes = ["m", "h"] if "5hmC" in argv else ["m"]
 rows = "".join(
     f"chr20\\t{{pos}}\\t{{pos + 1}}\\t{{code}}\\t10\\t.\\t{{pos}}\\t{{pos + 1}}\\t255,0,0"
@@ -306,22 +350,118 @@ time.sleep({sleep})
 """
 
 
+def _fake_modkit_rows(codes: tuple[str, ...]) -> bytes:
+    return "".join(
+        f"chr20\t{pos}\t{pos + 1}\t{code}\t10\t.\t{pos}\t{pos + 1}\t255,0,0"
+        f"\t10\t{n * 10:.2f}\t{n}\t{10 - n}\t0\t0\t0\t0\t0\n"
+        for pos, n in ((1, 9), (5, 1), (9, 8))
+        for code in codes
+    ).encode("utf-8")
+
+
+def _cached_modkit_bgz(
+    tmp_path_factory: pytest.TempPathFactory, bgzip: str
+) -> tuple[Path, Path]:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-fake-modkit")
+    entry = cache_root / "payloads"
+    bgz_5mc = entry / "5mc.bedmethyl.gz"
+    bgz_5hmc = entry / "5mc_5hmc.bedmethyl.gz"
+    ready = entry / ".ready"
+    if ready.is_file() and bgz_5mc.is_file() and bgz_5hmc.is_file():
+        return bgz_5mc, bgz_5hmc
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and bgz_5mc.is_file() and bgz_5hmc.is_file():
+            return bgz_5mc, bgz_5hmc
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            for dest, codes in ((bgz_5mc, ("m",)), (bgz_5hmc, ("m", "h"))):
+                payload = _fake_modkit_rows(codes)
+                if _pysam is not None:
+                    raw = dest.with_suffix("")
+                    raw.write_bytes(payload)
+                    with _PYSAM_LOCK:
+                        _pysam.tabix_compress(str(raw), str(dest), force=True)
+                    raw.unlink(missing_ok=True)
+                else:
+                    with dest.open("wb") as out:
+                        subprocess.run(
+                            [bgzip, "-c"], input=payload, stdout=out, check=True
+                        )
+            ready.touch()
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
+    return bgz_5mc, bgz_5hmc
+
+
+def _write_shell_modkit(
+    bindir: Path,
+    log: Path,
+    bgz_5mc: Path,
+    bgz_5hmc: Path,
+    *,
+    sleep: float,
+) -> Path:
+    bindir.mkdir(parents=True, exist_ok=True)
+    script = bindir / "modkit"
+    sleep_line = f"exec sleep {sleep:g}\n" if sleep > 0 else ""
+    body = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"LOG={shlex.quote(str(log))}\n"
+        'if [ "$#" -gt 0 ]; then printf \'%s\\037\' "$@" >> "$LOG"; fi\n'
+        "printf '\\036' >> \"$LOG\"\n"
+        'if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then\n'
+        "  printf 'modkit 0.6.4\\n'\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$#" -lt 3 ] || [ "$1" != "pileup" ] || [ -z "$2" ] || [ -z "$3" ]; then\n'
+        "  printf 'invalid modkit arguments\\n' >&2\n"
+        "  exit 2\n"
+        "fi\n"
+        'if [ ! -e "$2" ]; then\n'
+        "  printf 'missing modkit input: %s\\n' \"$2\" >&2\n"
+        "  exit 2\n"
+        "fi\n"
+        "has_5hmc=0\n"
+        'for arg in "$@"; do\n'
+        '  if [ "$arg" = "5hmC" ]; then has_5hmc=1; fi\n'
+        "done\n"
+        'if [ "$has_5hmc" -eq 1 ]; then\n'
+        f'  cp -- {shlex.quote(str(bgz_5hmc))} "$3"\n'
+        "else\n"
+        f'  cp -- {shlex.quote(str(bgz_5mc))} "$3"\n'
+        "fi\n"
+        f"{sleep_line}"
+    )
+    script.write_bytes(body.encode("utf-8"))
+    script.chmod(0o755)
+    return script
+
+
 @pytest.fixture
-def fake_modkit(tmp_path, monkeypatch):
+def fake_modkit(tmp_path, tmp_path_factory, monkeypatch):
     """Install a fake `modkit` on PATH; returns a function giving its logged
     command lines. ``fake_modkit.install(sleep=..., crash=...)`` reinstalls it."""
     if sys.platform == "win32":
         pytest.skip("modkit runs on Linux and macOS only")
-    log = tmp_path / "modkit_calls.jsonl"
+    log = tmp_path / "modkit_calls.log"
     bindir = tmp_path / "fakebin"
 
     def install(sleep: float = 0, crash: bool = False) -> None:
         clear_tool_caches()
         bgzip = get_tool_path("bgzip")
-        source = _FAKE_MODKIT.format(
-            log=str(log), bgzip=bgzip, sleep=sleep, crash=crash
-        )
-        python_tool(bindir, "modkit", source)
+        if os.name == "posix" and not crash and bgzip:
+            bgz_5mc, bgz_5hmc = _cached_modkit_bgz(tmp_path_factory, bgzip)
+            _write_shell_modkit(bindir, log, bgz_5mc, bgz_5hmc, sleep=sleep)
+        else:
+            source = _FAKE_MODKIT.format(
+                log=str(log), bgzip=bgzip, sleep=sleep, crash=crash
+            )
+            python_tool(bindir, "modkit", source)
         clear_tool_caches()
 
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
@@ -330,24 +470,61 @@ def fake_modkit(tmp_path, monkeypatch):
     def calls() -> list[list[str]]:
         if not log.exists():
             return []
-        lines = log.read_text(encoding="utf-8").splitlines()
-        return [argv for argv in map(json.loads, lines) if argv[:1] == ["pileup"]]
+        raw = log.read_text(encoding="utf-8")
+        records = [
+            rec.removesuffix("\x1f").split("\x1f") if rec else []
+            for rec in raw.split("\x1e")
+            if rec
+        ]
+        return [argv for argv in records if argv[:1] == ["pileup"]]
 
     calls.install = install  # type: ignore[attr-defined]
     return calls
 
 
+def _cached_tagged_sample(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path]:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-tagged")
+    entry = cache_root / "sample"
+    ref = entry / "ref.fa"
+    bam = entry / "reads.bam"
+    bai = entry / "reads.bam.bai"
+    ready = entry / ".ready"
+    if ready.is_file() and ref.is_file() and bam.is_file() and bai.is_file():
+        return bam, ref
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and ref.is_file() and bam.is_file() and bai.is_file():
+            return bam, ref
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            ref.write_bytes(b">chr20\n" + b"ACGT" * 250 + b"\n")
+            sam = write_sam(entry / "reads.sam", ["MM:Z:C+m?,0;\tML:B:C,230"] * 3)
+            _sam_to_sorted_indexed_bam(sam, bam)
+            sam.unlink(missing_ok=True)
+            ready.touch()
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
+    return bam, ref
+
+
 @pytest.fixture
-def tagged(tmp_path, no_config) -> tuple[Path, Path]:
+def tagged(tmp_path, tmp_path_factory, no_config) -> tuple[Path, Path]:
     """An indexed ONT BAM whose reads carry 5mC tags, and its reference."""
+    cached_bam, cached_ref = _cached_tagged_sample(tmp_path_factory)
     ref = tmp_path / "ref" / "ref.fa"
     ref.parent.mkdir()
-    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n", encoding="utf-8")
-    sam = write_sam(tmp_path / "reads.sam", ["MM:Z:C+m?,0;\tML:B:C,230"] * 3)
+    shutil.copy2(cached_ref, ref)
     bam = tmp_path / "reads" / "reads.bam"
     bam.parent.mkdir()
-    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
-    subprocess.run(["samtools", "index", str(bam)], check=True)
+    shutil.copy2(cached_bam, bam)
+    shutil.copy2(
+        cached_bam.with_name(f"{cached_bam.name}.bai"), bam.with_name(f"{bam.name}.bai")
+    )
     return bam, ref
 
 
@@ -422,7 +599,7 @@ def test_cancelling_during_modkit_leaves_no_partial_output(
         while not list(out.glob("*bedmethyl*")):
             if time.monotonic() > deadline:
                 return
-            time.sleep(0.05)
+            time.sleep(0.01)
         token.cancel()
 
     watcher = threading.Thread(target=cancel_once_modkit_writes)
@@ -479,7 +656,7 @@ def test_a_cancelled_rerun_keeps_the_previous_results_with_atomic_outputs(
         while not list(out.glob(".*partial*")):
             if time.monotonic() > deadline:
                 return
-            time.sleep(0.05)
+            time.sleep(0.01)
         token.cancel()
 
     watcher = threading.Thread(target=cancel_once_modkit_writes)
@@ -696,12 +873,11 @@ def _modkit_sample(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 @needs_samtools
-@pytest.mark.skipif(
-    sys.platform == "win32" or not get_tool_path("modkit"),
-    reason="modkit's Pixi environment is not installed",
-)
+@pytest.mark.skipif(sys.platform == "win32", reason="modkit runs on Linux and macOS")
 def test_cram_without_region_matches_bam_and_skips_empty_contigs(tmp_path, no_config):
     """#611: on CRAM, modkit walked every reference contig, reads or not."""
+    if not get_tool_path("modkit"):
+        pytest.skip("modkit's Pixi environment is not installed")
     ref, bam, cram = _modkit_sample(tmp_path)
 
     results = {
@@ -729,15 +905,14 @@ def test_cram_without_region_matches_bam_and_skips_empty_contigs(tmp_path, no_co
 def test_api_pileup_warns_about_mixed_platform_reads(tmp_path, fake_modkit, no_config):
     """#652: ONT reads merged with Illumina ones are summarized with a warning."""
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr20\n" + "ACGT" * 250 + "\n", encoding="utf-8")
+    ref.write_bytes(b">chr20\n" + b"ACGT" * 250 + b"\n")
     sam = write_sam(
         tmp_path / "reads.sam",
         ["MM:Z:C+m?,0;\tML:B:C,230"] * 3,
         platform="ONT\n@RG\tID:b\tPL:ILLUMINA",
     )
     bam = tmp_path / "reads.bam"
-    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
-    subprocess.run(["samtools", "index", str(bam)], check=True)
+    _sam_to_sorted_indexed_bam(sam, bam)
     result = api.methylation.pileup(
         MethylationPileupParams(input=bam, ref=ref, outdir=tmp_path / "out")
     )
