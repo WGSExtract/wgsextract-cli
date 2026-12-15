@@ -1,14 +1,27 @@
 """The PR router rejects local artifacts and CI tests that miss their lane."""
 
+import functools
+import io
+import os
+import shutil
 import subprocess
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from scripts import (
+    ci_changes,
+    ci_moves,
+    ci_select_tests,
+    ci_test_dependencies,
+)
 from scripts.ci_test_dependencies import marked_test_modules
 from scripts.ci_test_markers import MARKER_MAX_BYTES, has_test_marker
 from tests.ci_routing_helpers import run_router
-from tests.test_ci_changes import empty_routing_checkout as empty_routing_checkout
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
 
@@ -20,9 +33,147 @@ COMMIT = [
     "user.email=ci@example.invalid",
     "-c",
     "commit.gpgsign=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
     "commit",
     "-qm",
 ]
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
+    return root / f".wgse-{namespace}-cache"
+
+
+def _ensure_empty_checkout_template(cache_dir: Path) -> Path:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    template_dir = cache_dir / "empty-routing-checkout"
+    marker = template_dir / "complete"
+    repo_dir = template_dir / "checkout"
+    if marker.is_file() and repo_dir.is_dir():
+        return repo_dir
+    with build_lock(str(template_dir) + ".lock"):
+        if marker.is_file() and repo_dir.is_dir():
+            return repo_dir
+        staging = cache_dir / f"empty-checkout-staging.{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        staged_repo = staging / "checkout"
+        staged_repo.mkdir(parents=True)
+        try:
+            subprocess.run(["git", "init", "-q"], cwd=staged_repo, check=True)
+            subprocess.run(
+                ["git", "config", "maintenance.auto", "false"],
+                cwd=staged_repo,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "config", "gc.auto", "0"], cwd=staged_repo, check=True
+            )
+            subprocess.run(
+                [*COMMIT, "base", "--allow-empty"], cwd=staged_repo, check=True
+            )
+            (staging / "complete").touch()
+            if template_dir.exists():
+                shutil.rmtree(template_dir)
+            staging.rename(template_dir)
+            return repo_dir
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
+def _empty_checkout_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _ensure_empty_checkout_template(
+        _shared_basetemp_cache(tmp_path_factory, "ci-repo-paths")
+    )
+
+
+@pytest.fixture
+def empty_routing_checkout(tmp_path: Path, _empty_checkout_template: Path) -> Path:
+    root = tmp_path / "checkout"
+    shutil.copytree(
+        _empty_checkout_template, root, ignore=shutil.ignore_patterns("*.lock")
+    )
+    return root
+
+
+def _run_router_in_process(root: Path, base: str, *args: str) -> str:
+    """Execute ``scripts.ci_changes.main`` in-process against synthetic ``root``.
+
+    Isolates all ``ROOT``-defaulted functions and per-root ``lru_cache`` tables so
+    repeated calls on a mutating fixture checkout never read or pollute caches for
+    the real repository root.
+    """
+    argv = [
+        str(root / "scripts" / "ci_changes.py"),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        *args,
+    ]
+    stdout_buf = io.StringIO()
+
+    def _fresh_cache(fn: Any) -> Any:
+        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
+
+    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
+    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
+    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
+    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
+    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(root)
+        mp.setattr(sys, "argv", argv)
+        # Scope all cached repository scanners to this call only.
+        mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
+        mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
+        mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
+        mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
+        mp.setattr(ci_moves, "test_inputs", fresh_inputs)
+        mp.setattr(ci_changes, "test_inputs", fresh_inputs)
+        mp.setattr(ci_select_tests, "import_graph", fresh_graph)
+        mp.setattr(ci_moves, "import_graph", fresh_graph)
+        mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
+        mp.setattr(ci_moves, "selection_context", fresh_ctx)
+        mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+        # Rebind ROOT-defaulted repository arguments on ci_changes calls.
+        for name in (
+            "ci_path",
+            "ci_policy_tests",
+            "ci_test_targets",
+            "docs_test_targets",
+            "documentation_targets",
+            "os_selection",
+            "package_smoke_required",
+            "queue_test_targets",
+            "ready_optional_tests",
+            "ready_test_selection",
+            "repository_guard_targets",
+            "routed_suites",
+            "routes",
+            "select_moves",
+            "select_tests",
+            "structural_test_targets",
+        ):
+            orig = getattr(ci_changes, name)
+            mp.setattr(ci_changes, name, functools.partial(orig, repository=root))
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_changes.main()
+        except SystemExit as exc:
+            sys.stderr.flush()
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    sys.stderr.flush()
+    return stdout_buf.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -47,14 +198,14 @@ def test_2068_pr_router_refuses_misplaced_new_files_but_allows_removal(
     subprocess.run(["git", "add", "--", path], cwd=root, check=True)
     subprocess.run([*COMMIT, "add fixture"], cwd=root, check=True)
     with pytest.raises(subprocess.CalledProcessError) as error:
-        run_router(root, "HEAD^")
+        _run_router_in_process(root, "HEAD^")
     assert error.value.returncode == 1
     stderr = capfd.readouterr().err
     assert f"{path}:" in stderr
     assert diagnostic in stderr
     subprocess.run(["git", "rm", "--", path], cwd=root, check=True)
     subprocess.run([*COMMIT, "remove fixture"], cwd=root, check=True)
-    assert "routed=true" in run_router(root, "HEAD^").splitlines()
+    assert "routed=true" in _run_router_in_process(root, "HEAD^").splitlines()
 
 
 @pytest.mark.parametrize(
@@ -115,10 +266,13 @@ def test_2384_ready_router_reads_marker_from_head_without_importing(
     subprocess.run([*COMMIT, "add new policy test"], cwd=root, check=True)
     target.unlink()  # The router may run from a checkout without the new test.
     if declaration == "CI_POLICY = True":
-        assert "routed=true" in run_router(root, "HEAD^", "--ready").splitlines()
+        assert (
+            "routed=true"
+            in _run_router_in_process(root, "HEAD^", "--ready").splitlines()
+        )
     else:
         with pytest.raises(subprocess.CalledProcessError) as error:
-            run_router(root, "HEAD^", "--ready")
+            _run_router_in_process(root, "HEAD^", "--ready")
         assert error.value.returncode == 1
         assert f"{path}: declare CI_POLICY = True" in capfd.readouterr().err
 
@@ -137,7 +291,9 @@ def test_removed_policy_test_retains_its_routing_lane(
     subprocess.run([*COMMIT, "add two policy tests"], cwd=root, check=True)
     subprocess.run(["git", "rm", "--", path], cwd=root, check=True)
     subprocess.run([*COMMIT, "remove one policy test"], cwd=root, check=True)
-    output = run_router(root, "HEAD^", mode).splitlines()
+    # Keep one real staged subprocess invocation end-to-end; run the sibling in-process.
+    runner = run_router if mode == "--ready" else _run_router_in_process
+    output = runner(root, "HEAD^", mode).splitlines()
     assert 'ci_tests=["tests/test_ci_remaining.py"]' in output
     assert "ci=true" in output
     assert "cli=false" in output

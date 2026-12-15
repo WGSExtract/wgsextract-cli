@@ -46,166 +46,215 @@ def _manifest(command: str) -> dict[str, Any]:
     }
 
 
-def _configure_worker(workspace_dir: Path) -> None:
+def _spawn_pool_loop(conn: Any) -> None:
+    """Long-lived spawned OS worker executing isolated migration/lock tasks."""
+    from wgsextract_cli.core import command_migration as cm
     from wgsextract_cli.core import users_workspace as uw
-
-    uw.users_workspace = lambda: workspace_dir
-
-
-def _worker_migrate(
-    mode: str,
-    config_path_str: str,
-    workspace_str: str,
-    state_dir_str: str,
-    extra_roots: list[str],
-    library_str: str | None,
-    delay_on_rewrite: float,
-    barrier: Any,
-    results: Any,
-    worker_id: str,
-) -> None:
-    """Spawned child entry point that runs automatic or explicit migration."""
-    from wgsextract_cli.core import command_migration as cm
     from wgsextract_cli.core.config import scoped_config
 
-    config_path = Path(config_path_str)
-    workspace_dir = Path(workspace_str)
-    state_dir = Path(state_dir_str)
-    roots = [Path(p) for p in extra_roots]
-    library = Path(library_str) if library_str is not None else None
-    _configure_worker(workspace_dir)
-
-    def _slow_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
-        real_replace(src, dst, *args, **kwargs)
-        if str(dst).endswith(".manifest.json"):
-            time.sleep(delay_on_rewrite)
-
-    real_replace = os.replace
-    try:
-        barrier.wait(timeout=15)
-        with pytest.MonkeyPatch.context() as mp:
-            if delay_on_rewrite > 0:
-                mp.setattr(os, "replace", _slow_replace)
-            with scoped_config(config_path):
-                if mode == "auto":
-                    summary = cm.ensure_migrated(
-                        extra_roots=roots, state_dir=state_dir, lock_timeout=15.0
-                    )
-                else:
-                    summary = cm.migrate_workspace(
-                        roots,
-                        library=library,
-                        state_dir=state_dir,
-                        lock_timeout=15.0,
-                    )
-        results.put(
+    while True:
+        try:
+            message = conn.recv()
+        except EOFError:
+            return
+        if message is None:
+            return
+        op, payload = message
+        if op == "shutdown":
+            return
+        if op == "migrate":
             (
+                mode,
+                config_path_str,
+                workspace_str,
+                state_dir_str,
+                extra_roots,
+                library_str,
+                delay_on_rewrite,
                 worker_id,
-                "ok",
-                None if summary is None else summary.rewritten,
-            )
-        )
-    except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
-        results.put((worker_id, "error", f"{type(exc).__name__}: {exc}"))
+            ) = payload
+            config_path = Path(config_path_str)
+            workspace_dir = Path(workspace_str)
+            state_dir = Path(state_dir_str)
+            roots = [Path(p) for p in extra_roots]
+            library = Path(library_str) if library_str is not None else None
+            real_replace = os.replace
 
+            def _slow_replace(
+                src: Any,
+                dst: Any,
+                *args: Any,
+                _real: Any = real_replace,
+                _delay: float = delay_on_rewrite,
+                **kwargs: Any,
+            ) -> None:
+                _real(src, dst, *args, **kwargs)
+                if str(dst).endswith(".manifest.json"):
+                    time.sleep(_delay)
 
-def _worker_hold_lock(
-    state_dir_str: str,
-    acquired_event: Any,
-    release_event: Any,
-) -> None:
-    """Spawned child that holds the migration lock until ``release_event`` is set."""
-    state_dir = Path(state_dir_str)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    lock_target = state_dir.resolve() / MARKER_FILENAME
-    with exclusive_lock(lock_target, timeout=5.0):
-        acquired_event.set()
-        release_event.wait(timeout=15.0)
-
-
-def _worker_hold_owner_lock(
-    jobs_dir_str: str,
-    acquired_event: Any,
-    release_event: Any,
-) -> None:
-    """Spawned child that holds ``jobs_dir/owner.guard`` until ``release_event``."""
-    jobs_dir = Path(jobs_dir_str)
-    jobs_dir.mkdir(parents=True, exist_ok=True)
-    with exclusive_lock(jobs_dir / "owner", timeout=5.0):
-        acquired_event.set()
-        release_event.wait(timeout=15.0)
-
-
-def _worker_slow_library_migration(
-    config_path_str: str,
-    workspace_str: str,
-    state_dir_str: str,
-    lib_str: str,
-    in_library_event: Any,
-    release_library_event: Any,
-    results: Any,
-) -> None:
-    """Spawned CLI migration that pauses while walking ``lib`` after finishing jobs."""
-    from wgsextract_cli.core import command_migration as cm
-    from wgsextract_cli.core.config import scoped_config
-
-    _configure_worker(Path(workspace_str))
-    resolved_lib = Path(lib_str).resolve()
-    real_walk = os.walk
-
-    def _pausing_walk(top: Any, *args: Any, **kwargs: Any) -> Any:
-        if Path(top).resolve() == resolved_lib:
-            in_library_event.set()
-            release_library_event.wait(timeout=20.0)
-        return real_walk(top, *args, **kwargs)
-
-    try:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(os, "walk", _pausing_walk)
-            with scoped_config(Path(config_path_str)):
-                summary = cm.ensure_migrated(
-                    state_dir=Path(state_dir_str), lock_timeout=15.0
+            try:
+                conn.send("ready")
+                if conn.recv() != "go":
+                    return
+                with pytest.MonkeyPatch.context() as mp:
+                    mp.setattr(uw, "users_workspace", lambda _ws=workspace_dir: _ws)
+                    if delay_on_rewrite > 0:
+                        mp.setattr(os, "replace", _slow_replace)
+                    with scoped_config(config_path):
+                        if mode == "auto":
+                            summary = cm.ensure_migrated(
+                                extra_roots=roots,
+                                state_dir=state_dir,
+                                lock_timeout=15.0,
+                            )
+                        else:
+                            summary = cm.migrate_workspace(
+                                roots,
+                                library=library,
+                                state_dir=state_dir,
+                                lock_timeout=15.0,
+                            )
+                conn.send(
+                    (
+                        worker_id,
+                        "ok",
+                        None if summary is None else summary.rewritten,
+                    )
                 )
-        results.put(("ok", None if summary is None else summary.rewritten))
-    except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
-        results.put(("error", f"{type(exc).__name__}: {exc}"))
+            except BaseException as exc:  # pragma: no cover - surfaced in parent
+                conn.send((worker_id, "error", f"{type(exc).__name__}: {exc}"))
+        elif op == "hold_lock":
+            state_dir = Path(payload)
+            state_dir.mkdir(parents=True, exist_ok=True)
+            lock_target = state_dir.resolve() / MARKER_FILENAME
+            try:
+                with exclusive_lock(lock_target, timeout=5.0):
+                    conn.send("acquired")
+                    conn.recv()
+                conn.send(("ok", None))
+            except BaseException as exc:  # pragma: no cover - surfaced in parent
+                conn.send(("error", f"{type(exc).__name__}: {exc}"))
+        elif op == "slow_library":
+            config_path_str, workspace_str, state_dir_str, lib_str = payload
+            workspace_dir = Path(workspace_str)
+            resolved_lib = Path(lib_str).resolve()
+            real_walk = os.walk
+
+            def _pausing_walk(
+                top: Any,
+                *args: Any,
+                _real: Any = real_walk,
+                _target: Path = resolved_lib,
+                **kwargs: Any,
+            ) -> Any:
+                if Path(top).resolve() == _target:
+                    conn.send("in_library")
+                    conn.recv()
+                return _real(top, *args, **kwargs)
+
+            try:
+                with pytest.MonkeyPatch.context() as mp:
+                    mp.setattr(uw, "users_workspace", lambda _ws=workspace_dir: _ws)
+                    mp.setattr(os, "walk", _pausing_walk)
+                    with scoped_config(Path(config_path_str)):
+                        summary = cm.ensure_migrated(
+                            state_dir=Path(state_dir_str), lock_timeout=15.0
+                        )
+                conn.send(("ok", None if summary is None else summary.rewritten))
+            except BaseException as exc:  # pragma: no cover - surfaced in parent
+                conn.send(("error", f"{type(exc).__name__}: {exc}"))
+        elif op == "paused_rewrite":
+            config_path_str, workspace_str, state_dir_str, lib_str = payload
+            workspace_dir = Path(workspace_str)
+            real_replace = os.replace
+
+            def _pausing_replace(
+                src: Any,
+                dst: Any,
+                *args: Any,
+                _real: Any = real_replace,
+                **kwargs: Any,
+            ) -> None:
+                if Path(dst).name == "wgsextract.sample.toml":
+                    conn.send("paused")
+                    conn.recv()
+                _real(src, dst, *args, **kwargs)
+
+            try:
+                with pytest.MonkeyPatch.context() as mp:
+                    mp.setattr(uw, "users_workspace", lambda _ws=workspace_dir: _ws)
+                    mp.setattr(os, "replace", _pausing_replace)
+                    with scoped_config(Path(config_path_str)):
+                        summary = cm.migrate_workspace(
+                            [Path(lib_str)],
+                            library=Path(lib_str),
+                            state_dir=Path(state_dir_str),
+                            lock_timeout=15.0,
+                        )
+                conn.send(("ok", summary.rewritten))
+            except BaseException as exc:  # pragma: no cover - surfaced in parent
+                conn.send(("error", f"{type(exc).__name__}: {exc}"))
 
 
-def _worker_paused_workspace_rewrite(
-    config_path_str: str,
-    workspace_str: str,
-    state_dir_str: str,
-    lib_str: str,
-    paused_event: Any,
-    release_event: Any,
-    results: Any,
-) -> None:
-    """Spawned explicit migration that pauses right before rewriting a sample workspace."""
-    from wgsextract_cli.core import command_migration as cm
-    from wgsextract_cli.core.config import scoped_config
+class _SpawnWorker:
+    """Persistent real ``spawn`` OS process reused across concurrency tests."""
 
-    _configure_worker(Path(workspace_str))
-    real_replace = os.replace
+    def __init__(self) -> None:
+        self._ctx = multiprocessing.get_context("spawn")
+        self._conn: Any = None
+        self._proc: Any = None
 
-    def _pausing_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
-        if Path(dst).name == "wgsextract.sample.toml":
-            paused_event.set()
-            release_event.wait(timeout=20.0)
-        real_replace(src, dst, *args, **kwargs)
+    def start(self) -> None:
+        parent_conn, child_conn = self._ctx.Pipe()
+        proc = self._ctx.Process(target=_spawn_pool_loop, args=(child_conn,))
+        proc.start()
+        child_conn.close()
+        self._conn = parent_conn
+        self._proc = proc
 
+    def ensure_alive(self) -> None:
+        if self._proc is None or not self._proc.is_alive():
+            self.close()
+            self.start()
+
+    def send(self, message: Any) -> None:
+        self._conn.send(message)
+
+    def recv(self, timeout: float = 20.0) -> Any:
+        if not self._conn.poll(timeout):
+            self.close()
+            raise TimeoutError(f"spawn worker did not reply within {timeout}s")
+        return self._conn.recv()
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                if self._proc is not None and self._proc.is_alive():
+                    self._conn.send(("shutdown", None))
+            except OSError:
+                pass
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+            self._conn = None
+        if self._proc is not None:
+            self._proc.join(timeout=5)
+            if self._proc.is_alive():
+                self._proc.terminate()
+                self._proc.join(timeout=5)
+            self._proc = None
+
+
+@pytest.fixture(scope="module")
+def _spawn_workers() -> Any:
+    worker_a = _SpawnWorker()
+    worker_b = _SpawnWorker()
     try:
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(os, "replace", _pausing_replace)
-            with scoped_config(Path(config_path_str)):
-                summary = cm.migrate_workspace(
-                    [Path(lib_str)],
-                    library=Path(lib_str),
-                    state_dir=Path(state_dir_str),
-                    lock_timeout=15.0,
-                )
-        results.put(("ok", summary.rewritten))
-    except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
-        results.put(("error", f"{type(exc).__name__}: {exc}"))
+        yield worker_a, worker_b
+    finally:
+        worker_a.close()
+        worker_b.close()
 
 
 def _write_config(config_path: Path, lib: Path) -> None:
@@ -226,6 +275,7 @@ def _write_config(config_path: Path, lib: Path) -> None:
 def test_concurrent_processes_preserve_marker_digests_and_repair_cohort_bindings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
     mode_a: str,
     mode_b: str,
 ) -> None:
@@ -278,56 +328,47 @@ def test_concurrent_processes_preserve_marker_digests_and_repair_cohort_bindings
         encoding="utf-8",
     )
 
-    ctx = multiprocessing.get_context("spawn")
-    barrier = ctx.Barrier(2)
-    results: Any = ctx.Queue()
-
-    proc_a = ctx.Process(
-        target=_worker_migrate,
-        args=(
-            mode_a,
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            [],
-            str(lib) if mode_a == "explicit" else None,
-            0.15,
-            barrier,
-            results,
-            "a",
-        ),
+    worker_a, worker_b = _spawn_workers
+    worker_a.ensure_alive()
+    worker_b.ensure_alive()
+    worker_a.send(
+        (
+            "migrate",
+            (
+                mode_a,
+                str(config_path),
+                str(workspace_dir),
+                str(state_dir),
+                [],
+                str(lib) if mode_a == "explicit" else None,
+                0.03,
+                "a",
+            ),
+        )
     )
-    proc_b = ctx.Process(
-        target=_worker_migrate,
-        args=(
-            mode_b,
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            [],
-            str(lib) if mode_b == "explicit" else None,
-            0.0,
-            barrier,
-            results,
-            "b",
-        ),
+    worker_b.send(
+        (
+            "migrate",
+            (
+                mode_b,
+                str(config_path),
+                str(workspace_dir),
+                str(state_dir),
+                [],
+                str(lib) if mode_b == "explicit" else None,
+                0.0,
+                "b",
+            ),
+        )
     )
-    proc_a.start()
-    proc_b.start()
-    try:
-        proc_a.join(timeout=30)
-        proc_b.join(timeout=30)
-        assert proc_a.exitcode == 0
-        assert proc_b.exitcode == 0
-    finally:
-        for proc in (proc_a, proc_b):
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(timeout=5)
+    assert worker_a.recv(timeout=20) == "ready"
+    assert worker_b.recv(timeout=20) == "ready"
+    worker_a.send("go")
+    worker_b.send("go")
+    res_a = worker_a.recv(timeout=30)
+    res_b = worker_b.recv(timeout=30)
 
-    outcomes = {
-        r[0]: (r[1], r[2]) for r in (results.get(timeout=5), results.get(timeout=5))
-    }
+    outcomes = {r[0]: (r[1], r[2]) for r in (res_a, res_b)}
     assert outcomes["a"][0] == "ok", outcomes
     assert outcomes["b"][0] == "ok", outcomes
     # Exactly one worker rewrote the two manifests; the serialized second worker saw them current.
@@ -368,6 +409,7 @@ def test_concurrent_processes_preserve_marker_digests_and_repair_cohort_bindings
 
 def test_concurrent_processes_disjoint_roots_merge_marker_state(
     tmp_path: Path,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """Two concurrent automatic migrations with different extra roots preserve
     both roots and both digest transitions in the shared marker."""
@@ -392,56 +434,47 @@ def test_concurrent_processes_disjoint_roots_merge_marker_state(
     orig_a = hashlib.sha256(file_a.read_bytes()).hexdigest()
     orig_b = hashlib.sha256(file_b.read_bytes()).hexdigest()
 
-    ctx = multiprocessing.get_context("spawn")
-    barrier = ctx.Barrier(2)
-    results: Any = ctx.Queue()
-
-    proc_a = ctx.Process(
-        target=_worker_migrate,
-        args=(
-            "auto",
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            [str(root_a)],
-            None,
-            0.15,
-            barrier,
-            results,
-            "a",
-        ),
+    worker_a, worker_b = _spawn_workers
+    worker_a.ensure_alive()
+    worker_b.ensure_alive()
+    worker_a.send(
+        (
+            "migrate",
+            (
+                "auto",
+                str(config_path),
+                str(workspace_dir),
+                str(state_dir),
+                [str(root_a)],
+                None,
+                0.03,
+                "a",
+            ),
+        )
     )
-    proc_b = ctx.Process(
-        target=_worker_migrate,
-        args=(
-            "auto",
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            [str(root_b)],
-            None,
-            0.15,
-            barrier,
-            results,
-            "b",
-        ),
+    worker_b.send(
+        (
+            "migrate",
+            (
+                "auto",
+                str(config_path),
+                str(workspace_dir),
+                str(state_dir),
+                [str(root_b)],
+                None,
+                0.03,
+                "b",
+            ),
+        )
     )
-    proc_a.start()
-    proc_b.start()
-    try:
-        proc_a.join(timeout=30)
-        proc_b.join(timeout=30)
-        assert proc_a.exitcode == 0
-        assert proc_b.exitcode == 0
-    finally:
-        for proc in (proc_a, proc_b):
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(timeout=5)
+    assert worker_a.recv(timeout=20) == "ready"
+    assert worker_b.recv(timeout=20) == "ready"
+    worker_a.send("go")
+    worker_b.send("go")
+    res_a = worker_a.recv(timeout=30)
+    res_b = worker_b.recv(timeout=30)
 
-    outcomes = {
-        r[0]: (r[1], r[2]) for r in (results.get(timeout=5), results.get(timeout=5))
-    }
+    outcomes = {r[0]: (r[1], r[2]) for r in (res_a, res_b)}
     assert outcomes["a"][0] == "ok", outcomes
     assert outcomes["b"][0] == "ok", outcomes
 
@@ -512,6 +545,7 @@ def test_automatic_migration_skips_with_warning_when_lock_held_and_retries_later
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """Automatic migration skips with a clear warning if another process holds
     the lock past timeout, leaving the marker absent so the next start retries."""
@@ -530,17 +564,15 @@ def test_automatic_migration_skips_with_warning_when_lock_held_and_retries_later
         "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
     )
 
-    ctx = multiprocessing.get_context("spawn")
-    acquired = ctx.Event()
-    release = ctx.Event()
-    holder = ctx.Process(
-        target=_worker_hold_lock, args=(str(state_dir), acquired, release)
+    holder, _ = _spawn_workers
+    holder.ensure_alive()
+    holder.send(("hold_lock", str(state_dir)))
+    assert holder.recv(timeout=10) == "acquired", (
+        "lock holder did not acquire migration lock"
     )
-    holder.start()
     try:
-        assert acquired.wait(timeout=10), "lock holder did not acquire migration lock"
         with caplog.at_level(logging.WARNING):
-            skipped = ensure_migrated(state_dir=state_dir, lock_timeout=0.15)
+            skipped = ensure_migrated(state_dir=state_dir, lock_timeout=0.02)
         assert skipped is None
         assert json.loads(manifest.read_text(encoding="utf-8"))["command"] == old_cmd
         assert not (state_dir / MARKER_FILENAME).exists()
@@ -548,12 +580,8 @@ def test_automatic_migration_skips_with_warning_when_lock_held_and_retries_later
         assert "another migration is still running" in warnings
         assert "retry on the next start" in warnings
     finally:
-        release.set()
-        holder.join(timeout=10)
-        if holder.is_alive():
-            holder.terminate()
-            holder.join(timeout=5)
-    assert holder.exitcode == 0
+        holder.send("release")
+        assert holder.recv(timeout=10) == ("ok", None)
 
     # Next start retries and completes cleanly.
     retried = ensure_migrated(state_dir=state_dir, lock_timeout=5.0)
@@ -567,9 +595,12 @@ def test_automatic_migration_skips_with_warning_when_lock_held_and_retries_later
 def test_explicit_migrate_waits_for_lock_and_errors_clearly_on_timeout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """Explicit ``mygenomes migrate`` waits for an active migration lock holder,
     and raises a clear WGSExtractError if the bounded wait expires."""
+    import threading
+
     lib = tmp_path / "mygenomes"
     lib.mkdir()
     state_dir = tmp_path / "state"
@@ -586,51 +617,43 @@ def test_explicit_migrate_waits_for_lock_and_errors_clearly_on_timeout(
         "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
     )
 
-    ctx = multiprocessing.get_context("spawn")
-    acquired = ctx.Event()
-    release = ctx.Event()
-    holder = ctx.Process(
-        target=_worker_hold_lock, args=(str(state_dir), acquired, release)
+    holder, _ = _spawn_workers
+    holder.ensure_alive()
+    holder.send(("hold_lock", str(state_dir)))
+    assert holder.recv(timeout=10) == "acquired", (
+        "lock holder did not acquire migration lock"
     )
-    holder.start()
     try:
-        assert acquired.wait(timeout=10), "lock holder did not acquire migration lock"
         with pytest.raises(
             WGSExtractError, match="Timed out.*command-name migration lock"
         ):
-            migrate_workspace([lib], state_dir=state_dir, lock_timeout=0.15)
+            migrate_workspace([lib], state_dir=state_dir, lock_timeout=0.02)
     finally:
-        release.set()
-        holder.join(timeout=10)
-        if holder.is_alive():
-            holder.terminate()
-            holder.join(timeout=5)
-    assert holder.exitcode == 0
+        holder.send("release")
+        assert holder.recv(timeout=10) == ("ok", None)
 
     # When the holder finishes within the bounded wait, explicit migrate waits and succeeds.
-    acquired2 = ctx.Event()
-    release2 = ctx.Event()
-    holder2 = ctx.Process(
-        target=_worker_hold_lock, args=(str(state_dir), acquired2, release2)
-    )
-    holder2.start()
-    try:
-        assert acquired2.wait(timeout=10)
-        import threading
+    holder.send(("hold_lock", str(state_dir)))
+    assert holder.recv(timeout=10) == "acquired"
+    release_lock = threading.Lock()
+    released = False
 
-        timer = threading.Timer(0.2, release2.set)
-        timer.start()
-        try:
-            summary = migrate_workspace([lib], state_dir=state_dir, lock_timeout=5.0)
-        finally:
-            timer.cancel()
-            release2.set()
+    def _release_once() -> None:
+        nonlocal released
+        with release_lock:
+            if not released:
+                released = True
+                holder.send("release")
+
+    timer = threading.Timer(0.06, _release_once)
+    timer.start()
+    try:
+        summary = migrate_workspace([lib], state_dir=state_dir, lock_timeout=5.0)
     finally:
-        holder2.join(timeout=10)
-        if holder2.is_alive():
-            holder2.terminate()
-            holder2.join(timeout=5)
-    assert holder2.exitcode == 0
+        timer.cancel()
+        timer.join(timeout=5)
+        _release_once()
+        assert holder.recv(timeout=10) == ("ok", None)
     assert summary.rewritten == 1
     assert json.loads(manifest.read_text(encoding="utf-8"))["command"] == "health acmg"
 
@@ -704,6 +727,7 @@ def test_jobs_dir_owner_lock_held_while_migrating_jobs(
 def test_serve_starts_during_long_cli_migration_of_library_roots(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """A long CLI migration walking library roots does not hold ``owner.guard``,
     so a concurrently starting ``wgsextract serve`` starts cleanly even if its
@@ -746,34 +770,25 @@ def test_serve_starts_during_long_cli_migration_of_library_roots(
     config_path = tmp_path / "config.toml"
     _write_config(config_path, lib)
 
-    ctx = multiprocessing.get_context("spawn")
-    in_lib = ctx.Event()
-    release_lib = ctx.Event()
-    results: Any = ctx.Queue()
-
-    cli_proc = ctx.Process(
-        target=_worker_slow_library_migration,
-        args=(
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            str(lib),
-            in_lib,
-            release_lib,
-            results,
-        ),
+    cli_worker, _ = _spawn_workers
+    cli_worker.ensure_alive()
+    cli_worker.send(
+        (
+            "slow_library",
+            (str(config_path), str(workspace_dir), str(state_dir), str(lib)),
+        )
     )
-    cli_proc.start()
     probe_errors: list[BaseException] = []
     observed_ops: list[str] = []
     probe_thread: threading.Thread | None = None
+    assert cli_worker.recv(timeout=15) == "in_library", (
+        "CLI worker did not reach library walk"
+    )
     try:
-        assert in_lib.wait(timeout=15), "CLI worker did not reach library walk"
-
         real_ensure_migrated = cm.ensure_migrated
 
         def _short_timeout_ensure_migrated(*args: Any, **kwargs: Any) -> Any:
-            kwargs.setdefault("lock_timeout", 0.15)
+            kwargs.setdefault("lock_timeout", 0.02)
             return real_ensure_migrated(*args, **kwargs)
 
         monkeypatch.setattr(cm, "ensure_migrated", _short_timeout_ensure_migrated)
@@ -807,7 +822,7 @@ def test_serve_starts_during_long_cli_migration_of_library_roots(
                 while not discovery_path.is_file():
                     if time.monotonic() >= deadline:
                         raise TimeoutError("serve did not publish server.json")
-                    time.sleep(0.05)
+                    time.sleep(0.01)
                 discovery = json.loads(discovery_path.read_text(encoding="utf-8"))
                 req = urllib.request.Request(
                     f"{discovery['url']}/jobs",
@@ -837,14 +852,9 @@ def test_serve_starts_during_long_cli_migration_of_library_roots(
         if probe_thread is not None and probe_thread.is_alive():
             probe_thread.join(timeout=5)
         stop.reset()
-        release_lib.set()
-        cli_proc.join(timeout=20)
-        if cli_proc.is_alive():
-            cli_proc.terminate()
-            cli_proc.join(timeout=5)
+        cli_worker.send("release")
+        status, rewritten = cli_worker.recv(timeout=20)
 
-    assert cli_proc.exitcode == 0
-    status, rewritten = results.get(timeout=5)
     assert status == "ok", rewritten
     assert rewritten == 2
     assert (
@@ -940,6 +950,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """When command-migration.json is already at MIGRATION_VERSION and
     configured roots are recorded, ensure_migrated() skips the exclusive lock
@@ -967,16 +978,13 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
     assert marker.is_file()
 
     # Hold the exclusive migration lock from another process.
-    ctx = multiprocessing.get_context("spawn")
-    acquired = ctx.Event()
-    release = ctx.Event()
-    holder = ctx.Process(
-        target=_worker_hold_lock, args=(str(state_dir), acquired, release)
+    holder, _ = _spawn_workers
+    holder.ensure_alive()
+    holder.send(("hold_lock", str(state_dir)))
+    assert holder.recv(timeout=10) == "acquired", (
+        "lock holder did not acquire migration lock"
     )
-    holder.start()
     try:
-        assert acquired.wait(timeout=10), "lock holder did not acquire migration lock"
-
         # Fast path: must return None immediately without waiting on the lock or
         # statting/walking the already-migrated roots.
         real_stat = Path.stat
@@ -994,7 +1002,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
             mp.setattr(os, "walk", _forbid_walk)
             caplog.clear()
             with caplog.at_level(logging.WARNING):
-                assert ensure_migrated(state_dir=state_dir, lock_timeout=0.1) is None
+                assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None
         assert caplog.records == []
 
         # New unmigrated root must bypass the fast path and try to acquire the lock.
@@ -1007,7 +1015,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
         with caplog.at_level(logging.WARNING):
             assert (
                 ensure_migrated(
-                    extra_roots=[new_root], state_dir=state_dir, lock_timeout=0.15
+                    extra_roots=[new_root], state_dir=state_dir, lock_timeout=0.02
                 )
                 is None
             )
@@ -1022,7 +1030,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
         marker.write_text(json.dumps(marker_doc), encoding="utf-8")
         caplog.clear()
         with caplog.at_level(logging.WARNING):
-            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None
         assert any(
             "another migration is still running" in r.message for r in caplog.records
         )
@@ -1031,7 +1039,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
         marker.write_text("{corrupt", encoding="utf-8")
         caplog.clear()
         with caplog.at_level(logging.WARNING):
-            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None
         assert any(
             "another migration is still running" in r.message for r in caplog.records
         )
@@ -1039,12 +1047,8 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
         # Restore valid marker before releasing lock so new_root migrates next.
         marker.write_text(json.dumps(saved_doc), encoding="utf-8")
     finally:
-        release.set()
-        holder.join(timeout=10)
-        if holder.is_alive():
-            holder.terminate()
-            holder.join(timeout=5)
-    assert holder.exitcode == 0
+        holder.send("release")
+        assert holder.recv(timeout=10) == ("ok", None)
 
     # Once unlocked, the new root migrates atomically.
     migrated = ensure_migrated(extra_roots=[new_root], state_dir=state_dir)
@@ -1155,6 +1159,7 @@ def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
     """An active rewrite pass (even rewriting a previously recorded root's
     sample workspace, which creates no digest journal) publishes a recoverable
@@ -1195,33 +1200,33 @@ def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
         encoding="utf-8",
     )
 
-    ctx = multiprocessing.get_context("spawn")
-    paused = ctx.Event()
-    release = ctx.Event()
-    results: Any = ctx.Queue()
-
-    writer = ctx.Process(
-        target=_worker_paused_workspace_rewrite,
-        args=(
-            str(config_path),
-            str(workspace_dir),
-            str(state_dir),
-            str(lib),
-            paused,
-            release,
-            results,
-        ),
+    writer, _ = _spawn_workers
+    writer.ensure_alive()
+    writer.send(
+        (
+            "paused_rewrite",
+            (str(config_path), str(workspace_dir), str(state_dir), str(lib)),
+        )
     )
-    writer.start()
+    assert writer.recv(timeout=15) == "paused", (
+        "writer did not pause inside workspace rewrite"
+    )
+    released = False
+
+    def _release_writer() -> None:
+        nonlocal released
+        if not released:
+            released = True
+            writer.send("release")
+
     try:
-        assert paused.wait(timeout=15), "writer did not pause inside workspace rewrite"
         assert (state_dir / IN_PROGRESS_FILENAME).is_file()
         assert not (state_dir / DIGEST_JOURNAL_FILENAME).exists()
 
         # Concurrent startup with a short timeout must NOT bypass via fast path.
         caplog.clear()
         with caplog.at_level(logging.WARNING):
-            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None
         assert any(
             "another migration is still running" in r.message for r in caplog.records
         )
@@ -1256,18 +1261,14 @@ def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
             assert waiter_entered_lock.wait(timeout=10), (
                 "waiter bypassed migration lock"
             )
-            release.set()
+            _release_writer()
             thread.join(timeout=15)
             assert not thread.is_alive()
     finally:
-        release.set()
-        writer.join(timeout=15)
-        if writer.is_alive():
-            writer.terminate()
-            writer.join(timeout=5)
+        _release_writer()
+        writer_outcome = writer.recv(timeout=15)
 
-    assert writer.exitcode == 0
-    assert results.get(timeout=5) == ("ok", 1)
+    assert writer_outcome == ("ok", 1)
     assert len(observed_after_wait) == 1
     assert 'command = "health hla"' in observed_after_wait[0]
     assert not (state_dir / IN_PROGRESS_FILENAME).exists()
