@@ -9,7 +9,7 @@ import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.session_probe_cache import install_session_probe_cache
-from tests.smoke_utils import ensure_fake_data
+from tests.smoke_utils import check_tool, ensure_fake_data
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -17,6 +17,13 @@ pytestmark = [
     pytest.mark.shared_fake_data,
     pytest.mark.usefixtures("reuse_tool_versions"),
 ]
+
+# --- DEPENDENCY CHECKS ---
+BCFTOOLS_MISSING = not check_tool("bcftools")
+SAMTOOLS_MISSING = not check_tool("samtools")
+FREEBAYES_MISSING = not check_tool("freebayes")
+TABIX_MISSING = not check_tool("tabix")
+BGZIP_MISSING = not check_tool("bgzip")
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -37,13 +44,6 @@ def _get_pysam() -> Any | None:
         else:
             _PYSAM_MOD = mod
     return _PYSAM_MOD
-
-
-def _require_tools(*tool_names: str) -> None:
-    """Skip inside a test's isolated home (after conftest pops PIXI_EXE)."""
-    missing = [name for name in tool_names if get_tool_path(name) is None]
-    if missing:
-        pytest.skip(f"{' or '.join(missing)} missing")
 
 
 def _run_cli(args: list[str]) -> tuple[int, str, str]:
@@ -122,8 +122,8 @@ class TestVcfBasicsSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
+    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_annotate(self):
-        _require_tools("bcftools")
         args = [
             "annotate",
             "custom",
@@ -140,8 +140,8 @@ class TestVcfBasicsSmoke:
         assert rc == 0
         assert _verify_vcf(os.path.join(self.outdir, "annotated.vcf.gz"))
 
+    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_filter(self):
-        _require_tools("bcftools")
         args = [
             "vcf",
             "filter",
@@ -166,8 +166,10 @@ class TestVcfCallingSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
+    @pytest.mark.skipif(
+        FREEBAYES_MISSING or SAMTOOLS_MISSING, reason="freebayes or samtools missing"
+    )
     def test_vcf_freebayes(self):
-        _require_tools("freebayes", "samtools")
         args = [
             "call",
             "small",
@@ -227,8 +229,8 @@ class TestVcfTrioSmoke:
             else:
                 Path(raw).write_bytes(content.encode("utf-8"))
 
+    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_trio_denovo(self):
-        _require_tools("bcftools")
         args = [
             "vcf",
             "trio",

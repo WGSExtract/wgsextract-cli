@@ -341,15 +341,46 @@ def fake_clair3(
 
 @pytest.fixture
 def tiny_bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    """Build and cache ``tiny.bam`` locally with explicit LF binary SAM writes."""
     if not get_tool_path("samtools"):
         pytest.skip("samtools not available")
-    from tests.test_info import _tiny_bam_template
+    from tests.vep_pgs_helpers import shared_basetemp_cache
 
-    cached = _tiny_bam_template(tmp_path_factory)
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "region-selection-tiny-bam")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_bam = cache_dir / "tiny.bam"
+    cached_bai = cache_dir / "tiny.bam.bai"
+    ready = cache_dir / ".ready"
+    if not (ready.is_file() and cached_bam.is_file() and cached_bai.is_file()):
+        with build_lock(str(cache_dir / "build.lock")):
+            if not (ready.is_file() and cached_bam.is_file() and cached_bai.is_file()):
+                staging = cache_dir / f".staging-{os.getpid()}"
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    read = "A" * 100
+                    qual = "I" * 100
+                    sam_lines = [
+                        "@HD\tVN:1.6\tSO:coordinate",
+                        "@SQ\tSN:chr1\tLN:10000",
+                        "@SQ\tSN:chr2\tLN:800",
+                        *(
+                            f"r{i}\t0\tchr1\t{pos}\t60\t100M\t*\t0\t0\t{read}\t{qual}"
+                            for i, pos in enumerate(range(1, 5001, 100))
+                        ),
+                    ]
+                    staged_bam = staging / "tiny.bam"
+                    _write_lf_sam_to_bam(sam_lines, staged_bam)
+                    staged_bam.replace(cached_bam)
+                    Path(f"{staged_bam}.bai").replace(cached_bai)
+                    tmp_ready = cache_dir / f".ready.{os.getpid()}.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(ready)
+                finally:
+                    shutil.rmtree(staging, ignore_errors=True)
     bam = tmp_path / "tiny.bam"
-    shutil.copy2(cached / "tiny.bam", bam)
-    shutil.copy2(cached / "tiny.bam.bai", tmp_path / "tiny.bam.bai")
+    shutil.copy2(cached_bam, bam)
+    shutil.copy2(cached_bai, tmp_path / "tiny.bam.bai")
     return str(bam)
 
 
