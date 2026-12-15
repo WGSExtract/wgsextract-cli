@@ -247,7 +247,13 @@
         source,
         retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
           ? { ...attempt, state: "uncertain" }
-          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options }
+          : {
+              state: "rejected",
+              pathNotAllowed: cause.code === "path_not_allowed",
+              ...(cause.field ? { field: cause.field } : {}),
+              ...(cause.path ? { path: cause.path } : {}),
+              options: attempt.options,
+            }
       );
     }
   }
@@ -488,6 +494,8 @@
           ? {
               code: "path_not_allowed",
               message: message("next.ui.guided.dnaTest.the-input-or-output-is-outside"),
+              ...(submission.field ? { field: submission.field } : {}),
+              ...(submission.path ? { path: submission.path } : {}),
             }
           : undefined}
         fallback={message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}

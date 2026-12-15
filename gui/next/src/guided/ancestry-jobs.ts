@@ -9,7 +9,7 @@ export interface AncestryJob {
 
 export type AncestryRun =
   | { state: "pending" | "uncertain" }
-  | { state: "rejected"; pathNotAllowed: boolean }
+  | { state: "rejected"; pathNotAllowed: boolean; field?: string; path?: string }
   | { state: "submitted"; id: string; job?: AncestryJob };
 
 export const runKey = (op: string, params: Parameters | undefined) => JSON.stringify([op, params]);

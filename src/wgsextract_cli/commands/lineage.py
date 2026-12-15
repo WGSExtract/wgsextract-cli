@@ -1,5 +1,6 @@
 import csv
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -369,6 +370,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                     stdout=subprocess.DEVNULL,
                     description="Mitochondrial variant calling",
                 )
+                _restore_staged_vcf_sample(calls, reads, input_file, Path(tmp))
                 if mapped:
                     bases = map_to_rcrs(calls, chr_m, temp_vcf)
                 if haplocheck_cmd:
@@ -501,6 +503,29 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
 
 
 cmd_mtdna = cli_handler(LineageMtParams, run_mt_haplogroup, tree_links="tree_links")
+
+
+def _restore_staged_vcf_sample(
+    vcf_path: str, staged_reads: str, archive_input: str, work_dir: Path
+) -> None:
+    """Restore archive-backed VCF sample identity when an alignment lacks @RG SM."""
+    if staged_reads == archive_input:
+        return
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    samples = list_samples(vcf_path)
+    if len(samples) != 1 or samples[0] not in {
+        staged_reads,
+        str(absolute_path(staged_reads)),
+    }:
+        return
+    sample_file = work_dir / "archive_sample.txt"
+    sample_file.write_text(f"{archive_input}\n", encoding="utf-8")
+    reheadered = str(work_dir / "reheadered_mt.vcf.gz")
+    run_command(
+        ["bcftools", "reheader", "-s", str(sample_file), "-o", reheadered, vcf_path]
+    )
+    os.replace(reheadered, vcf_path)
 
 
 def _call_heteroplasmies(

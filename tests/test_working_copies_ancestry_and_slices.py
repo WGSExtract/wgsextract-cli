@@ -1291,3 +1291,77 @@ def test_qc_contamination_stages_to_ssd_and_caps_slow_threads(
     args_slow = recorded_args[-1]
     assert args_slow[args_slow.index("--BamFile") + 1] == str(cram)
     assert args_slow[args_slow.index("--NumThread") + 1] == "1"
+
+
+@needs_tools("samtools", "bcftools")
+def test_lineage_mt_restores_archive_sample_identity_for_staged_alignment_without_sm(
+    disks, tmp_path: Path
+) -> None:
+    """Staged mtDNA alignments lacking @RG SM must not leak temp SSD paths as SampleID."""
+    from wgsextract_cli.commands import lineage as lineage_cmd
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    archive, ssd, *_ = disks
+    # Create an indexed BAM on slow storage with NO @RG SM header tag.
+    ref = archive / "mt_ref.fa"
+    seq = "ACGT" * 250
+    ref.write_bytes(f">chrM\n{seq}\n".encode())
+    subprocess.run(["samtools", "faidx", str(ref)], check=True)
+    archive_bam = archive / "byron_no_sm.bam"
+    sam = (
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        f"@SQ\tSN:chrM\tLN:{len(seq)}\n"
+        f"r1\t0\tchrM\t1\t60\t40M\t*\t0\t0\t{seq[:40]}\t{'I' * 40}\n"
+    )
+    subprocess.run(
+        ["samtools", "view", "-b", "-o", str(archive_bam), "-"],
+        input=sam.encode(),
+        check=True,
+    )
+    subprocess.run(["samtools", "index", str(archive_bam)], check=True)
+
+    work = tmp_path / "mt_work"
+    work.mkdir()
+    calls = str(work / "calls.vcf.gz")
+    with ExitStack() as copies:
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=ssd
+        ):
+            staged = working_copies.working_alignment_slice(
+                copies,
+                str(archive_bam),
+                ["chrM"],
+                reference=str(ref),
+                access="sampled",
+                scope_fraction=0.001,
+                lengths={"chrM": len(seq)},
+                indexed=True,
+            )
+            assert staged != str(archive_bam)
+            assert Path(staged).is_relative_to(ssd)
+            lineage_cmd.run_pipeline(
+                [
+                    [
+                        "bcftools",
+                        "mpileup",
+                        "-Ou",
+                        "-r",
+                        "chrM",
+                        "-f",
+                        str(ref),
+                        staged,
+                    ],
+                    ["bcftools", "call", "--ploidy", "1", "-m", "-Oz", "-o", calls],
+                ],
+                stdout=subprocess.DEVNULL,
+                description="Test mt calling",
+            )
+            assert list_samples(calls) == [staged]
+            lineage_cmd._restore_staged_vcf_sample(
+                calls, staged, str(archive_bam), work
+            )
+
+    samples = list_samples(calls)
+    assert samples == [str(archive_bam)]
+    assert str(ssd) not in samples[0]
+    assert ".slice.bam" not in samples[0]
