@@ -33,6 +33,8 @@ export async function loadCachedCatalogues({
   scriptPath = DEFAULT_SCRIPT_PATH,
   localePaths = DEFAULT_LOCALE_PATHS,
   load,
+  writeFile = writeFileSync,
+  rename = renameSync,
 } = {}) {
   let cacheFile;
   try {
@@ -46,8 +48,8 @@ export async function loadCachedCatalogues({
   if (cacheFile) {
     const tmpFile = `${cacheFile}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(tmpFile, JSON.stringify(catalogues), "utf8");
-      renameSync(tmpFile, cacheFile);
+      writeFile(tmpFile, JSON.stringify(catalogues), "utf8");
+      rename(tmpFile, cacheFile);
       const keepName = path.basename(cacheFile);
       for (const name of readdirSync(cacheDir)) {
         if (name.startsWith(CACHE_PREFIX) && name.endsWith(".json") && name !== keepName) {

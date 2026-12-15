@@ -406,19 +406,66 @@ test(
     t.after(() => cleanupMatchingEntries(nodeModules, realName));
 
     const previewWorkerScript = `
+      import { spawn } from "node:child_process";
+      import { once } from "node:events";
       import { statSync } from "node:fs";
       import path from "node:path";
-      import { isSeedReady, preparePreviewCache } from ${JSON.stringify(cacheHelper)};
+      import { preparePreviewCache } from ${JSON.stringify(cacheHelper)};
       import { startPreview } from ${JSON.stringify(previewHelper)};
 
       const root = ${JSON.stringify(nextRoot)};
+      function waitForContinue() {
+        return new Promise((resolve) => {
+          const onMessage = (message) => {
+            if (message?.type === "continue") {
+              process.off("message", onMessage);
+              resolve();
+            }
+          };
+          process.on("message", onMessage);
+        });
+      }
+
       process.once("message", async (msg) => {
         const controller = new AbortController();
         const hooks = [];
         let clone = null;
+        let enteredCold = false;
         try {
-          const enteredCold = !isSeedReady(msg.seedDir);
-          clone = await preparePreviewCache(root, controller.signal, { seedDir: msg.seedDir });
+          clone = await preparePreviewCache(root, controller.signal, {
+            seedDir: msg.seedDir,
+            async warmSeed(stagingDir) {
+              enteredCold = true;
+              const release = waitForContinue();
+              process.send({ type: "warming", pid: process.pid });
+              await release;
+              const warmer = spawn(
+                process.execPath,
+                ["scripts/dev.mjs", "--warm-cache", "--cache-dir", stagingDir],
+                { cwd: root, stdio: ["ignore", "pipe", "pipe"] }
+              );
+              let warmLogs = "";
+              warmer.stdout.on("data", (chunk) => {
+                warmLogs += chunk;
+              });
+              warmer.stderr.on("data", (chunk) => {
+                warmLogs += chunk;
+              });
+              const onAbort = () => {
+                if (warmer.exitCode === null && warmer.signalCode === null) warmer.kill("SIGKILL");
+              };
+              controller.signal.addEventListener("abort", onAbort, { once: true });
+              try {
+                const [code, exitSignal] = await once(warmer, "exit");
+                if (code !== 0) {
+                  throw new Error(\`Real warm-cache failed (code=\${code}, signal=\${exitSignal}):\\n\${warmLogs}\`);
+                }
+              } finally {
+                controller.signal.removeEventListener("abort", onAbort);
+                onAbort();
+              }
+            },
+          });
           const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
           const preStartMetaIno = statSync(runMetaPath).ino;
           const url = await startPreview(
@@ -472,9 +519,23 @@ test(
     });
     await Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
 
-    const previewRepliesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
+    const warmingMessagesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
     for (const worker of previewWorkers) {
       worker.send({ type: "run", seedDir: realSeed });
+    }
+    const warmingMessages = await warmingMessagesPromise;
+    for (const msg of warmingMessages) {
+      assert.equal(
+        msg.type,
+        "warming",
+        `Expected worker ${msg.pid} to enter cold warmSeed before publication: ${msg.message || previewStderr.get(msg.pid)}`
+      );
+    }
+    assert.equal(isSeedReady(realSeed), false, "Seed must still be unpublished while workers wait at the cold barrier");
+
+    const previewRepliesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
+    for (const worker of previewWorkers) {
+      worker.send({ type: "continue" });
     }
     const previewReplies = await previewRepliesPromise;
     await Promise.all(previewExits);

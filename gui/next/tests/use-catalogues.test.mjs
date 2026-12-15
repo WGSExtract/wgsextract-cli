@@ -63,11 +63,37 @@ test("catalogue cache hashes file bytes so a same-length, same-mtime edit invali
 
   // Concurrent misses in the same process write distinct temp files and leave no stray .tmp files.
   rmSync(path.join(cacheDir, `.next-test-catalogues-${secondStamp}.json`), { force: true });
+  const writtenTempFiles = [];
+  const trackingWriteFile = (filePath, data, encoding) => {
+    writtenTempFiles.push(filePath);
+    return writeFileSync(filePath, data, encoding);
+  };
+  let concurrentArrived = 0;
+  let releaseConcurrentLoad;
+  const bothLoading = new Promise((resolve) => {
+    releaseConcurrentLoad = resolve;
+  });
+  const concurrentLoad = async () => {
+    concurrentArrived += 1;
+    if (concurrentArrived === 2) releaseConcurrentLoad();
+    await bothLoading;
+    return load();
+  };
   const [concurrentA, concurrentB] = await Promise.all([
-    loadCachedCatalogues({ cacheDir, scriptPath, localePaths, load }),
-    loadCachedCatalogues({ cacheDir, scriptPath, localePaths, load }),
+    loadCachedCatalogues({ cacheDir, scriptPath, localePaths, load: concurrentLoad, writeFile: trackingWriteFile }),
+    loadCachedCatalogues({ cacheDir, scriptPath, localePaths, load: concurrentLoad, writeFile: trackingWriteFile }),
   ]);
   assert.deepEqual(concurrentA, third);
   assert.deepEqual(concurrentB, third);
+  assert.equal(writtenTempFiles.length, 2, "Expected both concurrent misses to write a temp file");
+  assert.notEqual(
+    writtenTempFiles[0],
+    writtenTempFiles[1],
+    "Concurrent same-process cache writes must use distinct temp filenames"
+  );
+  for (const tmpPath of writtenTempFiles) {
+    assert.equal(path.dirname(tmpPath), cacheDir);
+    assert.equal(tmpPath.endsWith(".tmp"), true);
+  }
   assert.deepEqual(readdirSync(cacheDir), [`.next-test-catalogues-${secondStamp}.json`]);
 });
