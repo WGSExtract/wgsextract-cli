@@ -240,6 +240,7 @@ def _safe_origin(url: str) -> str:
         if (
             not _SAFE_SCHEME_RE.fullmatch(scheme)
             or not hostname
+            or "%" in hostname
             or parts.username is not None
             or parts.password is not None
         ):

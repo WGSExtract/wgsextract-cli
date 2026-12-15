@@ -346,6 +346,12 @@ def test_public_download_policy_allows_approved_redirect_and_names_blocked_origi
                 "This request to <invalid-url> is outside the approved public download."
             )
 
+            with pytest.raises(NetworkRestricted) as scoped_ipv6:
+                open_http("https://[fe80::1%private:note]/path", timeout=5)
+            assert str(scoped_ipv6.value) == (
+                "This request to <invalid-url> is outside the approved public download."
+            )
+
             with pytest.raises(NetworkRestricted) as ipv6_refused:
                 open_http("https://[::1]:8443/path?secret=1#frag", timeout=5)
             assert str(ipv6_refused.value) == (
