@@ -320,7 +320,7 @@ def test_public_download_policy_allows_approved_redirect_and_names_blocked_origi
         source.redirects["ok.bin"] = approved.url_for("asset.bin")
         source.redirects["bad.bin"] = (
             f"{blocked.url_for('secret/path.bin')}"
-            "?X-Amz-Signature=super-secret-sig&token=private"
+            "?X-Amz-Signature=super-secret-sig&token=private#secret-frag"
         )
 
         with execution_context.bound(
@@ -331,13 +331,27 @@ def test_public_download_policy_allows_approved_redirect_and_names_blocked_origi
 
             with pytest.raises(NetworkRestricted) as refused:
                 open_http(source.url_for("bad.bin"), timeout=5)
-            message = str(refused.value)
-            assert "outside the approved public download" in message
-            assert blocked_origin in message
-            assert "secret/path.bin" not in message
-            assert "X-Amz-Signature" not in message
-            assert "super-secret-sig" not in message
+            assert str(refused.value) == (
+                f"This request to {blocked_origin} is outside the approved "
+                "public download."
+            )
             assert not blocked.requests
+
+            with pytest.raises(NetworkRestricted) as malformed:
+                open_http(
+                    "https://alice%3Aprivate%40blocked.example/secret?token=x#frag",
+                    timeout=5,
+                )
+            assert str(malformed.value) == (
+                "This request to <invalid-url> is outside the approved public download."
+            )
+
+            with pytest.raises(NetworkRestricted) as ipv6_refused:
+                open_http("https://[::1]:8443/path?secret=1#frag", timeout=5)
+            assert str(ipv6_refused.value) == (
+                "This request to https://[::1]:8443 is outside the approved "
+                "public download."
+            )
 
 
 @pytest.mark.parametrize(

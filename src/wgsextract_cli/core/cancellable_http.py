@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import errno
 import io
+import ipaddress
 import json
+import re
 import selectors
 import socket
 import ssl
@@ -223,16 +225,37 @@ class _RedirectPolicy(HTTPRedirectHandler):
         return redirected
 
 
+_SAFE_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*$")
+_SAFE_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$"
+)
+
+
 def _safe_origin(url: str) -> str:
     """Return ``scheme://host[:port]`` with no userinfo, path, or query."""
     try:
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         hostname = (parts.hostname or "").lower()
-        if not scheme or not hostname:
+        if (
+            not _SAFE_SCHEME_RE.fullmatch(scheme)
+            or not hostname
+            or parts.username is not None
+            or parts.password is not None
+        ):
             return "<invalid-url>"
-        host = f"[{hostname}]" if ":" in hostname else hostname
+        try:
+            addr = ipaddress.ip_address(hostname)
+            host = f"[{addr.compressed}]" if addr.version == 6 else addr.compressed
+            expected_raw_host = f"[{hostname}]" if addr.version == 6 else hostname
+        except ValueError:
+            if len(hostname) > 253 or not _SAFE_HOSTNAME_RE.fullmatch(hostname):
+                return "<invalid-url>"
+            host = hostname
+            expected_raw_host = hostname
         port = f":{parts.port}" if parts.port is not None else ""
+        if parts.netloc.lower() != f"{expected_raw_host}{port}":
+            return "<invalid-url>"
         return f"{scheme}://{host}{port}"
     except ValueError:
         return "<invalid-url>"
