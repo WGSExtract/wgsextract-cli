@@ -305,10 +305,7 @@ def test_1373_priority_pr_only_blocks_while_a_job_waits_for_a_runner(
     assert report["priority_waiting"] == ([1] if expected == ci_capacity.HOLD else [])
 
 
-def test_agent_yields_to_priority_fork_run_without_pr_metadata(
-    capsys: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
+def test_agent_yields_to_priority_fork_run_without_pr_metadata(capsys: Any) -> None:
     fork = "collaborator/wgsextract-cli"
     pull = priority_pr(1, head_repository=fork)
     run_without_pr = {
@@ -408,10 +405,7 @@ def test_agent_yields_to_priority_draft_ci_without_counting_a_ready_matrix(
     assert report["ready_matrices"] == []
 
 
-def test_1373_wait_admits_once_the_merge_queue_starts(
-    capsys: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
+def test_1373_wait_admits_once_the_merge_queue_starts(capsys: Any) -> None:
     busy = snapshot((run(1, "merge_group", "queue"), "queued", jobs("queued")))
     free = snapshot(
         (run(1, "merge_group", "queue"), "in_progress", jobs("in_progress"))
@@ -524,10 +518,7 @@ def test_1929_mac_budget_uses_existing_and_unexpanded_jobs(
             assert "2 pending fan-out" in report["reasons"][0]
 
 
-def test_1929_manual_macos_dispatch_waits_for_routed_work(
-    capsys: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
+def test_1929_manual_macos_dispatch_waits_for_routed_work(capsys: Any) -> None:
     fake = FakeActions(
         snapshot((area(4), "queued", [])),
         snapshot((area(4), "in_progress", mac_jobs("completed"))),

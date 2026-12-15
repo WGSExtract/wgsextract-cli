@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.server_preflight_helpers import ensure_wgsextractd_binary
 from wgsextract_cli import api
-from wgsextract_cli import main as cli_main
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import command_migration, stop
@@ -279,7 +279,6 @@ def test_main_and_serve_survive_migration_exception_and_unreadable_workspace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     class _DeniedPath(Path):
         def is_dir(self, *, follow_symlinks: bool = True) -> bool:
@@ -311,9 +310,10 @@ def test_main_and_serve_survive_migration_exception_and_unreadable_workspace(
     monkeypatch.setattr(
         "wgsextract_cli.core.last_run.state_directory", lambda: tmp_path / "state"
     )
-    cli_main.main(["deps", "list"])
+    code, _, err = run_cli_in_process(["deps", "list"])
+    assert code == 0
     assert dispatched == ["deps"]
-    assert "Command-name migration failed" in capsys.readouterr().err
+    assert "Command-name migration failed" in err
 
 
 def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
@@ -450,7 +450,8 @@ def test_cli_startup_migration_writes_only_in_the_configured_state_directory(
     own.write_text(state_directory_setting(configured), encoding="utf-8")
     monkeypatch.setattr(sys, "platform", platform)
 
-    cli_main.main(["--config", str(own), "config"])
+    code, _, _ = run_cli_in_process(["--config", str(own), "config"])
+    assert code == 0
 
     assert (configured / "state" / MARKER_FILENAME).is_file()
     # The suite's stand-in for the default state folder, the per-test home.

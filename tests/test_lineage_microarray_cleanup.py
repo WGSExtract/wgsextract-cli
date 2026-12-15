@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.microarray_helpers import microarray_params
 from wgsextract_cli.commands import lineage, microarray
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
@@ -386,13 +386,23 @@ def test_infer_sex_from_x_and_y_reads(x_reads, y_reads, sex):
     assert infer_sex(_idx(x_reads, y_reads)) == sex
 
 
+def _write_sam_to_bam_lf(lines: list[str], bam_path: Path) -> str:
+    sam_path = bam_path.with_suffix(".sam")
+    sam_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    run_command([samtools, "sort", "-o", str(bam_path), str(sam_path)])
+    run_command([samtools, "index", str(bam_path)])
+    return str(bam_path)
+
+
 def _xy_bam(path: Path, x_reads: int, y_reads: int) -> str:
     """A BAM with hg38's chrX/chrY lengths and this many reads on each."""
     try:
         import pysam
     except ImportError:
         read = "\t60\t50M\t*\t0\t0\t" + "A" * 50 + "\t" + "I" * 50
-        return sam_to_bam(
+        return _write_sam_to_bam_lf(
             ["@SQ\tSN:chrX\tLN:156040895", "@SQ\tSN:chrY\tLN:57227415"]
             + [f"x{i}\t0\tchrX\t{100 + i}{read}" for i in range(x_reads)]
             + [f"y{i}\t0\tchrY\t{100 + i}{read}" for i in range(y_reads)],

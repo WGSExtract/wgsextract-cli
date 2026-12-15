@@ -259,6 +259,7 @@ def test_failed_checksum_preserves_existing_dest(transport, tmp_path, monkeypatc
 
 
 def test_download_streams_the_file_and_reports_progress(server, tmp_path):
+    server.data = LARGE_DATA
     dest = tmp_path / "hs38.fa.gz"
     progress = []
 
@@ -266,9 +267,10 @@ def test_download_streams_the_file_and_reports_progress(server, tmp_path):
         server.url, str(dest), progress_callback=lambda d, t, s: progress.append((d, t))
     )
 
-    assert dest.read_bytes() == DATA
+    assert dest.read_bytes() == LARGE_DATA
     assert not (tmp_path / "hs38.fa.gz.partial").exists()
-    assert progress[-1] == (len(DATA), len(DATA))
+    assert len(progress) >= 2
+    assert progress[-1] == (len(LARGE_DATA), len(LARGE_DATA))
     assert server.gets() == [None]
 
 
