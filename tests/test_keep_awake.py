@@ -77,9 +77,9 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
             '[ "$#" -eq 3 ] '
             '&& [ "$1" = "-i" ] '
             '&& [ "$2" = "-w" ] '
+            f'&& [ "$3" = "{os.getpid()}" ] '
             '&& [ "$3" -ge 2 ] 2>/dev/null '
             '&& [ "$3" -le 2147483647 ] 2>/dev/null '
-            f'&& [ "$3" -eq {os.getpid()} ] 2>/dev/null '
             "|| exit 2\n"
         )
     helper = tmp_path / name
@@ -138,16 +138,20 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
         while not pids.exists() and time.monotonic() < deadline:
             time.sleep(0.002)
         helper_pid, descendant_pid = map(int, pids.read_text(encoding="utf-8").split())
-        # Let the launcher finish exiting so teardown exercises the exited-leader
-        # process-group path deterministically.
-        with suppress(psutil.NoSuchProcess):
+        # Require the launcher to finish exiting so teardown exercises the
+        # exited-leader process-group path deterministically.
+        launcher_exited = False
+        try:
             launcher = psutil.Process(helper_pid)
             exit_deadline = time.monotonic() + 2
-            while (
-                launcher.status() not in {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
-                and time.monotonic() < exit_deadline
-            ):
+            while time.monotonic() < exit_deadline:
+                if launcher.status() in {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}:
+                    launcher_exited = True
+                    break
                 time.sleep(0.002)
+        except psutil.NoSuchProcess:
+            launcher_exited = True
+        assert launcher_exited, f"inhibitor launcher {helper_pid} did not exit"
         raise RuntimeError("command failed")
     signals = [(idx, sig) for idx, (kind, sig) in enumerate(events) if kind == "signal"]
     assert [sig for _, sig in signals] == [signal.SIGTERM, signal.SIGKILL]
