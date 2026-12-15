@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -84,6 +85,11 @@ _PACKAGE_SMOKE_TEMPLATE_FILES = {
     "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
     "docs/guide.md": "initial docs\n",
 }
+
+
+def _env_without_pythonpath() -> dict[str, str]:
+    """Return a child environment stripped of ``PYTHONPATH`` for standalone script runs."""
+    return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
 
 
 def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
@@ -1048,9 +1054,20 @@ def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
 
 
 def test_914_empty_selection_skips_without_starting_pixi() -> None:
-    returncode, stdout = _run_ci_run_tests_in_process([])
-    assert returncode == 0
-    assert "skipping" in stdout
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_run_tests.py"),
+            "--selection",
+            json.dumps([]),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=_env_without_pythonpath(),
+    )
+    assert result.returncode == 0
+    assert "skipping" in result.stdout
 
 
 def test_914_transitive_docs_reader_has_an_executable_lane() -> None:
@@ -1162,8 +1179,23 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
     (tmp_path / "README.md").write_bytes(b"changed")
     git("add", ".")
     subprocess.run([*_FAST_GIT_COMMIT, "prose"], cwd=tmp_path, check=True)
-    stage_router(tmp_path)
-    assert json.loads(_run_router_in_process(tmp_path, base, "--print-tests")) == []
+    script = stage_router(tmp_path)
+    standalone = subprocess.check_output(
+        [
+            sys.executable,
+            str(script),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            "--print-tests",
+        ],
+        cwd=tmp_path,
+        text=True,
+        encoding="utf-8",
+        env=_env_without_pythonpath(),
+    )
+    assert json.loads(standalone) == []
     assert (
         json.loads(_run_router_in_process(tmp_path, base, "--print-tests", "--ready"))
         == []

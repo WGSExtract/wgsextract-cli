@@ -17,6 +17,7 @@ from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import _bam_ubam
 from wgsextract_cli.commands._bam_ubam import read_group_from_name
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = [
@@ -57,8 +58,21 @@ def _write_fasta_and_fai(path: Path, contigs: dict[str, str]) -> Path:
     return path
 
 
+def _samtools(*args: str) -> str:
+    return subprocess.run(
+        [get_tool_path("samtools"), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+
+
 def _header(bam: Path) -> str:
-    import pysam
+    try:
+        import pysam
+    except ImportError:
+        return _samtools("view", "-H", str(bam))
 
     with pysam.AlignmentFile(str(bam), "rb", check_sq=False) as af:
         return str(af.header)
@@ -67,8 +81,6 @@ def _header(bam: Path) -> str:
 def _aligned(path: Path, rg: bool = False, ref: Path | None = None) -> str:
     """Two aligned pairs and an unmapped read, with alignment-only tags, a soft
     clip and an original-quality (OQ) tag to keep."""
-    import pysam
-
     q1, q2 = "ABCDEFGHIJ", "abcdefghij"
     tag = "\tRG:Z:lane1" if rg else ""
     records_text = [
@@ -84,6 +96,22 @@ def _aligned(path: Path, rg: bool = False, ref: Path | None = None) -> str:
         f"\t{q1}{tag}",  # supplementary: must not become a second read
         f"{_NAME.format(3)}\t4\t*\t0\t0\t*\t*\t0\t0\tGGGGCCCCAA\t{q1}{tag}",
     ]
+    try:
+        import pysam
+    except ImportError:
+        header_text = (
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:200\n"
+            + ("@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA\n" if rg else "")
+            + "@PG\tID:bwa\tPN:bwa\tCL:bwa mem\n@PG\tID:samtools\tPP:bwa\tPN:samtools\n"
+        )
+        sam = header_text + "".join(r + "\n" for r in records_text)
+        unsorted = path.with_suffix(".unsorted.sam")
+        unsorted.write_bytes(sam.encode())
+        ref_opt = ["--reference", str(ref)] if ref else []
+        out_fmt = path.suffix[1:]
+        _samtools("sort", "-O", out_fmt, *ref_opt, "-o", str(path), str(unsorted))
+        return str(path)
+
     header_dict: dict[str, object] = {
         "HD": {"VN": "1.6", "SO": "coordinate"},
         "SQ": [{"SN": "chr1", "LN": 200}],
@@ -113,7 +141,10 @@ def _aligned(path: Path, rg: bool = False, ref: Path | None = None) -> str:
 
 
 def _reads(bam: Path) -> list[list[str]]:
-    import pysam
+    try:
+        import pysam
+    except ImportError:
+        return [line.split("\t") for line in _samtools("view", str(bam)).splitlines()]
 
     with pysam.AlignmentFile(str(bam), "rb", check_sq=False) as af:
         return [rec.to_string().split("\t") for rec in af.fetch(until_eof=True)]

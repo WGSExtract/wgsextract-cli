@@ -47,7 +47,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.run_log import tool_hook
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server import job_paths, online_only_inputs
 from wgsextract_cli.server.online_only_approval import approval_keys
@@ -67,7 +67,17 @@ def _bgzf_bytes(data: bytes) -> bytes:
 
 
 def _write_header_bam(path: Path, contigs: Sequence[tuple[str, int]]) -> Path:
-    import pysam
+    try:
+        import pysam
+    except ImportError:
+        sam_path = path.with_suffix(".sam")
+        sam_lines = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs),
+        ]
+        sam_path.write_bytes(("\n".join(sam_lines) + "\n").encode())
+        run_command(["samtools", "view", "-b", "-o", str(path), str(sam_path)])
+        return path
 
     header = {
         "HD": {"VN": "1.6", "SO": "coordinate"},
@@ -153,39 +163,122 @@ def test_qc_vcf_ignores_online_only_configured_fasta_for_reference_free_engines(
         b"#!/bin/sh\n"
         b'if [ "$1" != "qcVCF" ]; then exit 2; fi\n'
         b"shift\n"
+        b'in=""\n'
         b'out=""\n'
+        b'ped=""\n'
+        b'has_sample=""\n'
         b'while [ "$#" -gt 0 ]; do\n'
         b'  case "$1" in\n'
+        b"    -i)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      in="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
         b"    -o)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      out="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
+        b"    -p)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      ped="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
+        b"    --samples)\n"
         b"      shift\n"
         b'      if [ "$#" -eq 0 ] || [ -z "$1" ]; then exit 2; fi\n'
-        b'      out="$1"\n'
+        b'      case "$1" in -*) exit 2 ;; esac\n'
+        b'      while [ "$#" -gt 0 ]; do\n'
+        b'        case "$1" in\n'
+        b"          -i|-o|-p|--ti_tv|--het_hom|--trio_errors) break ;;\n"
+        b"          -*) exit 2 ;;\n"
+        b"          *)\n"
+        b"            has_sample=1\n"
+        b"            shift\n"
+        b"            ;;\n"
+        b"        esac\n"
+        b"      done\n"
+        b"      ;;\n"
+        b"    --ti_tv|--het_hom|--trio_errors)\n"
         b"      shift\n"
         b"      ;;\n"
         b"    *)\n"
-        b"      shift\n"
+        b"      exit 2\n"
         b"      ;;\n"
         b"  esac\n"
         b"done\n"
-        b'if [ -z "$out" ]; then exit 2; fi\n'
+        b'if [ -z "$in" ] || [ -z "$out" ] || [ -z "$ped" ] || [ -z "$has_sample" ]; then exit 2; fi\n'
         b"printf '{}' > \"$out\"\n",
         b"@echo off\n"
         b'if not "%~1"=="qcVCF" exit /b 2\n'
         b"shift\n"
+        b'set "IN="\n'
         b'set "OUT="\n'
+        b'set "PED="\n'
+        b'set "HAS_SAMPLE="\n'
         b":loop\n"
         b'if "%~1"=="" goto done\n'
-        b'if "%~1"=="-o" (\n'
-        b"  shift\n"
-        b'  if "%~1"=="" exit /b 2\n'
-        b'  set "OUT=%~1"\n'
-        b"  shift\n"
-        b"  goto loop\n"
-        b")\n"
+        b'if "%~1"=="-i" goto opt_i\n'
+        b'if "%~1"=="-o" goto opt_o\n'
+        b'if "%~1"=="-p" goto opt_p\n'
+        b'if "%~1"=="--samples" goto opt_samples\n'
+        b'if "%~1"=="--ti_tv" goto opt_flag\n'
+        b'if "%~1"=="--het_hom" goto opt_flag\n'
+        b'if "%~1"=="--trio_errors" goto opt_flag\n'
+        b"exit /b 2\n"
+        b":opt_i\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "IN=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_o\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "OUT=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_p\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "PED=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_samples\n"
+        b"shift\n"
+        b'if "%~1"=="" exit /b 2\n'
+        b'set "VAL=%~1"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b":sample_loop\n"
+        b'if "%~1"=="" goto done\n'
+        b'if "%~1"=="-i" goto loop\n'
+        b'if "%~1"=="-o" goto loop\n'
+        b'if "%~1"=="-p" goto loop\n'
+        b'if "%~1"=="--ti_tv" goto loop\n'
+        b'if "%~1"=="--het_hom" goto loop\n'
+        b'if "%~1"=="--trio_errors" goto loop\n'
+        b'set "VAL=%~1"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "HAS_SAMPLE=1"\n'
+        b"shift\n"
+        b"goto sample_loop\n"
+        b":opt_flag\n"
         b"shift\n"
         b"goto loop\n"
         b":done\n"
+        b'if "%IN%"=="" exit /b 2\n'
         b'if "%OUT%"=="" exit /b 2\n'
+        b'if "%PED%"=="" exit /b 2\n'
+        b'if "%HAS_SAMPLE%"=="" exit /b 2\n'
         b'echo {}> "%OUT%"\n',
     )
     config.write_text(
@@ -819,37 +912,54 @@ def dense_sa_wgse_bwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (
             "#!/bin/sh\n"
             'if [ "$1" = "densify-sa" ]; then\n'
-            '  if [ "$#" -ne 6 ] || [ "$2" != "-i" ] || [ -z "$3" ] '
-            '|| [ "$4" != "-t" ] || [ -z "$5" ] || [ -z "$6" ]; then exit 2; fi\n'
+            '  if [ "$#" -ne 6 ] || [ "$2" != "-i" ] || [ "$3" != "16" ] '
+            '|| [ "$4" != "-t" ] || [ -z "$6" ]; then exit 2; fi\n'
+            '  case "$5" in ""|*[!0-9]*) exit 2 ;; esac\n'
+            '  if [ "$5" -le 0 ]; then exit 2; fi\n'
+            '  case "$6" in -*) exit 2 ;; esac\n'
             "  printf 'built' > \"${6}.wgse-sa16\"\n"
             "  exit 0\n"
             "fi\n"
-            'if [ "$1" = "capabilities" ] && [ "$2" = "--json" ] '
-            '&& { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ -n "$3" ]; }; }; then\n'
-            f"  printf '%s\\n' '{caps}'\n"
-            "  exit 0\n"
+            'if [ "$1" = "capabilities" ] && [ "$2" = "--json" ]; then\n'
+            '  if [ "$#" -eq 2 ]; then\n'
+            f"    printf '%s\\n' '{caps}'\n"
+            "    exit 0\n"
+            "  fi\n"
+            '  if [ "$#" -eq 3 ] && [ -n "$3" ]; then\n'
+            '    case "$3" in -*) exit 2 ;; esac\n'
+            f"    printf '%s\\n' '{caps}'\n"
+            "    exit 0\n"
+            "  fi\n"
             "fi\n"
             "exit 2\n"
         ).encode(),
         (
             "@echo off\n"
-            'if "%~1"=="densify-sa" (\n'
-            '  if not "%~2"=="-i" exit /b 2\n'
-            '  if "%~3"=="" exit /b 2\n'
-            '  if not "%~4"=="-t" exit /b 2\n'
-            '  if "%~5"=="" exit /b 2\n'
-            '  if "%~6"=="" exit /b 2\n'
-            '  if not "%~7"=="" exit /b 2\n'
-            '  <nul set /p=built> "%~6.wgse-sa16"\n'
-            "  exit /b 0\n"
-            ")\n"
-            'if "%~1"=="capabilities" (\n'
-            '  if not "%~2"=="--json" exit /b 2\n'
-            '  if not "%~4"=="" exit /b 2\n'
-            f"  echo {caps}\n"
-            "  exit /b 0\n"
-            ")\n"
+            'if "%~1"=="densify-sa" goto densify\n'
+            'if "%~1"=="capabilities" goto caps\n'
             "exit /b 2\n"
+            ":densify\n"
+            'if not "%~2"=="-i" exit /b 2\n'
+            'if not "%~3"=="16" exit /b 2\n'
+            'if not "%~4"=="-t" exit /b 2\n'
+            'if "%~5"=="" exit /b 2\n'
+            'for /f "delims=0123456789" %%A in ("%~5") do exit /b 2\n'
+            'if "%~5"=="0" exit /b 2\n'
+            'if "%~6"=="" exit /b 2\n'
+            'set "IDX=%~6"\n'
+            'if "%IDX:~0,1%"=="-" exit /b 2\n'
+            'if not "%~7"=="" exit /b 2\n'
+            '<nul set /p=built> "%~6.wgse-sa16"\n'
+            "exit /b 0\n"
+            ":caps\n"
+            'if not "%~2"=="--json" exit /b 2\n'
+            'if not "%~4"=="" exit /b 2\n'
+            'if "%~3"=="" goto caps_ok\n'
+            'set "IDX=%~3"\n'
+            'if "%IDX:~0,1%"=="-" exit /b 2\n'
+            ":caps_ok\n"
+            f"echo {caps}\n"
+            "exit /b 0\n"
         ).encode(),
     )
     monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")

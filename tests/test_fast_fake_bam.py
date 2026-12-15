@@ -14,10 +14,12 @@ from wgsextract_cli.commands.qc import commands as _qc_commands
 from wgsextract_cli.commands.qc import fake_data as _qc_fake_data
 from wgsextract_cli.commands.qc import fake_data_cmd as _qc_fake_data_cmd
 from wgsextract_cli.commands.qc.fake_data import generate_fake_genomics_data
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _BASE_TABLE = b"ACGT" * 64
+_INT_TAG_TYPES = frozenset({"i", "c", "C", "s", "S", "I"})
 
 
 class _ModuleGroup:
@@ -189,21 +191,40 @@ def _write_fasta_and_fai(path: Path, contigs: dict[str, str]) -> Path:
 
 def _bam(path: Path):
     """(@SQ names and lengths, @HD line, reads as (contig, pos, flag, seq, NM))."""
-    import pysam
+    try:
+        import pysam
+    except ImportError:
+        header = run_command(["samtools", "view", "-H", str(path)], capture_output=True)
+        lines = header.stdout.splitlines()
+        contigs = [
+            tuple(field.split(":", 1)[1] for field in line.split("\t")[1:3])
+            for line in lines
+            if line.startswith("@SQ")
+        ]
+        body = run_command(["samtools", "view", str(path)], capture_output=True)
+        reads = []
+        for line in body.stdout.splitlines():
+            fields = line.split("\t")
+            nm = next(int(tag[5:]) for tag in fields[11:] if tag.startswith("NM:i:"))
+            reads.append((fields[2], int(fields[3]), int(fields[1]), fields[9], nm))
+        return [(name, int(length)) for name, length in contigs], lines[0], reads
 
     with pysam.AlignmentFile(str(path), "rb") as af:
         hd_line = str(af.header).splitlines()[0]
         contigs = list(zip(af.references, af.lengths, strict=True))
-        reads = [
-            (
-                read.reference_name,
-                read.reference_start + 1,
-                read.flag,
-                read.query_sequence,
-                int(read.get_tag("NM")),
+        reads = []
+        for read in af.fetch(until_eof=True):
+            nm_val, nm_type = read.get_tag("NM", with_value_type=True)
+            assert nm_type in _INT_TAG_TYPES, f"unexpected NM tag type {nm_type!r}"
+            reads.append(
+                (
+                    read.reference_name,
+                    read.reference_start + 1,
+                    read.flag,
+                    read.query_sequence,
+                    nm_val,
+                )
             )
-            for read in af.fetch(until_eof=True)
-        ]
     return contigs, hd_line, reads
 
 
