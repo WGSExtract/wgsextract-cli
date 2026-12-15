@@ -850,6 +850,24 @@ func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
 		h := NewHandler(Config{Manager: mgr, Preflight: pf})
 		defer h.Close()
 
+		// Prove call.setJobID itself cancels the late-submitted job BEFORE waitForJobCompletion's
+		// ctx.Done() fallback can run.
+		var (
+			setJobIDObserved      bool
+			cancelledBeforeWait   bool
+			observedStatusBeforeW jobs.Status
+		)
+		h.onAfterSetJobID = func(jobID string) {
+			setJobIDObserved = true
+			if snap, gerr := mgr.Get(jobID); gerr == nil && snap != nil {
+				observedStatusBeforeW = snap.Status()
+				rec := snap.Record()
+				if snap.Status() == jobs.StatusCancelled || (rec.CancelRequested != nil && *rec.CancelRequested != "") {
+					cancelledBeforeWait = true
+				}
+			}
+		}
+
 		sid := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`).Header().Get(HeaderSessionID)
 
 		callDone := make(chan *httptest.ResponseRecorder, 1)
@@ -866,6 +884,9 @@ func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
 		close(releasePrepare)
 
 		<-callDone
+		if !setJobIDObserved || !cancelledBeforeWait {
+			t.Fatalf("expected call.setJobID to cancel job before waitForJobCompletion: observed=%v cancelled=%v status=%s", setJobIDObserved, cancelledBeforeWait, observedStatusBeforeW)
+		}
 		summaries := mgr.Summaries("")
 		if len(summaries) != 1 {
 			t.Fatalf("expected 1 submitted job, got %d", len(summaries))

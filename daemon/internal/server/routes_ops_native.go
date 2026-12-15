@@ -745,6 +745,22 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}
 
+	if s.onBeforeNativeSubmit != nil {
+		s.onBeforeNativeSubmit()
+	}
+	// Hold workspaceMu.RLock across the final generation check and mgr.Submit so no
+	// concurrent UpdateWorkspace / swapWorkspaceIfGeneration can advance the workspace
+	// generation between validation and job admission (lock order: workspaceMu -> mgr.mu).
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, true)
+		return
+	}
 	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                   jobID,
@@ -760,6 +776,7 @@ func (s *Server) handleNativeV1RunOp(
 		Origin:               origin,
 		HeldWorkspaceLease:   wsLease,
 	})
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
@@ -988,7 +1005,18 @@ func (s *Server) handleNativeAnalysisBatch(
 		}
 	}
 
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
 	ids, err := mgr.SubmitBatch(submitReqs)
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)
 		return
@@ -1222,6 +1250,16 @@ func (s *Server) handleNativeAlternateOutput(
 	if kind == "" {
 		kind = jobs.KindJob
 	}
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
 	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                 newJobID,
@@ -1235,6 +1273,7 @@ func (s *Server) handleNativeAlternateOutput(
 		Origin:             origSnap.Origin(),
 		HeldWorkspaceLease: wsLease,
 	})
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)
 		return

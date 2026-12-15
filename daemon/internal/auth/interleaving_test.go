@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -390,65 +391,142 @@ func TestInterleavingSessionPersistLastSeenNeverResurrectsRevokedSession(t *test
 
 // TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream deterministically forces
 // an external instance's CreateSession + local TrackStream to land between RevokeAll's
-// initial stream sweep and its file-locked wipe of sessions.json, proving RevokeAll must
-// cancel streams registered in that window before returning (#2294).
+// initial stream sweep and its file-locked wipe of sessions.json, proving RevokeAll cancels
+// mid-flight streams even on post-rename dir-sync failure and invokes callbacks after
+// releasing ioMu so re-entrant FlushPendingRevocations cannot deadlock (#2294).
 func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing.T) {
-	storePath := filepath.Join(realTempDir(t), "sessions.json")
-	fp := PasswordFingerprint("test-secret-hash")
+	t.Run("normal-wipe-and-reentrant-callback", func(t *testing.T) {
+		storePath := filepath.Join(realTempDir(t), "sessions.json")
+		fp := PasswordFingerprint("test-secret-hash")
 
-	storeA := NewSessionStore(SessionStoreOptions{
-		StorePath: func() string { return storePath },
-	})
-	defer storeA.Close()
-	storeB := NewSessionStore(SessionStoreOptions{
-		StorePath: func() string { return storePath },
-	})
-	defer storeB.Close()
-
-	var (
-		lateCanceled atomic.Bool
-		lateRelease  func()
-		lateSessID   string
-		lateErr      error
-	)
-	storeA.onBeforeRevokeAllLock = func() {
-		sessB, _, err := storeB.CreateSession(fp, "External-Device")
-		if err != nil {
-			lateErr = err
-			return
-		}
-		lateSessID = sessB.ID
-		rel, sup, ok := storeA.TrackStream(sessB.ID, fp, func() {
-			lateCanceled.Store(true)
+		storeA := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
 		})
-		if !ok || sup || rel == nil {
-			lateErr = os.ErrInvalid
-			return
+		defer storeA.Close()
+		storeB := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+		})
+		defer storeB.Close()
+
+		var (
+			lateCanceled      atomic.Bool
+			reentrantFinished atomic.Bool
+			reentrantErr      error
+			lateRelease       func()
+			lateSessID        string
+			lateErr           error
+		)
+		storeA.onBeforeRevokeAllLock = func() {
+			sessB, _, err := storeB.CreateSession(fp, "External-Device")
+			if err != nil {
+				lateErr = err
+				return
+			}
+			lateSessID = sessB.ID
+			rel, sup, ok := storeA.TrackStream(sessB.ID, fp, func() {
+				lateCanceled.Store(true)
+				// Re-entrantly acquire ioMu via FlushPendingRevocations inside the cancel
+				// callback; would self-deadlock if RevokeAll still held ioMu.
+				reentrantErr = storeA.FlushPendingRevocations()
+				reentrantFinished.Store(true)
+			})
+			if !ok || sup || rel == nil {
+				lateErr = os.ErrInvalid
+				return
+			}
+			lateRelease = rel
 		}
-		lateRelease = rel
-	}
 
-	if err := storeA.RevokeAll(); err != nil {
-		t.Fatalf("RevokeAll: %v", err)
-	}
-	storeA.onBeforeRevokeAllLock = nil
-	if lateRelease != nil {
-		defer lateRelease()
-	}
-	if lateErr != nil {
-		t.Fatalf("mid-flight setup failed: %v", lateErr)
-	}
-	if !lateCanceled.Load() {
-		t.Fatalf("RevokeAll wiped session %s from disk without canceling its mid-flight TrackStream", lateSessID)
-	}
+		if err := storeA.RevokeAll(); err != nil {
+			t.Fatalf("RevokeAll: %v", err)
+		}
+		storeA.onBeforeRevokeAllLock = nil
+		if lateRelease != nil {
+			defer lateRelease()
+		}
+		if lateErr != nil {
+			t.Fatalf("mid-flight setup failed: %v", lateErr)
+		}
+		if !lateCanceled.Load() {
+			t.Fatalf("RevokeAll wiped session %s from disk without canceling its mid-flight TrackStream", lateSessID)
+		}
+		if !reentrantFinished.Load() || reentrantErr != nil {
+			t.Fatalf("re-entrant FlushPendingRevocations inside cancel callback failed: finished=%v err=%v", reentrantFinished.Load(), reentrantErr)
+		}
 
-	stored, _, err := readStoredSessions(storePath)
-	if err != nil {
-		t.Fatalf("readStoredSessions: %v", err)
-	}
-	if len(stored) != 0 {
-		t.Fatalf("expected 0 sessions on disk after RevokeAll, got %d", len(stored))
-	}
+		stored, _, err := readStoredSessions(storePath)
+		if err != nil {
+			t.Fatalf("readStoredSessions: %v", err)
+		}
+		if len(stored) != 0 {
+			t.Fatalf("expected 0 sessions on disk after RevokeAll, got %d", len(stored))
+		}
+	})
+
+	t.Run("dir-sync-failure-still-cancels-late-stream", func(t *testing.T) {
+		storePath := filepath.Join(realTempDir(t), "sessions-syncfail.json")
+		fp := PasswordFingerprint("test-secret-hash")
+
+		storeA := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+		})
+		defer storeA.Close()
+		storeB := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+		})
+		defer storeB.Close()
+
+		origSync := syncDirectoryFn
+		t.Cleanup(func() { syncDirectoryFn = origSync })
+
+		simSyncErr := errors.New("simulated post-rename dir sync failure")
+		var failNextSync atomic.Bool
+		syncDirectoryFn = func(dir string) error {
+			if failNextSync.Load() {
+				return simSyncErr
+			}
+			return origSync(dir)
+		}
+
+		var (
+			lateCanceled atomic.Bool
+			lateRelease  func()
+			lateErr      error
+		)
+		storeA.onBeforeRevokeAllLock = func() {
+			sessB, _, err := storeB.CreateSession(fp, "External-Device")
+			if err != nil {
+				lateErr = err
+				return
+			}
+			rel, sup, ok := storeA.TrackStream(sessB.ID, fp, func() {
+				lateCanceled.Store(true)
+			})
+			if !ok || sup || rel == nil {
+				lateErr = os.ErrInvalid
+				return
+			}
+			lateRelease = rel
+			// Arm dir-sync failure ONLY for RevokeAll's wipe writeFileAtomically call.
+			failNextSync.Store(true)
+		}
+
+		err := storeA.RevokeAll()
+		storeA.onBeforeRevokeAllLock = nil
+		failNextSync.Store(false)
+		if lateRelease != nil {
+			defer lateRelease()
+		}
+		if lateErr != nil {
+			t.Fatalf("mid-flight setup failed: %v", lateErr)
+		}
+		if !errors.Is(err, simSyncErr) {
+			t.Fatalf("expected RevokeAll to propagate dir-sync error, got %v", err)
+		}
+		if !lateCanceled.Load() {
+			t.Fatal("RevokeAll failed to cancel mid-flight TrackStream when post-rename dir sync failed")
+		}
+	})
 }
 
 // TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit verifies three
@@ -612,51 +690,95 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 		})
 		defer store.Close()
 
-		const contenders = 8
+		// Phase 1: 5 contenders from IP-A + 5 contenders from IP-B race simultaneously from a
+		// barrier. Per-IP cap bounds each IP to <=3, while global cap bounds total in-flight to 5!
+		clients := []string{
+			"10.0.0.5", "10.0.0.5", "10.0.0.5", "10.0.0.5", "10.0.0.5",
+			"10.0.0.6", "10.0.0.6", "10.0.0.6", "10.0.0.6", "10.0.0.6",
+		}
 		start := make(chan struct{})
 		releaseInFlight := make(chan struct{})
-		admittedReady := make(chan struct{}, contenders)
-		var admitted atomic.Int32
-		var denied atomic.Int32
-		var wg sync.WaitGroup
+		checked := make(chan struct{}, len(clients))
+		var (
+			admittedTotal atomic.Int32
+			deniedTotal   atomic.Int32
+			admittedA     atomic.Int32
+			admittedB     atomic.Int32
+			wg            sync.WaitGroup
+		)
 
-		for range contenders {
+		for _, ip := range clients {
 			wg.Add(1)
-			go func() {
+			go func(clientIP string) {
 				defer wg.Done()
 				<-start
-				fin, retry, ok := store.ReserveLoginAttempt("10.0.0.5")
+				fin, retry, ok := store.ReserveLoginAttempt(clientIP)
 				if !ok {
 					if retry < 1 {
 						t.Errorf("expected retryAfter >= 1, got %d", retry)
 					}
-					denied.Add(1)
+					deniedTotal.Add(1)
+					checked <- struct{}{}
 					return
 				}
-				admitted.Add(1)
-				admittedReady <- struct{}{}
+				admittedTotal.Add(1)
+				if clientIP == "10.0.0.5" {
+					admittedA.Add(1)
+				} else {
+					admittedB.Add(1)
+				}
+				checked <- struct{}{}
 				<-releaseInFlight
-				fin(LoginFailed)
-			}()
+				if clientIP == "10.0.0.5" {
+					fin(LoginFailed)
+				} else {
+					fin(LoginSucceeded)
+				}
+			}(ip)
 		}
 		close(start)
 
-		for range 3 {
-			<-admittedReady
+		// Wait until ALL 10 contenders have recorded their admit/deny outcome while every
+		// admitted attempt is still held in flight.
+		for range len(clients) {
+			<-checked
 		}
+		if admittedTotal.Load() != 5 || deniedTotal.Load() != 5 {
+			close(releaseInFlight)
+			wg.Wait()
+			t.Fatalf("global cap violated while in flight: admitted=%d denied=%d (want 5/5)", admittedTotal.Load(), deniedTotal.Load())
+		}
+		if admittedA.Load() > 3 || admittedB.Load() > 3 || admittedA.Load()+admittedB.Load() != 5 {
+			close(releaseInFlight)
+			wg.Wait()
+			t.Fatalf("per-IP cap violated while in flight: ipA=%d ipB=%d (want each <=3, sum 5)", admittedA.Load(), admittedB.Load())
+		}
+		// Third distinct IP must also be denied while all 5 global slots are held in flight.
+		if _, _, ok := store.ReserveLoginAttempt("10.0.0.7"); ok {
+			close(releaseInFlight)
+			wg.Wait()
+			t.Fatal("expected 10.0.0.7 denied while 5 global in-flight attempts are active")
+		}
+
 		close(releaseInFlight)
 		wg.Wait()
 
-		if admitted.Load() != 3 || denied.Load() != contenders-3 {
-			t.Fatalf("rate-limit cap violated: admitted=%d denied=%d", admitted.Load(), denied.Load())
+		// Finalize IP-A's remaining attempts up to MaxAttempts=3 failures to verify per-IP lockout.
+		for int(admittedA.Load()) < 3 {
+			fin, _, ok := store.ReserveLoginAttempt("10.0.0.5")
+			if !ok {
+				t.Fatalf("expected 10.0.0.5 to have remaining budget before 3 failures")
+			}
+			fin(LoginFailed)
+			admittedA.Add(1)
 		}
 		if _, _, ok := store.ReserveLoginAttempt("10.0.0.5"); ok {
-			t.Fatal("expected 10.0.0.5 to remain locked out after 3 recorded failures")
+			t.Fatal("expected 10.0.0.5 locked out after 3 recorded failures")
 		}
-		// Distinct client still has global budget (5 - 3 = 2) and LoginSucceeded clears its bucket cleanly.
-		fin, _, ok := store.ReserveLoginAttempt("10.0.0.6")
+		// Distinct client still has remaining global budget (5 - 3 = 2) and LoginSucceeded clears cleanly.
+		fin, _, ok := store.ReserveLoginAttempt("10.0.0.7")
 		if !ok {
-			t.Fatal("expected distinct client within global budget to be admitted")
+			t.Fatal("expected 10.0.0.7 admitted within remaining global budget")
 		}
 		fin(LoginSucceeded)
 

@@ -1829,6 +1829,32 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 	if got := len(mgr.Summaries("")); got != 0 {
 		t.Fatalf("stale-generation job must not be admitted after workspace swap, got %d jobs", got)
 	}
+
+	// Second schedule: workspace swaps AFTER PrepareSubmission + ValidateSubmissionAdmission
+	// and right before mgr.Submit; workspaceMu.RLock serialization must reject with 409 and 0 jobs.
+	pf.prepare = func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+		return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
+	}
+	srv.onBeforeNativeSubmit = func() {
+		_, _ = srv.UpdateWorkspace(nil, "", true)
+	}
+	rec2 := httptest.NewRecorder()
+	req2 := desktopJSONRequest(
+		context.Background(),
+		http.MethodPost,
+		"/v1/ops/info/quick",
+		[]byte(`{"input":"`+filepath.ToSlash(inFile)+`"}`),
+		nil,
+	)
+	srv.Handler().ServeHTTP(rec2, req2)
+	srv.onBeforeNativeSubmit = nil
+
+	if rec2.Code != http.StatusConflict || !strings.Contains(rec2.Body.String(), "workspace_changed") {
+		t.Fatalf("expected 409 workspace_changed on post-preflight pre-submit swap, got %d %s", rec2.Code, rec2.Body.String())
+	}
+	if got := len(mgr.Summaries("")); got != 0 {
+		t.Fatalf("stale-generation job admitted on pre-submit swap: got %d jobs", got)
+	}
 }
 
 // TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission exercises
@@ -1905,22 +1931,20 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		releaseReader := srv.acquireResultReader(ws.generation)
 		defer releaseReader()
 
+		waitingOnReader := make(chan uint64, 1)
+		srv.onResultReaderWait = func(gen uint64) {
+			waitingOnReader <- gen
+		}
+
 		outcomeCh := make(chan string, 1)
 		go func() {
 			outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
 		}()
 
-		// Wait deterministically until applyAllowedRoots acquires ws.admissionGate and enters waitForResultReaders.
-		for {
-			select {
-			case ws.admissionGate <- struct{}{}:
-				<-ws.admissionGate
-				runtime.Gosched()
-			default:
-				goto gateHeld
-			}
+		// Synchronize directly on waitForResultReaders observing active reader count > 0.
+		if waitGen := <-waitingOnReader; waitGen != ws.generation {
+			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
 		}
-	gateHeld:
 		if stopCalled.Load() {
 			t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
 		}
@@ -1948,22 +1972,20 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		releaseReader := srv.acquireResultReader(ws.generation)
 		defer releaseReader()
 
+		waitingOnReader := make(chan uint64, 1)
+		srv.onResultReaderWait = func(gen uint64) {
+			waitingOnReader <- gen
+		}
+
 		ctx, cancel := context.WithCancel(context.Background())
 		outcomeCh := make(chan string, 1)
 		go func() {
 			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
 		}()
 
-		for {
-			select {
-			case ws.admissionGate <- struct{}{}:
-				<-ws.admissionGate
-				runtime.Gosched()
-			default:
-				goto blockedOnReader
-			}
+		if waitGen := <-waitingOnReader; waitGen != ws.generation {
+			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
 		}
-	blockedOnReader:
 		cancel()
 		if got := <-outcomeCh; got != "deferred" {
 			t.Fatalf("expected deferred when canceled during result reader wait, got %q", got)

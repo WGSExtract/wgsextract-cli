@@ -472,6 +472,22 @@ func TestInterleavingPolicyChangeSerializedWithInFlightMutation(t *testing.T) {
 	}
 	personID := snap.People[0].ID
 
+	var (
+		mutationReleased atomic.Bool
+		prematureLock    atomic.Bool
+	)
+	beforeLock := make(chan string, 2)
+	acquiredLock := make(chan string, 2)
+	svc.onBeforePolicyLock = func(op string) {
+		beforeLock <- op
+	}
+	svc.onPolicyLockAcquired = func(op string) {
+		if !mutationReleased.Load() {
+			prematureLock.Store(true)
+		}
+		acquiredLock <- op
+	}
+
 	armed.Store(true)
 	editDone := make(chan error, 1)
 	go func() {
@@ -484,28 +500,47 @@ func TestInterleavingPolicyChangeSerializedWithInFlightMutation(t *testing.T) {
 
 	<-inMutation
 
-	var policyCompleted atomic.Bool
-	policyStarted := make(chan struct{})
-	policyDone := make(chan struct{})
+	// Launch SetAllowDestructive and SetAllowedRoots independently so each setter's
+	// policyMu.Lock() exclusion is verified on its own goroutine.
+	var settersWG sync.WaitGroup
+	settersWG.Add(2)
 	go func() {
-		defer close(policyDone)
-		close(policyStarted)
+		defer settersWG.Done()
 		svc.SetAllowDestructive(false)
-		svc.SetAllowedRoots(nil)
-		policyCompleted.Store(true)
 	}()
-	<-policyStarted
+	go func() {
+		defer settersWG.Done()
+		svc.SetAllowedRoots(nil)
+	}()
 
-	// Policy writer must remain blocked on policyMu.Lock() while EditPerson holds policyMu.RLock().
-	if policyCompleted.Load() {
-		t.Fatal("policy change completed while EditPerson still held policyMu.RLock()")
+	// Wait until BOTH setters have entered their pre-lock hook and are contending on policyMu.Lock().
+	seenBefore := map[string]bool{}
+	for len(seenBefore) < 2 {
+		seenBefore[<-beforeLock] = true
+	}
+	select {
+	case op := <-acquiredLock:
+		t.Fatalf("policy setter %q acquired policyMu.Lock() while EditPerson still held policyMu.RLock()", op)
+	default:
 	}
 
+	mutationReleased.Store(true)
 	close(releaseMutation)
 	if err := <-editDone; err != nil {
 		t.Fatalf("in-flight EditPerson failed: %v", err)
 	}
-	<-policyDone
+	settersWG.Wait()
+
+	seenAcquired := map[string]bool{}
+	for len(seenAcquired) < 2 {
+		seenAcquired[<-acquiredLock] = true
+	}
+	if !seenAcquired["destructive"] || !seenAcquired["roots"] {
+		t.Fatalf("expected both setters to acquire policyMu after mutation finished, got %v", seenAcquired)
+	}
+	if prematureLock.Load() {
+		t.Fatal("a policy setter acquired policyMu.Lock() before EditPerson was released")
+	}
 
 	if svc.AllowDestructive() {
 		t.Fatal("expected AllowDestructive=false after serialized policy update")

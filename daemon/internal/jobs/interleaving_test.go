@@ -687,6 +687,55 @@ func TestInterleavingPreflightPoolConcurrentInvokeReapAndClose(t *testing.T) {
 			t.Fatalf("pool invariants violated: idle=%d (max %d) active=%d", idle, warmPreflightMaxIdle, active)
 		}
 
+		// Deterministic FIFO eviction check: ensure pool holds warmPreflightMaxIdle workers,
+		// spawn one additional real worker, check it in, and assert exact FIFO survivor
+		// identities AND completion of the evicted oldest worker's termination.
+		serveArgs := append(append([]string(nil), baseArgs...), "--serve")
+		key := warmWorkerKey(exe, serveArgs, "", baseEnv)
+		for {
+			eval.pool.mu.Lock()
+			need := warmPreflightMaxIdle - len(eval.pool.idle)
+			eval.pool.mu.Unlock()
+			if need <= 0 {
+				break
+			}
+			w, serr := eval.spawnWarmPreflightWorker(context.Background(), exe, serveArgs, "", baseEnv, key)
+			if serr != nil {
+				t.Fatalf("spawnWarmPreflightWorker fill: %v", serr)
+			}
+			eval.pool.checkin(w)
+		}
+		eval.pool.mu.Lock()
+		evictedOldest := eval.pool.idle[0]
+		expectedKept := append([]*warmPreflightWorker(nil), eval.pool.idle[1:]...)
+		eval.pool.mu.Unlock()
+
+		newest, serr := eval.spawnWarmPreflightWorker(context.Background(), exe, serveArgs, "", baseEnv, key)
+		if serr != nil {
+			t.Fatalf("spawnWarmPreflightWorker newest: %v", serr)
+		}
+		eval.pool.checkin(newest)
+
+		// Evicted oldest worker must complete termination cleanly.
+		select {
+		case <-evictedOldest.done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("evicted oldest worker (pid=%d) did not terminate cleanly", evictedOldest.cmd.Process.Pid)
+		}
+
+		expectedIdle := append(expectedKept, newest)
+		eval.pool.mu.Lock()
+		gotIdle := append([]*warmPreflightWorker(nil), eval.pool.idle...)
+		eval.pool.mu.Unlock()
+		if len(gotIdle) != len(expectedIdle) {
+			t.Fatalf("FIFO idle count mismatch: got %d want %d", len(gotIdle), len(expectedIdle))
+		}
+		for i := range expectedIdle {
+			if gotIdle[i] != expectedIdle[i] {
+				t.Fatalf("FIFO survivor[%d] mismatch: got pid=%d want pid=%d", i, gotIdle[i].cmd.Process.Pid, expectedIdle[i].cmd.Process.Pid)
+			}
+		}
+
 		eval.Close()
 		eval.pool.mu.Lock()
 		idleAfter := len(eval.pool.idle)
@@ -703,10 +752,21 @@ func TestInterleavingPreflightPoolConcurrentInvokeReapAndClose(t *testing.T) {
 		if lerr != nil {
 			t.Fatalf("net.Listen: %v", lerr)
 		}
-		defer ln.Close()
+
+		invokeCtx, invokeCancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		var goroutineDone sync.WaitGroup
+		t.Cleanup(func() {
+			invokeCancel()
+			_ = ln.Close()
+			eval.Close()
+			goroutineDone.Wait()
+		})
 
 		accepted := make(chan struct{})
+		goroutineDone.Add(1)
 		go func() {
+			defer goroutineDone.Done()
 			if c, aerr := ln.Accept(); aerr == nil {
 				_ = c.Close()
 				close(accepted)
@@ -715,9 +775,10 @@ func TestInterleavingPreflightPoolConcurrentInvokeReapAndClose(t *testing.T) {
 
 		blockEnv := append(append([]string(nil), baseEnv...), "HELPER_PREFLIGHT_BLOCK=1", "HELPER_PREFLIGHT_SIGNAL_ADDR="+ln.Addr().String())
 
-		errCh := make(chan error, 1)
+		goroutineDone.Add(1)
 		go func() {
-			_, ierr := eval.invokeWarm(context.Background(), exe, baseArgs, "", blockEnv, "list_ops", payload, 4096)
+			defer goroutineDone.Done()
+			_, ierr := eval.invokeWarm(invokeCtx, exe, baseArgs, "", blockEnv, "list_ops", payload, 4096)
 			errCh <- ierr
 		}()
 
@@ -727,6 +788,8 @@ func TestInterleavingPreflightPoolConcurrentInvokeReapAndClose(t *testing.T) {
 		case ierr := <-errCh:
 			t.Fatalf("invokeWarm exited early before Close: %v", ierr)
 		case <-time.After(5 * time.Second):
+			invokeCancel()
+			eval.Close()
 			t.Fatal("timed out waiting for helper worker to signal request arrival")
 		}
 

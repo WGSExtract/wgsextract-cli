@@ -2,6 +2,8 @@ package jobserver
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +27,12 @@ func TestHelperPostReadyErrorServer(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_POST_READY_ERROR") != "1" {
 		return
 	}
-	const token = "post-ready-error-secret-token-123456"
+	var tokBytes [24]byte
+	if _, err := rand.Read(tokBytes[:]); err != nil {
+		fmt.Fprintf(os.Stderr, "rand failed: %v\n", err)
+		os.Exit(1)
+	}
+	token := "post-ready-tok-" + hex.EncodeToString(tokBytes[:])
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "listen failed: %v\n", err)
@@ -327,16 +334,18 @@ func TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces(
 	if err != nil {
 		t.Fatalf("EnsureStarted gen2: %v", err)
 	}
-	if addr2.URL == addr1.URL && addr2.Token == addr1.Token {
-		t.Fatalf("expected distinct gen2 address, got %+v", addr2)
+	if addr2.Token == addr1.Token {
+		t.Fatalf("expected distinct gen2 token, got identical %q", addr2.Token)
 	}
 
-	// Delayed Stop(stale addr1) must be a no-op against live gen2.
-	if err := mgr.Stop(context.Background(), addr1); err != nil {
-		t.Fatalf("Stop(stale addr1): %v", err)
-	}
-	if cur := mgr.ActiveAddress(); cur == nil || cur.URL != addr2.URL {
-		t.Fatalf("stale Stop(addr1) disturbed gen2: got %v want %v", cur, addr2)
+	// Delayed Stop(stale addr1) and Stop(gen2 URL with stale gen1 token) must both be no-ops against live gen2.
+	for _, stale := range []*Address{addr1, {URL: addr2.URL, Token: addr1.Token}} {
+		if err := mgr.Stop(context.Background(), stale); err != nil {
+			t.Fatalf("Stop(stale %+v): %v", stale, err)
+		}
+		if cur := mgr.ActiveAddress(); cur == nil || cur.URL != addr2.URL || cur.Token != addr2.Token {
+			t.Fatalf("stale Stop(%+v) disturbed gen2: got %v want %v", stale, cur, addr2)
+		}
 	}
 
 	// Race 3 concurrent Stop(nil) callers on gen2 from a channel barrier; all must succeed cleanly.

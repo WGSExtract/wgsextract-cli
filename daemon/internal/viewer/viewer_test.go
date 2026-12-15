@@ -1030,11 +1030,27 @@ func TestInterleavingRemoteViewerBeginImportVsRevoke(t *testing.T) {
 		defer rv.Close()
 
 		const owner = "req-revoked-det"
+		revokeDone := make(chan struct{})
 		rv.beforeBeginImportHook = func() {
-			rv.Revoke(owner)
+			// Hook fires strictly between the rv.revoked[owner] check and Connection.BeginImport.
+			// If rv.mu were ever released across that boundary, TryLock() succeeds and we run
+			// Revoke(owner) synchronously in the TOCTOU window so Connection.Import fails the test!
+			if rv.mu.TryLock() {
+				rv.mu.Unlock()
+				rv.Revoke(owner)
+				close(revokeDone)
+				return
+			}
+			// Fixed path: rv.mu is held across check + registration; launch Revoke(owner) to
+			// contend on rv.mu and cancel the registered import immediately upon unlock.
+			go func() {
+				defer close(revokeDone)
+				rv.Revoke(owner)
+			}()
 		}
 		gen, herr := rv.BeginImport(owner)
 		rv.beforeBeginImportHook = nil
+		<-revokeDone
 		if herr == nil {
 			defer rc.FinishImport(owner)
 			if st, ierr := rc.Import(srcCfg, gen); ierr == nil {
@@ -1042,6 +1058,11 @@ func TestInterleavingRemoteViewerBeginImportVsRevoke(t *testing.T) {
 			}
 		} else if herr.Status != http.StatusUnauthorized {
 			t.Fatalf("expected 401 remoteGrantExpired, got %v", herr)
+		}
+
+		// Subsequent BeginImport for the already-revoked owner must immediately fail with 401.
+		if _, aherr := rv.BeginImport(owner); aherr == nil || aherr.Status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for already-revoked owner, got %v", aherr)
 		}
 	})
 
@@ -1185,10 +1206,59 @@ func TestInterleavingFileStoreGrantEvictionServeAndRevoke(t *testing.T) {
 
 	fs.mu.Lock()
 	activeCount := len(fs.sessions)
-	orderCount := len(fs.order)
+	orderCopy := append([]string(nil), fs.order...)
 	fs.mu.Unlock()
-	if activeCount > MaxSessions || orderCount != activeCount {
-		t.Fatalf("FileStore session cap/order invariant broken: sessions=%d order=%d max=%d", activeCount, orderCount, MaxSessions)
+	if activeCount != MaxSessions || len(orderCopy) != MaxSessions {
+		t.Fatalf("FileStore session cap/order invariant broken: sessions=%d order=%d want=%d", activeCount, len(orderCopy), MaxSessions)
+	}
+	// Verify every surviving ID in fs.order passes PrecheckRequest and every evicted grant gets 401.
+	survivors := make(map[string]struct{}, len(orderCopy))
+	for _, id := range orderCopy {
+		survivors[id] = struct{}{}
+	}
+	evictedCount := 0
+	for _, g := range grants {
+		u := g.URLs[refFile]
+		r := httptest.NewRequest(http.MethodGet, u, nil)
+		r.Header.Set(TokenHeader, g.Headers[strings.ToLower(TokenHeader)])
+		herr := fs.PrecheckRequest(r, u)
+		if _, alive := survivors[g.ID]; alive {
+			if herr != nil {
+				t.Fatalf("expected surviving grant %s to pass PrecheckRequest, got %v", g.ID, herr)
+			}
+		} else {
+			evictedCount++
+			if herr == nil || herr.Status != http.StatusUnauthorized {
+				t.Fatalf("expected evicted grant %s to fail with 401, got %v", g.ID, herr)
+			}
+		}
+	}
+	if evictedCount != grantWorkers-MaxSessions {
+		t.Fatalf("expected %d evicted grants, got %d", grantWorkers-MaxSessions, evictedCount)
+	}
+
+	// Deterministic FIFO order verification: 2 more grants must evict exact orderCopy[0..1]
+	// and leave orderCopy[2:] followed by the 2 newest grant IDs.
+	extra := make([]*GrantResult, 2)
+	for i := range 2 {
+		g, gerr := fs.GrantWithOptions(context.Background(), GrantOptions{
+			ReferenceFiles:  []string{refFile},
+			Roots:           []string{refDir},
+			RootKey:         "rk-1",
+			CheckOnlineOnly: noOnline,
+		})
+		if gerr != nil {
+			t.Fatalf("FIFO GrantWithOptions %d: %v", i, gerr)
+		}
+		extra[i] = g
+		grants = append(grants, g)
+	}
+	wantOrder := append(append([]string(nil), orderCopy[2:]...), extra[0].ID, extra[1].ID)
+	fs.mu.Lock()
+	gotOrder := append([]string(nil), fs.order...)
+	fs.mu.Unlock()
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("FIFO survivor order mismatch: got %v, want %v", gotOrder, wantOrder)
 	}
 
 	// Revoked seed session must now deterministically fail PrecheckRequest with 401.

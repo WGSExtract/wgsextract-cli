@@ -444,13 +444,11 @@ func (s *SessionStore) flushTargetWithLock(target string) ([]func(), error) {
 			_, intent = s.signOutAllIntents[canonical]
 		}
 		if intent {
-			if rerr := s.replaceUnreadableStoreFileLocked(target, canonical); rerr != nil {
-				return rerr
-			}
+			rerr := s.replaceUnreadableStoreFileLocked(target, canonical)
 			if s.loadedPath == target || s.loadedPath == canonical {
 				cancels = append(cancels, s.collectAllStreamsLocked()...)
 			}
-			return nil
+			return rerr
 		}
 
 		stored, exists, rerr := readStoredSessions(canonical)
@@ -1190,13 +1188,18 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 // RevokeAll revokes every session and replaces any unreadable store file with an empty list (#2377, #2398).
 func (s *SessionStore) RevokeAll() error {
 	target := s.currentStorePath()
+	// Invoke all stream cancel callbacks AFTER s.ioMu is released (LIFO defer order) so a
+	// re-entrant callback calling FlushPendingRevocations or another store op cannot deadlock.
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	s.mu.Lock()
-	cancels := s.collectAllStreamsLocked()
+	allCancels = append(allCancels, s.collectAllStreamsLocked()...)
 	if target != "" {
-		cancels = append(cancels, s.reloadFromDiskLocked(target)...)
+		allCancels = append(allCancels, s.reloadFromDiskLocked(target)...)
 		// Always record a sign-out-all intent when the store is unreadable or has a marker,
 		// AND revoke all sessions across current + previously tracked files.
 		if s.loadedStoreReadErr != nil {
@@ -1211,9 +1214,8 @@ func (s *SessionStore) RevokeAll() error {
 			s.addPendingRevocationLocked(sf, id)
 		}
 	}
-	cancels = append(cancels, s.collectAllStreamsLocked()...)
+	allCancels = append(allCancels, s.collectAllStreamsLocked()...)
 	s.mu.Unlock()
-	invokeCancels(cancels)
 
 	// For a readable target with zero sessions in memory (e.g. another daemon created sessions),
 	// still replace target with [] under lock so RevokeAll revokes all sessions across instances!
@@ -1226,17 +1228,17 @@ func (s *SessionStore) RevokeAll() error {
 			if s.onBeforeRevokeAllLock != nil {
 				s.onBeforeRevokeAllLock()
 			}
-			var postLockCancels []func()
 			err := WithSettingsFileLock(target, func(canonical string) error {
 				s.mu.Lock()
-				defer s.mu.Unlock()
+				// Always collect any late streams registered before the wipe even if a
+				// durability/dir-sync error is returned after replacing sessions.json.
+				defer func() {
+					allCancels = append(allCancels, s.collectAllStreamsLocked()...)
+					s.mu.Unlock()
+				}()
 				if _, _, rerr := readStoredSessions(canonical); rerr != nil {
 					s.signOutAllIntents[target] = struct{}{}
-					if repErr := s.replaceUnreadableStoreFileLocked(target, canonical); repErr != nil {
-						return repErr
-					}
-					postLockCancels = append(postLockCancels, s.collectAllStreamsLocked()...)
-					return nil
+					return s.replaceUnreadableStoreFileLocked(target, canonical)
 				}
 				if werr := writeFileAtomically(canonical, []byte("[]"), credentialFileMode); werr != nil {
 					return werr
@@ -1249,10 +1251,8 @@ func (s *SessionStore) RevokeAll() error {
 				}
 				s.sessions = make(map[string]*storedSession)
 				s.loadedStoreReadErr = nil
-				postLockCancels = append(postLockCancels, s.collectAllStreamsLocked()...)
 				return nil
 			})
-			invokeCancels(postLockCancels)
 			if err != nil {
 				firstErr = err
 			}
@@ -1260,7 +1260,7 @@ func (s *SessionStore) RevokeAll() error {
 	}
 
 	moreCancels, flushErr := s.flushAllPendingWithLock()
-	invokeCancels(moreCancels)
+	allCancels = append(allCancels, moreCancels...)
 	if firstErr != nil {
 		return firstErr
 	}
@@ -1269,10 +1269,12 @@ func (s *SessionStore) RevokeAll() error {
 
 // FlushPendingRevocations retries any pending session revocations or Sign out all replacements.
 func (s *SessionStore) FlushPendingRevocations() error {
+	var cancels []func()
+	defer func() { invokeCancels(cancels) }()
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	cancels, err := s.flushAllPendingWithLock()
-	invokeCancels(cancels)
+	var err error
+	cancels, err = s.flushAllPendingWithLock()
 	return err
 }
 

@@ -606,15 +606,15 @@ func (rv *RemoteViewer) RevokeAll() {
 
 // BeginImport revokes existing grants and starts an operator credential import for owner.
 func (rv *RemoteViewer) BeginImport(owner string) (uint64, *auth.HTTPError) {
-	if rv.beforeBeginImportHook != nil {
-		rv.beforeBeginImportHook()
-	}
 	rv.mu.Lock()
 	if _, isRevoked := rv.revoked[owner]; isRevoked {
 		rv.mu.Unlock()
 		return 0, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "remoteGrantExpired"}
 	}
 	cancels := rv.revokeAllLocked()
+	if rv.beforeBeginImportHook != nil {
+		rv.beforeBeginImportHook()
+	}
 	gen, herr := rv.Connection.BeginImport(owner)
 	rv.mu.Unlock()
 
