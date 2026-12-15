@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._bam_ubam import read_group_from_name
@@ -18,8 +20,19 @@ from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import native_support, paths, ultima
 from wgsextract_cli.core.utils import WGSExtractError
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 _RG = "@RG\tID:Z0138\tFO:TGCATGCA\tPL:ULTIMA\tSM:HG008\tmc:20\ttp:reference"
 _SEQ = "ACGTTGCAAC"
+
+
+@pytest.fixture(autouse=True)
+def _fast_ultima_probes(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture
