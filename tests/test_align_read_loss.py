@@ -929,3 +929,81 @@ def test_check_primary_reads_threads_samtools_and_bounded_align_skips_recount(
     assert "input_reads" not in result.metrics
     assert "primary_records" not in result.metrics
     assert not any("-c" in cmd and "0x900" in cmd for cmd in seen_cmds)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX non-blocking FIFO staging")
+def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an initial read wakeup, stage_read_input must still detect EOF on a
+    subsequent select() timeout (regression for macOS XNU kqueue/poll missed HUP)."""
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.alignment import fastq as fastq_mod
+
+    fifo = tmp_path / "missed_hup.fq"
+    os.mkfifo(fifo)
+    payload = b"@r1\nACGT\n+\nIIII\n"
+
+    class _MissedHangupSelector:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        def register(self, fileobj: Any, events: int) -> None:
+            del fileobj, events
+
+        def select(self, timeout: float | None = None) -> list[Any]:
+            del timeout
+            self._calls += 1
+            if self._calls == 1:
+                return [(object(), 1)]
+            # Simulate macOS kqueue/poll returning no event after writer closes.
+            return []
+
+        def close(self) -> None:
+            return None
+
+        def __enter__(self) -> "_MissedHangupSelector":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class _ChunkedSource:
+        def __init__(self) -> None:
+            self._chunks: list[bytes | None] = [payload, None, b""]
+
+        def read(self, size: int = -1) -> bytes | None:
+            del size
+            return self._chunks.pop(0) if self._chunks else b""
+
+        def close(self) -> None:
+            return None
+
+        def __enter__(self) -> "_ChunkedSource":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    real_open = fastq_mod.os.open
+    real_fdopen = fastq_mod.os.fdopen
+    sentinel_fd = 999999
+
+    def _fake_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == str(fifo):
+            return sentinel_fd
+        return real_open(path, flags, *args, **kwargs)
+
+    def _fake_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        if fd == sentinel_fd:
+            return _ChunkedSource()
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(fastq_mod.os, "open", _fake_open)
+    monkeypatch.setattr(fastq_mod.os, "fdopen", _fake_fdopen)
+    monkeypatch.setattr(fastq_mod.selectors, "DefaultSelector", _MissedHangupSelector)
+
+    with ExitStack() as stack:
+        staged = fastq_mod.stage_read_input(str(fifo), str(tmp_path), stack)
+        assert Path(staged).read_bytes() == payload
