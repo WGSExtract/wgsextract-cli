@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import builtins
 import gzip
+import hashlib
 import os
 import random
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -17,6 +18,8 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.consent_worker import read_worker_access, recorded_worker
+from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
@@ -25,6 +28,7 @@ from tests.online_only_helpers import (
 )
 from tests.server_contract_validation import validate
 from tests.server_preflight_client import _serve
+from tests.session_probe_cache import install_session_probe_cache
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, yfull_realign
@@ -44,21 +48,136 @@ from wgsextract_cli.server.reference_probe import (
     y_mt_reference,
 )
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 CONTIGS = ("chr1", "chrY", "chrM")
 OLD = {"chr1": "1", "chrY": "Y", "chrM": "MT"}
 _METADATA_LIMIT = 8 << 20
 
 
+@pytest.fixture(autouse=True)
+def _fast_yfull_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+    install_fast_samtools_collate(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
 def _names(bam: Path | str) -> set[str]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam), "rb") as af:
+            return {read.query_name for read in af if read.query_name is not None}
     out = run_command(["samtools", "view", str(bam)], capture_output=True).stdout
     return {line.split("\t")[0] for line in out.splitlines()}
 
 
+def _bgzip_bytes(data: bytes, dest: Path) -> Path:
+    if _pysam is not None:
+        with _pysam.BGZFile(str(dest), "w") as out_fh:
+            out_fh.write(data)
+        return dest
+    raw = dest.with_name(dest.name + ".raw.tmp")
+    raw.write_bytes(data)
+    try:
+        with dest.open("wb") as out_fh:
+            run_command(["bgzip", "-c", str(raw)], stdout=out_fh)
+    finally:
+        raw.unlink(missing_ok=True)
+    return dest
+
+
+def _faidx(fasta: Path) -> None:
+    if _pysam is not None:
+        _pysam.faidx(str(fasta))
+    else:
+        run_command(["samtools", "faidx", str(fasta)])
+
+
+def _index_alignment(path: Path) -> None:
+    if _pysam is not None:
+        _pysam.index(str(path))
+    else:
+        run_command(["samtools", "index", str(path)])
+
+
+def _write_dict_from_plain(plain: Path, target_fasta: Path) -> None:
+    if _pysam is None:
+        run_command(
+            [
+                "samtools",
+                "dict",
+                str(target_fasta),
+                "-o",
+                reference_dict_path(target_fasta),
+            ]
+        )
+        return
+    records: list[tuple[str, list[str]]] = []
+    current_name: str | None = None
+    current_chunks: list[str] = []
+    for raw_line in plain.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if current_name is not None:
+                records.append((current_name, current_chunks))
+            current_name = line[1:].split()[0]
+            current_chunks = []
+        else:
+            current_chunks.append(line)
+    if current_name is not None:
+        records.append((current_name, current_chunks))
+    uri = target_fasta.resolve().as_uri()
+    out_lines = ["@HD\tVN:1.0\tSO:unsorted"]
+    for name, chunks in records:
+        seq = "".join(chunks).upper().encode("ascii")
+        md5 = hashlib.md5(seq).hexdigest()
+        out_lines.append(f"@SQ\tSN:{name}\tLN:{len(seq)}\tM5:{md5}\tUR:{uri}")
+    Path(reference_dict_path(target_fasta)).write_bytes(
+        ("\n".join(out_lines) + "\n").encode("utf-8")
+    )
+
+
+def _sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
+    if _pysam is None:
+        return sam_to_bam(lines, bam_path)
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    _pysam.sort("-o", str(bam_path), str(sam))
+    _pysam.index(str(bam_path))
+    return str(bam_path)
+
+
+def _encode_cram(bam: str | Path, source_fasta: Path, cram: Path) -> Path:
+    if _pysam is not None:
+        _pysam.view(
+            "-C",
+            "-T",
+            str(source_fasta),
+            "-o",
+            str(cram),
+            str(bam),
+            catch_stdout=False,
+        )
+        _pysam.index(str(cram))
+        return cram
+    run_command(
+        ["samtools", "view", "-C", "-T", str(source_fasta), "-o", str(cram), str(bam)]
+    )
+    run_command(["samtools", "index", str(cram)])
+    return cram
+
+
 def _write_bgzf_fasta(plain: Path, dest_gz: Path) -> Path:
-    with dest_gz.open("wb") as out_fh:
-        run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
-    run_command(["samtools", "faidx", str(dest_gz)])
-    run_command(["samtools", "dict", str(dest_gz), "-o", reference_dict_path(dest_gz)])
+    _bgzip_bytes(plain.read_bytes(), dest_gz)
+    _faidx(dest_gz)
+    _write_dict_from_plain(plain, dest_gz)
     return dest_gz
 
 
@@ -115,10 +234,8 @@ def _setup_custom_t2t_sample(
     source_fasta = write_fasta(
         custom_genomes / "source.fa", {OLD[c]: seqs[c] for c in CONTIGS}
     )
-    run_command(["samtools", "faidx", str(source_fasta)])
-    run_command(
-        ["samtools", "dict", str(source_fasta), "-o", reference_dict_path(source_fasta)]
-    )
+    _faidx(source_fasta)
+    _write_dict_from_plain(source_fasta, source_fasta)
     t2t_gz = _write_bgzf_fasta(
         write_fasta(tmp_path / "chm13v2.0.fa", seqs),
         custom_genomes / "chm13v2.0.fa.gz",
@@ -139,7 +256,7 @@ def _setup_custom_t2t_sample(
                 f"{genome[mate : mate + 100]}\t{'I' * 100}",
             ]
     (tmp_path / "src").mkdir()
-    sample = sam_to_bam(lines, tmp_path / "src" / "old.bam")
+    sample = _sam_to_bam(lines, tmp_path / "src" / "old.bam")
     run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
     return custom_lib, source_fasta, t2t_gz, sample
 
@@ -157,7 +274,7 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
     other_fasta.write_text(">chr1\n" + "A" * 100 + "\n", encoding="utf-8")
     _bind_default_library(ref_lib, monkeypatch)
 
-    grch38_bam = sam_to_bam(
+    grch38_bam = _sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:248956422",
@@ -166,7 +283,7 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         ],
         tmp_path / "sample_hg38.bam",
     )
-    t2t_bam = sam_to_bam(
+    t2t_bam = _sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:248387328",
@@ -389,7 +506,7 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
     genomes.mkdir(parents=True)
     _bind_default_library(ref_lib, monkeypatch)
 
-    grch38_bam = sam_to_bam(
+    grch38_bam = _sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:248956422",
@@ -583,13 +700,8 @@ def _subset_y_mt_cram(
                 f"{qname}\t147\t{contig}\t{mate + 1}\t60\t100M\t=\t{start + 1}\t-300\t"
                 f"{genome[mate : mate + 100]}\t{'I' * 100}\tRG:Z:rg1",
             ]
-    bam = sam_to_bam(lines, tmp_path / f"{Path(name).stem}.bam")
-    cram = tmp_path / name
-    run_command(
-        ["samtools", "view", "-C", "-T", str(source_fasta), "-o", str(cram), bam]
-    )
-    run_command(["samtools", "index", str(cram)])
-    return cram
+    bam = _sam_to_bam(lines, tmp_path / f"{Path(name).stem}.bam")
+    return _encode_cram(bam, source_fasta, tmp_path / name)
 
 
 @needs_tools("bwa", "samtools", "bgzip")
@@ -673,7 +785,7 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
     rng = random.Random(2229)
     seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}
     source_fa = write_fasta(tmp_path / "src.fa", seqs)
-    run_command(["samtools", "faidx", str(source_fa)])
+    _faidx(source_fa)
 
     work = tmp_path / "work"
     work.mkdir()
@@ -683,8 +795,8 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
     extra_fa = write_fasta(
         tmp_path / "extra_src.fa", {**seqs, "chrUn_extra": "G" * 500}
     )
-    run_command(["samtools", "faidx", str(extra_fa)])
-    extra_bam = sam_to_bam(
+    _faidx(extra_fa)
+    extra_bam = _sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chrY\tLN:3000",
@@ -693,20 +805,7 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
         ],
         work / "extra.bam",
     )
-    extra_cram = work / "extra.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C",
-            "-T",
-            str(extra_fa),
-            "-o",
-            str(extra_cram),
-            extra_bam,
-        ]
-    )
-    run_command(["samtools", "index", str(extra_cram)])
+    extra_cram = _encode_cram(extra_bam, extra_fa, work / "extra.cram")
 
     def _make_lib(name: str) -> Path:
         lib = tmp_path / name
@@ -798,7 +897,7 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
     _write_bgzf_fasta(plain_t2t, genomes / "chm13v2.0.fa.gz")
     _bind_default_library(ref_lib, monkeypatch)
 
-    bam = sam_to_bam(
+    bam = _sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr1\tLN:248956422",
@@ -808,7 +907,7 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         tmp_path / "hg38.bam",
     )
     wrong_fasta = write_fasta(tmp_path / "wrong.fa", {"chr1": "A" * 500})
-    run_command(["samtools", "faidx", str(wrong_fasta)])
+    _faidx(wrong_fasta)
     wrong_fai = Path(f"{wrong_fasta}.fai")
 
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
@@ -1099,7 +1198,7 @@ def test_2270_y_mt_worker_accepts_unreadable_cram_sampling_dictionary(
 @needs_tools("samtools", "bgzip")
 def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) -> None:
     bam = Path(
-        sam_to_bam(
+        _sam_to_bam(
             ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chrY\tLN:20"],
             tmp_path / "binary-sq.bam",
         )
@@ -1108,21 +1207,19 @@ def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) 
     packed = gzip.decompress(bam.read_bytes())
     (text_length,) = struct.unpack_from("<i", packed, 4)
     text = b"@HD\tVN:1.6\tSO:coordinate\n"
-    raw = tmp_path / "binary-sq.raw"
-    raw.write_bytes(
+    raw_bytes = (
         packed[:4] + struct.pack("<i", len(text)) + text + packed[8 + text_length :]
     )
-    with bam.open("wb") as out:
-        run_command(["bgzip", "-c", str(raw)], stdout=out)
+    _bgzip_bytes(raw_bytes, bam)
     assert read_header(bam, "bam") == text.decode()
-    run_command(["samtools", "index", str(bam)])
+    _index_alignment(bam)
 
     library = tmp_path / "refs"
     library.mkdir()
     wrong = write_fasta(library / "a-wrong.fa", {"chrY": "A" * 10})
     right = write_fasta(library / "z-right.fa", {"chrY": "A" * 20})
     for fasta in (wrong, right):
-        run_command(["samtools", "faidx", str(fasta)])
+        _faidx(fasta)
     assert base_args(
         bam, ref=library, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
     ).ref == str(right)
@@ -1160,12 +1257,11 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
     from wgsextract_cli.server import preflight_readiness
 
     bam = Path(
-        sam_to_bam(
+        _sam_to_bam(
             ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chrY\tLN:20"],
             tmp_path / "large-header.bam",
         )
     )
-    run_command(["samtools", "index", str(bam)])
     monkeypatch.setattr(
         preflight_readiness, "read_header", partial(read_header, limit=8)
     )
@@ -1188,11 +1284,10 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
 def test_2533_y_mt_preflight_rejects_bam_truncated_inside_text_header(
     tmp_path: Path,
 ) -> None:
-    raw = tmp_path / "truncated.raw"
-    raw.write_bytes(b"BAM\x01" + struct.pack("<i", 24) + b"@HD\tVN:")
-    bam = tmp_path / "truncated.bam"
-    with bam.open("wb") as out:
-        run_command(["bgzip", "-c", str(raw)], stdout=out)
+    bam = _bgzip_bytes(
+        b"BAM\x01" + struct.pack("<i", 24) + b"@HD\tVN:",
+        tmp_path / "truncated.bam",
+    )
 
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
@@ -1221,17 +1316,14 @@ def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable
     dictionary = struct.pack("<i", len(names)) + b"".join(
         struct.pack("<i", len(name)) + name + struct.pack("<i", 20) for name in names
     )
-    raw = tmp_path / "binary-dictionary.raw"
-    raw.write_bytes(b"BAM\x01" + struct.pack("<i", len(text)) + text + dictionary)
-    bam = tmp_path / "binary-dictionary.bam"
-    with bam.open("wb") as out:
-        run_command(["bgzip", "-c", str(raw)], stdout=out)
-    run_command(["samtools", "index", str(bam)])
+    raw_bytes = b"BAM\x01" + struct.pack("<i", len(text)) + text + dictionary
+    bam = _bgzip_bytes(raw_bytes, tmp_path / "binary-dictionary.bam")
+    _index_alignment(bam)
 
     limit = 72  # Exercise the budget without writing a 64 MiB fixture.
     assert len(text) < limit < len(dictionary)
     assert read_header(bam, "bam", limit=limit) == text.decode()
-    header_size = raw.stat().st_size
+    header_size = len(raw_bytes)
     assert read_header(bam, "bam", bam_sequences=True, limit=header_size) == (
         text.decode()
         + "".join(f"@SQ\tSN:{name[:-1].decode()}\tLN:20\n" for name in names)
@@ -1285,13 +1377,13 @@ def test_2270_y_mt_worker_logs_build_mismatch(
     signature = next(
         md5 for md5, model in REFERENCE_MODELS.items() if model[0] == "hg38"
     )
-    bam = sam_to_bam(
+    bam = _sam_to_bam(
         ["@SQ\tSN:chrY\tLN:20", f"@CO\tMD5:{signature}"], tmp_path / "hg38.bam"
     )
     library = tmp_path / "refs"
     library.mkdir()
     fasta = write_fasta(library / "hg19.fa", {"chrY": "A" * 20})
-    run_command(["samtools", "faidx", str(fasta)])
+    _faidx(fasta)
     assert (
         base_args(
             bam,

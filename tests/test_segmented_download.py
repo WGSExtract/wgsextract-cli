@@ -93,12 +93,34 @@ class _Server:
 
         self.httpd = DownloadHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_port}{self.path}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.httpd.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        ).start()
+
+    def reset(self) -> None:
+        self.drop = {}
+        self.busy = {}
+        self.ignore_ranges = False
+        self.requests = []
+        self.path = f"/{secrets.token_hex(8)}/big.bin"
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}{self.path}"
+
+
+@pytest.fixture(scope="module")
+def _shared_server():
+    srv = _Server()
+    try:
+        yield srv
+    finally:
+        srv.httpd.shutdown()
+        srv.httpd.server_close()
 
 
 @pytest.fixture
-def server(monkeypatch):
-    srv = _Server()
+def server(monkeypatch, _shared_server):
+    _shared_server.reset()
     monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
@@ -109,9 +131,7 @@ def server(monkeypatch):
     )
     monkeypatch.setattr(downloads, "restore_cached_download", lambda *a, **k: False)
     monkeypatch.setattr(downloads, "store_download_in_dev_cache", lambda *a, **k: None)
-    yield srv
-    srv.httpd.shutdown()
-    srv.httpd.server_close()
+    return _shared_server
 
 
 def test_large_file_comes_in_pieces(server, tmp_path):
@@ -263,8 +283,10 @@ def test_a_server_that_ignores_ranges_gets_one_connection(server, tmp_path):
 
 
 def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
-    tmp_path, monkeypatch, caplog
+    server, tmp_path, monkeypatch, caplog
 ):
+    del server
+    monkeypatch.setattr(segmented, "SEGMENT_SIZE", len(DATA))
     with serving(DATA) as srv:
         srv.etags = True
         srv.get_errors["hs38.fa.gz"] = [503, 503]

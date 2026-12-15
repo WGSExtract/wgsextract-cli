@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import gzip
+import itertools
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.api.vcf_specs.files import VcfSortParams
@@ -19,6 +25,32 @@ from wgsextract_cli.core.vcf_repair import vcf_sort_memory, vcf_sort_memory_byte
 from wgsextract_cli.main import main
 from wgsextract_cli.server.disk_reservations import estimate_job_disk
 from wgsextract_cli.server.operation_specs import find_spec as find_operation
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_FOLDER_SEQ = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_sort_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _shared_vcf_sort_server(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path]]:
+    root = tmp_path_factory.mktemp("vcf_sort_server")
+    work = root / "work"
+    work.mkdir()
+    with _serve(root, [work]) as client:
+        yield client, work
+
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -62,19 +94,26 @@ def _write_vcf(path: Path, text: str, kind: str) -> Path:
     elif kind == "gzip":
         path.write_bytes(gzip.compress(text.encode("utf-8")))
     elif kind == "bgzf":
-        plain = path.with_name(path.name + ".plain.tmp")
-        plain.write_text(text, encoding="utf-8", newline="\n")
-        try:
-            with path.open("wb") as stream:
-                run_command(["bgzip", "-c", plain], stdout=stream)
-        finally:
-            plain.unlink(missing_ok=True)
+        if _pysam is not None:
+            with _pysam.BGZFile(str(path), "w") as stream:
+                stream.write(text.encode("utf-8"))
+        else:
+            plain = path.with_name(path.name + ".plain.tmp")
+            plain.write_text(text, encoding="utf-8", newline="\n")
+            try:
+                with path.open("wb") as stream:
+                    run_command(["bgzip", "-c", plain], stdout=stream)
+            finally:
+                plain.unlink(missing_ok=True)
     else:
         raise ValueError(f"Unsupported fixture kind: {kind}")
     return path
 
 
 def _read_records(vcf_path: Path) -> list[tuple[str, int]]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf_path)) as vf:
+            return [(rec.chrom, rec.pos) for rec in vf]
     out = run_command(
         ["bcftools", "view", "-H", str(vcf_path)], capture_output=True
     ).stdout
@@ -83,6 +122,17 @@ def _read_records(vcf_path: Path) -> list[tuple[str, int]]:
         cols = line.split("\t")
         records.append((cols[0], int(cols[1])))
     return records
+
+
+def _index_record_count(vcf_path: Path) -> int:
+    if _pysam is not None and Path(f"{vcf_path}.tbi").is_file():
+        with _pysam.TabixFile(str(vcf_path)) as tbx:
+            return sum(sum(1 for _ in tbx.fetch(chrom)) for chrom in tbx.contigs)
+    return int(
+        run_command(
+            ["bcftools", "index", "-n", vcf_path], capture_output=True
+        ).stdout.strip()
+    )
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
@@ -115,12 +165,7 @@ def test_vcf_sort_sorts_and_indexes_unsorted_inputs_without_modifying_source(
         ("chr2", 25),
         ("chr2", 50),
     ]
-    assert (
-        run_command(
-            ["bcftools", "index", "-n", sorted_vcf], capture_output=True
-        ).stdout.strip()
-        == "4"
-    )
+    assert _index_record_count(sorted_vcf) == 4
     vcf_record = next(r for r in result.outputs if r.role == "sorted_vcf")
     assert vcf_record.metrics["records"] == 4
 
@@ -182,14 +227,7 @@ def test_vcf_sort_handles_large_unsorted_vcf_with_bounded_memory_and_temp_dir(
     assert sorted_vcf.is_file()
     assert Path(f"{sorted_vcf}.tbi").is_file()
     assert is_bgzf(str(sorted_vcf))
-    assert (
-        int(
-            run_command(
-                ["bcftools", "index", "-n", sorted_vcf], capture_output=True
-            ).stdout.strip()
-        )
-        == count
-    )
+    assert _index_record_count(sorted_vcf) == count
     # Bounded scratch directory must not leak temporary sort files.
     assert list(scratch.iterdir()) == []
     records = _read_records(sorted_vcf)
@@ -234,14 +272,15 @@ def test_vcf_sort_never_overwrites_input_or_existing_new_copy(tmp_path: Path) ->
     ],
 )
 def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
-    tmp_path: Path, kind: str, filename: str
+    _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
-    folder = tmp_path / "Ada"
+    client, work = _shared_vcf_sort_server
+    folder = work / f"Ada{next(_FOLDER_SEQ)}"
     folder.mkdir()
-    source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
-    before = source.read_bytes()
+    try:
+        source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
+        before = source.read_bytes()
 
-    with _serve(tmp_path, [folder]) as client:
         # Contract: vcf/sort is registered in /ops and /openapi.json.
         status, ops_doc = client.request("GET", "/ops")
         assert status == 200
@@ -320,18 +359,24 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
         assert sorted_entry["sources_complete"] is True
         # Original no longer offers quick_sort now that the sorted copy exists.
         assert "quick_sort" not in files[filename]["readiness"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @needs_tools("bgzip")
-def test_server_library_generated_name_vcf_gets_no_sort_fix(tmp_path: Path) -> None:
+def test_server_library_generated_name_vcf_gets_no_sort_fix(
+    _shared_vcf_sort_server: tuple[Client, Path],
+) -> None:
     # A name matching a WGS Extract output pattern ("_bgzf") makes the file
     # generated, and generated files are not flagged for fixes.
-    folder = tmp_path / "Ada"
+    client, work = _shared_vcf_sort_server
+    folder = work / f"Ada{next(_FOLDER_SEQ)}"
     folder.mkdir()
-    _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
-
-    with _serve(tmp_path, [folder]) as client:
+    try:
+        _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
         status, library = client.request("GET", "/library?include_unlisted=1")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
     assert status == 200
     [entry] = library["people"][0]["files"]
@@ -412,14 +457,17 @@ def test_vcf_sort_declares_missing_contigs_for_unsorted_inputs(
     [("plain", "no_contigs.vcf"), ("gzip", "no_contigs.vcf.gz")],
 )
 def test_server_library_quick_sort_succeeds_without_contig_lines(
-    tmp_path: Path, kind: str, filename: str
+    _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
-    folder = tmp_path / "Ada"
+    client, work = _shared_vcf_sort_server
+    folder = work / f"Ada{next(_FOLDER_SEQ)}"
     folder.mkdir()
-    source = _write_vcf(folder / filename, _HEADER_NO_CONTIGS + _UNSORTED_RECORDS, kind)
-    before = source.read_bytes()
+    try:
+        source = _write_vcf(
+            folder / filename, _HEADER_NO_CONTIGS + _UNSORTED_RECORDS, kind
+        )
+        before = source.read_bytes()
 
-    with _serve(tmp_path, [folder]) as client:
         status, library = client.request("GET", "/library?include_unlisted=1")
         assert status == 200
         [entry] = library["people"][0]["files"]
@@ -436,6 +484,8 @@ def test_server_library_quick_sort_succeeds_without_contig_lines(
         expected_name = "no_contigs_sorted.vcf.gz"
         assert files[expected_name]["status"] == "ready"
         assert files[expected_name]["readiness"]["index"] == "present"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.mark.parametrize(
