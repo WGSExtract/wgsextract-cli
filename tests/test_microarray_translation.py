@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import os
+import shutil
 import unittest
 from pathlib import Path
 
@@ -21,12 +22,12 @@ from wgsextract_cli.core.utils import WGSExtractError
 def _chr1_chain_subset(
     chain_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> Path:
-    """Extract all real ``chr1`` chain blocks from ``chain_path`` into a shared cache.
+    """Extract all real ``chr1`` chains from ``chain_path`` into a shared ``.chain.gz``.
 
     ``pyliftover.LiftOver`` indexes chains independently per source contig, so keeping
-    every ``chr1`` chain block from the real chain file yields identical ``chr1``
-    liftover results (including ambiguity/collision detection) without building
-    interval trees for the other ~450 contigs.
+    every ``chr1`` chain from the real chain file yields identical ``chr1`` liftover
+    results (including ambiguity/collision detection) without building interval trees
+    for the other ~450 contigs.
     """
     from tests.vep_pgs_helpers import shared_basetemp_cache
 
@@ -40,7 +41,7 @@ def _chr1_chain_subset(
         / key
     )
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / "chr1.over.chain"
+    target = cache_dir / "chr1.over.chain.gz"
     ready = cache_dir / ".ready"
     if ready.is_file() and target.is_file():
         return target
@@ -51,24 +52,21 @@ def _chr1_chain_subset(
         if raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
         normalized = raw.replace(b"\r\n", b"\n")
-        blocks: list[bytes] = []
-        for raw_block in normalized.split(b"\n\n"):
-            lines = [
-                line
-                for line in raw_block.split(b"\n")
-                if line and not line.startswith(b"#")
-            ]
-            if (
-                lines
-                and lines[0].startswith(b"chain ")
-                and len(parts := lines[0].split(None, 3)) >= 3
-                and parts[2] == b"chr1"
-            ):
-                blocks.append(b"\n".join(lines))
-        if not blocks:
+        selected: list[bytes] = []
+        keep = False
+        for line in normalized.splitlines(keepends=True):
+            if line.startswith(b"chain "):
+                parts = line.split(None, 3)
+                keep = len(parts) >= 3 and parts[2] == b"chr1"
+            if keep:
+                selected.append(line)
+        if not selected:
             return resolved
-        staged = cache_dir / f".chr1.over.chain.{os.getpid()}.tmp"
-        staged.write_bytes(b"\n\n".join(blocks) + b"\n\n")
+        payload = b"".join(selected)
+        if not payload.endswith(b"\n"):
+            payload += b"\n"
+        staged = cache_dir / f".chr1.over.chain.gz.{os.getpid()}.tmp"
+        staged.write_bytes(gzip.compress(payload, compresslevel=1))
         os.replace(staged, target)
         ready_tmp = cache_dir / f".ready.{os.getpid()}.tmp"
         ready_tmp.write_bytes(b"ok\n")
@@ -81,39 +79,43 @@ def _extract_last_template_rows(
 ) -> dict[str, tuple[str, ...]]:
     """Extract the last matching template row for each ID in ``ids``.
 
-    Fast-scans plain tab-delimited template bodies via ``bytes.rfind`` and parses
-    the matched lines through ``template_rows`` for exact semantic parity; falls
-    back to a full ``template_rows`` scan for delta-encoded or non-standard bodies.
+    Fast-scans only a verified canonical uncompressed TSV body containing no quotes
+    or commas, verifying that no later occurrence of any requested ID appears
+    anywhere in the file, and parses matched lines through ``template_rows``.
+    All other inputs delegate to the full ``template_rows`` comprehension.
     """
     raw = body.read_bytes()
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    if raw.startswith(b"#base\t"):
-        return {
-            row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids
-        }
-    matched_lines: list[bytes] = []
-    for rsid in sorted(ids):
-        needle = rsid.encode("ascii") + b"\t"
-        pos = raw.rfind(b"\n" + needle)
-        if pos != -1:
-            start = pos + 1
-        elif raw.startswith(needle):
-            start = 0
-        else:
-            continue
-        end = raw.find(b"\n", start)
-        line = raw[start:] if end == -1 else raw[start:end]
-        matched_lines.append(line.rstrip(b"\r"))
-    if len(matched_lines) != len(ids):
-        return {
-            row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids
-        }
-    subset = scratch / f".{fmt_name}_subset.txt"
-    subset.write_bytes(b"\n".join(matched_lines) + b"\n")
-    return {
-        row[0]: row for row in template_rows(fmt_name, str(subset)) if row[0] in ids
-    }
+    if (
+        raw[:2] != b"\x1f\x8b"
+        and not raw.startswith(b"#base\t")
+        and b'"' not in raw
+        and b"," not in raw
+    ):
+        matched_lines: list[bytes] = []
+        for rsid in sorted(ids):
+            token = rsid.encode("ascii")
+            needle = token + b"\t"
+            pos = raw.rfind(b"\n" + needle)
+            if pos != -1:
+                start = pos + 1
+            elif raw.startswith(needle):
+                start = 0
+            else:
+                break
+            if raw.rfind(token) != start:
+                break
+            end = raw.find(b"\n", start)
+            line = raw[start:] if end == -1 else raw[start:end]
+            matched_lines.append(line.rstrip(b"\r"))
+        if len(matched_lines) == len(ids):
+            subset = scratch / f".{fmt_name}_subset.txt"
+            subset.write_bytes(b"\n".join(matched_lines) + b"\n")
+            return {
+                row[0]: row
+                for row in template_rows(fmt_name, str(subset))
+                if row[0] in ids
+            }
+    return {row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids}
 
 
 @pytest.mark.real_config
@@ -166,9 +168,11 @@ class TestMicroarrayTranslation(unittest.TestCase):
 
         output_txt = os.path.join(self.test_dir, "output_hg19.txt")
 
-        # Run liftover against all real chr1 chain blocks from self.chain_file.
-        chr1_chain = _chr1_chain_subset(Path(self.chain_file), self._tmp_path_factory)
-        liftover_hg38_to_hg19(input_txt, output_txt, str(chr1_chain))
+        # Run liftover against a per-test copy of the cached chr1 .chain.gz subset.
+        cached_chain = _chr1_chain_subset(Path(self.chain_file), self._tmp_path_factory)
+        local_chain = Path(self.test_dir) / cached_chain.name
+        shutil.copy2(cached_chain, local_chain)
+        liftover_hg38_to_hg19(input_txt, output_txt, str(local_chain))
 
         # Verify results
         with open(output_txt, encoding="utf-8") as f:
