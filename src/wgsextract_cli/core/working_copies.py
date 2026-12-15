@@ -456,10 +456,15 @@ class WorkingCopyCache:
             raise ValueError("Invalid bundle metadata")
         source = document.get("source")
         files = document.get("files")
-        if not isinstance(source, str) or not source or not isinstance(files, list):
+        if (
+            not isinstance(source, str)
+            or not source
+            or not isinstance(files, list)
+            or not files
+        ):
             raise ValueError("Invalid bundle metadata")
         state = document.get("state", "in-flight")
-        if state not in {"in-flight", "resident"}:
+        if not isinstance(state, str) or state not in {"in-flight", "resident"}:
             raise ValueError("Invalid bundle metadata")
         total = 0
         for item in files:

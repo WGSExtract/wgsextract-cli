@@ -814,6 +814,12 @@ def test_working_alignment_slice_fails_closed_when_claims_unreadable(
     [
         {"source": "slice:x", "files": [{"name": "slice.bam", "size": -1024}]},
         {"source": "slice:x"},
+        {"source": "slice:x", "files": []},
+        {
+            "source": "slice:x",
+            "files": [{"name": "slice.bam", "size": 1024}],
+            "state": [],
+        },
         {"source": "slice:x", "files": [{"name": "slice.bam", "size": True}]},
         "not-a-dict",
     ],
