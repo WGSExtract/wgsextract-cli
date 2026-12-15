@@ -1,4 +1,4 @@
-import type { JobsApi } from "../jobs/api.ts";
+import { JobRequestError, type JobsApi } from "../jobs/api.ts";
 import type { SubmissionOrigin } from "../jobs/origin.ts";
 import { message } from "../locale.ts";
 import type { RepairHint } from "../repair.ts";
@@ -198,7 +198,13 @@ export async function waitForRepairJob(
       await pause(pollMs, signal);
     } catch (error) {
       if (signal.aborted) throw error;
-      if (error instanceof ApiError && error.status === 404 && error.code === "unknown_job") throw error;
+      if (
+        (error instanceof ApiError || error instanceof JobRequestError) &&
+        error.status === 404 &&
+        error.code === "unknown_job"
+      ) {
+        throw error;
+      }
       hadTransientError = true;
       options?.onTransientError?.();
       await pauseOrFocus(options?.retryMs ?? Math.max(pollMs, 2_000), signal);

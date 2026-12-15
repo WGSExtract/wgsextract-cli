@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { analyses, analysisPeople } from "../src/batch/analyses.ts";
+import { JobRequestError } from "../src/jobs/api.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
 import { indexRepair } from "../src/routes/library/repair-plan.ts";
@@ -340,4 +341,29 @@ test("waitForRepairJob retries after a transient GET failure and resolves on ter
   assert.equal(calls, 2);
   assert.equal(transientNotified, 1);
   assert.equal(recoveredNotified, 1);
+});
+
+test("waitForRepairJob stops immediately without retrying on JobRequestError(404, unknown_job)", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  let transientNotified = 0;
+  const mockApi = {
+    get: () => {
+      calls += 1;
+      return Promise.reject(new JobRequestError(404, "unknown_job"));
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      waitForRepairJob("repair-missing-1", controller.signal, mockApi as never, 10, {
+        retryMs: 15,
+        onTransientError: () => {
+          transientNotified += 1;
+        },
+      }),
+    (error: unknown) => error instanceof JobRequestError && error.status === 404 && error.code === "unknown_job"
+  );
+  assert.equal(calls, 1, "Must issue strictly one GET and never retry 404 unknown_job");
+  assert.equal(transientNotified, 0);
 });
