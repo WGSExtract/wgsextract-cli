@@ -3,17 +3,73 @@
 from __future__ import annotations
 
 import gzip
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.microarray_helpers import kit_text
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_tabix_tsv
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.microarray import aadr
-from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
+@pytest.fixture(autouse=True)
+def _fast_dfasta_microarray_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+def _fast_write_fasta(path: Path, contigs: dict[str, str]) -> Path:
+    if _pysam is None:
+        return write_fasta(path, contigs)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for name, seq in contigs.items():
+        lines.append(f">{name}\n")
+        for start in range(0, len(seq), 80):
+            lines.append(seq[start : start + 80] + "\n")
+    path.write_bytes("".join(lines).encode("utf-8"))
+    with _PYSAM_LOCK:
+        _pysam.faidx(str(path))
+    return path
 
 
 def _write_gvcf(path: Path, body: str, contigs: dict[str, int]) -> Path:
@@ -29,9 +85,7 @@ def _write_gvcf(path: Path, body: str, contigs: dict[str, int]) -> Path:
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSample1\n"
     )
-    plain = path.with_suffix("")
-    plain.write_text(header + body, encoding="utf-8", newline="\n")
-    return Path(bgzip_index(plain, path))
+    return Path(fast_bgzip_index_text(path, header + body))
 
 
 def _data_rows(kit_path: Path) -> list[str]:
@@ -53,26 +107,20 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
 
     chr1_seq = "ACGTACGTACGTACGTACGT" * 5  # 100 bp
     chrm_seq = "GATCACAGGTCTATCACCCT"  # 20 bp
-    ref = write_fasta(library / "hg19.fa", {"chr1": chr1_seq, "chrM": chrm_seq})
+    ref = _fast_write_fasta(library / "hg19.fa", {"chr1": chr1_seq, "chrM": chrm_seq})
 
     # Target SNP tab (bgzipped + tabix-indexed as required by bcftools) + minimal 23andMe_V5 template.
-    plain_tab = tmp_path / "targets.tab"
-    plain_tab.write_text(
-        "chr1\t1\trs1\n"
-        "chr1\t2\trs2\n"
-        "chr1\t5\trs3\n"
-        "chr1\t10\trs4\n"
-        "chr1\t15\trs5\n"
-        "chr1\t50\trs6\n"
-        "chrM\t5\trsM5\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    target_tab = tmp_path / "targets.tab.gz"
-    with target_tab.open("wb") as out_f:
-        run_command(["bgzip", "-c", str(plain_tab)], stdout=out_f)
-    run_command(
-        ["tabix", "-s", "1", "-b", "2", "-e", "2", str(target_tab)], capture_output=True
+    target_tab = Path(
+        fast_tabix_tsv(
+            tmp_path / "targets.tab.gz",
+            "chr1\t1\trs1\n"
+            "chr1\t2\trs2\n"
+            "chr1\t5\trs3\n"
+            "chr1\t10\trs4\n"
+            "chr1\t15\trs5\n"
+            "chr1\t50\trs6\n"
+            "chrM\t5\trsM5\n",
+        )
     )
     (head_dir / "23andMe_V4.txt").write_text(
         "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8", newline="\n"
@@ -215,7 +263,7 @@ def test_dfasta_aadr_export_matches_gvcf(
     seq[19] = "C"
     seq[29] = "G"
     seq[39] = "T"
-    ref = write_fasta(tmp_path / "hg19.fa", {"chr1": "".join(seq)})
+    ref = _fast_write_fasta(tmp_path / "hg19.fa", {"chr1": "".join(seq)})
 
     gvcf_body = (
         "chr1\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=35\tGT:MIN_DP:GQ\t0/0:30:50\n"
@@ -293,22 +341,16 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
 
     chr1_seq = "ACGTACGTACGTACGTACGT" + ("A" * 40)
     chry_seq = "GATCACAGGTCTATCACCCT"
-    ref = write_fasta(library / "hg19.fa", {"chr1": chr1_seq, "chrY": chry_seq})
+    ref = _fast_write_fasta(library / "hg19.fa", {"chr1": chr1_seq, "chrY": chry_seq})
     # Test targets:
     # - rsDelAnchor at chr1:9 (immediately left of chr1:10 'D' het-del -> -- per #1249)
     # - rs1 at chr1:1 ('A' -> AA)
     # - rsY at chrY:5 (chrY is all-N in female dfna -> retained as '--' with absent_contig)
-    plain_tab = tmp_path / "targets.tab"
-    plain_tab.write_text(
-        "chr1\t1\trs1\nchr1\t9\trsDelAnchor\nchrY\t5\trsY\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    tab = tmp_path / "targets.tab.gz"
-    with tab.open("wb") as out_f:
-        run_command(["bgzip", "-c", str(plain_tab)], stdout=out_f)
-    run_command(
-        ["tabix", "-s", "1", "-b", "2", "-e", "2", str(tab)], capture_output=True
+    tab = Path(
+        fast_tabix_tsv(
+            tmp_path / "targets.tab.gz",
+            "chr1\t1\trs1\nchr1\t9\trsDelAnchor\nchrY\t5\trsY\n",
+        )
     )
     (head_dir / "23andMe_V4.txt").write_text(
         "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8", newline="\n"
@@ -377,7 +419,7 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
     assert calls2.get("rsDelAnchor", "--") == "--"
 
     # Build / length mismatch between .dfna and --ref must raise cleanly.
-    wrong_ref = write_fasta(
+    wrong_ref = _fast_write_fasta(
         tmp_path / "wrong_ref.fa", {"chr1": "ACGT" * 25, "chrY": chry_seq}
     )
     bad = api.microarray.generate(

@@ -22,23 +22,34 @@ import pytest
 
 from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 DAEMON_DIR = ROOT / "daemon"
-# Capture host Go cache locations before pytest's session home isolation runs so
-# ``go build`` stays offline and reuses the warm build/module cache (<1s).
-_GO_ENV_KEYS = (
-    "HOME",
-    "USERPROFILE",
-    "XDG_CACHE_HOME",
-    "GOPATH",
-    "GOMODCACHE",
-    "GOCACHE",
-)
-_HOST_GO_ENV: dict[str, str | None] = {key: os.environ.get(key) for key in _GO_ENV_KEYS}
+
+
+def _detect_readonly_gomodcache() -> str | None:
+    explicit = os.environ.get("GOMODCACHE")
+    if explicit:
+        return explicit
+    gopath = os.environ.get("GOPATH")
+    if gopath:
+        return str(Path(gopath.split(os.pathsep)[0]) / "pkg" / "mod")
+    host_home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if host_home:
+        candidate = Path(host_home) / "go" / "pkg" / "mod"
+        if candidate.is_dir():
+            return str(candidate)
+    return None
+
+
+# Capture only the read-only module cache path before pytest isolates HOME;
+# build outputs always write into the run-scoped GOCACHE under tmp_path_factory.
+_READONLY_GOMODCACHE: str | None = _detect_readonly_gomodcache()
 _PREPARED_DAEMON_ENV = "WGSEXTRACTD_BIN"
 
 
@@ -172,30 +183,66 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
         pytest.skip(f"Go toolchain unavailable and {_PREPARED_DAEMON_ENV} is not set")
 
     binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    dest = tmp_path_factory.mktemp("wgsextractd-bin") / binary_name
-    build_env = {**os.environ, "CGO_ENABLED": "0", "GOPROXY": "off"}
-    for key, value in _HOST_GO_ENV.items():
-        if value is None:
-            build_env.pop(key, None)
-        else:
-            build_env[key] = value
-    result = subprocess.run(
-        [go_bin, "build", "-o", str(dest), "./cmd/wgsextractd"],
-        cwd=DAEMON_DIR,
-        env=build_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if result.returncode == 0 and dest.is_file():
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "serve-go-engine-bin")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    dest = cache_dir / binary_name
+    ready_marker = cache_dir / ".ready"
+    if ready_marker.is_file() and dest.is_file():
         return dest
-    stderr = result.stderr.strip()
-    if "disabled by GOPROXY=off" in stderr:
-        pytest.skip(f"Go module cache is not prepared offline: {stderr}")
-    pytest.fail(
-        f"go build ./cmd/wgsextractd failed (exit {result.returncode}):\n{stderr}"
-    )
+
+    with build_lock(str(cache_dir / ".build.lock")):
+        if ready_marker.is_file() and dest.is_file():
+            return dest
+        staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
+        gocache = cache_dir / "gocache"
+        gomodcache = cache_dir / "gomodcache"
+        gocache.mkdir(parents=True, exist_ok=True)
+        gomodcache.mkdir(parents=True, exist_ok=True)
+        goproxy = "off"
+        if _READONLY_GOMODCACHE:
+            download_dir = Path(_READONLY_GOMODCACHE) / "cache" / "download"
+            if download_dir.is_dir():
+                goproxy = download_dir.resolve().as_uri()
+        build_env = {
+            **os.environ,
+            "CGO_ENABLED": "0",
+            "GOPROXY": goproxy,
+            "GOSUMDB": "off",
+            "GOCACHE": str(gocache),
+            "GOMODCACHE": str(gomodcache),
+        }
+        result = subprocess.run(
+            [go_bin, "build", "-o", str(staged), "./cmd/wgsextractd"],
+            cwd=DAEMON_DIR,
+            env=build_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if result.returncode == 0 and staged.is_file():
+            staged.replace(dest)
+            ready_marker.write_bytes(b"ok\n")
+            return dest
+        staged.unlink(missing_ok=True)
+        stderr = result.stderr.strip()
+        if "disabled by GOPROXY=off" in stderr or (
+            goproxy.startswith("file://")
+            and "reading file://" in stderr
+            and any(
+                token in stderr.lower()
+                for token in (
+                    "no such file or directory",
+                    "cannot find the file",
+                    "cannot find the path",
+                    "file does not exist",
+                )
+            )
+        ):
+            pytest.skip(f"Go module cache is not prepared offline: {stderr}")
+        pytest.fail(
+            f"go build ./cmd/wgsextractd failed (exit {result.returncode}):\n{stderr}"
+        )
 
 
 def test_serve_rejects_removed_engine_and_stdio_mcp_flags() -> None:
@@ -936,16 +983,19 @@ def test_serve_engine_go_forced_parent_death_stops_daemon(
         proc.kill()
         proc.wait(timeout=5)
 
+        def _child_alive(child: psutil.Process) -> bool:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                return bool(
+                    child.is_running() and child.status() != psutil.STATUS_ZOMBIE
+                )
+            return False
+
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
-            alive = [
-                child
-                for child in daemon_children
-                if child.is_running() and child.status() != psutil.STATUS_ZOMBIE
-            ]
+            alive = [child for child in daemon_children if _child_alive(child)]
             if not alive:
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)
         else:
             pytest.fail(
                 f"wgsextractd survived forced parent death: {[c.pid for c in alive]}"
@@ -1043,7 +1093,7 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
             assert st == 200, deep_view
             if deep_view["state"] != "running":
                 break
-            time.sleep(0.03)
+            time.sleep(0.01)
         assert deep_view["state"] == "done", deep_view
         [deep_prop] = deep_view["plan"]["entries"]
 

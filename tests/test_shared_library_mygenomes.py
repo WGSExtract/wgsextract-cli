@@ -2,30 +2,24 @@
 
 from __future__ import annotations
 
-import io
 import json
-import sys
-from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 from urllib.parse import urlencode
 
+import pytest
+
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.server_helpers import _choice, _inventory, _serve
-from wgsextract_cli.main import main
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.library_mygenomes import canonical_dir, canonical_file
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 
 def _cli(*argv: str) -> tuple[int, dict[str, Any]]:
-    out = io.StringIO()
-    code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
-        try:
-            main()
-        except SystemExit as exc:
-            code = int(exc.code or 0)
-    text = out.getvalue()
+    code, text, _ = run_cli_in_process(argv)
     return code, (json.loads(text) if text.strip().startswith("{") else {})
 
 
