@@ -273,9 +273,13 @@ class _SpawnWorker:
 
     def recv(self, timeout: float = 20.0) -> Any:
         try:
-            if not self._conn.poll(timeout):
-                self.discard()
-                raise TimeoutError(f"spawn worker did not reply within {timeout}s")
+            ready = self._conn.poll(timeout)
+        except (EOFError, BrokenPipeError, OSError) as exc:
+            self._fail_pipe(exc)
+        if not ready:
+            self.discard()
+            raise TimeoutError(f"spawn worker did not reply within {timeout}s")
+        try:
             return self._conn.recv()
         except (EOFError, BrokenPipeError, OSError) as exc:
             self._fail_pipe(exc)
