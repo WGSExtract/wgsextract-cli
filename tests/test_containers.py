@@ -20,6 +20,10 @@ from .fake_tools import FakeDocker, require_bare_name_fakes
 # `events` reports an OOM kill once it is running; `kill` stops it.
 FAKE_DOCKER = """#!/bin/sh
 state="$(dirname "$0")"
+check_pid() {
+  case "$1" in ""|*[!0-9]*) exit 2;; esac
+  [ "$1" -ge 2 ] 2>/dev/null && [ "$1" -le 2147483647 ] 2>/dev/null || exit 2
+}
 case "$1" in
   run)
     while [ "$1" != "--name" ]; do shift; done
@@ -28,25 +32,29 @@ case "$1" in
     else
       printf '%s\\n' "$2" > "$state/running"
     fi
-    printf '%s\\n' $$ > "$state/run.pid"
+    printf '%s\\n' $$ > "$state/run.pid.tmp" && mv "$state/run.pid.tmp" "$state/run.pid"
     exec sleep 60 ;;
   events)
     [ -e "$state/no-oom" ] && exec sleep 60
     if [ -e "$state/oom-on-shutdown" ]; then
-      trap 'echo oom; exit' TERM
+      sleep 60 & sleep_pid=$!
+      trap 'check_pid "$sleep_pid"; kill "$sleep_pid" 2>/dev/null || true; wait "$sleep_pid" 2>/dev/null || true; echo oom; exit 0' TERM
       touch "$state/events-ready"
-      while :; do sleep 0.05; done
+      wait "$sleep_pid"
+      exit 0
     fi
-    while [ ! -e "$state/run.pid" ]; do sleep 0.05; done
+    while [ ! -e "$state/run.pid" ]; do sleep 0.005; done
     echo oom
     exec sleep 60 ;;
   kill)
-    sleep 0.1
     [ -e "$state/running" ] || exit 1
     [ "$2" = "$(cat "$state/running")" ] || exit 1
     mv "$state/running" "$state/killed"
-    [ -e "$state/no-oom" ] || [ -e "$state/oom-on-shutdown" ] ||
-      kill "$(cat "$state/run.pid")" ;;
+    if [ ! -e "$state/no-oom" ] && [ ! -e "$state/oom-on-shutdown" ]; then
+      pid="$(cat "$state/run.pid")"
+      check_pid "$pid"
+      kill "$pid"
+    fi ;;
   rm)
     [ "$2" = "-f" ] && [ "$3" = "$(cat "$state/created")" ] || exit 1
     if [ -e "$state/refuse-removal" ]; then
@@ -54,6 +62,9 @@ case "$1" in
       exit 1
     fi
     mv "$state/created" "$state/removed" ;;
+  *)
+    printf 'unexpected docker subcommand: %s\\n' "$1" >&2
+    exit 2 ;;
 esac
 """
 
@@ -80,12 +91,11 @@ def test_oom_kill_stops_a_hung_container_with_the_given_error(docker):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
 def test_other_failures_keep_their_error(docker, monkeypatch):
-    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.1)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.02)
     (docker / "no-oom").touch()
 
     def stop_run():
-        while not (docker / "run.pid").exists():
-            time.sleep(0.05)
+        wait_for_file(docker / "run.pid")
         from wgsextract_cli.core.process_registry import safe_kill_pid
 
         safe_kill_pid(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
@@ -173,7 +183,7 @@ def test_issue_1207_oom_stops_container_with_refusing_registry(docker):
 def wait_for_file(path):
     deadline = time.monotonic() + 10
     while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
+        time.sleep(0.002)
     assert path.exists(), path
 
 

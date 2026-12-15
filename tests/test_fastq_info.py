@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import FastqInfoParams, InfoParams
@@ -17,12 +18,17 @@ from wgsextract_cli.core.input_kinds import input_kind
 SEQ, QUAL = "ACGTACGTACGTACGTACGT", "IIIIIIIIIIIIIIIIIIII"
 
 
+@pytest.fixture(autouse=True)
+def _cached_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
 def _read(lane: int, n: int, mate: int, flowcell: str = "HFLOWCELL") -> str:
     return f"@A00123:8:{flowcell}:{lane}:1101:{1000 + n}:2000 {mate}:N:0:ACGT\n{SEQ}\n+\n{QUAL}\n"
 
 
 def _fastq(path: Path, reads: list[str]) -> Path:
-    path.write_bytes(gzip.compress("".join(reads).encode()))
+    path.write_bytes(gzip.compress("".join(reads).encode(), compresslevel=1))
     return path
 
 
@@ -214,8 +220,9 @@ def test_base_total_is_not_rounded_through_the_mean(tmp_path):
 def test_a_highly_compressible_fastq_is_reported_as_estimated(tmp_path):
     # PR #1937 review: under 4 MiB compressed but over the 16 MiB decoded
     # sample, so its count is extrapolated.
-    record = f"@r\n{'A' * 1000}\n+\n{'I' * 1000}\n"
-    path = _fastq(tmp_path / "big.fastq.gz", [record] * 20_000)
+    record = f"@r\n{'A' * 200}\n+\n{'I' * 200}\n".encode()
+    path = tmp_path / "big.fastq.gz"
+    path.write_bytes(gzip.compress(record * 45_000, compresslevel=1))
     assert path.stat().st_size < 4 << 20
     details = api.fastq.info(FastqInfoParams(input=path)).details
     assert details["estimated"] and details["files"][0]["estimated"]
