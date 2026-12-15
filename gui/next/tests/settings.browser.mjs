@@ -54,6 +54,20 @@ async function waitForApiResponse(page, url, pathname, trigger) {
   return await response;
 }
 
+async function pauseClockNow(page) {
+  let leadMs = 250;
+  while (true) {
+    const target = (await page.evaluate(() => Date.now())) + leadMs;
+    try {
+      await page.clock.pauseAt(target);
+      return target;
+    } catch (error) {
+      if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      leadMs *= 2;
+    }
+  }
+}
+
 async function advanceClockForApiResponse(page, url, pathname, advanceMs, maxBudgetMs, trigger) {
   assert.ok(advanceMs <= maxBudgetMs, `Clock advance ${advanceMs}ms exceeds budget ${maxBudgetMs}ms for ${pathname}`);
   const origin = new URL(url).origin;
@@ -61,16 +75,28 @@ async function advanceClockForApiResponse(page, url, pathname, advanceMs, maxBud
     const parsed = new URL(targetUrl);
     return parsed.origin === origin && parsed.pathname === pathname;
   };
+  let startedRequest;
   const requestWaiter = page.waitForRequest((request) => matches(request.url()));
   requestWaiter.catch(() => {});
-  const responseWaiter = page.waitForResponse((response) => matches(response.url()));
-  responseWaiter.catch(() => {});
-  if (trigger) await trigger();
-  await page.clock.fastForward(advanceMs);
-  const startedRequest = await requestWaiter;
-  assert.equal(new URL(startedRequest.url()).origin, origin);
-  assert.equal(new URL(startedRequest.url()).pathname, pathname);
-  return await responseWaiter;
+  const pausedAt = await pauseClockNow(page);
+  const deadline = pausedAt + maxBudgetMs;
+  try {
+    if (trigger) await trigger();
+    await page.clock.fastForward(advanceMs);
+    startedRequest = await requestWaiter;
+    const virtualNow = await page.evaluate(() => Date.now());
+    assert.ok(
+      virtualNow <= deadline,
+      `Expected ${pathname} request to start by virtual time ${deadline}ms, got ${virtualNow}ms`
+    );
+  } finally {
+    await page.clock.resume();
+  }
+  const response = await startedRequest.response();
+  assert.ok(response, `Expected response for ${pathname}`);
+  assert.equal(new URL(response.url()).origin, origin);
+  assert.equal(new URL(response.url()).pathname, pathname);
+  return response;
 }
 
 async function setupBrowser(t, network, options = {}) {
@@ -1081,7 +1107,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       }
     );
     await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ status: 404 }));
-    const passiveJobs = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/next/jobs");
+    const previewOrigin = new URL(url).origin;
+    const passiveJobs = page.waitForRequest((request) => {
+      const parsed = new URL(request.url());
+      return parsed.origin === previewOrigin && parsed.pathname === "/api/next/jobs";
+    });
     passiveJobs.catch(() => {});
     await page.route("**/api/**", async (route) => {
       const request = route.request();
@@ -1290,10 +1320,14 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const system = theme.getByRole("radio", { name: "System" });
     await system.focus();
     await system.press("ArrowRight");
-    const savedTheme = page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/state/save") && response.request().postDataJSON().state.colorTheme === "dark"
-    );
+    const savedTheme = page.waitForResponse((response) => {
+      const parsed = new URL(response.url());
+      return (
+        parsed.origin === previewOrigin &&
+        parsed.pathname === "/api/state/save" &&
+        response.request().postDataJSON().state.colorTheme === "dark"
+      );
+    });
     savedTheme.catch(() => {});
     await theme.getByRole("radio", { name: "Light" }).press("ArrowRight");
     await page.screenshot({ path: `${output}/settings-dark.png` });

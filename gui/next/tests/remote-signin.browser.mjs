@@ -8,7 +8,7 @@ const SUITE_CONCURRENCY = Math.min(4, Math.max(2, availableParallelism()));
 
 let sharedUrl;
 let sharedBrowser;
-let remoteDocumentCache;
+const remoteDocumentCache = new Map();
 
 async function openPage(t, options = {}) {
   const context = await sharedBrowser.newContext(options);
@@ -45,6 +45,20 @@ async function waitForApiResponse(page, url, pathname, trigger) {
   return await response;
 }
 
+async function pauseClockNow(page) {
+  let leadMs = 250;
+  while (true) {
+    const target = (await page.evaluate(() => Date.now())) + leadMs;
+    try {
+      await page.clock.pauseAt(target);
+      return target;
+    } catch (error) {
+      if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      leadMs *= 2;
+    }
+  }
+}
+
 async function advanceClockForApiResponse(page, url, pathname, advanceMs, maxBudgetMs) {
   assert.ok(advanceMs <= maxBudgetMs, `Clock advance ${advanceMs}ms exceeds budget ${maxBudgetMs}ms for ${pathname}`);
   const origin = new URL(url).origin;
@@ -52,37 +66,52 @@ async function advanceClockForApiResponse(page, url, pathname, advanceMs, maxBud
     const parsed = new URL(targetUrl);
     return parsed.origin === origin && parsed.pathname === pathname;
   };
+  let startedRequest;
   const requestWaiter = page.waitForRequest((request) => matches(request.url()));
   requestWaiter.catch(() => {});
-  const responseWaiter = page.waitForResponse((response) => matches(response.url()));
-  responseWaiter.catch(() => {});
-  await page.clock.fastForward(advanceMs);
-  const startedRequest = await requestWaiter;
-  assert.equal(new URL(startedRequest.url()).origin, origin);
-  assert.equal(new URL(startedRequest.url()).pathname, pathname);
-  return await responseWaiter;
-}
-
-async function getRemoteDocument(url) {
-  if (!remoteDocumentCache) {
-    remoteDocumentCache = (async () => {
-      const response = await fetch(`${url}/next/`);
-      assert.equal(response.ok, true, `Failed to fetch remote preview document: HTTP ${response.status}`);
-      const html = (await response.text()).replace(
-        '<meta name="gfc-api-token" content="">',
-        '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
-      );
-      return {
-        status: response.status,
-        contentType: response.headers.get("content-type") ?? "text/html; charset=utf-8",
-        body: html,
-      };
-    })();
+  const baseTime = await page.evaluate(() => Date.now());
+  const deadline = baseTime + maxBudgetMs;
+  const pausedAt = await pauseClockNow(page);
+  try {
+    const remainingMs = Math.max(0, baseTime + advanceMs - pausedAt);
+    if (remainingMs > 0) await page.clock.fastForward(remainingMs);
+    startedRequest = await requestWaiter;
+    const virtualNow = await page.evaluate(() => Date.now());
+    assert.ok(
+      virtualNow <= deadline,
+      `Expected ${pathname} request to start by virtual time ${deadline}ms, got ${virtualNow}ms`
+    );
+  } finally {
+    await page.clock.resume();
   }
-  return await remoteDocumentCache;
+  const response = await startedRequest.response();
+  assert.ok(response, `Expected response for ${pathname}`);
+  assert.equal(new URL(response.url()).origin, origin);
+  assert.equal(new URL(response.url()).pathname, pathname);
+  return response;
 }
 
-async function routeRemoteDocuments(page, url) {
+async function fetchRemoteDocument(route) {
+  const response = await route.fetch();
+  assert.equal(
+    response.status(),
+    200,
+    `Expected HTTP 200 for remote document ${route.request().url()}, got ${response.status()}`
+  );
+  const html = (await response.text()).replace(
+    '<meta name="gfc-api-token" content="">',
+    '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
+  );
+  const headers = { ...response.headers() };
+  delete headers["content-length"];
+  return {
+    status: response.status(),
+    headers,
+    body: html,
+  };
+}
+
+async function routeRemoteDocuments(page, url, { cache = true } = {}) {
   await page.route(
     (reqUrl) => {
       if (reqUrl.origin !== url) return false;
@@ -95,8 +124,21 @@ async function routeRemoteDocuments(page, url) {
     },
     async (route) => {
       if (route.request().resourceType() !== "document") return route.continue();
-      const documentResponse = await getRemoteDocument(url);
-      await route.fulfill(documentResponse);
+      if (!cache) {
+        await route.fulfill(await fetchRemoteDocument(route));
+        return;
+      }
+      const { pathname, search } = new URL(route.request().url());
+      const key = `${pathname}${search}`;
+      let pending = remoteDocumentCache.get(key);
+      if (!pending) {
+        pending = fetchRemoteDocument(route).catch((error) => {
+          remoteDocumentCache.delete(key);
+          throw error;
+        });
+        remoteDocumentCache.set(key, pending);
+      }
+      await route.fulfill(await pending);
     }
   );
 }
@@ -201,7 +243,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       }
       sharedUrl = previewResult.value;
       sharedBrowser = browserResult.value;
-      remoteDocumentCache = undefined;
+      remoteDocumentCache.clear();
     } finally {
       t.signal.removeEventListener("abort", onAbort);
     }
@@ -219,7 +261,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
     }
     sharedUrl = undefined;
     sharedBrowser = undefined;
-    remoteDocumentCache = undefined;
+    remoteDocumentCache.clear();
     suiteAbort.abort();
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, "Remote sign-in suite teardown failed");
@@ -617,7 +659,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       };
       const aliceCanonical = `/next/people/alice-${slugFor("alice")}`;
 
-      await routeRemoteDocuments(page, url);
+      await routeRemoteDocuments(page, url, { cache: false });
 
       await page.route("**/api/remote-access/status", (route) =>
         route.fulfill({
