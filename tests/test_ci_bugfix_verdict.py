@@ -15,7 +15,6 @@ from scripts.ci_bugfix_verdict import (
     combine_test_runs,
     evaluate_red_green,
     parse_junit,
-    parse_junit_runner_errors,
 )
 
 CI_POLICY = True
@@ -41,6 +40,8 @@ def test_2290_parse_junit_keeps_fixture_errors_that_mention_collection(
 def test_2290_parse_junit_excludes_xdist_worker_crash_from_red_and_fails_as_parent_error(
     tmp_path: Path,
 ) -> None:
+    from scripts.ci_bugfix_verdict import parse_junit_runner_errors
+
     report = tmp_path / "crash.xml"
     report.write_text(
         "<testsuite>"
