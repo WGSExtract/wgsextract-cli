@@ -340,6 +340,68 @@ test("#2722: watchBundle clears lastSnapshot after unreadable-snapshot notificat
   }
 });
 
+test("#2722: watchBundle hashes symlinked regular-file contents and tolerates cyclic symlinks", async (t) => {
+  const { symlink } = await import("node:fs/promises");
+  const root = await mkdtemp(path.join(tmpdir(), "wgsextract-dev-symlink-"));
+  const targetDir = path.join(root, ".source");
+  const targetFile = path.join(targetDir, "page.json");
+  const linkFile = path.join(root, "page.json");
+  const loopLink = path.join(root, "loop.json");
+  await mkdir(targetDir, { recursive: true });
+  await writeFile(targetFile, '{"v":1}\n');
+  try {
+    await symlink(targetFile, linkFile);
+    await symlink(loopLink, loopLink);
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    if (error && (error.code === "EPERM" || error.code === "EACCES")) {
+      t.skip("symlink creation requires elevated privilege on this host");
+      return;
+    }
+    throw error;
+  }
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let listener;
+  const watcher = watchBundle(root, () => {
+    changes += 1;
+  }, {
+    debounceMs: 100,
+    watchImpl: (_dir, _opts, fn) => {
+      listener = fn;
+      return {
+        on() {
+          return this;
+        },
+        close() {},
+      };
+    },
+  });
+  let changes = 0;
+
+  try {
+    assert.ok(listener);
+    // Identical target content -> deduplicated (0 reloads).
+    listener("change", "page.json");
+    t.mock.timers.tick(100);
+    assert.equal(changes, 0);
+
+    // Editing the symlinked target file changes the digest -> triggers reload.
+    await writeFile(targetFile, '{"v":2}\n');
+    listener("change", "page.json");
+    t.mock.timers.tick(100);
+    assert.equal(changes, 1);
+
+    // Delayed duplicate notification after the edit -> deduplicated.
+    listener("change", "page.json");
+    t.mock.timers.tick(100);
+    assert.equal(changes, 1);
+  } finally {
+    watcher.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("defaultDesktopDaemonArgs supplies --app-support-dir unless storage flags are already explicit", () => {
   const env = { XDG_DATA_HOME: "/tmp/xdg-data", WGSEXTRACT_GUI_APP_DATA_NAME: "wgsextract-gui-dev-smoke" };
   const expectedSupport = defaultAppSupportDir(env, "linux");

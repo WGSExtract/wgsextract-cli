@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, watch } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, statSync, watch } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,18 @@ function trySnapshotBundle(bundleDir) {
           hash.update(`l\0${relPath}\0${readlinkSync(fullPath)}\n`);
         } catch (error) {
           return classifyEntryError(error);
+        }
+        try {
+          const targetStat = statSync(fullPath);
+          if (targetStat.isFile()) {
+            hashFileInto(hash, `lt:${relPath}`, fullPath, chunk);
+          }
+        } catch (error) {
+          if (error && (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "ENOTDIR")) {
+            hash.update(`lb\0${relPath}\0${error.code}\n`);
+          } else {
+            return classifyEntryError(error);
+          }
         }
       } else if (stat.isFile()) {
         try {
