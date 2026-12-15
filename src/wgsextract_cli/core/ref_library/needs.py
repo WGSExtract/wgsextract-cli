@@ -798,7 +798,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         for idx, tree_id in enumerate(tree_ids)
         if tree_id in trees.MANIFEST["trees"]
         and not all(
-            _files_cached(asset.extract_root, asset.files)
+            trees.asset_cached(asset)
             for asset in trees.tree_download_assets(
                 tree_id, build, library, use_panel=(idx > 0 or primary_use_panel)
             )

@@ -3765,6 +3765,7 @@
 "next.library.repair.bam" = "Indice BAM (.bai)"  # i18n-source-hash:47b4b87c
 "next.library.repair.bgzf" = "%{name}.gz et son index (.tbi ou .csi) à côté de l'original"  # i18n-source-hash:df8a2a81
 "next.library.repair.confirmCopy" = "Créer une copie compressée ?"  # i18n-source-hash:bc5a9217
+"next.library.repair.confirmRebuild" = "Reconstruire l’index de ce fichier ?"  # i18n-source-hash:f927aa11
 "next.library.repair.confirmSort" = "Trier et indexer ce VCF ?"  # i18n-source-hash:8c46449a
 "next.library.repair.copyDisclosure" = "Les nouvelles copies compressées et les index sont enregistrés à côté de vos fichiers. Les originaux ne sont pas modifiés."  # i18n-source-hash:d32400e5
 "next.library.repair.copyQueued" = "Copie et index ajoutés à la file d’attente."  # i18n-source-hash:1b74a5ee
@@ -3781,8 +3782,15 @@
 "next.library.repair.newIndex" = "%{index} à côté de ce fichier"  # i18n-source-hash:7366ec58
 "next.library.repair.queueCopy" = "Mettre la copie et l’index en file d’attente"  # i18n-source-hash:84b6bbaf
 "next.library.repair.queueSort" = "Trier et indexer"  # i18n-source-hash:2cafb60d
+"next.library.repair.rebuildHelp" = "Cela remplace l’index obsolète à côté du fichier sur cet ordinateur. Le fichier de génome n’est pas modifié."  # i18n-source-hash:837c7e1f
+"next.library.repair.rebuildRun" = "Reconstruire l’index"  # i18n-source-hash:848ded75
 "next.library.repair.reviewCopy" = "Vérifier la copie compressée…"  # i18n-source-hash:f9670f6f
+"next.library.repair.reviewRebuild" = "Reconstruire l’index…"  # i18n-source-hash:c4648608
 "next.library.repair.reviewSort" = "Trier et indexer…"  # i18n-source-hash:cc197d3d
+"next.library.repair.runFailed" = "Impossible de démarrer cette réparation. Vérifiez le fichier et son dossier, puis réessayez."  # i18n-source-hash:9ea3ba42
+"next.library.repair.runFinishedFailed" = "La tâche de réparation n’a pas abouti. Ouvrez le journal de la tâche pour vérifier ce qui s’est passé."  # i18n-source-hash:e0dfe0a7
+"next.library.repair.runQueued" = "Tâche de réparation mise en file d’attente."  # i18n-source-hash:45d696f8
+"next.library.repair.runUncertain" = "Impossible de confirmer le démarrage de la tâche de réparation."  # i18n-source-hash:9d16ee6c
 "next.library.repair.sortQueued" = "Tri et indexation mis en file d’attente."  # i18n-source-hash:7529e15e
 "next.library.repair.sortVcf" = "%{name} et son index (.tbi ou .csi) à côté de l'original"  # i18n-source-hash:bd683798
 "next.library.repair.variant" = "Indice de variation (.tbi ou .csi)"  # i18n-source-hash:3c5c4b4d

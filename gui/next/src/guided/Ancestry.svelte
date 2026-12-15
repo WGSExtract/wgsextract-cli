@@ -140,11 +140,13 @@
         ? alignment
           ? "reads/sort"
           : "vcf/sort"
-        : genome.readiness?.index === "missing"
-          ? alignment
-            ? "reads/index"
-            : "vcf/index"
-          : undefined;
+        : genome.readiness?.quick_compress
+          ? "vcf/compress"
+          : genome.readiness?.index === "missing" || genome.readiness?.index === "stale"
+            ? alignment
+              ? "reads/index"
+              : "vcf/index"
+            : undefined;
     if (op) return toolTaskHref("sort-index", { op, person, file: genome });
     if (genome.ref && referenceIssue(genome)) return referenceHref(genome.ref);
     return personHref(person);

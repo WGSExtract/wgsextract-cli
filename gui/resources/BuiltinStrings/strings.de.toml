@@ -3765,6 +3765,7 @@
 "next.library.repair.bam" = "BAM-Index (.bai)"  # i18n-source-hash:47b4b87c
 "next.library.repair.bgzf" = "%{name}.gz und sein Index (.tbi oder.csi) neben dem Original"  # i18n-source-hash:df8a2a81
 "next.library.repair.confirmCopy" = "Eine komprimierte Kopie erstellen?"  # i18n-source-hash:bc5a9217
+"next.library.repair.confirmRebuild" = "Index für diese Datei neu erstellen?"  # i18n-source-hash:f927aa11
 "next.library.repair.confirmSort" = "Dieses VCF sortieren und indizieren?"  # i18n-source-hash:8c46449a
 "next.library.repair.copyDisclosure" = "Neue komprimierte Kopien und Indizes werden neben Ihren Dateien gespeichert. Die Originale werden nicht verändert."  # i18n-source-hash:d32400e5
 "next.library.repair.copyQueued" = "Kopie und Index wurden in die Warteschlange gestellt."  # i18n-source-hash:1b74a5ee
@@ -3781,8 +3782,15 @@
 "next.library.repair.newIndex" = "%{index} neben dieser Datei"  # i18n-source-hash:7366ec58
 "next.library.repair.queueCopy" = "Kopie und Index einreihen"  # i18n-source-hash:84b6bbaf
 "next.library.repair.queueSort" = "Sortieren und indizieren"  # i18n-source-hash:2cafb60d
+"next.library.repair.rebuildHelp" = "Dies ersetzt den veralteten Index neben der Datei auf diesem Computer. Die Genomdatei wird nicht verändert."  # i18n-source-hash:837c7e1f
+"next.library.repair.rebuildRun" = "Index neu erstellen"  # i18n-source-hash:848ded75
 "next.library.repair.reviewCopy" = "Komprimierte Kopie prüfen…"  # i18n-source-hash:f9670f6f
+"next.library.repair.reviewRebuild" = "Index neu erstellen…"  # i18n-source-hash:c4648608
 "next.library.repair.reviewSort" = "Sortieren und indizieren…"  # i18n-source-hash:cc197d3d
+"next.library.repair.runFailed" = "Diese Reparatur konnte nicht gestartet werden. Prüfen Sie Datei und Ordner und versuchen Sie es erneut."  # i18n-source-hash:9ea3ba42
+"next.library.repair.runFinishedFailed" = "Der Reparaturauftrag wurde nicht abgeschlossen. Öffnen Sie das Auftragsprotokoll, um die Ursache zu prüfen."  # i18n-source-hash:e0dfe0a7
+"next.library.repair.runQueued" = "Reparaturauftrag eingereiht."  # i18n-source-hash:45d696f8
+"next.library.repair.runUncertain" = "Der Start des Reparaturauftrags konnte nicht bestätigt werden."  # i18n-source-hash:9d16ee6c
 "next.library.repair.sortQueued" = "Sortieren und Indizieren eingereiht."  # i18n-source-hash:7529e15e
 "next.library.repair.sortVcf" = "%{name} und sein Index (.tbi oder .csi) neben dem Original"  # i18n-source-hash:bd683798
 "next.library.repair.variant" = "Variantenindex (.tbi oder.csi)"  # i18n-source-hash:3c5c4b4d

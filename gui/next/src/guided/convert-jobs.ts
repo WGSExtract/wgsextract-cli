@@ -13,7 +13,7 @@ export type TrackConversion = (key: string, id: string, status?: JobStatus, scop
 export type ConvertSubmission =
   | { state: "pending" }
   | { state: "uncertain"; id: string; params: ConversionParameters }
-  | { state: "rejected"; code?: string }
+  | { state: "rejected"; code?: string; field?: string; path?: string }
   | { state: "submitted"; id: string; status?: JobStatus; statusUnavailable?: boolean; scoped?: boolean }
   | undefined;
 

@@ -205,7 +205,12 @@
       submissions.set(
         key,
         rejected
-          ? { state: "rejected", code: error.code }
+          ? {
+              state: "rejected",
+              code: error.code,
+              ...(error.field ? { field: error.field } : {}),
+              ...(error.path ? { path: error.path } : {}),
+            }
           : { state: "uncertain", id: attempt.id, params: attempt.params, origin: attempt.origin }
       );
     }
@@ -370,11 +375,17 @@
       <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
     {:else if submission?.state === "rejected"}
       <FailureNotice
-        diagnostic={submission.code ? { code: submission.code } : undefined}
+        diagnostic={submission.code
+          ? {
+              code: submission.code,
+              ...(submission.field && submission.path ? { field: submission.field, path: submission.path } : {}),
+            }
+          : undefined}
         fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
         op={hirisplexOp}
         announce="alert"
         inline
+        onFolderAllowed={() => checks.recheck()}
       />
     {/if}
     <Preflight check={checks} op={hirisplexOp} part="notices" allowDownloads={false} />

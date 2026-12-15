@@ -1,4 +1,5 @@
 import type { Person } from "../library.ts";
+import type { Diagnostic } from "../tools/api.ts";
 import type { Params } from "../tools/schema.ts";
 
 export type BatchPerson = Pick<Person, "id" | "name" | "avatar">;
@@ -18,7 +19,8 @@ export type BatchEligibility =
       query?: boolean;
       prepare?: (control: BatchPreparation) => Promise<void>;
     }
-  | { kind: "decision" | "redundant"; reason: string };
+  | { kind: "decision"; reason: string; diagnostic?: Partial<Diagnostic> }
+  | { kind: "redundant"; reason: string };
 
 export interface BatchItem {
   id: string;

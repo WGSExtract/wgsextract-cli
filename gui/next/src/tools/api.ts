@@ -2,7 +2,12 @@ import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
-import type { OnlineOnlyApproval, Progress } from "../jobs/api.ts";
+import {
+  readOnlineOnlyDisclosure,
+  type OnlineOnlyApproval,
+  type OnlineOnlyDisclosure,
+  type Progress,
+} from "../jobs/api.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import type { RepairHint } from "../repair.ts";
 
@@ -74,10 +79,12 @@ export interface Capabilities {
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(status: number, code: string, message: string) {
+  readonly onlineOnly?: OnlineOnlyDisclosure;
+  constructor(status: number, code: string, message: string, onlineOnly?: OnlineOnlyDisclosure) {
     super(message);
     this.code = code;
     this.status = status;
+    this.onlineOnly = onlineOnly;
   }
 }
 
@@ -99,8 +106,13 @@ async function request<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const { code, message } = await desktopProblem(response);
-    throw new ApiError(response.status, code ?? "request_failed", message ?? "Could not reach the operation.");
+    const { code, message, onlineOnly } = await desktopProblem(response);
+    throw new ApiError(
+      response.status,
+      code ?? "request_failed",
+      message ?? "Could not reach the operation.",
+      readOnlineOnlyDisclosure(onlineOnly)
+    );
   }
   return desktopJson<T>(response);
 }

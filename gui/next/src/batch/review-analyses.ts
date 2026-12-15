@@ -5,7 +5,8 @@ import { bytes, duration } from "../jobs/format.ts";
 import type { DownloadConsent } from "../jobs/consent.ts";
 import { downloadReference, type DownloadSelection } from "../references/api.ts";
 import { historicYResultNotice, yDnaOperations, type YResultJob } from "../sample-sex.ts";
-import { describe, estimate, newJobId, type Estimate } from "../tools/api.ts";
+import { describe, estimate, newJobId, type Diagnostic, type Estimate } from "../tools/api.ts";
+import { downloadTarget, selectionFor } from "../tools/public-data.ts";
 import {
   analysisItem,
   analyses,
@@ -180,8 +181,8 @@ export async function reviewAnalyses(
             eligibility: { kind: "redundant", reason: t.current },
           },
         };
-      const blocked = (reason: string): { item: BatchItem } => ({
-        item: { ...item, eligibility: { kind: "decision", reason } },
+      const blocked = (reason: string, diagnostic?: Partial<Diagnostic>): { item: BatchItem } => ({
+        item: { ...item, eligibility: { kind: "decision", reason, ...(diagnostic ? { diagnostic } : {}) } },
       });
       const input = eligibility.params.input;
       if (typeof input !== "string") return blocked(t.checkFailed);
@@ -192,16 +193,39 @@ export async function reviewAnalyses(
       );
       if (!check) return blocked(t.checkFailed);
       const genome = missingGenome(analysis, choice, check);
-      if (!check.ready) {
-        const errors = check.diagnostics.filter(({ severity }) => severity !== "warning");
-        if (!genome || !errors.length || errors.some(({ code }) => code !== "reference_unconfirmed")) {
-          return blocked(errors.map(({ message }) => message).join(" ") || t.checkFailed);
-        }
-      }
       const needs: DownloadSelection[] = [
         ...(genome ? [{ kind: "reference" as const, id: genome, label: genome }] : []),
         ...(analysis.ancestryPanel ? [ancestryPanel] : []),
       ];
+      const extraNeeds = new Map<string, DownloadSelection>();
+      if (!check.ready) {
+        const errors = check.diagnostics.filter(({ severity }) => severity !== "warning");
+        const unresolved = errors.filter((diagnostic) => {
+          if (diagnostic.code === "reference_unconfirmed" && genome) return false;
+          const target = downloadTarget(diagnostic);
+          if (target) {
+            if (analysis.ancestryPanel && target.kind === "analysis" && target.id === "ancestry/admixture") {
+              return false;
+            }
+            if (target.kind === "resource" || target.kind === "reference") {
+              extraNeeds.set(`${target.kind}:${target.id}`, selectionFor(target));
+              return false;
+            }
+          }
+          return true;
+        });
+        if (!errors.length || unresolved.length) {
+          return blocked(
+            unresolved.map(({ message }) => message).join(" ") || t.checkFailed,
+            unresolved[0] ?? errors[0]
+          );
+        }
+      }
+      for (const selection of extraNeeds.values()) {
+        if (!needs.some((entry) => entry.kind === selection.kind && entry.id === selection.id)) {
+          needs.push(selection);
+        }
+      }
       let transfers: Transfer[];
       try {
         transfers = (await Promise.all(needs.map(review))).filter((entry) => entry !== undefined);

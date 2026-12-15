@@ -3765,6 +3765,7 @@
 "next.library.repair.bam" = "Índice BAM (.bai)"  # i18n-source-hash:47b4b87c
 "next.library.repair.bgzf" = "%{name}.gz e seu índice (.tbi ou.csi) ao lado do original"  # i18n-source-hash:df8a2a81
 "next.library.repair.confirmCopy" = "Criar uma cópia compactada?"  # i18n-source-hash:bc5a9217
+"next.library.repair.confirmRebuild" = "Reconstruir o índice deste arquivo?"  # i18n-source-hash:f927aa11
 "next.library.repair.confirmSort" = "Ordenar e indexar este VCF?"  # i18n-source-hash:8c46449a
 "next.library.repair.copyDisclosure" = "As novas cópias compactadas e os índices ficam ao lado dos seus arquivos. Os originais não são alterados."  # i18n-source-hash:d32400e5
 "next.library.repair.copyQueued" = "Cópia e índice adicionados à fila."  # i18n-source-hash:1b74a5ee
@@ -3781,8 +3782,15 @@
 "next.library.repair.newIndex" = "%{index} ao lado deste arquivo"  # i18n-source-hash:7366ec58
 "next.library.repair.queueCopy" = "Colocar cópia e índice na fila"  # i18n-source-hash:84b6bbaf
 "next.library.repair.queueSort" = "Ordenar e indexar"  # i18n-source-hash:2cafb60d
+"next.library.repair.rebuildHelp" = "Isso substitui o índice desatualizado ao lado do arquivo neste computador. O arquivo de genoma não é alterado."  # i18n-source-hash:837c7e1f
+"next.library.repair.rebuildRun" = "Reconstruir índice"  # i18n-source-hash:848ded75
 "next.library.repair.reviewCopy" = "Revisar cópia compactada…"  # i18n-source-hash:f9670f6f
+"next.library.repair.reviewRebuild" = "Reconstruir índice…"  # i18n-source-hash:c4648608
 "next.library.repair.reviewSort" = "Ordenar e indexar…"  # i18n-source-hash:cc197d3d
+"next.library.repair.runFailed" = "Não foi possível iniciar este reparo. Verifique o arquivo e a pasta e tente novamente."  # i18n-source-hash:9ea3ba42
+"next.library.repair.runFinishedFailed" = "O trabalho de reparo não foi concluído. Abra o registro do trabalho para verificar o que aconteceu."  # i18n-source-hash:e0dfe0a7
+"next.library.repair.runQueued" = "Trabalho de reparo colocado na fila."  # i18n-source-hash:45d696f8
+"next.library.repair.runUncertain" = "Não foi possível confirmar o início do trabalho de reparo."  # i18n-source-hash:9d16ee6c
 "next.library.repair.sortQueued" = "Ordenação e indexação colocadas na fila."  # i18n-source-hash:7529e15e
 "next.library.repair.sortVcf" = "%{name} e seu índice (.tbi ou .csi) ao lado do original"  # i18n-source-hash:bd683798
 "next.library.repair.variant" = "Índice de variação (.tbi ou.csi)"  # i18n-source-hash:3c5c4b4d

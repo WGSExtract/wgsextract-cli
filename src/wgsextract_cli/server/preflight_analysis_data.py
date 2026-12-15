@@ -167,7 +167,7 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
             for asset in trees.tree_download_assets(
                 tree, build, library, use_panel=use_panel
             )
-            if not _cached(asset.extract_root, asset.files)
+            if not trees.asset_cached(asset)
         )
     return list(dict.fromkeys(missing))
 

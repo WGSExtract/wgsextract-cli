@@ -6,9 +6,12 @@
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import { toolTaskHref } from "../../tasks/routes.ts";
   import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
-  import { fileIssue } from "./model.ts";
+  import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
+  import { canInlineRepair } from "../../tools/inline-repair.ts";
+  import { fileIssue, isAlignment, isVariant } from "./model.ts";
   import { possibleSources } from "./repair-plan.ts";
 
   let {
@@ -83,6 +86,27 @@
     <ul class="fix-list">
       {#each files as file (file.id)}
         {@const sources = possibleSources(file, owner(file.id))}
+        {@const directRepairs =
+          file.readiness?.repairs?.filter(
+            ({ op, params }) =>
+              op === "reads/sort" ||
+              op === "ref/index" ||
+              ((op === "vcf/compress" || op === "vcf/sort") && !params.new_copy)
+          ) ?? []}
+        {@const showAddIndex =
+          (file.readiness?.index === "missing" ||
+            file.readiness?.index === "stale" ||
+            file.readiness?.quick_compress ||
+            file.readiness?.quick_sort) &&
+          !file.readiness.variant_problem &&
+          !file.readiness.index_blocker &&
+          !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
+        {@const showBlockerTool =
+          !showAddIndex &&
+          directRepairs.length === 0 &&
+          Boolean(file.readiness?.index_blocker) &&
+          !file.readiness?.variant_problem &&
+          (isAlignment(file) || isVariant(file))}
         <li>
           <strong class="filename">{file.name}</strong>
           <FailureNotice
@@ -99,39 +123,73 @@
           {#if sources}
             <p>{sources}</p>
           {/if}
-          {#if unlist && (sources || file.readiness?.variant_problem)}
-            <button
-              type="button"
-              class="ui-button"
-              onclick={() => {
-                hide = file;
-                dialog.close();
-              }}
-            >
-              {message("next.ui.routes.fixReview.hide-from-library")}
-            </button>
-          {/if}
-          {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/compress" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
-              {@const action = repairTarget({ repair }, "")}
-              {#if action}
+          <div class="fix-actions">
+            {#if canEdit && !reserved(file.id)}
+              {#each directRepairs as repair (repair.op)}
+                {@const action = repairTarget({ repair }, "")}
+                {#if canInlineRepair(repair)}
+                  <InlineRepairAction {repair} origin={{ surface: "library" }} primary onSubmitted={submitted} />
+                {/if}
+                {#if action}
+                  <a
+                    class="ui-button"
+                    data-size="small"
+                    href={action.href}
+                    onclick={() => {
+                      action.remember?.();
+                      dialog.close();
+                    }}
+                  >
+                    {action.label}
+                  </a>
+                {/if}
+              {/each}
+              {#if showAddIndex}
+                <AddIndex {file} onSubmitted={submitted} />
+              {/if}
+              {#if file.readiness?.fastq_uncompressed}
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={action.href}
-                  onclick={() => {
-                    action.remember?.();
-                    dialog.close();
-                  }}
+                  href={toolTaskHref("merge-fastq", { op: "fastq/merge", file })}
+                  onclick={() => dialog.close()}
                 >
-                  {action.label}
+                  {message("next.data.file-catalog.merge-fastq-files")}
+                </a>
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={toolTaskHref("align", { op: "reads/align", file })}
+                  onclick={() => dialog.close()}
+                >
+                  {message("next.data.catalog.align-fastq")}
                 </a>
               {/if}
-            {/each}
-            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
-              <AddIndex {file} onSubmitted={submitted} />
+              {#if showBlockerTool}
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={toolTaskHref("sort-index", { file })}
+                  onclick={() => dialog.close()}
+                >
+                  {message("next.data.catalog.sort-index")}
+                </a>
+              {/if}
             {/if}
-          {/if}
+            {#if unlist && (sources || file.readiness?.variant_problem || file.readiness?.fastq_uncompressed || file.readiness?.index_blocker || (!showAddIndex && directRepairs.length === 0))}
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                onclick={() => {
+                  hide = file;
+                  dialog.close();
+                }}
+              >
+                {message("next.ui.routes.fixReview.hide-from-library")}
+              </button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
@@ -152,5 +210,15 @@
   }
   p {
     margin: 4px 0 8px;
+  }
+  .fix-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-block-start: 6px;
+  }
+  .fix-actions:empty {
+    display: none;
   }
 </style>

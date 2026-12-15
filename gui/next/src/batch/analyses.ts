@@ -118,7 +118,12 @@ function sourceProblem(analysis: Analysis, file: GenomeFile, path: string) {
   const yBlocked = yDnaEligibility(analysis.op, file).blocked;
   if (yBlocked) return yBlocked;
   if (file.readiness?.variant_problem) return file.readiness.variant_problem;
-  if (analysis.needsIndex && isAlignment(path) && file.readiness?.index === "missing") return t.needsIndex;
+  if (
+    analysis.needsIndex &&
+    isAlignment(path) &&
+    (file.readiness?.index === "missing" || file.readiness?.index === "stale")
+  )
+    return t.needsIndex;
 }
 
 export function currentAnalysisSource(analysis: Analysis, person: Person, item: BatchItem) {
