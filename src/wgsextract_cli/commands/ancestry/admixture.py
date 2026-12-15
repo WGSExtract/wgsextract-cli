@@ -306,11 +306,16 @@ def _alignment_genotypes(
             or fasta
         )
         workers = requested_workers
-        if workers > 1 and slow_source(reads):
+        slow_inputs = [
+            Path(candidate).name
+            for candidate in dict.fromkeys((reads, tool_ref))
+            if slow_source(candidate)
+        ]
+        if workers > 1 and slow_inputs:
             logging.info(
                 "Capping ancestry pileup workers to 1 while reading directly from "
                 "slow storage (%s) to avoid concurrent disk-head seeks.",
-                Path(reads).name,
+                ", ".join(slow_inputs),
             )
             workers = 1
 

@@ -206,11 +206,16 @@ def _estimate(
             or fasta
         )
         threads = aln.threads
-        if int(threads) > 1 and slow_source(reads_path):
+        slow_inputs = [
+            Path(candidate).name
+            for candidate in dict.fromkeys((reads_path, tool_ref))
+            if slow_source(candidate)
+        ]
+        if int(threads) > 1 and slow_inputs:
             logging.info(
                 "Capping VerifyBamID2 threads to 1 while reading directly from "
                 "slow storage (%s) to avoid concurrent disk-head seeks.",
-                Path(reads_path).name,
+                ", ".join(slow_inputs),
             )
             threads = "1"
         args = ["--SVDPrefix", panel, "--Reference", tool_ref,

@@ -115,8 +115,13 @@ class RunLog:
                 raise WGSExtractError(
                     "Persistent run log collides with a tool input/output; choose a separate log path."
                 )
+        from wgsextract_cli.core.working_copies import normalize_provenance_command
+
+        normalized = normalize_provenance_command(command)
+        if normalized is None:
+            return
         with self._lock:
-            self.commands.append(list(command))
+            self.commands.append(normalized)
 
     def write_metadata(self, data: dict[str, object]) -> None:
         temporary = self.provenance.with_name(

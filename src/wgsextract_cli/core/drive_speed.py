@@ -14,7 +14,8 @@ from xml.parsers.expat import ExpatError
 from wgsextract_cli.core.storage_placement import StorageInspector
 
 DriveSpeed = Literal["fast", "slow", "unknown"]
-_ZFS_AUX_SECTIONS = frozenset({"logs", "cache", "spares", "special", "dedup"})
+_ZFS_AUX_SECTIONS = frozenset({"logs", "cache", "spares"})
+_ZFS_PAYLOAD_SECTIONS = frozenset({"special", "dedup"})
 
 
 def _zpool_binary() -> str:
@@ -27,15 +28,16 @@ def _zpool_binary() -> str:
 
 
 def _zfs_data_devices(status: str) -> list[str]:
-    """Return block device paths of a ZFS pool's primary data vdevs.
+    """Return block device paths of a ZFS pool's payload-holding vdevs.
 
-    Auxiliary sections (``logs``, ``cache``, ``spares``, ``special``, ``dedup``)
-    do not hold primary data payloads and are excluded so an SSD pool with an
-    HDD spare or an HDD pool with an SSD cache/log vdev is classified by its
-    data vdevs.
+    Non-payload auxiliary sections (``logs``, ``cache``, ``spares``) are skipped
+    so an SSD pool with an HDD spare or an HDD pool with an SSD cache/log vdev
+    is classified by its payload vdevs. ``special`` (and ``dedup``) sections can
+    hold payload blocks (e.g. ``special_small_blocks``) and are inspected.
     """
     devices: list[str] = []
     in_config = False
+    in_aux = False
     for line in status.splitlines():
         stripped = line.strip()
         if not in_config:
@@ -48,8 +50,12 @@ def _zfs_data_devices(status: str) -> list[str]:
             break
         first = stripped.split(None, 1)[0]
         if first in _ZFS_AUX_SECTIONS:
-            break
-        if first.startswith("/dev/"):
+            in_aux = True
+            continue
+        if first in _ZFS_PAYLOAD_SECTIONS:
+            in_aux = False
+            continue
+        if not in_aux and first.startswith("/dev/"):
             devices.append(first)
     return devices
 
@@ -111,11 +117,12 @@ def _mac_speed(path: Path) -> DriveSpeed:
     mount = path
     while mount != mount.parent and not os.path.ismount(mount):
         mount = mount.parent
+    raw = command_bytes("/usr/sbin/diskutil", "info", "-plist", str(mount))
+    if not raw:
+        return "unknown"
     try:
-        info = plistlib.loads(
-            command_bytes("/usr/sbin/diskutil", "info", "-plist", str(mount))
-        )
-    except (ValueError, TypeError, ExpatError):
+        info = plistlib.loads(raw)
+    except (plistlib.InvalidFileException, ValueError, TypeError, ExpatError, OSError):
         return "unknown"
     if not isinstance(info, dict):
         return "unknown"
@@ -142,13 +149,14 @@ def _windows_speed(path: Path) -> DriveSpeed:
         "@{bus=[string]$d.BusType; media=if ($p.Count -eq 1) "
         "{[string]$p[0].MediaType} else {''}} | ConvertTo-Json -Compress"
     )
+    raw = command_bytes(
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query
+    )
+    if not raw:
+        return "unknown"
     try:
-        info = json.loads(
-            command_bytes(
-                "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query
-            )
-        )
-    except (ValueError, UnicodeError):
+        info = json.loads(raw)
+    except (ValueError, UnicodeError, TypeError, OSError):
         return "unknown"
     if not isinstance(info, dict):
         return "unknown"

@@ -12,10 +12,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -23,7 +25,7 @@ from typing import Literal
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_records import index_paths
 from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.drive_speed import drive_speed
+from wgsextract_cli.core.drive_speed import drive_speed, existing_ancestor
 from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock
 from wgsextract_cli.core.operation_signals import WorkingCopyUse, checkpoint, report
 from wgsextract_cli.core.paths import absolute_path, expand_path
@@ -229,6 +231,67 @@ class _Contents:
 
 class _AdmissionRefused(Exception):
     """The cache cannot admit the bundle and its disk reservation."""
+
+
+class _SliceOverflow(Exception):
+    """A temporary SSD slice exceeded its admitted byte budget."""
+
+
+_STAGED_PATH_LOCK = threading.Lock()
+_ACTIVE_STAGED_PATHS: dict[str, tuple[str, int]] = {}
+_SUPPRESS_PROVENANCE: ContextVar[bool] = ContextVar(
+    "wgse_working_copy_suppress_provenance", default=False
+)
+
+
+def _register_staged_path(stack: ExitStack, staged: str, original: str) -> None:
+    if staged == original:
+        return
+    aliases = {staged}
+    try:
+        aliases.add(str(Path(staged).resolve()))
+    except OSError:
+        pass
+    canonical_original = str(absolute_path(original))
+    with _STAGED_PATH_LOCK:
+        for alias in aliases:
+            prev = _ACTIVE_STAGED_PATHS.get(alias)
+            _ACTIVE_STAGED_PATHS[alias] = (
+                canonical_original,
+                (prev[1] + 1) if prev else 1,
+            )
+
+    def _unregister() -> None:
+        with _STAGED_PATH_LOCK:
+            for alias in aliases:
+                prev = _ACTIVE_STAGED_PATHS.get(alias)
+                if prev is None:
+                    continue
+                if prev[1] <= 1:
+                    _ACTIVE_STAGED_PATHS.pop(alias, None)
+                else:
+                    _ACTIVE_STAGED_PATHS[alias] = (prev[0], prev[1] - 1)
+
+    stack.callback(_unregister)
+
+
+def normalize_provenance_command(command: Sequence[str]) -> list[str] | None:
+    """Normalize ephemeral SSD working-copy/slice paths in a command for provenance.
+
+    Returns ``None`` for internal slice-extraction subprocesses (matching
+    in-process working-copy byte copies, which do not enter provenance).
+    """
+    if _SUPPRESS_PROVENANCE.get():
+        return None
+    with _STAGED_PATH_LOCK:
+        if not _ACTIVE_STAGED_PATHS:
+            return list(command)
+        mapping = {
+            staged: original for staged, (original, _) in _ACTIVE_STAGED_PATHS.items()
+        }
+    keys = sorted(mapping, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(key) for key in keys))
+    return [pattern.sub(lambda match: mapping[match.group()], part) for part in command]
 
 
 class WorkingCopyCache:
@@ -617,6 +680,99 @@ class WorkingCopyCache:
             )
             return entry / "data" / files[0].name
 
+    def _slice_metadata(self, source: str, size_bytes: int) -> bytes:
+        return json.dumps(
+            {
+                "source": f"slice:{source}",
+                "files": [
+                    {
+                        "name": "slice.bam",
+                        "size": int(size_bytes),
+                        "mtime_ns": 0,
+                        "fingerprint": "slice",
+                    }
+                ],
+            },
+            ensure_ascii=True,
+            sort_keys=True,
+        ).encode()
+
+    def _release_slice(self, key: str, pin: ExitStack) -> None:
+        try:
+            with self._locked(create=False) as exists:
+                if exists:
+                    partial = self._partial(key)
+                    if _regular_directory(partial):
+                        self._remove(key, partial)
+                pin.close()
+                if exists:
+                    pins = self._pins(key)
+                    if _regular_directory(pins) and not any(pins.iterdir()):
+                        pins.rmdir()
+                    self._sweep()
+        except (OSError, WGSExtractError):
+            logging.debug("Could not clean up temporary SSD slice", exc_info=True)
+        finally:
+            pin.close()
+
+    def _update_slice_size(self, key: str, source: str, actual_bytes: int) -> None:
+        with self._locked(create=False) as exists:
+            if not exists:
+                return
+            partial = self._partial(key)
+            if _regular_directory(partial):
+                atomic_write(
+                    partial / _META, self._slice_metadata(source, actual_bytes)
+                )
+
+    def reserve_slice(
+        self,
+        stack: ExitStack,
+        source: str,
+        admitted_bytes: int,
+        reserve: int,
+        *,
+        pools: SpacePools,
+    ) -> tuple[str, Path]:
+        """Admit and pin a temporary slice under the volume-wide lock."""
+        cap = self.policy.working_copy_max_size * _GIB
+        if admitted_bytes <= 0 or admitted_bytes > cap:
+            raise _AdmissionRefused
+        headroom = (
+            max(_GIB, (admitted_bytes + reserve + 9) // 10)
+            if self.policy.working_copies == "auto"
+            else 0
+        )
+        # Check the existing ancestor before creating a non-existent working_copy_dir.
+        ancestor = existing_ancestor(self.root)
+        if shutil.disk_usage(ancestor).free < admitted_bytes + reserve + headroom:
+            raise _AdmissionRefused
+        job = f"{os.getpid():x}-{id(stack):x}"
+        slice_key = uuid.uuid4().hex + uuid.uuid4().hex
+        with ExitStack() as pin:
+            with self._admission(pools, create=True) as volume_claims:
+                if volume_claims is None:
+                    raise _AdmissionRefused
+                contents = self._contents()
+                _, fits = self._sweep(
+                    contents,
+                    incoming=admitted_bytes,
+                    reserve=reserve,
+                    headroom=headroom,
+                    job=job,
+                    volume_claims=volume_claims,
+                )
+                if not fits:
+                    raise _AdmissionRefused
+                partial = self._partial(slice_key)
+                partial.mkdir(mode=0o700)
+                atomic_write(
+                    partial / _META, self._slice_metadata(source, admitted_bytes)
+                )
+                self._pin(slice_key, job, reserve, pin)
+            stack.callback(self._release_slice, slice_key, pin.pop_all())
+            return slice_key, partial
+
 
 def _copy(source: Path, target: Path, identity: Identity) -> None:
     with source.open("rb") as reader, target.open("xb") as writer:
@@ -706,7 +862,9 @@ def working_path(
                     refused_pools.add(key)
                     continue
                 if acquired is not None:
-                    return str(acquired)
+                    staged = str(acquired)
+                    _register_staged_path(stack, staged, source)
+                    return staged
     except (OSError, WGSExtractError, ValueError) as error:
         logging.debug("Working copy skipped: %s", error)
     return source
@@ -890,47 +1048,30 @@ def _reuse_existing_working_path(
         except _AdmissionRefused:
             continue
         if acquired is not None:
-            return str(acquired)
+            staged = str(acquired)
+            _register_staged_path(stack, staged, str(files[0]))
+            return staged
     return None
 
 
 def _slice_budget_estimate(source_size: int, scope_fraction: float | None) -> int:
     # A BAM slice can be ~1.5-2x larger than CRAM or hit a denser contig (e.g. chrM).
+    floor = min(16 * _MIB, max(64 * 1024, source_size // 4))
     if scope_fraction is not None:
         scaled = int(source_size * min(1.0, max(0.0, scope_fraction) * 2.0))
-        return min(max(source_size, 16 * _MIB), max(16 * _MIB, scaled))
-    return min(source_size, max(64 * _MIB, source_size // 10))
+        return max(floor, scaled)
+    return max(floor, min(source_size, max(64 * _MIB, source_size // 10)))
 
 
-def _slice_fits_budget(
-    base: Path,
-    policy: StorageSettings,
-    estimated_bytes: int,
-    reserve: int,
-) -> bool:
-    cap = policy.working_copy_max_size * _GIB
-    if estimated_bytes > cap:
-        return False
-    headroom = (
-        max(_GIB, (estimated_bytes + reserve + 9) // 10)
-        if policy.working_copies == "auto"
-        else 0
-    )
-    active_claims = 0
-    cache = WorkingCopyCache(base, policy)
-    if _regular_directory(cache.root):
-        try:
-            with cache._locked(create=False, cancel=True) as exists:
-                if exists:
-                    claims = cache._contents().claims
-                    active_claims = claims.in_flight + sum(claims.reservations.values())
-        except (OSError, ValueError):
-            pass
+def _terminate_process(proc: subprocess.Popen[bytes] | None) -> None:
+    if proc is None:
+        return
     try:
-        free = shutil.disk_usage(base).free
-    except OSError:
-        return False
-    return free >= estimated_bytes + reserve + headroom + active_claims
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _extract_slice_to_ssd(
@@ -939,30 +1080,37 @@ def _extract_slice_to_ssd(
     kind: Literal["bam", "cram"],
     regions: Sequence[str],
     *,
-    base: Path,
+    cache: WorkingCopyCache,
+    admitted_bytes: int,
+    reserve: int,
+    pools: SpacePools,
     reference: str | None,
     indexed: bool,
     threads: int,
     lengths: Mapping[str, int] | None,
 ) -> str | None:
-    from wgsextract_cli.core.utils import run_command
+    from wgsextract_cli.core.utils import popen
 
     checkpoint()
-    base.mkdir(parents=True, exist_ok=True)
     slice_stack = ExitStack()
+    active_proc: subprocess.Popen[bytes] | None = None
     try:
-        slice_dir = Path(
-            slice_stack.enter_context(
-                tempfile.TemporaryDirectory(dir=base, prefix=".wgse-slice-")
-            )
+        slice_key, slice_dir = cache.reserve_slice(
+            slice_stack,
+            str(source_path),
+            admitted_bytes,
+            reserve,
+            pools=pools,
         )
-        out_bam = slice_dir / f"{source_path.stem}.slice.bam"
+        data_dir = slice_dir / "data"
+        data_dir.mkdir(mode=0o700)
+        out_bam = data_dir / f"{source_path.stem}.slice.bam"
+        out_bai = Path(f"{out_bam}.bai")
         cmd = ["samtools", "view", "-M", "-O", "bam,level=1"]
         if threads > 1:
             cmd += ["-@", str(threads)]
         if kind == "cram" and reference:
             cmd += ["-T", str(reference)]
-        cmd += ["-o", str(out_bam)]
         bed_rows: list[tuple[str, int, int]] | None = None
         if len(regions) > 16 and lengths:
             parsed = [_parse_region_span(region, lengths) for region in regions]
@@ -983,31 +1131,99 @@ def _extract_slice_to_ssd(
             f"Extracting temporary SSD slice of {source_path.name} "
             f"({len(regions)} region{'s' if len(regions) != 1 else ''}).",
         )
-        run_command(cmd, capture_output=True)
-        checkpoint()
-        if indexed:
-            index_cmd = ["samtools", "index"]
-            if threads > 1:
-                index_cmd += ["-@", str(threads)]
-            index_cmd.append(str(out_bam))
-            run_command(index_cmd, capture_output=True)
-        slice_size = out_bam.stat().st_size
+        token = _SUPPRESS_PROVENANCE.set(True)
+        try:
+            written = 0
+            with (
+                tempfile.TemporaryFile(dir=slice_dir) as view_err,
+                out_bam.open("wb") as writer,
+            ):
+                active_proc = popen(cmd, stdout=subprocess.PIPE, stderr=view_err)
+                assert active_proc.stdout is not None
+                try:
+                    while chunk := active_proc.stdout.read(256 * 1024):
+                        checkpoint()
+                        written += len(chunk)
+                        if written > admitted_bytes:
+                            _terminate_process(active_proc)
+                            raise _SliceOverflow(
+                                f"Slice exceeded admitted budget ({admitted_bytes} bytes)"
+                            )
+                        writer.write(chunk)
+                finally:
+                    active_proc.stdout.close()
+                status = active_proc.wait()
+                active_proc = None
+                if status != 0:
+                    raise OSError(f"samtools view exited with status {status}")
+            checkpoint()
+            bai_size = 0
+            if indexed:
+                remaining = admitted_bytes - written
+                if remaining <= 0:
+                    raise _SliceOverflow(
+                        f"Slice left no room for index within {admitted_bytes} bytes"
+                    )
+                index_cmd = ["samtools", "index"]
+                if threads > 1:
+                    index_cmd += ["-@", str(threads)]
+                index_cmd += [str(out_bam), str(out_bai)]
+                with tempfile.TemporaryFile(dir=slice_dir) as idx_err:
+                    active_proc = popen(
+                        index_cmd, stdout=subprocess.DEVNULL, stderr=idx_err
+                    )
+                    while active_proc.poll() is None:
+                        checkpoint()
+                        try:
+                            if out_bai.stat().st_size > remaining:
+                                _terminate_process(active_proc)
+                                raise _SliceOverflow(
+                                    "Slice index exceeded admitted budget"
+                                )
+                        except FileNotFoundError:
+                            pass
+                        time.sleep(0.02)
+                    status = active_proc.returncode
+                    active_proc = None
+                    if status != 0 or not out_bai.is_file():
+                        raise OSError(f"samtools index exited with status {status}")
+                bai_size = out_bai.stat().st_size
+                if written + bai_size > admitted_bytes:
+                    raise _SliceOverflow(
+                        f"Slice + index ({written + bai_size} bytes) exceeded "
+                        f"admitted budget ({admitted_bytes} bytes)"
+                    )
+        finally:
+            _SUPPRESS_PROVENANCE.reset(token)
+        total_size = written + bai_size
+        cache._update_slice_size(slice_key, str(source_path), total_size)
         message = (
             f"Temporary SSD slice ready: {source_path.name} "
-            f"({slice_size / _MIB:.3g} MiB across {len(regions)} "
+            f"({total_size / _MIB:.3g} MiB across {len(regions)} "
             f"region{'s' if len(regions) != 1 else ''}); removed when this job ends."
         )
         logging.info("%s", message)
         report("working_copy", message)
-    except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
+    except (
+        _AdmissionRefused,
+        _SliceOverflow,
+        OSError,
+        subprocess.SubprocessError,
+        WGSExtractError,
+        ValueError,
+    ) as error:
+        _terminate_process(active_proc)
         slice_stack.close()
         logging.debug("Temporary SSD slice skipped: %s", error)
         return None
     except BaseException:
+        _terminate_process(active_proc)
         slice_stack.close()
         raise
+    staged = str(out_bam)
+    _register_staged_path(slice_stack, staged, str(source_path))
     stack.push(slice_stack)
-    return str(out_bam)
+    return staged
 
 
 def working_alignment_slice(
@@ -1027,11 +1243,14 @@ def working_alignment_slice(
 
     1. Reuse an already-cached full working copy on SSD if present (0 copy cost).
     2. For narrow regional scopes (<= 15% of genome, e.g. ``chrY``, ``chrM``, or
-       bounded ``min..max`` marker intervals) from a slow source, extract a
-       disposable indexed BAM slice onto SSD temp and delete it when ``stack``
-       closes, respecting ``working_copy_max_size`` and free-space headroom.
-    3. For wider/whole-genome scopes (> 15%), delegate to ``working_alignment``
-       so the full file is cached once in the reusable working-copy pool.
+       bounded ``min..max`` marker intervals) from a slow source, admit a
+       volume-locked claim and stream a disposable indexed BAM slice onto SSD,
+       enforcing the admitted byte cap during extraction and indexing and
+       deleting the slice when ``stack`` closes.
+    3. For wider scopes (> 15%), delegate to ``working_alignment`` (which
+       reuses an existing full copy if present, creates a new full copy in
+       ``auto`` mode only at full scope 1.0 or in ``always`` mode, and
+       otherwise reads the original directly).
     """
     suffix = Path(source).suffix.casefold()
     if suffix not in {".bam", ".cram"}:
@@ -1089,26 +1308,28 @@ def working_alignment_slice(
         estimated = _slice_budget_estimate(path.stat().st_size, effective_scope)
         checked_pools: set[str] = set()
         for base in _directory_candidates(policy):
-            base = base.resolve()
-            key = pools.key(base)
+            base = absolute_path(base)
+            ancestor = existing_ancestor(base)
+            key = pools.key(ancestor)
             if (
                 key in input_pools
                 or key in checked_pools
-                or drive_speed(base) != "fast"
+                or drive_speed(ancestor) != "fast"
             ):
                 continue
             reserve = _reserve(pools, key, disk)
             if reserve is None:
                 continue
-            if not _slice_fits_budget(base, policy, estimated, reserve):
-                checked_pools.add(key)
-                continue
+            cache = WorkingCopyCache(base, policy)
             extracted = _extract_slice_to_ssd(
                 stack,
                 path,
                 kind,
                 regions,
-                base=base,
+                cache=cache,
+                admitted_bytes=estimated,
+                reserve=reserve,
+                pools=pools,
                 reference=reference,
                 indexed=indexed,
                 threads=max(1, int(threads)),
