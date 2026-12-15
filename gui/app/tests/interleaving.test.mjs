@@ -820,6 +820,7 @@ test("#2294: Tauri updater applyMenuCheckResult during checkForUpdates never def
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
   t.after(() => { delete fakeWindow.__TAURI__; });
 
+  let sawMenuDuringChecking = 0;
   const schedules = await exploreSchedules(({ hold }) => {
     resetClientState();
     Object.assign(state.update, {
@@ -869,7 +870,16 @@ test("#2294: Tauri updater applyMenuCheckResult during checkForUpdates never def
       operations: {
         recheck: () => checkForUpdates(),
         menuNoUpdate: () => {
+          const statusBefore = state.update.status;
           applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+          if (statusBefore === "checking") {
+            sawMenuDuringChecking += 1;
+            assert.equal(
+              state.update.status,
+              "checking",
+              "applyMenuCheckResult must preserve checking status while gfc_update_check is in flight",
+            );
+          }
         },
         download: () => downloadUpdate("user"),
       },
@@ -885,6 +895,7 @@ test("#2294: Tauri updater applyMenuCheckResult during checkForUpdates never def
       },
     };
   });
+  assert.ok(sawMenuDuringChecking > 0, "must exercise applyMenuCheckResult while status is checking");
   assert.ok(schedules >= 12, `expected >= 12 schedules, got ${schedules}`);
 });
 
@@ -1396,7 +1407,9 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
             assert.equal(entry.kind, "cancelled", "server-stopped job must end cancelled");
             sawServerStop += 1;
           }
-        } else if (entry.kind === "success") {
+        } else {
+          assert.equal(entry.kind, "success", "unconfirmed or post-completion job must end in success");
+          assert.equal(stopRequests, 0, "unconfirmed or post-completion job must not send /api/run/stop");
           sawSuccess += 1;
         }
       },
@@ -1470,16 +1483,25 @@ test("#2294: setFieldValues multi-field selection queue preserves order on faile
           } else {
             assert.equal(state.bundleRootPath, "/bundle-a");
             assert.equal(enqueueOrder.length, 2);
-            const latest = enqueueOrder.at(-1);
-            const expected = { bam_path: `/a/${latest}.bam`, vcf_path: `/a/${latest}.vcf` };
+            const [first, second] = enqueueOrder;
+            const firstExpected = { bam_path: `/a/${first}.bam`, vcf_path: `/a/${first}.vcf` };
+            const secondExpected = { bam_path: `/a/${second}.bam`, vcf_path: `/a/${second}.vcf` };
+            const firstIdx = committed.findIndex(
+              (entry) => entry.bam_path === firstExpected.bam_path && entry.vcf_path === firstExpected.vcf_path,
+            );
+            const secondIdx = committed.findIndex(
+              (entry, idx) => idx > firstIdx && entry.bam_path === secondExpected.bam_path && entry.vcf_path === secondExpected.vcf_path,
+            );
+            assert.ok(firstIdx >= 0, `first selection (${first}) complete snapshot must commit on failed switch`);
+            assert.ok(secondIdx > firstIdx, `second selection (${second}) complete snapshot must commit after first (${first})`);
             assert.deepEqual(
               { bam_path: state.fieldValues.bam_path, vcf_path: state.fieldValues.vcf_path },
-              expected,
+              secondExpected,
               "live multi-field state must match the latest user selection without mixing fields",
             );
             assert.deepEqual(
               committed.at(-1),
-              expected,
+              secondExpected,
               "final committed multi-field snapshot must match the latest user selection (never a stale reversed write)",
             );
           }
