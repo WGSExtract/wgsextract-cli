@@ -233,6 +233,12 @@ export function stopChildProcess(
     safeKillProcessGroup(child.pid, signal);
   } catch (error) {
     if (error?.code === "ESRCH") return;
+    // On macOS XNU, kill(-pgid, sig) returns EPERM when the process group is
+    // already exiting/zombie; fall back to child.kill(signal) on darwin.
+    if (platform === "darwin" && error?.code === "EPERM" && typeof child.kill === "function") {
+      child.kill(signal);
+      return;
+    }
     throw error;
   }
 }

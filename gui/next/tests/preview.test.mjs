@@ -1049,9 +1049,25 @@ test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeEr
       throw err;
     };
     assert.throws(
-      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM"),
+      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", { platform: "linux" }),
       (err) => err?.code === "EPERM"
     );
+
+    const darwinKills = [];
+    stopChildProcess(
+      {
+        exitCode: null,
+        signalCode: null,
+        pid: 424242,
+        kill: (sig) => {
+          darwinKills.push(sig);
+          return true;
+        },
+      },
+      "SIGTERM",
+      { platform: "darwin" }
+    );
+    assert.deepEqual(darwinKills, ["SIGTERM"]);
   }
 
   // Windows taskkill path passes a 5s timeout, ignores exit 128, and surfaces timeout/errors.
