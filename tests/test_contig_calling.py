@@ -30,7 +30,6 @@ from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.process_registry import safe_kill_pid
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
 try:
@@ -1243,6 +1242,8 @@ with signal_handlers():
                     pid := int(path.read_text(encoding="utf-8"))
                 ):
                     with suppress(ProcessLookupError):
+                        from wgsextract_cli.core.process_registry import safe_kill_pid
+
                         safe_kill_pid(pid, signal.SIGKILL)
 
 

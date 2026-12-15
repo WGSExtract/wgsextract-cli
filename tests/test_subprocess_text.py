@@ -24,7 +24,7 @@ from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.commands.vcf import compare_inputs
 from wgsextract_cli.core import dependency_checks, utils
-from wgsextract_cli.core.process_registry import process_group_kwargs, safe_kill_pid
+from wgsextract_cli.core.process_registry import process_group_kwargs
 from wgsextract_cli.core.utils import UsageError, popen, run_command, wait_with_cancel
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "wgsextract_cli"
@@ -126,6 +126,8 @@ def test_1213_wait_with_cancel_terminates_and_reaps_process_tree() -> None:
             assert parent.stdout.read(1) == b""
         finally:
             with suppress(ProcessLookupError):
+                from wgsextract_cli.core.process_registry import safe_kill_pid
+
                 safe_kill_pid(child_pid, signal.SIGKILL)
 
 
@@ -184,6 +186,8 @@ with signal_handlers():
             raw = pid_file.read_text(encoding="utf-8").strip()
             if raw:
                 with suppress(ProcessLookupError):
+                    from wgsextract_cli.core.process_registry import safe_kill_pid
+
                     safe_kill_pid(int(raw), signal.SIGKILL)
 
 

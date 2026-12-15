@@ -13,7 +13,6 @@ import pytest
 from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli.core import utils
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.process_registry import safe_kill_pid
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -276,6 +275,8 @@ def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
             raw = ready.read_text(encoding="utf-8").strip()
             if raw:
                 with suppress(ProcessLookupError):
+                    from wgsextract_cli.core.process_registry import safe_kill_pid
+
                     safe_kill_pid(int(raw), signal.SIGKILL)
 
 

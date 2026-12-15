@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts.safe_kill import safe_kill_pid
-
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(
     sys.platform not in {"linux", "darwin"}, reason="POSIX benchmark driver"
@@ -294,6 +292,8 @@ def test_2142_sigterm_on_successful_reap_kills_worker_group(
     finally:
         if not worker_stopped:
             try:
+                from scripts.safe_kill import safe_kill_pid
+
                 safe_kill_pid(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
@@ -343,6 +343,8 @@ def test_1638_failed_stage_leader_cannot_leave_worker_running(
     finally:
         if not worker_stopped:
             try:
+                from scripts.safe_kill import safe_kill_pid
+
                 safe_kill_pid(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass

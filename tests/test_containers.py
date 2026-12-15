@@ -11,7 +11,7 @@ from wgsextract_cli.api import CancelToken
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import network_options
-from wgsextract_cli.core.process_registry import proc_registry, safe_kill_pid
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .fake_tools import FakeDocker, require_bare_name_fakes
@@ -86,6 +86,8 @@ def test_other_failures_keep_their_error(docker, monkeypatch):
     def stop_run():
         while not (docker / "run.pid").exists():
             time.sleep(0.05)
+        from wgsextract_cli.core.process_registry import safe_kill_pid
+
         safe_kill_pid(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
 
     threading.Thread(target=stop_run, daemon=True).start()
