@@ -6,7 +6,16 @@ import { classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library
 import { indexRepair } from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
 import type { Estimate } from "../src/tools/api.ts";
-import { canInlineRepair, inlineRepairLabel } from "../src/tools/inline-repair.ts";
+import {
+  activeRepair,
+  canInlineRepair,
+  forgetActiveRepair,
+  inlineRepairLabel,
+  isInPlaceRepair,
+  rememberActiveRepair,
+  repairKey,
+} from "../src/tools/inline-repair.ts";
+import { downloadTarget } from "../src/tools/public-data.ts";
 
 function makeEstimate(overrides: Partial<Estimate> = {}): Estimate {
   return {
@@ -106,8 +115,24 @@ test("onlineOnlyFromPlan extracts deduplicated filenames, reference folders, and
   assert.equal(onlineOnlyFromPlan(makeEstimate({ ready: true }), "fallback.cram"), undefined);
 });
 
-test("canInlineRepair and inlineRepairLabel gate executable repairs and label stale indexes as Rebuild index", () => {
+test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate executable repairs and persistence", () => {
   const indexHint = { op: "vcf/index" as const, path: "/fixture/a.vcf.gz", params: { input: "/fixture/a.vcf.gz" } };
+  const sortHint = { op: "reads/sort" as const, path: "/fixture/a.bam", params: { input: "/fixture/a.bam" } };
+  const vcfSortHint = {
+    op: "vcf/sort" as const,
+    path: "/fixture/a.vcf.gz",
+    params: { input: "/fixture/a.vcf.gz", new_copy: true },
+  };
+  const compressHint = {
+    op: "vcf/compress" as const,
+    path: "/fixture/a.vcf",
+    params: { input: "/fixture/a.vcf", new_copy: true },
+  };
+  const refIndexHint = {
+    op: "ref/index" as const,
+    path: "/ref/hs38.fa",
+    params: { ref: "/ref/hs38.fa", download: false },
+  };
   assert.equal(canInlineRepair(indexHint, "lineage/y"), true);
   assert.equal(canInlineRepair(indexHint, "vcf/index"), false);
   assert.equal(
@@ -115,12 +140,67 @@ test("canInlineRepair and inlineRepairLabel gate executable repairs and label st
     false
   );
   assert.equal(canInlineRepair({ op: "ref/library-list", path: "/ref", params: {} }, ""), false);
+  assert.equal(isInPlaceRepair(indexHint), true);
+  assert.equal(isInPlaceRepair(refIndexHint), true);
+  assert.equal(isInPlaceRepair(sortHint), false);
+  assert.equal(isInPlaceRepair(vcfSortHint), false);
+  assert.equal(isInPlaceRepair(compressHint), false);
+
+  const keyA = repairKey(vcfSortHint);
+  const keyB = repairKey({
+    op: "vcf/sort",
+    path: "/fixture/a.vcf.gz",
+    params: { new_copy: true, input: "/fixture/a.vcf.gz" },
+  });
+  assert.equal(keyA, keyB);
+  rememberActiveRepair(keyA, "repair-job-42", false);
+  assert.deepEqual(activeRepair(keyB), { id: "repair-job-42", uncertain: false });
+  forgetActiveRepair(keyB, "wrong-id");
+  assert.ok(activeRepair(keyA));
+  forgetActiveRepair(keyB, "repair-job-42");
+  assert.equal(activeRepair(keyA), undefined);
+
   assert.equal(inlineRepairLabel(indexHint, "index_stale"), "Rebuild index");
   assert.equal(inlineRepairLabel(indexHint, "index_mismatch"), "Rebuild index");
   assert.equal(inlineRepairLabel(indexHint, "index_missing"), "Build variant index");
+  assert.equal(inlineRepairLabel(sortHint), "Coordinate-sort and index");
+});
+
+test("downloadTarget maps consent-required ref/library catalog hints to PublicDataPrompt without guessing unknown FASTAs", () => {
+  const catalogRef = {
+    code: "reference_unconfirmed",
+    severity: "error" as const,
+    message: "Reference hs38 is not installed.",
+    repair: {
+      op: "ref/library" as const,
+      path: "/ref/hs38.fa",
+      params: { install: "hs38" },
+      requires_consent: true as const,
+    },
+  };
+  assert.deepEqual(downloadTarget(catalogRef), { kind: "reference", id: "hs38", label: "hs38" });
+  const preflightErr = classifyCalcPreflight(makeEstimate({ diagnostics: [catalogRef] }), "blocked");
+  assert.deepEqual(preflightErr.download, { kind: "reference", id: "hs38", label: "hs38" });
+  assert.equal(preflightErr.needsReferenceData, false);
+
+  // Unknown FASTA or non-consent repair must never synthesize a download target.
   assert.equal(
-    inlineRepairLabel({ op: "reads/sort", path: "/fixture/a.bam", params: { input: "/fixture/a.bam" } }),
-    "Coordinate-sort and index"
+    downloadTarget({
+      code: "reference_unconfirmed",
+      severity: "error",
+      message: "No local FASTA matches.",
+      repair: { op: "ref/library-list", path: "/ref", params: {} },
+    }),
+    undefined
+  );
+  assert.equal(
+    downloadTarget({
+      code: "reference_unconfirmed",
+      severity: "error",
+      message: "Missing consent flag.",
+      repair: { op: "ref/library", path: "/ref/hs38.fa", params: { install: "hs38" } },
+    }),
+    undefined
   );
 });
 

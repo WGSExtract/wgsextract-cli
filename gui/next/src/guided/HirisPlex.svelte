@@ -181,7 +181,12 @@
       submissions.set(
         key,
         rejected
-          ? { state: "rejected", code: error.code }
+          ? {
+              state: "rejected",
+              code: error.code,
+              ...(error.field ? { field: error.field } : {}),
+              ...(error.path ? { path: error.path } : {}),
+            }
           : { state: "uncertain", id: attempt.id, params: attempt.params, origin: attempt.origin }
       );
     }
@@ -339,9 +344,7 @@
         diagnostic={submission.code
           ? {
               code: submission.code,
-              ...(submission.code === "path_not_allowed" && outdir.trim()
-                ? { field: "outdir", path: outdir.trim() }
-                : {}),
+              ...(submission.field && submission.path ? { field: submission.field, path: submission.path } : {}),
             }
           : undefined}
         fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}

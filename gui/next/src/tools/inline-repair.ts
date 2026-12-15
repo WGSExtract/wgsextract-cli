@@ -13,8 +13,45 @@ const INLINE_REPAIR_OPS = new Set<RepairHint["op"]>([
   "ref/index",
 ]);
 
+/** Repairs that update sidecars beside the same input path, so retrying the original input is valid. */
+const IN_PLACE_REPAIR_OPS = new Set<RepairHint["op"]>(["reads/index", "vcf/index", "ref/index"]);
+
 export function canInlineRepair(repair: RepairHint | undefined, fromOp = ""): repair is RepairHint {
   return Boolean(repair && !repair.requires_consent && repair.op !== fromOp && INLINE_REPAIR_OPS.has(repair.op));
+}
+
+export function isInPlaceRepair(repair: RepairHint): boolean {
+  return IN_PLACE_REPAIR_OPS.has(repair.op);
+}
+
+export function repairKey(repair: RepairHint): string {
+  const sortedParams = Object.fromEntries(
+    Object.keys(repair.params)
+      .sort()
+      .map((key) => [key, repair.params[key]])
+  );
+  return JSON.stringify({ op: repair.op, path: repair.path, params: sortedParams });
+}
+
+export interface ActiveRepairRecord {
+  id: string;
+  uncertain: boolean;
+}
+
+// Active repair jobs keyed by canonical op + params so a focus-driven preflight
+// remount re-attaches to the running job instead of submitting a duplicate.
+const activeRepairs = new Map<string, ActiveRepairRecord>();
+
+export function activeRepair(key: string): ActiveRepairRecord | undefined {
+  return activeRepairs.get(key);
+}
+
+export function rememberActiveRepair(key: string, id: string, uncertain = false): void {
+  activeRepairs.set(key, { id, uncertain });
+}
+
+export function forgetActiveRepair(key: string, id: string): void {
+  if (activeRepairs.get(key)?.id === id) activeRepairs.delete(key);
 }
 
 export function inlineRepairLabel(repair: RepairHint, code?: string): string {

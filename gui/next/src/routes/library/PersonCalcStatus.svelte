@@ -8,7 +8,7 @@
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
   import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
-  import { canInlineRepair } from "../../tools/inline-repair.ts";
+  import { canInlineRepair, isInPlaceRepair } from "../../tools/inline-repair.ts";
   import PublicDataPrompt from "../../tools/PublicDataPrompt.svelte";
   import type { PersonCalcLaunchError, PersonCalcOp } from "./person-calc.ts";
 
@@ -74,75 +74,78 @@
   </div>
 {:else if error}
   <div class="calc-error" class:compact>
-    <FailureNotice
-      diagnostic={error.diagnostic}
-      {op}
-      fallback={error.fallback}
-      inline
-      announce="alert"
-      onFolderAllowed={() => onRetry?.()}
-    >
-      {#snippet actions()}
-        {#if error.download}
-          <PublicDataPrompt
-            target={error.download}
-            params={error.params}
-            origin={error.origin}
-            {api}
-            diagnostics={error.diagnostics}
-            primary
-            {onStarted}
-            onDownloaded={() => onRetry?.()}
-          />
-        {/if}
-        {#if error.onlineOnly && onRetry}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            data-kind="primary"
-            onclick={() => onlineDialog?.showModal()}
-          >
-            {text.downloadAndContinue}
-          </button>
-        {/if}
-        {#if inlineRepair}
-          <InlineRepairAction
-            repair={inlineRepair}
-            code={error.diagnostic?.code}
-            {api}
-            origin={error.origin}
-            primary={!error.download && !error.onlineOnly}
-            onSubmitted={onRepairSubmitted}
-            onRepaired={() => onRetry?.()}
-          />
-        {/if}
-        {#if error.needsReferenceData}
-          <a class="ui-button" data-size="small" href="/next/references/data">
-            {message("next.shell.references")}
-          </a>
-        {/if}
-        {#if error.uncertain}
-          <a class="ui-button" data-size="small" href="/next/jobs">
-            {message("next.ui.guided.guidedRun.open-jobs")}
-          </a>
-        {/if}
-        {#if optionsHref}
-          <a class="ui-button" data-size="small" href={optionsHref}>
-            {message("next.personCalc.options")}
-          </a>
-        {/if}
-      {/snippet}
-    </FailureNotice>
-    {#if error.onlineOnly && onRetry}
-      <OnlineOnlyDialog
-        bind:dialog={onlineDialog}
-        name={error.onlineOnly.name}
-        references={error.onlineOnly.references}
-        changed={error.onlineOnly.changed}
-        confirm={() => onRetry({ digest: error.onlineOnly?.digest })}
-      />
-    {/if}
+    {#key `${op}:${String(error.params?.input ?? "")}:${error.diagnostic?.code ?? ""}`}
+      <FailureNotice
+        diagnostic={error.diagnostic}
+        {op}
+        fallback={error.fallback}
+        inline
+        announce="alert"
+        onFolderAllowed={() => onRetry?.()}
+      >
+        {#snippet actions()}
+          {#if error.download}
+            <PublicDataPrompt
+              target={error.download}
+              params={error.params}
+              origin={error.origin}
+              {api}
+              diagnostics={error.diagnostics}
+              primary
+              {onStarted}
+              onDownloaded={() => onRetry?.()}
+            />
+          {/if}
+          {#if error.onlineOnly && onRetry}
+            <button
+              type="button"
+              class="ui-button"
+              data-size="small"
+              data-kind="primary"
+              onclick={() => onlineDialog?.showModal()}
+            >
+              {text.downloadAndContinue}
+            </button>
+          {/if}
+          {#if inlineRepair}
+            <InlineRepairAction
+              repair={inlineRepair}
+              code={error.diagnostic?.code}
+              {api}
+              origin={error.origin}
+              primary={!error.download && !error.onlineOnly}
+              onSubmitted={onRepairSubmitted}
+              onRepaired={isInPlaceRepair(inlineRepair) ? () => onRetry?.() : undefined}
+            />
+          {/if}
+          {#if error.needsReferenceData}
+            <a class="ui-button" data-size="small" href="/next/references/data">
+              {message("next.shell.references")}
+            </a>
+          {/if}
+          {#if error.uncertain}
+            <a class="ui-button" data-size="small" href="/next/jobs">
+              {message("next.ui.guided.guidedRun.open-jobs")}
+            </a>
+          {/if}
+          {#if optionsHref}
+            <a class="ui-button" data-size="small" href={optionsHref}>
+              {message("next.personCalc.options")}
+            </a>
+          {/if}
+        {/snippet}
+      </FailureNotice>
+      {#if error.onlineOnly && onRetry}
+        {@const approvalDigest = error.onlineOnly.digest}
+        <OnlineOnlyDialog
+          bind:dialog={onlineDialog}
+          name={error.onlineOnly.name}
+          references={error.onlineOnly.references}
+          changed={error.onlineOnly.changed}
+          confirm={() => onRetry({ digest: approvalDigest })}
+        />
+      {/if}
+    {/key}
   </div>
 {/if}
 

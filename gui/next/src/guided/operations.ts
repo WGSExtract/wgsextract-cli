@@ -31,11 +31,15 @@ function headers(): Record<string, string> {
 export class RequestError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly field?: string;
+  readonly path?: string;
 
-  constructor(status: number, code?: string) {
+  constructor(status: number, code?: string, field?: string, path?: string) {
     super(`Request failed (${status})`);
     this.status = status;
     this.code = code;
+    this.field = field;
+    this.path = path;
   }
 }
 
@@ -44,8 +48,15 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
   for (const [name, value] of Object.entries(headers())) requestHeaders.set(name, value);
   const response = await fetch(path, { ...init, headers: requestHeaders, redirect: "error", cache: "no-store" });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: { code?: string } } | undefined;
-    throw new RequestError(response.status, body?.error?.code);
+    const body = (await response.json().catch(() => undefined)) as
+      { error?: { code?: unknown; field?: unknown; path?: unknown } } | undefined;
+    const error = body?.error;
+    throw new RequestError(
+      response.status,
+      typeof error?.code === "string" ? error.code : undefined,
+      typeof error?.field === "string" ? error.field : undefined,
+      typeof error?.path === "string" ? error.path : undefined
+    );
   }
   return response;
 }

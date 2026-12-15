@@ -716,6 +716,8 @@ test(
     await yCard.getByRole("link", { name: "Open index repair", exact: true }).waitFor();
 
     await inlineIndexBtn.click();
+    // Simulate refocusing the window mid-repair: must NOT start a duplicate repair job.
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
     await page.waitForFunction(() => {
       const btn = document.querySelector('[data-line="y"] button[data-kind="primary"]');
       return btn instanceof globalThis.HTMLButtonElement && !btn.disabled;
@@ -724,5 +726,368 @@ test(
     assert.equal(indexStarts.length, 1);
     assert.deepEqual(indexStarts[0].body, { input: kenCramPath });
     assert.match(new URL(page.url()).pathname, /\/next\/task\/haplogroups\//);
+  }
+);
+
+test(
+  "Person page 409 file_online_only preserves server disclosure when follow-up estimate fails, and ref/library catalog hint offers inline Review download",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    const serverDigest = "e".repeat(64);
+    let jobs = [];
+    let mtAttempts = 0;
+    let refInstalled = false;
+    const mtRequests = [];
+    const downloadRequests = [];
+    const coverageStarts = [];
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: kenId,
+          name: "Ken McDonald",
+          files: [
+            {
+              id: kenCramId,
+              name: "ken.cram",
+              location: kenCramPath,
+              kind: "CRAM",
+              size_bytes: 14_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+              ref: "hs38",
+              sex_evidence: { value: "Male", method: "read depth", confidence: "high", declared: true },
+            },
+          ],
+        },
+      ],
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: (body) => {
+        if (body.op === "lineage/mt") {
+          // After the 409 refusal, simulate an unavailable follow-up estimate (503).
+          if (mtAttempts > 0) {
+            return { status: 503, json: { error: { code: "unavailable", message: "Estimate unavailable." } } };
+          }
+          return {
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        if (body.op === "info/calculate-coverage" && !refInstalled) {
+          return {
+            ready: false,
+            diagnostics: [
+              {
+                code: "reference_unconfirmed",
+                severity: "error",
+                message: "Reference genome hs38 is not installed.",
+                repair: {
+                  op: "ref/library",
+                  path: "/ref/hs38.fa",
+                  params: { install: "hs38" },
+                  requires_consent: true,
+                },
+              },
+            ],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: 900_000_000,
+            uncertainty: [],
+          };
+        }
+        return {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        };
+      },
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || `${op}-job`;
+        if (op === "lineage/mt") {
+          mtAttempts += 1;
+          mtRequests.push(request.url());
+          if (mtAttempts === 1) {
+            return {
+              status: 409,
+              json: {
+                error: {
+                  code: "file_online_only",
+                  message: "Make ken.cram available on this device first.",
+                  online_only: {
+                    files: ["ken.cram", "ken.cram.crai"],
+                    references: ["/cloud/refs/hs38.fa"],
+                    digest: serverDigest,
+                  },
+                },
+              },
+            };
+          }
+          jobs = [
+            ...jobs,
+            { id, op, status: "running", created: "2026-12-15T10:00:00Z", inputs: { paths: [kenCramPath] } },
+          ];
+          return { status: 202, json: { id } };
+        }
+        if (op === "info/calculate-coverage") {
+          coverageStarts.push(body);
+          jobs = [
+            ...jobs,
+            { id, op, status: "running", created: "2026-12-15T10:01:00Z", inputs: { paths: [kenCramPath] } },
+          ];
+          return { status: 202, json: { id } };
+        }
+        return { status: 202, json: { id } };
+      },
+      onDownload: (body) => {
+        downloadRequests.push(body);
+        if (!body.approval) {
+          return {
+            json: {
+              consent: {
+                mode: "full",
+                approval: "ref-hs38-approval",
+                origins: ["https://github.com"],
+                files: ["hs38.fa.gz"],
+                folders: ["/ref/genomes"],
+                downloadBytes: 900_000_000,
+              },
+            },
+          };
+        }
+        refInstalled = true;
+        return { json: { installed: true } };
+      },
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(kenId)}`);
+    await page.getByRole("heading", { level: 1, name: "Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // 1. 409 file_online_only preserves server files/references/digest even when follow-up estimate returns 503.
+    const ancestryRegion = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+    await ancestryRegion.getByRole("button", { name: "Find mtDNA", exact: true }).click();
+    await ancestryRegion.getByRole("button", { name: "Download and continue", exact: true }).click();
+    const onlineDialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await onlineDialog.waitFor();
+    await onlineDialog.getByText(/ken\.cram, ken\.cram\.crai/).waitFor(); // locator-guard: dynamic — fixture online-only filenames
+    await onlineDialog.getByText("/cloud/refs/hs38.fa").waitFor(); // locator-guard: dynamic — fixture unconfirmed reference path
+    await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().includes("/v1/ops/lineage/mt") && response.request().method() === "POST"
+      ),
+      onlineDialog.getByRole("button", { name: "Download and continue", exact: true }).click(),
+    ]);
+    await onlineDialog.waitFor({ state: "hidden" });
+    assert.equal(mtRequests.length, 2);
+    const retryUrl = new URL(mtRequests[1]);
+    assert.equal(retryUrl.searchParams.get("allow_online_only"), "1");
+    assert.equal(retryUrl.searchParams.get("online_only_digest"), serverDigest);
+
+    // 2. reference_unconfirmed with consent-required ref/library catalog hint offers inline Review download… -> installs -> relaunches coverage!
+    const coverageRegion = page.getByRole("region", { name: "Coverage", exact: true });
+    await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
+    await coverageRegion.getByRole("button", { name: "Review download…", exact: true }).click();
+    const refDialog = page.getByRole("dialog", { name: /hs38/ });
+    await refDialog.waitFor();
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/v1/ops/info/calculate-coverage") && response.request().method() === "POST"
+      ),
+      refDialog.getByRole("button", { name: "Allow and download", exact: true }).click(),
+    ]);
+    assert.equal(downloadRequests[0].kind, "reference");
+    assert.equal(downloadRequests[0].id, "hs38");
+    assert.equal(coverageStarts.length, 1);
+    assert.deepEqual(coverageStarts[0], { input: kenCramPath });
+  }
+);
+
+test(
+  "Person coverage file switch mid-repair isolates state, and copy-producing reads/sort does not auto-retry the old input",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    const fileAId = "1".repeat(64);
+    const fileBId = "2".repeat(64);
+    const fileAPath = "/fixture/ken/fileA.cram";
+    const fileBPath = "/fixture/ken/fileB.cram";
+
+    let jobs = [];
+    let releaseRepairStart;
+    const repairStartGate = new Promise((resolve) => {
+      releaseRepairStart = resolve;
+    });
+    const coverageStarts = [];
+    const sortStarts = [];
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: kenId,
+          name: "Ken McDonald",
+          files: [
+            {
+              id: fileAId,
+              name: "fileA.cram",
+              location: fileAPath,
+              kind: "CRAM",
+              size_bytes: 8_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+            },
+            {
+              id: fileBId,
+              name: "fileB.cram",
+              location: fileBPath,
+              kind: "CRAM",
+              size_bytes: 8_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+            },
+          ],
+        },
+      ],
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: (body) => {
+        if (body.op === "info/calculate-coverage" && body.params.input === fileAPath) {
+          return {
+            ready: false,
+            diagnostics: [
+              {
+                code: "index_stale",
+                severity: "error",
+                message: "Stale index on fileA.cram.",
+                path: fileAPath,
+                repair: { op: "reads/index", path: fileAPath, params: { input: fileAPath } },
+              },
+            ],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        if (body.op === "info/calculate-coverage" && body.params.input === fileBPath) {
+          return {
+            ready: false,
+            diagnostics: [
+              {
+                code: "alignment_not_coordinate_sorted",
+                severity: "error",
+                message: "fileB.cram is not sorted.",
+                path: fileBPath,
+                repair: { op: "reads/sort", path: fileBPath, params: { input: fileBPath } },
+              },
+            ],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        return {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        };
+      },
+      onStart: async (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || `${op}-job`;
+        if (op === "reads/index") {
+          await repairStartGate;
+          jobs = [
+            ...jobs,
+            { id, op, status: "succeeded", created: "2026-12-15T10:00:00Z", finished: "2026-12-15T10:00:01Z" },
+          ];
+          return { status: 202, json: { id } };
+        }
+        if (op === "reads/sort") {
+          sortStarts.push(body);
+          jobs = [
+            ...jobs,
+            { id, op, status: "succeeded", created: "2026-12-15T10:00:02Z", finished: "2026-12-15T10:00:03Z" },
+          ];
+          return { status: 202, json: { id } };
+        }
+        if (op === "info/calculate-coverage") {
+          coverageStarts.push(body);
+          jobs = [
+            ...jobs,
+            { id, op, status: "running", created: "2026-12-15T10:00:04Z", inputs: { paths: [body.input] } },
+          ];
+          return { status: 202, json: { id } };
+        }
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(kenId)}`);
+    await page.getByRole("heading", { level: 1, name: "Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    const coverageRegion = page.getByRole("region", { name: "Coverage", exact: true });
+    // Trigger stale index on fileA and click Rebuild index (held by repairStartGate).
+    await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
+    const rebuildBtn = coverageRegion.getByRole("button", { name: "Rebuild index", exact: true });
+    await rebuildBtn.waitFor();
+    await rebuildBtn.click();
+
+    // Switch dropdown to fileB mid-flight while fileA's repair is still pending.
+    await coverageRegion.getByRole("combobox").selectOption(fileBId);
+    releaseRepairStart();
+    await page.waitForTimeout(200);
+
+    // fileB must NOT be auto-launched by fileA's finished repair and must still show its own clean Calculate coverage button.
+    assert.equal(coverageStarts.length, 0);
+    await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
+
+    // fileB hits alignment_not_coordinate_sorted -> copy-producing reads/sort must keep View job link and NEVER auto-retry fileB!
+    const sortBtn = coverageRegion.getByRole("button", { name: "Coordinate-sort and index", exact: true });
+    await sortBtn.waitFor();
+    await sortBtn.click();
+    await coverageRegion.getByText("Repair job queued.").waitFor();
+    await coverageRegion.getByRole("link", { name: "View job", exact: true }).waitFor();
+    await page.waitForTimeout(200);
+
+    assert.equal(sortStarts.length, 1);
+    assert.deepEqual(sortStarts[0], { input: fileBPath });
+    assert.equal(
+      coverageStarts.length,
+      0,
+      "Copy-producing reads/sort must never auto-retry coverage on the old unsorted input"
+    );
   }
 );

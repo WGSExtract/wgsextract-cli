@@ -97,7 +97,14 @@
           (cause.status === 503 && (cause.code === "stopping" || cause.code === "job_server_restarting")));
       submissions.set(
         requestKey,
-        rejected ? { state: "rejected", code: cause.code } : { state: "uncertain", id, params: values }
+        rejected
+          ? {
+              state: "rejected",
+              code: cause.code,
+              ...(cause.field ? { field: cause.field } : {}),
+              ...(cause.path ? { path: cause.path } : {}),
+            }
+          : { state: "uncertain", id, params: values }
       );
     }
   }
@@ -182,8 +189,7 @@
         <FailureNotice
           diagnostic={{
             code: "path_not_allowed",
-            field: params?.outdir ? "outdir" : undefined,
-            path: params?.outdir,
+            ...(submission.field && submission.path ? { field: submission.field, path: submission.path } : {}),
             message: message("next.ui.guided.convertRun.the-source-reference-or-output-path"),
           }}
           {op}

@@ -84,6 +84,7 @@
       {origin}
       {disabled}
       primary={!download}
+      {onPendingChange}
       onRepaired={onDownloaded}
     />
   {/if}

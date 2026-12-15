@@ -113,6 +113,7 @@
                   {origin}
                   {disabled}
                   primary={item.severity !== "warning" && !target}
+                  onInteractionChange={check.downloadInteractionChanged}
                   onRepaired={() => {
                     check.recheck();
                     onDownloaded?.();

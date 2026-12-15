@@ -194,6 +194,7 @@
                 {origin}
                 {disabled}
                 primary={diagnostic.severity === "error" && !target}
+                {onPendingChange}
                 onRepaired={onDownloaded}
               />
             {/if}

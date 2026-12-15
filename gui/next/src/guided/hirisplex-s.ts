@@ -19,7 +19,7 @@ export type HirisPlexAttempt = { id: string; params: Parameters; origin: Submiss
 export type HirisPlexSubmission =
   | { state: "pending" }
   | (HirisPlexAttempt & { state: "uncertain" | "checking" | "retryable"; checkFailed?: boolean })
-  | { state: "rejected"; code?: string }
+  | { state: "rejected"; code?: string; field?: string; path?: string }
   | { state: "submitted"; id: string; terminal?: TerminalJobStatus };
 
 type ExportOptions = {

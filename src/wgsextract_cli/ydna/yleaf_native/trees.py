@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -29,6 +30,7 @@ from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.policy import resource_license
 
+from . import data as _data
 from .data import ensure_data, extract_archive, verified
 from .predict import QcRules
 
@@ -234,6 +236,49 @@ def legacy_module_root(
     return base / "yleaf" / "modules" / str(spec["folder"]) / str(meta["version"])
 
 
+def usable_module_root(
+    tree_id: str, module: str, library: Path | None = None
+) -> Path | None:
+    """Verified install folder for ``module`` (content-addressed or legacy version folder)."""
+    files: dict[str, Any] = tree_metadata(tree_id)["modules"][module]["files"]
+    root = module_root(tree_id, module, library)
+    if verified(root, files):
+        return root
+    legacy = legacy_module_root(tree_id, module, library)
+    if legacy is not None and verified(legacy, files):
+        return legacy
+    return None
+
+
+def _files_present(root: Path, files: dict[str, Any], *, verify_hash: bool) -> bool:
+    for name, meta in files.items():
+        path = root / name
+        try:
+            if (
+                not read_scope.may_follow(path)
+                or not path.is_file()
+                or path.is_symlink()
+                or not online_only.may_read(path)
+                or path.stat().st_size != meta["size"]
+            ):
+                return False
+            if verify_hash and _data.file_sha256(path) != meta["sha256"]:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def asset_cached(asset: TreeDownloadAsset) -> bool:
+    """True when ``asset`` is present in its content-addressed root (cheap size check)
+    or in a pre-#2676 legacy version folder (SHA-256 content-verified)."""
+    if _files_present(asset.extract_root, asset.files, verify_hash=False):
+        return True
+    return asset.legacy_extract_root is not None and _files_present(
+        asset.legacy_extract_root, asset.files, verify_hash=True
+    )
+
+
 def module_archive_path(tree_id: str, module: str, library: Path | None = None) -> Path:
     """Staging archive path ``ensure_module`` writes while downloading."""
     meta = tree_metadata(tree_id)
@@ -332,26 +377,21 @@ def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Pat
     meta = tree_metadata(tree_id)
     spec: dict[str, Any] = meta["modules"][module]
     root = module_root(tree_id, module, library)
-    legacy = legacy_module_root(tree_id, module, library)
     label = (
         spec["folder"]
         if module == "polarity"
         else f"{spec['folder']} {meta['version']}"
     )
     files: dict[str, Any] = spec["files"]
-    if verified(root, files):
-        return root
-    if legacy is not None and verified(legacy, files):
-        return legacy
+    if existing := usable_module_root(tree_id, module, library):
+        return existing
     from wgsextract_cli.core.network_policy import require_download
 
     require_download(f"{tree_id} {module} data")
     root.parent.mkdir(parents=True, exist_ok=True)
     with build_lock(str(root.parent / f"{root.name}.lock")):
-        if verified(root, files):
-            return root
-        if legacy is not None and verified(legacy, files):
-            return legacy
+        if existing := usable_module_root(tree_id, module, library):
+            return existing
         logging.info(spec["notice"])
         archive = module_archive_path(tree_id, module, library)
         try:
