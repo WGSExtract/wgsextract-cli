@@ -26,6 +26,10 @@ CYTOBAND_SOURCES = {
         "e514e48b0a12a516fd5231b44241a20a282f290bdd6131cadcddc6276ee26082",
     ),
 }
+CYTOBAND_SIZES = {
+    CYTOBAND_SOURCES["hg19"][0]: 6_609,
+    CYTOBAND_SOURCES["hg38"][0]: 12_118,
+}
 STAINS = {"gneg", "gpos25", "gpos50", "gpos75", "gpos100", "acen", "gvar", "stalk"}
 PRIMARY_CONTIGS = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
 MAX_TABLE_BYTES = 1024 * 1024

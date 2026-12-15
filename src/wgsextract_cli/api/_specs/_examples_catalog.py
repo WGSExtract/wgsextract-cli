@@ -47,6 +47,7 @@ class GenomeExample:
     description: str
     files: tuple[ExampleFile, ...]
     tags: tuple[str, ...] = ()
+    size_bytes: int | None = None
 
 
 EXAMPLES = (
@@ -67,6 +68,7 @@ EXAMPLES = (
                 "fastq_r2",
             ),
         ),
+        size_bytes=584_669_156 + 599_216_762,
     ),
     GenomeExample(
         example_id="na12878-lowcov-bam",
@@ -85,6 +87,7 @@ EXAMPLES = (
                 "alignment_index",
             ),
         ),
+        size_bytes=311_550_121 + 179_968,
     ),
     GenomeExample(
         example_id="na12878-exome-bam",
@@ -103,6 +106,7 @@ EXAMPLES = (
                 "alignment_index",
             ),
         ),
+        size_bytes=373_641_238 + 175_056,
     ),
     GenomeExample(
         example_id="na12878-highcov-cram",
@@ -121,6 +125,7 @@ EXAMPLES = (
                 "alignment_index",
             ),
         ),
+        size_bytes=120_121_270_069 + 1_387_607,
     ),
     GenomeExample(
         example_id="phase3-chrmt-vcf",
@@ -139,6 +144,7 @@ EXAMPLES = (
                 "vcf_index",
             ),
         ),
+        size_bytes=206_142 + 119,
     ),
     GenomeExample(
         example_id="phase3-chr20-vcf",
@@ -157,6 +163,7 @@ EXAMPLES = (
                 "vcf_index",
             ),
         ),
+        size_bytes=327_135_853 + 56_472,
     ),
     GenomeExample(
         example_id="hgsvc2-hg00733-pacbio-hifi-bam",

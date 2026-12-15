@@ -417,8 +417,9 @@ def resource_extra_folders(params: Params) -> list[Path]:
 def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int | None:
     cmd = params.COMMAND
     if cmd == "ref test-genome":
-        # Rounded archive size advertised by `ref test-genome --help`.
-        return 84_000_000
+        from wgsextract_cli.core import mini_genome
+
+        return mini_genome.SIZE
     if cmd == "ref bootstrap":
         from wgsextract_cli.core.constants import BOOTSTRAP_URL
 
@@ -461,6 +462,9 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
         for example in _select_examples(
             ex_params.example_ids, ex_params.all, ex_params.tag
         ):
+            if example.size_bytes is not None:
+                sizes.append(example.size_bytes)
+                continue
             match = re.search(r"~([\d.]+) GB", example.size)
             if match is None:
                 return None

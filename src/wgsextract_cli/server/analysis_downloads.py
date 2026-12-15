@@ -321,9 +321,12 @@ def analysis_transfer_size(
 
 def _pinned_sizes() -> dict[str, int]:
     """Sizes the code pins for analysis downloads the mirror manifest lacks."""
-    from wgsextract_cli.core import ancestry_reference
+    from wgsextract_cli.core import ancestry_reference, pgs_reference
 
-    return dict(ancestry_reference.APPROX_DOWNLOAD_SIZES)
+    return {
+        **ancestry_reference.APPROX_DOWNLOAD_SIZES,
+        pgs_reference.URL: pgs_reference.SIZE,
+    }
 
 
 def analysis_licences(params: Params) -> list[str]:
