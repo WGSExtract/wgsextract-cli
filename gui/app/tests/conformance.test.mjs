@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import path from "node:path";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { conditionMatches, disabledReason, displayCommand, hydrateRows, isActionVisible, isSectionVisible, missingPlaceholders } from "../dist/shared/rendering.js";
@@ -13,35 +14,51 @@ import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 import { loadLocalizedBundleFixture as loadLocalizedBundle } from "./manifest-fixture.mjs";
 import { exampleBundleCopy } from "./example-bundle.mjs";
 
+const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const conformanceBundleRoot = path.join(repoRoot, "tests/conformance/basic-bundle");
 const wgsExtractBundleRoot = path.join(repoRoot, "examples/WGSExtract");
+let cachedDaemon;
+let cachedWgsExtractBundle;
 
-for (const planPath of [
-  path.join(repoRoot, "../scripts/installlab/gui/wgsextract-plan.json"),
-  path.join(wgsExtractBundleRoot, "test-plans/fresh-install-default-hg19-test-genome.json"),
-]) {
-  test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
-    const bundleRoot = await exampleBundleCopy(t);
-    const dir = path.dirname(bundleRoot);
-    const workspaceURL = path.join(dir, "workspace");
-    const plan = parseJsonWithComments(await readFile(planPath, "utf8"));
-    const dsPlanPath = path.join(dir, "ds-plan.json");
-    const reportPath = path.join(dir, "ds-report.json");
-    const logPath = path.join(dir, "ds.log");
-    await writeFile(dsPlanPath, JSON.stringify({ ...plan, steps: plan.steps.filter((step) => step.kind === "dataSource") }));
-    const run = spawnSync(ensureWgsextractd(), [
-      "test-bundle", "--dry-run", "--quiet",
-      "--plan", dsPlanPath, "--workspace", workspaceURL,
-      "--report", reportPath, "--log", logPath,
-      bundleRoot,
-    ], { encoding: "utf8" });
-    const report = JSON.parse(await readFile(reportPath, "utf8"));
-    const failed = report.steps.find((step) => step.status === "failed");
-    assert.equal(run.status, 0, failed && `${failed.id}: ${failed.error}`);
-    assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
-  });
+function loadReadOnlyWgsExtractBundle() {
+  cachedWgsExtractBundle ??= loadLocalizedBundle("en", repoRoot, wgsExtractBundleRoot);
+  return cachedWgsExtractBundle;
 }
+
+describe("#1680 data source plans", { concurrency: true }, () => {
+  for (const planPath of [
+    path.join(repoRoot, "../scripts/installlab/gui/wgsextract-plan.json"),
+    path.join(wgsExtractBundleRoot, "test-plans/fresh-install-default-hg19-test-genome.json"),
+  ]) {
+    test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
+      cachedDaemon ??= ensureWgsextractd();
+      const bundleRoot = await exampleBundleCopy(t);
+      const dir = path.dirname(bundleRoot);
+      const workspaceURL = path.join(dir, "workspace");
+      const plan = parseJsonWithComments(await readFile(planPath, "utf8"));
+      const dsPlanPath = path.join(dir, "ds-plan.json");
+      const reportPath = path.join(dir, "ds-report.json");
+      const logPath = path.join(dir, "ds.log");
+      await writeFile(dsPlanPath, JSON.stringify({ ...plan, steps: plan.steps.filter((step) => step.kind === "dataSource") }));
+      let status = 0;
+      try {
+        await execFileAsync(cachedDaemon, [
+          "test-bundle", "--dry-run", "--quiet",
+          "--plan", dsPlanPath, "--workspace", workspaceURL,
+          "--report", reportPath, "--log", logPath,
+          bundleRoot,
+        ], { encoding: "utf8" });
+      } catch (error) {
+        status = typeof error?.code === "number" ? error.code : 1;
+      }
+      const report = JSON.parse(await readFile(reportPath, "utf8"));
+      const failed = report.steps.find((step) => step.status === "failed");
+      assert.equal(status, 0, failed && `${failed.id}: ${failed.error}`);
+      assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
+    });
+  }
+});
 
 function assertWgsExtractReleaseCompatible(tag, pages) {
   const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag);
@@ -90,9 +107,8 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide on Windows", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide on Windows", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
   const controls = sections.flatMap((section) => section.controls ?? []);
@@ -133,9 +149,8 @@ test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide
   assert.equal(conditionMatches({ placeholder: "hostPlatform", equals: currentSetupPlatform() }, context), true);
 });
 
-test("#629: ACMG classes run only once research use is ticked and confirmed", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#629: ACMG classes run only once research use is ticked and confirmed", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const sections = bundle.manifest.pages.flatMap((page) => page.sections ?? []);
   const annotations = sections.find((section) => section.id === "more-annotations");
   const action = annotations.actions.find((candidate) => candidate.id === "vcf-acmg");
@@ -153,9 +168,8 @@ test("#629: ACMG classes run only once research use is ticked and confirmed", as
   assert.equal(isActionVisible(action, context(true)), currentSetupPlatform() !== "windows");
 });
 
-test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report target the app's last run, never themselves", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report target the app's last run, never themselves", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
   const paths = { last: "/w/.last-results/last.json", lastFailed: "/w/.last-results/last-failed.json" };
   const shown = (lastFailedChecked, lastResultDocumentPaths) => {
@@ -179,9 +193,8 @@ test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report
   assert.equal(shown(true, {}), "report-issue --print --last-failed --description Crashed");
 });
 
-test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
   for (const status of [undefined, "running", "failed", "ok", "warning"]) {
     for (const lastFailed of [false, true]) {
@@ -205,9 +218,8 @@ test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setu
   }
 });
 
-test("#1138: bug reports remain available when setup targets only other platforms", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#1138: bug reports remain available when setup targets only other platforms", async () => {
+  const bundle = structuredClone(await loadReadOnlyWgsExtractBundle());
   const otherPlatform = currentSetupPlatform() === "windows" ? "linux" : "windows";
   bundle.manifest.setup.steps = bundle.manifest.setup.steps.map((step) => ({ ...step, platforms: [otherPlatform] }));
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
@@ -292,9 +304,8 @@ test("conformance bundle applies requested localization overlays in TypeScript",
   assert.equal(bundle.manifest.summary, "Ejercita semánticas comunes de ejecución de paquetes.");
 });
 
-test("WGSExtract exposes My Genomes and reference genome library controls in TypeScript", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract exposes My Genomes and reference genome library controls in TypeScript", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const library = bundle.manifest.pages.find((page) => page.id === "library");
   const settingsPage = bundle.manifest.pages.find((page) => page.id === "settings");
 
@@ -614,9 +625,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(multilineTextCmd, "curl --data 'line1\nline2'");
 });
 
-test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer formats (#1984)", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer formats (#1984)", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const extract = bundle.manifest.pages.find((page) => page.id === "extract");
   const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
   assert.equal(microarray.title, "Generate Microarray files");

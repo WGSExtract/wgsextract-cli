@@ -8,22 +8,68 @@ import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/
 import { visibleActions } from "../dist/shared/ui-mode.js";
 import { loadManifestFromRoot } from "./manifest-fixture.mjs";
 
+let cachedClientView;
+const wgsExtractRoot = new URL("../../examples/WGSExtract/", import.meta.url);
+let cachedWgsExtractManifest;
+const cachedLocaleLabels = new Map();
+
+function loadWgsExtractManifest() {
+  cachedWgsExtractManifest ??= loadManifestFromRoot(fileURLToPath(wgsExtractRoot));
+  return cachedWgsExtractManifest;
+}
+
+function loadBuiltinLabels(locale) {
+  let labels = cachedLocaleLabels.get(locale);
+  if (!labels) {
+    const table = parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
+    labels = localizationLabels(table);
+    cachedLocaleLabels.set(locale, labels);
+  }
+  return labels;
+}
+
 async function clientView() {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
-  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  Object.assign(state, createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
-  return {
-    state,
-    ...(await import("../dist/web/src/client/view/actions.js")),
-    ...(await import("../dist/web/src/client/view/checkbox-group.js")),
-    ...(await import("../dist/web/src/client/view/controls.js")),
-    ...(await import("../dist/web/src/client/view/library-list.js")),
-    ...(await import("../dist/web/src/client/view/page.js")),
-    ...(await import("../dist/web/src/client/view/settings.js")),
-    ...(await import("../dist/web/src/client/view/shell.js")),
-    ...(await import("../dist/web/src/client/terminal.js")),
-  };
+  if (!cachedClientView) {
+    const [
+      { createInitialState, state },
+      actions,
+      checkboxGroup,
+      controls,
+      libraryList,
+      page,
+      settings,
+      shell,
+      terminal,
+    ] = await Promise.all([
+      import("../dist/web/src/client/state.js"),
+      import("../dist/web/src/client/view/actions.js"),
+      import("../dist/web/src/client/view/checkbox-group.js"),
+      import("../dist/web/src/client/view/controls.js"),
+      import("../dist/web/src/client/view/library-list.js"),
+      import("../dist/web/src/client/view/page.js"),
+      import("../dist/web/src/client/view/settings.js"),
+      import("../dist/web/src/client/view/shell.js"),
+      import("../dist/web/src/client/terminal.js"),
+    ]);
+    cachedClientView = {
+      createInitialState,
+      view: {
+        state,
+        ...actions,
+        ...checkboxGroup,
+        ...controls,
+        ...libraryList,
+        ...page,
+        ...settings,
+        ...shell,
+        ...terminal,
+      },
+    };
+  }
+  Object.assign(cachedClientView.view.state, cachedClientView.createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
+  return cachedClientView.view;
 }
 
 test("every WGSExtract page and titled section has a platform-mode icon", () => {
@@ -114,7 +160,7 @@ test("#1974: action estimates show units and speak the approximate duration in t
     ["fr", 90, "≈ 1 h 30 min", "Durée estimée : environ 1 heure et 30 minutes"],
   ]) {
     state.localizationCode = locale;
-    state.labels = localizationLabels(parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8")));
+    state.labels = loadBuiltinLabels(locale);
     const html = renderActions([{ id: "run", title: "Run", estimatedDurationMinutes: minutes }], {}, { pageID: "page", sectionID: "commands" });
     assert.ok(html.replaceAll(/\u00a0|\u202f/g, " ").includes(`aria-label="${spoken}"`), html);
     assert.ok(html.includes(`<span>${visible}</span>`), html);
@@ -123,9 +169,8 @@ test("#1974: action estimates show units and speak the approximate duration in t
 
 test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis has one primary button", async () => {
   const { renderActions } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", root), "utf8"));
-  const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
+  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", wgsExtractRoot), "utf8"));
+  const manifest = localizeManifest(await loadWgsExtractManifest(), table);
   const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
@@ -148,8 +193,7 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
 
 test("#1984 DNA-test files shows only the chosen input and keeps the output override in Advanced", async () => {
   const { state, renderSection } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  state.manifest = await loadManifestFromRoot(fileURLToPath(root));
+  state.manifest = await loadWgsExtractManifest();
   const page = state.manifest.pages.find(({ id }) => id === "dna-test-files");
   const inputs = page.sections.find(({ id }) => id === "inputs");
 
@@ -174,8 +218,7 @@ test("#1984 DNA-test files shows only the chosen input and keeps the output over
 
 test("#1974: the primary Example Datasets button follows the requested download", async () => {
   const { renderActions } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  const manifest = await loadManifestFromRoot(fileURLToPath(root));
+  const manifest = await loadWgsExtractManifest();
   const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
   const actions = visibleActions(section.actions, "advanced");
   for (const [tag, all, expected] of [
@@ -335,11 +378,9 @@ test("Reference Data Path shows the resolved folder without rewriting its worksp
 test("setup steps name their kind in words, never the manifest id", async () => {
   // Owner request: Settings showed internal step kinds such as "setupScript" and "pathTool".
   const { setupStepKinds } = await import("../dist/shared/setup-step-kinds.js");
-  const { localizationLabels, parseTomlStrings } = await import("../dist/shared/localization.js");
   const { state, renderSetupStatusSection } = await clientView();
   for (const locale of ["en", "de"]) {
-    const table = parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
-    state.labels = localizationLabels(table);
+    state.labels = loadBuiltinLabels(locale);
     state.manifest = {
       id: "demo", pages: [],
       setup: { steps: [...setupStepKinds, "futureKind"].map((kind) => ({ id: kind, kind, label: kind, value: "x" })) },
@@ -926,16 +967,16 @@ test("Settings renders storage summary and per-folder size badges next to movabl
     state.setupRun = null;
     state.workspaceMove = null;
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 1);
     assert.equal(settledCalls, 1);
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 1, "a failed key must not re-fetch on re-render");
     assert.equal(settledCalls, 1);
     clearStorageSummaryCache();
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 2, "clearing the cache allows retrying");
     assert.equal(settledCalls, 2);
   } finally {

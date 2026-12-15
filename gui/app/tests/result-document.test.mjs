@@ -66,7 +66,7 @@ const tolerant: ResultError = { kind: "future_kind", message: error.message };
   const compiler = path.resolve(path.dirname(packageFile), require(packageFile).bin.tsc);
   const compiled = spawnSync(process.execPath, [compiler, "--ignoreConfig", "--strict", "--noEmit",
     "--skipLibCheck", "--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext",
-    "--types", "node", "--typeRoots", path.resolve(import.meta.dirname, "../node_modules/@types"), file],
+    "--typeRoots", directory, file],
   { encoding: "utf8", cwd: path.resolve(import.meta.dirname, "..") });
   assert.equal(compiled.status, 0, `${compiled.stdout}${compiled.stderr}${compiled.error?.message ?? ""}`);
 });
@@ -271,7 +271,7 @@ test("#1161: report findings and mtDNA haplogroup variants open the viewer per r
       ] },
     },
   };
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
 
   const findings = result("/genomes/HG002.cram", report);
   assert.match(renderResultSummary(findings), /Checking HG002\.cram…/);
