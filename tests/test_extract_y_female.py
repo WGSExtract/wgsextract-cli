@@ -251,8 +251,8 @@ def _fast_extract_y_female_runtime(
                                                 suffix=".tmp",
                                                 dir=str(out_path.parent),
                                             )
-                                            os.close(fd)
                                             staged_out = Path(tmp_name)
+                                            os.close(fd)
                                             with pysam.AlignmentFile(
                                                 in_bam, "rb"
                                             ) as src:
