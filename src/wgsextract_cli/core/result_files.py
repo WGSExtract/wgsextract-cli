@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Final
 from urllib.parse import urlsplit
 
 from wgsextract_cli.core.artifact_records import ArtifactRecord
@@ -18,6 +18,11 @@ from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.provenance_records import Fingerprint
 from wgsextract_cli.core.result_warnings import Scalar
+
+SCHEMA_ID: Final = "wgsextract.result/1"
+MANIFEST_SUFFIX = ".manifest.json"
+MANIFESTS_DIR: Final = "manifests"
+_COMPRESSION_SUFFIXES = (".gz", ".bgz", ".zst", ".bz2", ".xz")
 
 FINGERPRINT_PREFIX = "wgse-fp1:"
 _FINGERPRINT_BLOCK = 1 << 20  # 1 MiB
@@ -73,6 +78,36 @@ _INDEX_SUFFIXES = {
 
 def _utc(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+
+
+def manifest_dir_for(folder: str | os.PathLike[str]) -> Path:
+    """The ``manifests/`` folder inside the output folder ``folder``. It nests
+    even when ``folder`` is itself named ``manifests``: that is then a folder
+    the user chose for outputs, and its manifests go in its own subfolder."""
+    return Path(folder) / MANIFESTS_DIR
+
+
+def manifest_base_dir(manifest: str | os.PathLike[str]) -> Path:
+    """The output folder a manifest describes: its parent's parent when it
+    lives in a ``manifests/`` subfolder, otherwise its parent."""
+    parent = Path(manifest).parent
+    return parent.parent if parent.name == MANIFESTS_DIR else parent
+
+
+def manifest_path_for(
+    output: str | os.PathLike[str],
+    outdir: str | os.PathLike[str] | None = None,
+) -> Path:
+    """``<outdir>/manifests/<output>.manifest.json`` minus a compression suffix:
+    ``out/s_MT.vcf.gz`` -> ``out/manifests/s_MT.vcf.manifest.json``. The type
+    extension stays, so outputs differing only in type (``s_MT.fasta``) get
+    their own manifest."""
+    path = Path(output)
+    name = path.name
+    if path.suffix.lower() in _COMPRESSION_SUFFIXES:
+        name = name[: -len(path.suffix)]
+    base = Path(outdir) if outdir is not None else path.parent
+    return manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
 
 
 def file_kind(path: str | os.PathLike[str]) -> str:
