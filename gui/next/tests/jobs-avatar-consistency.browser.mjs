@@ -226,6 +226,16 @@ test(
         body: "[error] sample admixture step failed\nline 2 of log output\n",
       })
     );
+    await page.route("**/v1/job-history/**", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      if (route.request().method() === "DELETE" && id) {
+        const index = jobs.findIndex((entry) => entry.id === id);
+        if (index !== -1) jobs.splice(index, 1);
+        jobsById.delete(id);
+        return route.fulfill({ json: { removed: [id] } });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    });
     await page.route("**/api/next/jobs/*", (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const job = id ? jobsById.get(id) : undefined;
@@ -280,7 +290,6 @@ test(
     assert.equal(await historyItems.count(), 4);
     const byronLineageRow = historyItems.nth(0);
     const byronResolvedFailureRow = historyItems.nth(1);
-    const unlinkedSameNameRow = historyItems.nth(2);
     const graceRow = historyItems.nth(3);
     assert.match((await byronLineageRow.textContent()) ?? "", /Byron/);
     assert.match((await byronResolvedFailureRow.textContent()) ?? "", /Byron/);
@@ -299,13 +308,31 @@ test(
       "expanded history recovery row must render exactly one <time> element"
     );
 
+    // Removing the successful rerun moves the previously expanded failure back to "Needs you"
+    // and its standalone card must keep its timestamp.
+    await byronLineageRow.getByRole("button", { name: /^Remove/ }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Remove/ })
+      .click();
+    await attentionSection.locator('time[datetime="2026-12-08T10:02:00Z"]').waitFor();
+    assert.equal(
+      await attentionSection.locator('time[datetime="2026-12-08T10:02:00Z"]').count(),
+      1,
+      "failure returning from expanded History to Needs you must retain its timestamp"
+    );
+
+    // Re-read remaining history rows after removing byronLineageRow and moving byronResolvedFailureRow.
+    const unlinkedRowAfter = historyItems.nth(0);
+    const graceRowAfter = historyItems.nth(1);
+
     // Unlinked historical job with only origin.people: ["Byron"] must NOT attach Byron's photo or avatar.
-    assert.equal(await unlinkedSameNameRow.locator(".job-avatar").count(), 0);
-    assert.equal(await unlinkedSameNameRow.locator("img.avatar-img").count(), 0);
+    assert.equal(await unlinkedRowAfter.locator(".job-avatar").count(), 0);
+    assert.equal(await unlinkedRowAfter.locator("img.avatar-img").count(), 0);
 
     // Grace (no photo) falls back cleanly to initials "GH" with no <img>.
-    assert.equal((await graceRow.locator(".job-avatar").textContent())?.trim(), "GH");
-    assert.equal(await graceRow.locator(".job-avatar img").count(), 0);
+    assert.equal((await graceRowAfter.locator(".job-avatar").textContent())?.trim(), "GH");
+    assert.equal(await graceRowAfter.locator(".job-avatar img").count(), 0);
 
     // Every 22px avatar on /next/jobs reused the single 64px photo cache entry from the Sidebar.
     assert.equal(photo64Requests, 1, `expected 1 shared photo fetch across Sidebar + Jobs, got ${photo64Requests}`);
@@ -334,7 +361,7 @@ test(
     );
 
     // 2. /next/jobs/:id (JobResult): heading shows Byron's photo, fallback timestamp, and preserves recorded launch-page origin.
-    await attentionSection.getByRole("link", { name: "View job" }).click();
+    await attentionSection.getByRole("link", { name: "View job" }).first().click();
     await page.locator(".result-page h1").waitFor();
     await assertContainedAvatar(page.locator(".result-page header.heading .job-avatar"));
     assert.equal(

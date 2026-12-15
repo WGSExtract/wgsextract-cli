@@ -210,3 +210,39 @@ test("batch plans, repair plans, groupItems, and search destinations preserve pe
   const byronSearch = destinations.find((entry) => entry.key === `person:${byron.id}`);
   assert.deepEqual(byronSearch?.person?.avatar, avatar);
 });
+
+test("groupJobs history sorts valid dated rows by epoch time and places invalid timestamps last", () => {
+  const tzLater: Job = {
+    id: "j-tz-1500z",
+    op: "info",
+    status: "succeeded",
+    created: "2026-12-09T09:00:00Z",
+    finished: "2026-12-09T10:00:00-05:00",
+  };
+  const invalidTs: Job = {
+    id: "j-invalid",
+    op: "info",
+    status: "cancelled",
+    created: "2026-12-09T11:XX:00Z",
+  };
+  const noonUtc: Job = {
+    id: "j-1200z",
+    op: "info",
+    status: "succeeded",
+    created: "2026-12-09T11:30:00Z",
+    finished: "2026-12-09T12:00:00Z",
+  };
+
+  // Exercise all permutations so comparator transitivity with an invalid row is verified.
+  for (const input of [
+    [tzLater, invalidTs, noonUtc],
+    [noonUtc, invalidTs, tzLater],
+    [invalidTs, noonUtc, tzLater],
+  ]) {
+    const { history } = groupJobs(input);
+    assert.deepEqual(
+      history.map((job) => job.id),
+      ["j-tz-1500z", "j-1200z", "j-invalid"]
+    );
+  }
+});

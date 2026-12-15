@@ -201,7 +201,12 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
       .sort((a, b) => {
         const ta = jobTimestamp(a);
         const tb = jobTimestamp(b);
-        if (ta && tb) return Date.parse(ta) - Date.parse(tb);
+        const msA = ta ? Date.parse(ta) : Number.NaN;
+        const msB = tb ? Date.parse(tb) : Number.NaN;
+        const validA = Number.isFinite(msA);
+        const validB = Number.isFinite(msB);
+        if (validA && validB) return msA - msB;
+        if (validA !== validB) return validA ? 1 : -1;
         return (ta ?? a.created).localeCompare(tb ?? b.created);
       })
       .reverse(),

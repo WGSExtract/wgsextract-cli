@@ -337,7 +337,7 @@
   }
 </script>
 
-{#snippet workCard(job: Job, inAttention = false)}
+{#snippet workCard(job: Job, inAttention = false, showTime = true)}
   {@const subject = subjectFor(job)}
   <JobCard
     {job}
@@ -350,7 +350,7 @@
     {demo}
     {store}
     stale={store.disconnected}
-    showTime={!openedRecovery.has(job.id)}
+    {showTime}
     locked={busy || store.disconnected || remote()}
     rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}
@@ -558,7 +558,7 @@
                       }}
                     >
                       <summary>{uiText("next.ui.jobs.jobsPage.recovery-options")}</summary>
-                      {#if openedRecovery.has(job.id)}{@render workCard(job)}{/if}
+                      {#if openedRecovery.has(job.id)}{@render workCard(job, false, false)}{/if}
                     </details>
                   {/if}
                 </li>
