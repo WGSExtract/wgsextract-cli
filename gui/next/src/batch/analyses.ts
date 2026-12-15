@@ -182,7 +182,7 @@ export function analysisItem(analysis: Analysis, { person, source, warning }: An
     id: `${analysis.op}:${person.id}:${source.file.id}`,
     sourceKey: repairKey(source.file),
     label: source.name,
-    person: { id: person.id, name: person.name },
+    person: { id: person.id, name: person.name, ...(person.avatar ? { avatar: person.avatar } : {}) },
     warning,
     resultHref: analysis.resultHref,
     eligibility: { kind: "eligible", op: analysis.op, params, creates: analysis.title },

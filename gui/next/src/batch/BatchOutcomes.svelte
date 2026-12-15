@@ -2,6 +2,7 @@
   import { message } from "../locale.ts";
   import { untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
+  import Avatar from "../components/Avatar.svelte";
   import JobFailure from "../jobs/JobFailure.svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { jobHref } from "../jobs/format.ts";
@@ -77,6 +78,7 @@
     {#each outcomes as outcome (outcome.item.id)}
       {@const report = outcome.jobId ? reports.get(outcome.jobId) : undefined}
       {@const person = people.find(({ id }) => id === outcome.item.person?.id)}
+      {@const displayPerson = person ?? outcome.item.person}
       {@const job = report?.job ?? outcome.job}
       {@const input = outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.params.input : undefined}
       {@const file =
@@ -85,7 +87,14 @@
       <li>
         <div>
           <strong class="filename">{outcome.item.label}</strong>
-          <div>{outcome.item.person ? `${outcome.item.person.name} · ` : ""}{wording[outcome.state]}</div>
+          <div class="outcome-meta">
+            {#if displayPerson}
+              <Avatar person={displayPerson} size={64} class="batch-avatar" />
+              <span>{displayPerson.name} · {wording[outcome.state]}</span>
+            {:else}
+              <span>{wording[outcome.state]}</span>
+            {/if}
+          </div>
           {#if outcome.state === "succeeded" && report}
             {#if report.yCall}<YHaplogroup
                 value={report.yCall}
@@ -140,5 +149,16 @@
   }
   li > div > div {
     color: var(--c-text-2);
+  }
+  .outcome-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .outcome-meta :global(.batch-avatar) {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: 650;
   }
 </style>

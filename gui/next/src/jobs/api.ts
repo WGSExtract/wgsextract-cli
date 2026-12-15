@@ -4,6 +4,7 @@ import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
 import type { FailureAdvice } from "./failure-advice.ts";
+import { jobTimestamp } from "./format.ts";
 import type { JobOrigin } from "./origin.ts";
 import { readLogSnapshot } from "./log.ts";
 import type { WorkingCopyUsage } from "../working-copies.ts";
@@ -197,7 +198,17 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
     attention: ordered.filter(needsAttention).reverse(),
     history: ordered
       .filter((job) => !active(job) && !needsAttention(job))
-      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created))
+      .sort((a, b) => {
+        const ta = jobTimestamp(a);
+        const tb = jobTimestamp(b);
+        const msA = ta ? Date.parse(ta) : Number.NaN;
+        const msB = tb ? Date.parse(tb) : Number.NaN;
+        const validA = Number.isFinite(msA);
+        const validB = Number.isFinite(msB);
+        if (validA && validB) return msA - msB;
+        if (validA !== validB) return validA ? 1 : -1;
+        return (ta ?? a.created).localeCompare(tb ?? b.created);
+      })
       .reverse(),
   };
 }

@@ -30,6 +30,7 @@
     locked,
     rerunLocked,
     stale,
+    showTime = true,
     demo,
     stop,
     rerun,
@@ -47,6 +48,7 @@
     locked: boolean;
     rerunLocked: boolean;
     stale: boolean;
+    showTime?: boolean;
     demo: boolean;
     stop: () => void;
     rerun: (resume: boolean, review?: boolean) => void;
@@ -116,7 +118,13 @@
         parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
       />
     </div>
-    <span class="job-muted">
+    <span class="job-row job-muted">
+      {#if !running && showTime}
+        {@const cardTimestamp = [job.finished, job.started, job.created].find((entry) =>
+          Boolean(entry && Number.isFinite(Date.parse(entry)))
+        )}
+        {#if cardTimestamp}<time datetime={cardTimestamp}>{time(cardTimestamp, true)}</time>{/if}
+      {/if}
       <Status
         tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}
       >

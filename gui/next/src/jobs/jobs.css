@@ -62,7 +62,17 @@
   cursor: pointer;
   width: fit-content;
 }
+.job-log > .job-log {
+  margin-block: 10px 8px;
+}
+.job-log > p {
+  margin: 8px 0;
+}
+.job-log > .job-row:not(:first-child) {
+  margin-block-start: 8px;
+}
 .job-log pre {
+  margin: 8px 0 10px;
   max-inline-size: 100%;
   overflow: auto;
   max-height: 16rem;
