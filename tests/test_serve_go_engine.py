@@ -226,7 +226,19 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             return dest
         staged.unlink(missing_ok=True)
         stderr = result.stderr.strip()
-        if "disabled by GOPROXY=off" in stderr:
+        if "disabled by GOPROXY=off" in stderr or (
+            goproxy.startswith("file://")
+            and "reading file://" in stderr
+            and any(
+                token in stderr.lower()
+                for token in (
+                    "no such file or directory",
+                    "cannot find the file",
+                    "cannot find the path",
+                    "file does not exist",
+                )
+            )
+        ):
             pytest.skip(f"Go module cache is not prepared offline: {stderr}")
         pytest.fail(
             f"go build ./cmd/wgsextractd failed (exit {result.returncode}):\n{stderr}"
