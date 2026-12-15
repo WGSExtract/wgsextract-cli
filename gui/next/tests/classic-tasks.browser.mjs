@@ -24,7 +24,7 @@ async function triggerDebouncedEstimate(
   page,
   url,
   trigger = async () => undefined,
-  { matchRequest = () => true, expectedDelayMs = 400 } = {}
+  { matchRequest = () => true, waitForReady = async () => undefined, expectedDelayMs = 400 } = {}
 ) {
   const origin = new URL(url).origin;
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
@@ -43,50 +43,42 @@ async function triggerDebouncedEstimate(
     if (!startedRequest && isMatch(request)) startedRequest = request;
   };
   page.on("request", onRequest);
-  const response = page.waitForResponse(
-    (res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())),
-    { timeout: 5_000 }
-  );
-  void response.catch(() => undefined);
   let paused = false;
   try {
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        await page.clock.pauseAt(startTime);
+        paused = true;
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
     await trigger();
+    await waitForReady();
     await page.evaluate(
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
     if (!startedRequest) {
-      const startTime = await page.evaluate(() => Date.now());
-      const deadlineTime = startTime + maxBudgetMs;
-      let currentTime = startTime;
-      while (!startedRequest && currentTime < deadlineTime) {
-        const nextTime = Math.min(deadlineTime, currentTime + tickMs);
-        if (!paused) {
-          try {
-            await page.clock.pauseAt(nextTime);
-            paused = true;
-            currentTime = nextTime;
-          } catch (error) {
-            if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
-            currentTime = await page.evaluate(() => Date.now());
-            continue;
-          }
-        } else {
-          await page.clock.fastForward(nextTime - currentTime);
-          currentTime = nextTime;
-        }
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (startedRequest) break;
-      }
-      if (!startedRequest && paused) {
-        startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
-      }
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
     }
     assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
-    if (paused) {
-      await page.clock.resume();
-      paused = false;
-    }
-    const settled = await response;
+    await page.clock.resume();
+    paused = false;
+    const settled = await startedRequest.response();
+    assert.ok(settled, "Expected response for /v1/estimate");
     await settled.finished();
     return { request: startedRequest, response: settled };
   } finally {
@@ -366,7 +358,7 @@ test(
       result: { outputs: [{ path: "/fixture/gordon_hg38_Y_MT_T2T.bam" }] },
     };
 
-    const attachYfullRoutes = async (page, { getT2tState, openedUrls = [], estimateBodies = [], startedJobs = [] }) => {
+    const attachYfullRoutes = async (page, { getT2tState, openedUrls, estimateBodies, startedJobs }) => {
       page.setDefaultTimeout(12_000);
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -482,7 +474,10 @@ test(
     await runConcurrent([
       // 1 & 2. The Tasks page lists the Classic pages' tasks, its search knows Classic names, fits a phone, and Search palette finds aliases.
       withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
-        await attachYfullRoutes(page, { getT2tState: () => "missing" });
+        const openedUrls = [];
+        const estimateBodies = [];
+        const startedJobs = [];
+        await attachYfullRoutes(page, { getT2tState: () => "missing", openedUrls, estimateBodies, startedJobs });
         await page.goto(`${url}/next/tasks`);
         const main = page.getByRole("main");
         for (const name of [
@@ -527,19 +522,24 @@ test(
           .getByText(/<name>_Y_MT_T2T\.bam/)
           .first()
           .waitFor();
+        assert.deepEqual(openedUrls, []);
+        assert.deepEqual(startedJobs, []);
       }),
       // 3. YFull preset when T2T is NOT installed + T2T toggle + download link.
       withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
         const openedUrls = [];
         const estimateBodies = [];
-        await attachYfullRoutes(page, { getT2tState: () => "missing", openedUrls, estimateBodies });
+        const startedJobs = [];
+        await attachYfullRoutes(page, { getT2tState: () => "missing", openedUrls, estimateBodies, startedJobs });
         await page.clock.install();
         const main = page.getByRole("main");
         const allOptions = main.getByText("All options", { exact: true });
-        await triggerDebouncedEstimate(page, url, async () => {
-          await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
-          await allOptions.waitFor();
-        });
+        await triggerDebouncedEstimate(
+          page,
+          url,
+          () => page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`),
+          { waitForReady: () => allOptions.waitFor() }
+        );
         const t2tSwitch = main.getByRole("checkbox", { name: "Align to T2T CHM13 v2.0 (YFull preset)", exact: true });
         assert.equal(await t2tSwitch.isVisible(), false);
         await allOptions.click();
@@ -626,13 +626,15 @@ test(
         assert.equal(await requestedRow.count(), 1);
         await requestedRow.getByText("T2T-CHM13 v2.0", { exact: true }).waitFor();
         await page.waitForFunction(() => document.activeElement?.matches("tr[data-requested]") ?? false);
+        assert.deepEqual(startedJobs, []);
       }),
       // 4 & 5. T2T missing-dict and installed states + job submission & saved result reload.
       withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
         let t2tState = "missing-dict";
+        const openedUrls = [];
         const estimateBodies = [];
         const startedJobs = [];
-        await attachYfullRoutes(page, { getT2tState: () => t2tState, estimateBodies, startedJobs });
+        await attachYfullRoutes(page, { getT2tState: () => t2tState, openedUrls, estimateBodies, startedJobs });
         await page.clock.install();
         const main = page.getByRole("main");
         const readiness = main.getByRole("region", { name: "Local reference data" });
@@ -640,10 +642,15 @@ test(
           .getByRole("region", { name: "Generate YFull BAM" })
           .getByRole("button", { name: "Generate YFull BAM", exact: true });
 
-        await triggerDebouncedEstimate(page, url, async () => {
-          await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
-          await readiness.getByText("Installed locally, but its index files are missing.", { exact: true }).waitFor();
-        });
+        await triggerDebouncedEstimate(
+          page,
+          url,
+          () => page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`),
+          {
+            waitForReady: () =>
+              readiness.getByText("Installed locally, but its index files are missing.", { exact: true }).waitFor(),
+          }
+        );
         assert.equal(await readiness.getByText(/ready for realignment/).count(), 0);
         assert.equal(
           await readiness.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
@@ -651,11 +658,12 @@ test(
         );
         await main.getByRole("list", { name: "Check results" }).waitFor();
         assert.equal(await startButton.isDisabled(), true);
+        assert.deepEqual(startedJobs, []);
 
         t2tState = "installed";
-        await triggerDebouncedEstimate(page, url, async () => {
-          await page.reload();
-          await readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor();
+        await triggerDebouncedEstimate(page, url, () => page.reload(), {
+          waitForReady: () =>
+            readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor(),
         });
         const submission = page.waitForRequest(
           (request) => request.method() === "POST" && request.url().includes("/v1/ops/reads/extract")
@@ -676,6 +684,7 @@ test(
         await savedLink.waitFor();
         assert.equal(await savedLink.getAttribute("href"), "/next/jobs/yfull-job-1");
         await main.getByText("gordon_hg38_Y_MT_T2T.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
+        assert.deepEqual(openedUrls, []);
       }),
     ]);
   }

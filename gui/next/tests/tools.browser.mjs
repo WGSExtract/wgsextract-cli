@@ -30,6 +30,7 @@ async function awaitClockedRequest(
     pathname,
     matchRequest = () => true,
     trigger = async () => undefined,
+    waitForReady = async () => undefined,
     expectedMs,
     label,
     awaitResponse = true,
@@ -52,52 +53,43 @@ async function awaitClockedRequest(
     if (!startedRequest && isMatch(request)) startedRequest = request;
   };
   page.on("request", onRequest);
-  const response = awaitResponse
-    ? page.waitForResponse((res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())), {
-        timeout: 5_000,
-      })
-    : null;
-  if (response) void response.catch(() => undefined);
   let paused = false;
   try {
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        await page.clock.pauseAt(startTime);
+        paused = true;
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
     await trigger();
+    await waitForReady();
     await page.evaluate(
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
     if (!startedRequest) {
-      const startTime = await page.evaluate(() => Date.now());
-      const deadlineTime = startTime + maxBudgetMs;
-      let currentTime = startTime;
-      while (!startedRequest && currentTime < deadlineTime) {
-        const nextTime = Math.min(deadlineTime, currentTime + tickMs);
-        if (!paused) {
-          try {
-            await page.clock.pauseAt(nextTime);
-            paused = true;
-            currentTime = nextTime;
-          } catch (error) {
-            if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
-            currentTime = await page.evaluate(() => Date.now());
-            continue;
-          }
-        } else {
-          await page.clock.fastForward(nextTime - currentTime);
-          currentTime = nextTime;
-        }
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (startedRequest) break;
-      }
-      if (!startedRequest && paused) {
-        startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
-      }
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
     }
     assert.ok(startedRequest, `Expected ${label} to start within ${maxBudgetMs}ms of fake time`);
-    if (paused) {
-      await page.clock.resume();
-      paused = false;
-    }
-    if (!response) return { request: startedRequest, response: null };
-    const settled = await response;
+    await page.clock.resume();
+    paused = false;
+    if (!awaitResponse) return { request: startedRequest, response: null };
+    const settled = await startedRequest.response();
+    assert.ok(settled, `Expected response for ${label}`);
     await settled.finished();
     return { request: startedRequest, response: settled };
   } finally {
@@ -110,13 +102,14 @@ async function triggerDebouncedEstimate(
   page,
   url,
   trigger = async () => undefined,
-  { matchRequest = () => true, expectedDelayMs = 400, awaitResponse = true } = {}
+  { matchRequest = () => true, waitForReady = async () => undefined, expectedDelayMs = 400, awaitResponse = true } = {}
 ) {
   return awaitClockedRequest(page, url, {
     method: "POST",
     pathname: "/v1/estimate",
     matchRequest,
     trigger,
+    waitForReady,
     expectedMs: expectedDelayMs,
     label: "/v1/estimate",
     awaitResponse,
@@ -336,7 +329,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       { op, kind: "job", destructive: op === "vcf/unindex", params: { properties: { ...fields, outdir: path } } },
     ])
   );
-  const chunks = [cases.slice(0, 4), cases.slice(4, 8)];
+  const chunks = [cases.slice(0, 4), cases.slice(4)];
   await runConcurrent(
     chunks.map((chunk) =>
       withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
@@ -522,9 +515,8 @@ test(
     await checkbox("Mother").check();
     const link = page.url();
     assert.doesNotMatch(link, /allowed|vcf\.gz/);
-    await triggerDebouncedEstimate(page, url, async () => {
-      await page.reload();
-      await page.getByText("3 files selected", { exact: true }).waitFor();
+    await triggerDebouncedEstimate(page, url, () => page.reload(), {
+      waitForReady: () => page.getByText("3 files selected", { exact: true }).waitFor(),
     });
     assert.ok(
       (await checkbox("Child").isChecked()) &&
@@ -770,16 +762,17 @@ test(
     const field = page.getByRole("textbox", { name: /input/i });
     await triggerDebouncedEstimate(page, url, () => field.fill(input));
     await strip.getByText("Blocked", { exact: true }).waitFor();
-    await triggerDebouncedEstimate(page, url, async () => {
-      const schemaLoaded = page.waitForResponse(
-        (res) =>
-          new URL(res.url()).origin === new URL(url).origin && new URL(res.url()).pathname === "/v1/ops/reads/index"
-      );
-      void schemaLoaded.catch(() => undefined);
-      await strip.getByRole("link", { name: "Open index repair" }).click();
-      await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex&repair=/);
-      await schemaLoaded;
-      await strip.getByRole("button", { name: "Check inputs" }).waitFor();
+    const schemaLoaded = page.waitForResponse(
+      (res) =>
+        new URL(res.url()).origin === new URL(url).origin && new URL(res.url()).pathname === "/v1/ops/reads/index"
+    );
+    void schemaLoaded.catch(() => undefined);
+    await triggerDebouncedEstimate(page, url, () => strip.getByRole("link", { name: "Open index repair" }).click(), {
+      waitForReady: async () => {
+        await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex&repair=/);
+        await schemaLoaded;
+        await strip.getByRole("button", { name: "Check inputs" }).waitFor();
+      },
     });
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
@@ -865,9 +858,8 @@ test(
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
-    await triggerDebouncedEstimate(page, url, async () => {
-      await page.goto(`${url}${coverageUrl}`);
-      await button("Estimate coverage").waitFor();
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => button("Estimate coverage").waitFor(),
     });
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByText("The file is missing an index", { exact: true }).waitFor();
@@ -1164,10 +1156,12 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
-    await triggerDebouncedEstimate(page, url, async () => {
-      await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
-      await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-      await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
+    await triggerDebouncedEstimate(page, url, async () => undefined, {
+      waitForReady: async () => {
+        await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+        await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+      },
     });
     await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     assert.equal(await aadr2m.isChecked(), true);
@@ -1384,10 +1378,12 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
 
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
-  await triggerDebouncedEstimate(page, url, async () => {
-    await page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
-    await runButton.waitFor();
-  });
+  await triggerDebouncedEstimate(
+    page,
+    url,
+    () => page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`),
+    { waitForReady: () => runButton.waitFor() }
+  );
   await page.getByText(/Input checks passed/).waitFor();
   await runButton.click();
 
@@ -1889,9 +1885,8 @@ test(
     await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
 
     const strip = page.getByRole("region", { name: "Tool actions" });
-    await triggerDebouncedEstimate(page, url, async () => {
-      await page.goto(`${url}${coverageUrl}`);
-      await strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor();
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor(),
     });
     await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
     await strip.getByRole("button", { name: "Estimate coverage", exact: true }).click();
@@ -2260,9 +2255,8 @@ test(
     await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
 
     const strip = page.getByRole("region", { name: "Tool actions" });
-    await triggerDebouncedEstimate(page, url, async () => {
-      await page.goto(`${url}${coverageUrl}`);
-      await strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor();
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor(),
     });
     await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
     await strip.getByRole("button", { name: "Recheck", exact: true }).click();

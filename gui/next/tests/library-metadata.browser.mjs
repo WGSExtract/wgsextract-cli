@@ -453,24 +453,33 @@ test(
       catalogUnreadable: true,
     });
     const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+    let finishLanChecks;
+    const lanChecksDone = new Promise((resolve) => {
+      finishLanChecks = resolve;
+    });
     await runConcurrent([
-      // Read-only LAN preview must block all new library metadata routes.
+      // Read-only LAN preview must block all new library metadata routes before the person is removed.
       (async () => {
-        const lanUrl = await startPreview(
-          t,
-          ["--api", "real", "--server-json", discovery, "--host", "0.0.0.0", "--review-password-file", review],
-          credentials
-        );
-        await runConcurrent(
-          [
-            [`library/people/${personId}/removable-outputs`, "GET"],
-            [`library/people/${personId}/primary`, "POST"],
-            ["library/files/origin", "POST"],
-            ["library/files/visibility", "POST"],
-          ].map(async ([routePath, method]) => {
-            assert.equal((await fetch(`${lanUrl}/v1/${routePath}`, { method, headers: credentials })).status, 404);
-          })
-        );
+        try {
+          const lanUrl = await startPreview(
+            t,
+            ["--api", "real", "--server-json", discovery, "--host", "0.0.0.0", "--review-password-file", review],
+            credentials
+          );
+          await runConcurrent(
+            [
+              [`library/people/${personId}/removable-outputs`, "GET"],
+              [`library/people/${personId}/primary`, "POST"],
+              ["library/files/origin", "POST"],
+              ["library/files/visibility", "POST"],
+            ].map(async ([routePath, method]) => {
+              assert.equal((await fetch(`${lanUrl}/v1/${routePath}`, { method, headers: credentials })).status, 404);
+            })
+          );
+          assert.equal(activeState.people.length, 1);
+        } finally {
+          finishLanChecks();
+        }
       })(),
       // Loopback editing with destructive_allowed=false keeps the checkbox disabled and preserves all files.
       (async () => {
@@ -489,6 +498,7 @@ test(
           await dialog
             .getByText("Deleting generated outputs is not available in this session", { exact: false })
             .waitFor();
+          await lanChecksDone;
           await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
           await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
           const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });

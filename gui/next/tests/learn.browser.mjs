@@ -48,7 +48,7 @@ test(
     const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
     const helpRequests = [];
     const attachHelpGuard = async (page) => {
-      await page.route(/^https?:\/\//, async (request) => {
+      await page.context().route(/^https?:\/\//, async (request) => {
         const destination = request.request().url();
         if (!destination.startsWith(`${url}/`) || destination === `${url}/api/docs/open`) {
           helpRequests.push(destination);

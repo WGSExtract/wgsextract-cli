@@ -19,7 +19,7 @@ async function triggerDebouncedEstimate(
   page,
   url,
   trigger = async () => undefined,
-  { matchRequest = () => true, expectedDelayMs = 400 } = {}
+  { matchRequest = () => true, waitForReady = async () => undefined, expectedDelayMs = 400 } = {}
 ) {
   const origin = new URL(url).origin;
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
@@ -38,50 +38,42 @@ async function triggerDebouncedEstimate(
     if (!startedRequest && isMatch(request)) startedRequest = request;
   };
   page.on("request", onRequest);
-  const response = page.waitForResponse(
-    (res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())),
-    { timeout: 5_000 }
-  );
-  void response.catch(() => undefined);
   let paused = false;
   try {
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        await page.clock.pauseAt(startTime);
+        paused = true;
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
     await trigger();
+    await waitForReady();
     await page.evaluate(
       () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
     );
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
     if (!startedRequest) {
-      const startTime = await page.evaluate(() => Date.now());
-      const deadlineTime = startTime + maxBudgetMs;
-      let currentTime = startTime;
-      while (!startedRequest && currentTime < deadlineTime) {
-        const nextTime = Math.min(deadlineTime, currentTime + tickMs);
-        if (!paused) {
-          try {
-            await page.clock.pauseAt(nextTime);
-            paused = true;
-            currentTime = nextTime;
-          } catch (error) {
-            if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
-            currentTime = await page.evaluate(() => Date.now());
-            continue;
-          }
-        } else {
-          await page.clock.fastForward(nextTime - currentTime);
-          currentTime = nextTime;
-        }
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (startedRequest) break;
-      }
-      if (!startedRequest && paused) {
-        startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
-      }
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
     }
     assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
-    if (paused) {
-      await page.clock.resume();
-      paused = false;
-    }
-    const settled = await response;
+    await page.clock.resume();
+    paused = false;
+    const settled = await startedRequest.response();
+    assert.ok(settled, "Expected response for /v1/estimate");
     await settled.finished();
     return { request: startedRequest, response: settled };
   } finally {
@@ -170,10 +162,11 @@ test(
     const main = page.getByRole("main");
     await main.getByRole("heading", { name: `Tasks for ${person.name}`, exact: true }).waitFor();
     const create = main.getByRole("button", { name: "Create CSV", exact: true });
-    await triggerDebouncedEstimate(page, url, async () => {
-      await main.getByRole("link", { name: title }).click();
-      await page.getByRole("heading", { name: title, exact: true }).waitFor();
-      await create.waitFor();
+    await triggerDebouncedEstimate(page, url, () => main.getByRole("link", { name: title }).click(), {
+      waitForReady: async () => {
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        await create.waitFor();
+      },
     });
     const sourceCard = page.getByRole("region", { name: "Source file", exact: true });
     await sourceCard.getByText(file.name, { exact: true }).waitFor(); // locator-guard: dynamic — mock fixture filename
