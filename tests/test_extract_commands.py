@@ -5,18 +5,30 @@ import gzip
 import json
 import logging
 import random
+import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.command_migration import LEGACY_CUSTOM_EXTRACT, migrate_paths
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
 
 CONTIGS = ("chr1", "chr7", "chrX", "chrY", "chrM")
 SNP_POS = 300  # every chrY and chrM read carries an ALT base here
@@ -27,47 +39,114 @@ def _alt(base: str) -> str:
     return {"A": "C", "C": "G", "G": "T", "T": "A"}[base]
 
 
+def _write_ref(path: Path, seqs: dict[str, str]) -> Path:
+    if _pysam is not None:
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            for contig, seq in seqs.items():
+                handle.write(f">{contig}\n{seq}\n")
+        _pysam.faidx(str(path))
+        return path
+    return write_fasta(path, seqs)
+
+
+def _write_bam(lines: list[str], bam_path: Path, *, index: bool = True) -> str:
+    if _pysam is not None:
+        header_lines = [line for line in lines if line.startswith("@")]
+        body_lines = [line for line in lines if not line.startswith("@")]
+        header = _pysam.AlignmentHeader.from_text("\n".join(header_lines) + "\n")
+        raw = bam_path.with_suffix(".unsorted.bam") if index else bam_path
+        with _pysam.AlignmentFile(str(raw), "wb", header=header) as out:
+            for line in body_lines:
+                out.write(_pysam.AlignedSegment.fromstring(line, out.header))
+        if index:
+            _pysam.sort("-o", str(bam_path), str(raw))
+            raw.unlink(missing_ok=True)
+            _pysam.index(str(bam_path))
+        return str(bam_path)
+    return sam_to_bam(lines, bam_path)
+
+
+def _genome_seqs() -> dict[str, str]:
+    rng = random.Random(7)
+    return {c: "".join(rng.choice("ACGT") for _ in range(1000)) for c in CONTIGS}
+
+
 @pytest.fixture(scope="module")
 def genome(tmp_path_factory):
     """A reference and two BAMs: male (reads on every contig but chr7, two
     unmapped; sexed by chrY against chrX) and female (no chrY or unmapped
     reads; chrX as deep as chr7, so two X copies). Reads are named
     <contig>_<start>."""
-    root = tmp_path_factory.mktemp("extract")
-    rng = random.Random(7)
-    seqs = {c: "".join(rng.choice("ACGT") for _ in range(1000)) for c in CONTIGS}
-    ref = write_fasta(root / "ref.fa", seqs)
+    seqs = _genome_seqs()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "extract-commands-genome")
+    cached_names = (
+        "ref.fa",
+        "ref.fa.fai",
+        "male.bam",
+        "male.bam.bai",
+        "female.bam",
+        "female.bam.bai",
+        "wgsextract.sample.toml",
+    )
 
-    def reads(contig):
-        seq = seqs[contig]
-        if contig in ("chrY", "chrM"):
-            seq = seq[: SNP_POS - 1] + _alt(seq[SNP_POS - 1]) + seq[SNP_POS:]
-        return [
-            f"{contig}_{s}\t0\t{contig}\t{s}\t60\t100M\t*\t0\t0\t"
-            f"{seq[s - 1 : s + 99]}\t{'I' * 100}"
-            for s in READ_STARTS
+    def _build(root: Path) -> None:
+        _write_ref(root / "ref.fa", seqs)
+
+        def reads(contig):
+            seq = seqs[contig]
+            if contig in ("chrY", "chrM"):
+                seq = seq[: SNP_POS - 1] + _alt(seq[SNP_POS - 1]) + seq[SNP_POS:]
+            return [
+                f"{contig}_{s}\t0\t{contig}\t{s}\t60\t100M\t*\t0\t0\t"
+                f"{seq[s - 1 : s + 99]}\t{'I' * 100}"
+                for s in READ_STARTS
+            ]
+
+        header = [f"@SQ\tSN:{c}\tLN:1000" for c in CONTIGS]
+        unmapped = [
+            f"unmapped_{i}\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGT\tIIIIIIII" for i in (1, 2)
         ]
+        male = _write_bam(
+            header + [r for c in CONTIGS if c != "chr7" for r in reads(c)] + unmapped,
+            root / "male.bam",
+        )
+        female = _write_bam(
+            header + [r for c in ("chr1", "chr7", "chrX", "chrM") for r in reads(c)],
+            root / "female.bam",
+        )
+        fast_run_wgsextract("sample", "set", "--input", male, "--sex", "Male")
+        fast_run_wgsextract("sample", "set", "--input", female, "--sex", "Female")
 
-    header = [f"@SQ\tSN:{c}\tLN:1000" for c in CONTIGS]
-    unmapped = [
-        f"unmapped_{i}\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGT\tIIIIIIII" for i in (1, 2)
-    ]
-    male = sam_to_bam(
-        header + [r for c in CONTIGS if c != "chr7" for r in reads(c)] + unmapped,
-        root / "male.bam",
+    cached = atomic_fixture_cache(
+        cache_dir,
+        b"extract-commands-genome-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=cached_names,
+        build=_build,
     )
-    female = sam_to_bam(
-        header + [r for c in ("chr1", "chr7", "chrX", "chrM") for r in reads(c)],
-        root / "female.bam",
-    )
-    run_wgsextract("sample", "set", "--input", male, "--sex", "Male")
-    run_wgsextract("sample", "set", "--input", female, "--sex", "Female")
-    return {"ref": str(ref), "seqs": seqs, "male": male, "female": female}
+    # Give each worker its own copy so workspace sidecar updates stay isolated.
+    root = tmp_path_factory.mktemp("extract")
+    for name in cached_names:
+        shutil.copy2(cached / name, root / name)
+    return {
+        "ref": str(root / "ref.fa"),
+        "seqs": dict(seqs),
+        "male": str(root / "male.bam"),
+        "female": str(root / "female.bam"),
+    }
+
+
+def _ordered_names(bam) -> list[str]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam), "rb") as aln:
+            return [read.query_name or "" for read in aln.fetch(until_eof=True)]
+    out = run_command(["samtools", "view", str(bam)], capture_output=True).stdout
+    return [line.split("\t")[0] for line in out.splitlines()]
 
 
 def _names(bam) -> set[str]:
-    out = run_command(["samtools", "view", str(bam)], capture_output=True).stdout
-    return {line.split("\t")[0] for line in out.splitlines()}
+    return set(_ordered_names(bam))
 
 
 def _on(*contigs: str) -> set[str]:
@@ -75,7 +154,7 @@ def _on(*contigs: str) -> set[str]:
 
 
 def _extract(cmd: str, bam: str, outdir: Path, *extra: str) -> None:
-    run_wgsextract(*cmd.split(), "--input", bam, "--outdir", str(outdir), *extra)
+    fast_run_wgsextract(*cmd.split(), "--input", bam, "--outdir", str(outdir), *extra)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +192,7 @@ def test_unmapped_keeps_only_unmapped_reads(genome, tmp_path):
 
 def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
     common = "\t*\t0\t0\t*\t*\t0\t0\tACGTACGT\tIIIIIIII"
-    bam = sam_to_bam(
+    bam = _write_bam(
         [
             "@SQ\tSN:chr1\tLN:1000",
             "pair\t77" + common,
@@ -160,11 +239,12 @@ def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
 def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signature):
     from wgsextract_cli.commands.extract import require_reference
 
-    bam = sam_to_bam(
+    bam = _write_bam(
         ["@SQ\tSN:chr1\tLN:248956422"]
         + [f"@SQ\tSN:extra{i}\tLN:100" for i in range(194)]
         + ([f"@CO\tMD5:{signature}"] if signature else []),
         tmp_path / "hs38.bam",
+        index=False,
     )
     with pytest.raises(
         WGSExtractError, match=f"wgsextract ref library --install {code}"
@@ -184,7 +264,7 @@ def test_migrated_custom_extract_keeps_reads_from_a_literal_preset_name(
     tmp_path, monkeypatch, bed
 ):
     monkeypatch.chdir(tmp_path)
-    bam = sam_to_bam(
+    bam = _write_bam(
         [
             "@SQ\tSN:unmapped\tLN:1000",
             "mapped\t0\tunmapped\t101\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII",
@@ -242,9 +322,7 @@ def test_custom_regions_out_of_order_or_overlapping_give_a_sorted_bam(genome, tm
     )
     out = tmp_path / "male_chrM_380-388_chr1_201-210_chr1_205-215.bam"
     assert (tmp_path / f"{out.name}.bai").is_file()
-    reads = run_command(["samtools", "view", str(out)], capture_output=True).stdout
-    names = [line.split("\t")[0] for line in reads.splitlines()]
-    assert names == ["chr1_201", "chr1_209", "chrM_281", "chrM_289"]
+    assert _ordered_names(out) == ["chr1_201", "chr1_209", "chrM_281", "chrM_289"]
 
 
 def test_y_mt_extract_with_chrm_before_chry_gives_a_sorted_bam(tmp_path):
@@ -256,14 +334,11 @@ def test_y_mt_extract_with_chrm_before_chry_gives_a_sorted_bam(tmp_path):
         for c in ("chrM", "chr1", "chrY")
         for s in (101, 201)
     ]
-    bam = sam_to_bam(header + reads, tmp_path / "hg19.bam")
+    bam = _write_bam(header + reads, tmp_path / "hg19.bam")
     out = tmp_path / "out"
     _extract("reads extract --region ymt", bam, out)
     assert (out / "hg19_Y_MT.bam.bai").is_file()
-    reads_out = run_command(
-        ["samtools", "view", str(out / "hg19_Y_MT.bam")], capture_output=True
-    ).stdout
-    assert [line.split("\t")[0] for line in reads_out.splitlines()] == [
+    assert _ordered_names(out / "hg19_Y_MT.bam") == [
         "chrM_101",
         "chrM_201",
         "chrY_101",
@@ -284,7 +359,7 @@ def test_custom_long_region_list_is_not_file_name_too_long_977(genome, tmp_path)
 
 def test_custom_distinct_long_region_lists_keep_distinct_bams_977(tmp_path):
     # PR #978 review: an eight-hex-digit digest collides for these two lists.
-    bam = sam_to_bam(
+    bam = _write_bam(
         ["@SQ\tSN:chr1\tLN:80000", "read\t0\tchr1\t1\t60\t1M\t*\t0\t0\tA\tI"],
         tmp_path / "source.bam",
     )
@@ -472,7 +547,7 @@ def test_custom_result_preserves_single_locus_for_viewer_1149(
 def test_viewer_locus_matches_samtools_open_ended_region_1149(
     tmp_path, region, locus, names
 ):
-    bam = sam_to_bam(
+    bam = _write_bam(
         [
             "@SQ\tSN:chr1\tLN:1000",
             "early\t0\tchr1\t100\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII",

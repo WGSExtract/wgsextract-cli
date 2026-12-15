@@ -3,20 +3,39 @@ benchmark build on these files, so they must be valid, consistent and
 reproducible."""
 
 import gzip
+import os
 import re
 import shutil
+import subprocess
 from argparse import Namespace
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.fakes.in_process_callers import _CompletedProcess
 from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands import qc as qc_entry
 from wgsextract_cli.commands.qc import bam_writer, fake_data, fake_data_cmd
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+_FAIDX_REGION_RE = re.compile(r"^([^:]+):(\d+)-(\d+)$")
+_SCALED_BAM_RECORDS_CACHE: dict[tuple[str, int, int], list[list[str]]] = {}
 
 SCALED_HG38 = {f"chr{i}": 500000 + i * 1000 for i in range(1, 23)} | {
     "chrX": 600000,
@@ -24,6 +43,100 @@ SCALED_HG38 = {f"chr{i}": 500000 + i * 1000 for i in range(1, 23)} | {
     "chrM": 16569,
     "chrExtra": 1000,
 }
+
+
+def _env_allows_intercept(env: object) -> bool:
+    if env is None:
+        return True
+    if not isinstance(env, Mapping):
+        return False
+    env_path = env.get("PATH")
+    return env_path is None or env_path == os.environ.get("PATH")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_faidx_region_queries() -> Iterator[None]:
+    """Serve read-only 4-arg ``samtools faidx <plain.fa> <chrom:start-end>``
+    fetches through pysam.FastaFile so 26-contig reference-backed BAM
+    generation does not spawn 26 samtools subprocesses per run."""
+    if _pysam is None:
+        yield
+        return
+    samtools_path = get_tool_path("samtools")
+    if not isinstance(samtools_path, str) or "\x00" in samtools_path:
+        yield
+        return
+    located = shutil.which(samtools_path)
+    if not located:
+        yield
+        return
+    real_samtools = Path(located).resolve()
+    orig_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[object],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory is None
+            and isinstance(cmd, Sequence)
+            and not isinstance(cmd, (str, bytes))
+            and len(cmd) == 4
+            and isinstance(cmd[0], str)
+            and "\x00" not in cmd[0]
+            and _env_allows_intercept(kwargs.get("env"))
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and kwargs.get("stdout") == subprocess.PIPE
+            and kwargs.get("stderr") in (None, subprocess.PIPE, subprocess.DEVNULL)
+        ):
+            cwd = kwargs.get("cwd")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            if same_cwd and str(cmd[1]) == "faidx":
+                exe_resolved = shutil.which(cmd[0])
+                if exe_resolved and Path(exe_resolved).resolve() == real_samtools:
+                    ref = Path(str(cmd[2]))
+                    region = str(cmd[3])
+                    match = _FAIDX_REGION_RE.match(region)
+                    if (
+                        match is not None
+                        and not str(ref).endswith((".gz", ".bgz"))
+                        and ref.is_file()
+                        and Path(f"{ref}.fai").is_file()
+                    ):
+                        chrom, start_s, end_s = match.groups()
+                        start, end = int(start_s), int(end_s)
+                        if 1 <= start <= end:
+                            try:
+                                with _pysam.FastaFile(str(ref)) as fasta:
+                                    if chrom in fasta.references:
+                                        seq = fasta.fetch(chrom, start - 1, end)
+                                        out_str = f">{region}\n{seq}\n"
+                                        text = bool(
+                                            kwargs.get("text") or kwargs.get("encoding")
+                                        )
+                                        payload: str | bytes = (
+                                            out_str if text else out_str.encode("utf-8")
+                                        )
+                                        empty: str | bytes = "" if text else b""
+                                        return _CompletedProcess(
+                                            [str(p) for p in cmd],
+                                            0,
+                                            None,
+                                            None,
+                                            stdout_data=payload,
+                                            stderr_data=empty,
+                                        )
+                            except (OSError, ValueError, KeyError):
+                                pass
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        yield
 
 
 def _samtools(*argv: str) -> str:
@@ -43,9 +156,58 @@ def _contig_counts(vcf: Path) -> dict[str, int]:
 
 
 def _records(alignment: Path, *opts: str, region: str = "") -> list[list[str]]:
+    if _pysam is not None:
+        if not opts and not region:
+            resolved = str(alignment.resolve())
+            st = os.stat(resolved)
+            key = (resolved, st.st_mtime_ns, st.st_size)
+            cached = _SCALED_BAM_RECORDS_CACHE.get(key)
+            if cached is not None:
+                return [list(r) for r in cached]
+            mode = "rc" if alignment.suffix == ".cram" else "rb"
+            with _pysam.AlignmentFile(str(alignment), mode) as aln:
+                rows = [r.to_string().split("\t") for r in aln.fetch(until_eof=True)]
+            if (
+                alignment.name == "fake.bam"
+                and ".wgse-fake-data-scaled-cache" in resolved
+            ):
+                _SCALED_BAM_RECORDS_CACHE[key] = [list(r) for r in rows]
+            return rows
+        if not opts and region:
+            mode = "rc" if alignment.suffix == ".cram" else "rb"
+            with _pysam.AlignmentFile(str(alignment), mode) as aln:
+                return [r.to_string().split("\t") for r in aln.fetch(region=region)]
+        if len(opts) == 2 and opts[0] == "-T" and not region:
+            mode = "rc" if alignment.suffix == ".cram" else "rb"
+            with _pysam.AlignmentFile(
+                str(alignment), mode, reference_filename=opts[1]
+            ) as aln:
+                return [r.to_string().split("\t") for r in aln.fetch(until_eof=True)]
+        if opts == ("-f", "64") and not region:
+            resolved = str(alignment.resolve())
+            st = os.stat(resolved)
+            cached = _SCALED_BAM_RECORDS_CACHE.get(
+                (resolved, st.st_mtime_ns, st.st_size)
+            )
+            if cached is not None:
+                return [list(r) for r in cached if int(r[1]) & 64]
+            mode = "rc" if alignment.suffix == ".cram" else "rb"
+            with _pysam.AlignmentFile(str(alignment), mode) as aln:
+                return [
+                    r.to_string().split("\t")
+                    for r in aln.fetch(until_eof=True)
+                    if r.is_read1
+                ]
     return _rows(
         _samtools("view", *opts, str(alignment), *([region] if region else []))
     )
+
+
+def _read_fasta_contig(path: Path, contig: str) -> str:
+    if _pysam is not None and Path(f"{path}.fai").is_file():
+        with _pysam.FastaFile(str(path)) as fasta:
+            return str(fasta.fetch(contig))
+    return _read_fasta(path)[contig]
 
 
 def _read_fasta(path: Path) -> dict[str, str]:
@@ -88,15 +250,42 @@ def scaled(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Every output type of the default scaled hg38 generator at 0.5x."""
     if not all(get_tool_path(t) for t in ("samtools", "bcftools", "bgzip", "tabix")):
         pytest.skip("htslib tools missing")
-    with pytest.MonkeyPatch.context() as mp:
-        yield _generate(
-            tmp_path_factory.mktemp("fake"),
-            mp,
-            coverage=0.5,
-            seed=7,
-            types=["bam", "cram", "vcf", "fastq"],
-            target_md5="0123abcd",
-        )
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "fake-data-scaled")
+
+    def _build(outdir: Path) -> None:
+        with pytest.MonkeyPatch.context() as mp:
+            _generate(
+                outdir,
+                mp,
+                coverage=0.5,
+                seed=7,
+                types=["bam", "cram", "vcf", "fastq"],
+                target_md5="0123abcd",
+            )
+
+    yield atomic_fixture_cache(
+        cache_dir,
+        b"fake-data-scaled-v1",
+        source_files=(
+            _THIS_FILE,
+            Path(fake_data.__file__).resolve(),
+            Path(bam_writer.__file__).resolve(),
+        ),
+        tools=("samtools", "bcftools", "bgzip", "tabix"),
+        names=(
+            "fake.bam",
+            "fake.bam.bai",
+            "fake.cram",
+            "fake.cram.crai",
+            "fake.vcf.gz",
+            "fake.vcf.gz.tbi",
+            "fake_R1.fastq.gz",
+            "fake_R2.fastq.gz",
+            "fake_ref_hg38_scaled.fa",
+            "fake_ref_hg38_scaled.fa.fai",
+        ),
+        build=_build,
+    )
 
 
 @needs_htslib
@@ -140,7 +329,7 @@ def test_read_pairs_are_proper_and_mates_agree(scaled):
 
 @needs_htslib
 def test_reads_match_reference_except_planted_homozygous_snps(scaled):
-    ref = _read_fasta(scaled / "fake_ref_hg38_scaled.fa")["chr2"]
+    ref = _read_fasta_contig(scaled / "fake_ref_hg38_scaled.fa", "chr2")
     chrom_idx = list(SCALED_HG38).index("chr2")
     first = bam_writer._first_fast_bam_variant_pos(chrom_idx, 7)
     planted = {
@@ -182,20 +371,27 @@ def test_fastq_pairs_are_in_step_and_hold_every_read(scaled):
 def test_vcf_is_indexed_with_variants_on_every_contig(scaled):
     vcf = scaled / "fake.vcf.gz"
     assert not (scaled / "fake.vcf").exists()
-    header = _bcftools("view", "-h", str(vcf))
+    header_lines: list[str] = []
+    body_rows: list[list[str]] = []
+    with gzip.open(vcf, "rt", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("#"):
+                header_lines.append(line)
+            else:
+                body_rows.append(line.rstrip("\r\n").split("\t"))
+    header = "".join(header_lines)
     for name, length in SCALED_HG38.items():
         assert f"##contig=<ID={name},length={length}>" in header
     counts = _contig_counts(vcf)
     assert set(counts) == set(SCALED_HG38)
     # The SNPs planted in the reads: homozygous, one every 2 kb.
     assert counts["chr1"] in (250, 251)
-    calls = _bcftools("query", "-f", "%REF %ALT [%GT]\n", str(vcf)).splitlines()
-    assert {c.split()[2] for c in calls} == {"1/1"}
-    assert all(c.split()[0] != c.split()[1] for c in calls)
+    assert {row[9].split(":")[0] for row in body_rows} == {"1/1"}
+    assert all(row[3] != row[4] for row in body_rows)
 
 
 @needs_htslib
-def test_vcf_ref_alleles_match_generated_reference(scaled):
+def test_vcf_ref_alleles_match_generated_reference(scaled, tmp_path):
     _bcftools(
         "norm",
         "--check-ref",
@@ -203,21 +399,23 @@ def test_vcf_ref_alleles_match_generated_reference(scaled):
         "-f",
         str(scaled / "fake_ref_hg38_scaled.fa"),
         "-o",
-        str(scaled / "normed.vcf"),
+        str(tmp_path / "normed.vcf"),
         str(scaled / "fake.vcf.gz"),
     )
 
 
 @needs_htslib
 def test_same_seed_reproduces_outputs_and_another_seed_differs(tmp_path, monkeypatch):
-    def outputs(name: str, seed: int) -> tuple[list[list[str]], str, str]:
+    def outputs(name: str, seed: int) -> tuple[list[list[str]], str, bytes]:
         out = _generate(
             tmp_path / name, monkeypatch, coverage=0.05, seed=seed, types=["bam", "vcf"]
         )
+        with gzip.open(out / "fake.vcf.gz", "rt", encoding="utf-8") as handle:
+            vcf_body = "".join(line for line in handle if not line.startswith("#"))
         return (
             _records(out / "fake.bam"),
-            _bcftools("view", "-H", str(out / "fake.vcf.gz")),
-            (out / "fake_ref_hg38_scaled.fa").read_text(encoding="utf-8"),
+            vcf_body,
+            (out / "fake_ref_hg38_scaled.fa").read_bytes(),
         )
 
     first = outputs("a", 3)
@@ -245,7 +443,7 @@ def test_cli_writes_reference_to_requested_missing_ref_path(tmp_path):
     """The benchmark runs `qc fake-data --ref <dataset>/benchmark_ref.fa` and
     expects that file to be created there."""
     ref = tmp_path / "benchmark_ref.fa"
-    run_wgsextract(
+    fast_run_wgsextract(
         "qc",
         "fake-data",
         "--outdir",
@@ -262,7 +460,7 @@ def test_cli_writes_reference_to_requested_missing_ref_path(tmp_path):
     assert ref.exists() and Path(f"{ref}.fai").exists()
     assert (tmp_path / "fake.bam.bai").exists()
     assert not list(tmp_path.glob("fake_ref_*"))
-    assert _read_fasta(ref)["chr1"][:50] == _samtools(
+    assert _read_fasta_contig(ref, "chr1")[:50] == _samtools(
         "faidx", str(ref), "chr1:1-50"
     ).split("\n", 1)[1].replace("\n", "")
 
@@ -272,7 +470,7 @@ def test_existing_reference_backs_the_reads(tmp_path, monkeypatch):
     """A caller-supplied FASTA is reused untouched and the reads are drawn from it."""
     chr1 = ("ACGT" * 125250)[:501000]
     ref = tmp_path / "given.fa"
-    ref.write_text(f">chr1\n{chr1}\n", encoding="utf-8")
+    ref.write_text(f">chr1\n{chr1}\n", encoding="utf-8", newline="\n")
     _generate(tmp_path, monkeypatch, ref_path=str(ref), coverage=0.05, types=["bam"])
     assert ref.read_text(encoding="utf-8") == f">chr1\n{chr1}\n"
     for r in _records(tmp_path / "fake.bam", region="chr1"):
@@ -324,12 +522,12 @@ def test_legacy_reads_differ_from_reference_only_at_planted_variants(
     _generate(
         tmp_path, monkeypatch, coverage=0.5, seed=2, types=["bam"], legacy_bam=True
     )
-    ref = _read_fasta(tmp_path / "fake_ref_hg38_scaled.fa")
+    chr16 = _read_fasta_contig(tmp_path / "fake_ref_hg38_scaled.fa", "chr16")
     worst = max(
         _records(tmp_path / "fake.bam", region="chr16"),
-        key=lambda r: len(_mismatches(ref["chr16"], r)),
+        key=lambda r: len(_mismatches(chr16, r)),
     )
-    assert len(_mismatches(ref["chr16"], worst)) <= 3, worst[:9]
+    assert len(_mismatches(chr16, worst)) <= 3, worst[:9]
 
 
 @pytest.mark.parametrize(
