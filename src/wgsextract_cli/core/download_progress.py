@@ -46,22 +46,24 @@ def _is_control_char(ch: str) -> bool:
 
 
 def _redact_split_userinfo_urls(text: str) -> str:
-    """Linear-time scan removing malformed URLs whose userinfo contains control chars."""
+    """Single-pass O(N) scan removing URLs whose userinfo contains control chars."""
     if not _CONTROL_CHAR_RE.search(text):
+        return text
+    matches = list(_SCHEME_PREFIX_RE.finditer(text))
+    if not matches:
         return text
     out: list[str] = []
     pos = 0
     n = len(text)
-    while True:
-        match = _SCHEME_PREFIX_RE.search(text, pos)
-        if match is None:
-            out.append(text[pos:])
-            return "".join(out)
+    for i, match in enumerate(matches):
         start = match.start()
+        if start < pos:
+            continue
+        next_start = matches[i + 1].start() if i + 1 < len(matches) else n
         idx = match.end()
         saw_control = False
         at_idx = -1
-        while idx < n:
+        while idx < next_start:
             ch = text[idx]
             if ch in "/<>":
                 break
@@ -73,20 +75,17 @@ def _redact_split_userinfo_urls(text: str) -> str:
                 saw_control = True
             idx += 1
         if at_idx == -1:
-            out.append(text[pos : match.end()])
-            pos = match.end()
             continue
-        # Consume through the rest of the URL's line (matching _URL_PATTERN) so
-        # signed query tails containing spaces are never left behind.
+        # Bound the tail by both EOL/delimiters and the already-located next scheme
+        # so every character in ``text`` is inspected at most once.
         end = at_idx + 1
-        while end < n and text[end] not in "\r\n<>":
+        while end < next_start and text[end] not in "\r\n<>":
             end += 1
-        next_scheme = _SCHEME_PREFIX_RE.search(text, at_idx + 1, end)
-        if next_scheme is not None:
-            end = next_scheme.start()
         out.append(text[pos:start])
         out.append("<redacted-url>")
         pos = end
+    out.append(text[pos:])
+    return "".join(out)
 
 
 _SAFE_HOSTNAME_RE = re.compile(

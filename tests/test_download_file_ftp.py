@@ -816,9 +816,13 @@ def test_redact_urls_preserves_one_shot_sources_iterator() -> None:
     assert "alice" not in direct
     assert "private-token" not in direct
     assert "next line ok" in direct
-    # Linear-time scan does not backtrack on long control-character runs with no '@'.
+    # Single-pass O(N) scan does not go quadratic on repeated matches on one line.
     hostile = "ftp://" + ("\r\n" * 4000) + "example.test/pub/file.fa.gz"
     assert isinstance(redact_urls(hostile), str)
+    many_same_line = " ".join(f"ftp://u\x00p@h/f?t={i}" for i in range(1000))
+    redacted_many = redact_urls(many_same_line)
+    assert "u\x00p" not in redacted_many
+    assert redacted_many.count("<redacted-url>") == 1000
 
 
 def test_ftp_enforces_public_download_origins_without_touching_existing_partial(
