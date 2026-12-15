@@ -10,20 +10,18 @@ import random
 import shutil
 import stat
 import sys
-from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from tests._vcf_cli_helpers import fast_run_wgsextract, install_cached_build_parser
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics, render, runner
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
-from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "_cached_parser")
 
@@ -108,13 +106,19 @@ MALE = {"chr1": 20, "chrX": 10, "chrY": 4, "chrM": 1}
 FEMALE = {"chr1": 20, "chrX": 20}
 
 
-def _info(path, *args: str, outdir: Path | None = None) -> str:
-    argv = ["wgsextract-cli", "info", *args, "--input", str(path)]
+def _info_result(path, *args: str, outdir: Path | None = None) -> tuple[int, str, str]:
+    argv = ["info", *args, "--input", str(path)]
     argv += ["--outdir", str(outdir or Path(path).parent)]
-    out = io.StringIO()
-    with redirect_stdout(out), patch.object(sys, "argv", argv):
-        main()
-    return out.getvalue()
+    return run_cli_in_process(argv)
+
+
+def _info(path, *args: str, outdir: Path | None = None) -> str:
+    rc, stdout, stderr = _info_result(path, *args, outdir=outdir)
+    if stderr:
+        sys.stderr.write(stderr)
+    if rc != 0:
+        raise SystemExit(rc)
+    return stdout
 
 
 def _field(text: str, label: str) -> str:
@@ -238,7 +242,7 @@ def test_unindexed_bam_still_gets_detailed_counts(genome, tmp_path):
 
 @needs_htslib
 def test_name_sorted_bam_is_reported_name_sorted(genome, tmp_path):
-    bam = genome["male_bam"]
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     named = tmp_path / "n.bam"
     run_command(["samtools", "sort", "-n", "-o", str(named), bam])
     text = _info(named)
@@ -344,7 +348,7 @@ def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
 
 def _cram_without_reference(genome, tmp_path: Path) -> Path:
     """A CRAM whose @SQ UR: points nowhere, so only --ref can decode it."""
-    bam = genome["male_bam"]
+    bam = _copy_bam(genome["male_bam"], tmp_path / "m.bam")
     cram = tmp_path / "m.cram"
     run_command(["samtools", "view", "-C", "-T", genome["ref"], "-o", str(cram), bam])
     header = run_command(["samtools", "view", "-H", str(cram)], capture_output=True)
@@ -367,8 +371,9 @@ def test_cram_without_reference(genome, tmp_path, no_remote_refs, capsys):
     text = _info(cram)
     assert _field(text, "Avg Read Length") == "Could not compute"
     assert _field(text, "File Stats") == "Sorted, Indexed, 0.0 GBs"
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exc:
         _info(cram, "--detailed", outdir=tmp_path / "o")
+    assert exc.value.code != 0
     assert "--ref required for detailed mode with CRAM" in capsys.readouterr().err
 
 

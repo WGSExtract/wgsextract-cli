@@ -25,7 +25,7 @@ from tests.test_ci_changes import (
 
 CI_POLICY = True
 
-_PY_HEREDOC_RE = re.compile(r"\Apython3 - <<'PY'\n(.*)\nPY\Z", re.DOTALL)
+_PY_HEREDOC_RE = re.compile(r"\Apython3 - <<'PY'\n(.*)\nPY\n?\Z", re.DOTALL)
 
 
 @functools.cache
@@ -35,7 +35,7 @@ def _cached_workflow_shell(step_name: str) -> str:
 
 @functools.cache
 def _compiled_python_heredoc(step_name: str) -> object | None:
-    script = _cached_workflow_shell(step_name).strip()
+    script = _cached_workflow_shell(step_name)
     match = _PY_HEREDOC_RE.match(script)
     if match is None:
         return None
@@ -43,10 +43,10 @@ def _compiled_python_heredoc(step_name: str) -> object | None:
 
 
 def _run_required_step(
-    env_vars: dict[str, str],
+    env_vars: dict[str, str], *, via_bash: bool = False
 ) -> subprocess.CompletedProcess[str]:
     step = "Require routing and every selected required job to pass"
-    code = _compiled_python_heredoc(step)
+    code = None if via_bash else _compiled_python_heredoc(step)
     if code is None:
         return subprocess.run(
             ["bash", "-c", _cached_workflow_shell(step)],
@@ -104,11 +104,26 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
         '    echo "unexpected gh args: $*" >&2\n'
         "    exit 2\n"
         "fi\n"
+        'case "$2" in\n'
+        '    ""|-*)\n'
+        '        echo "invalid gh endpoint: $2" >&2\n'
+        "        exit 2\n"
+        "        ;;\n"
+        "esac\n"
         "shift 2\n"
         "while [ $# -gt 0 ]; do\n"
         '    case "$1" in\n'
         "        --jq)\n"
-        "            if [ $# -lt 2 ]; then exit 2; fi\n"
+        "            if [ $# -lt 2 ]; then\n"
+        '                echo "missing value for --jq" >&2\n'
+        "                exit 2\n"
+        "            fi\n"
+        '            case "$2" in\n'
+        '                ""|-*)\n'
+        '                    echo "invalid value for --jq: $2" >&2\n'
+        "                    exit 2\n"
+        "                    ;;\n"
+        "            esac\n"
         "            shift 2\n"
         "            ;;\n"
         "        *)\n"
@@ -246,7 +261,8 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
             "ROUTED": routed,
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": "[]",
-        }
+        },
+        via_bash=ready,
     )
     assert (result.returncode == 0) is ready
 

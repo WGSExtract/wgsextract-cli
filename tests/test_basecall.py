@@ -16,8 +16,6 @@ import pytest
 
 from tests._vcf_cli_helpers import fast_run_wgsextract
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -27,15 +25,8 @@ from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
     needs_tools("samtools"),
-    pytest.mark.usefixtures("reuse_tool_versions", "_fast_alignment_hooks"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
 ]
-
-
-@pytest.fixture
-def _fast_alignment_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_fast_samtools_collate(monkeypatch)
-    install_spawn_hooks(monkeypatch, cache_bwa_index=True, cache_minimap2_index=True)
-
 
 APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
 
@@ -122,6 +113,18 @@ awk 'BEGIN {{
 }}' "$@" >> {log}
 model="$2"
 data="$3"
+case "$model" in
+    ""|-*)
+        echo "dorado: invalid model operand: $model" >&2
+        exit 2
+        ;;
+esac
+case "$data" in
+    ""|-*)
+        echo "dorado: invalid data operand: $data" >&2
+        exit 2
+        ;;
+esac
 shift 3
 models_dir=""
 read_ids=""
@@ -135,7 +138,20 @@ while [ "$#" -gt 0 ]; do
                 echo "dorado: --modified-bases requires at least one value" >&2
                 exit 2
             fi
-            mods="$*"
+            while [ "$#" -gt 0 ]; do
+                case "$1" in
+                    ""|-*)
+                        echo "dorado: unknown flag after --modified-bases: $1" >&2
+                        exit 2
+                        ;;
+                esac
+                if [ -z "$mods" ]; then
+                    mods="$1"
+                else
+                    mods="$mods $1"
+                fi
+                shift
+            done
             break
             ;;
         --recursive)
@@ -147,6 +163,12 @@ while [ "$#" -gt 0 ]; do
                 echo "dorado: missing value for $1" >&2
                 exit 2
             fi
+            case "$2" in
+                ""|-*)
+                    echo "dorado: invalid value for $1: $2" >&2
+                    exit 2
+                    ;;
+            esac
             models_dir="$2"
             shift 2
             ;;
@@ -155,6 +177,12 @@ while [ "$#" -gt 0 ]; do
                 echo "dorado: missing value for $1" >&2
                 exit 2
             fi
+            case "$2" in
+                ""|-*)
+                    echo "dorado: invalid value for $1: $2" >&2
+                    exit 2
+                    ;;
+            esac
             read_ids="$2"
             shift 2
             ;;
@@ -163,6 +191,12 @@ while [ "$#" -gt 0 ]; do
                 echo "dorado: missing value for $1" >&2
                 exit 2
             fi
+            case "$2" in
+                ""|-*)
+                    echo "dorado: invalid value for $1: $2" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         *)
@@ -182,6 +216,14 @@ if [ "{fail}" = "1" ]; then
     echo "dorado: out of memory" >&2
     exit 1
 fi
+if [ -n "$read_ids" ] && [ ! -r "$read_ids" ]; then
+    echo "dorado: cannot read --read-ids file: $read_ids" >&2
+    exit 1
+fi
+if [ ! -e "$data" ]; then
+    echo "dorado: input path does not exist: $data" >&2
+    exit 1
+fi
 modbase=""
 if [ -n "$mods" ]; then
     for m in $mods; do
@@ -197,49 +239,65 @@ ds="basecall_model=$model"
 if [ -n "$modbase" ]; then
     ds="$ds modbase_models=$modbase"
 fi
-{{
-    printf '@HD\tVN:1.6\tSO:unknown\n'
-    printf '@RG\tID:run1_%s\tPL:ONT\tDS:%s\n' "$model" "$ds"
-    if [ -d "$data" ]; then
-        find "$data" -type f -name '*.pod5' | sort
-    else
-        printf '%s\n' "$data"
-    fi | while IFS= read -r path; do
-        awk -v model="$model" -v has_mods="$( [ -n "$mods" ] && echo 1 || echo 0 )" \
-            -v modified="{modified}" -v read_ids="$read_ids" '
-        BEGIN {{
-            has_filter = (read_ids != "")
-            if (has_filter) {{
-                while ((getline line < read_ids) > 0) {{
-                    n = split(line, toks)
-                    for (i = 1; i <= n; i++) wanted[toks[i]] = 1
-                }}
-                close(read_ids)
+sam_tmp=$(mktemp)
+list_tmp=$(mktemp)
+trap 'rm -f "$sam_tmp" "$list_tmp"' EXIT
+printf '@HD\tVN:1.6\tSO:unknown\n' > "$sam_tmp"
+printf '@RG\tID:run1_%s\tPL:ONT\tDS:%s\n' "$model" "$ds" >> "$sam_tmp"
+if [ -d "$data" ]; then
+    find "$data" -type f -name '*.pod5' > "$list_tmp"
+    sort -o "$list_tmp" "$list_tmp"
+else
+    printf '%s\n' "$data" > "$list_tmp"
+fi
+has_mods=0
+if [ -n "$mods" ]; then
+    has_mods=1
+fi
+while IFS= read -r path; do
+    if [ ! -r "$path" ]; then
+        echo "dorado: cannot read pod5 file: $path" >&2
+        exit 1
+    fi
+    awk -v model="$model" -v has_mods="$has_mods" \
+        -v modified="{modified}" -v read_ids="$read_ids" '
+    BEGIN {{
+        has_filter = (read_ids != "")
+        if (has_filter) {{
+            while ((rc = (getline line < read_ids)) > 0) {{
+                n = split(line, toks)
+                for (i = 1; i <= n; i++) wanted[toks[i]] = 1
             }}
+            if (rc < 0) {{
+                print "dorado: failed reading --read-ids: " read_ids > "/dev/stderr"
+                exit 1
+            }}
+            close(read_ids)
         }}
-        function emit(rname, bases, pi,    q, tags) {{
-            q = bases
-            gsub(/./, "5", q)
-            tags = "\tRG:Z:run1_" model
-            if (has_mods == 1 && modified == 1) {{
-                tags = tags "\tMM:Z:C+m?,0;\tML:B:C,230"
-            }}
-            printf "%s\t4\t*\t0\t0\t*\t*\t0\t0\t%s\t%s%s%s\n", rname, bases, q, tags, pi
+    }}
+    function emit(rname, bases, pi,    q, tags) {{
+        q = bases
+        gsub(/./, "5", q)
+        tags = "\tRG:Z:run1_" model
+        if (has_mods == 1 && modified == 1) {{
+            tags = tags "\tMM:Z:C+m?,0;\tML:B:C,230"
         }}
-        NF >= 2 {{
-            name = $1
-            seq = $2
-            if (has_filter && !(name in wanted)) next
-            if (substr(name, 1, 5) == "split") {{
-                half = int(length(seq) / 2)
-                emit(name "-a", substr(seq, 1, half), "\tpi:Z:" name)
-                emit(name "-b", substr(seq, half + 1), "\tpi:Z:" name)
-            }} else {{
-                emit(name, seq, "")
-            }}
-        }}' "$path"
-    done
-}} | {samtools} view -b -
+        printf "%s\t4\t*\t0\t0\t*\t*\t0\t0\t%s\t%s%s%s\n", rname, bases, q, tags, pi
+    }}
+    NF >= 2 {{
+        name = $1
+        seq = $2
+        if (has_filter && !(name in wanted)) next
+        if (substr(name, 1, 5) == "split") {{
+            half = int(length(seq) / 2)
+            emit(name "-a", substr(seq, 1, half), "\tpi:Z:" name)
+            emit(name "-b", substr(seq, half + 1), "\tpi:Z:" name)
+        }} else {{
+            emit(name, seq, "")
+        }}
+    }}' "$path" >> "$sam_tmp"
+done < "$list_tmp"
+{samtools} view -b "$sam_tmp"
 """
 
 

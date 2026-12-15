@@ -10,8 +10,6 @@ from pathlib import Path
 import pytest
 
 from tests._vcf_cli_helpers import cached_lazy_parser, fast_run_wgsextract
-from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.cli.parser import parse_args
@@ -20,15 +18,19 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.utils import UsageError, run_command
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "_fast_alignment_hooks")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 TAGS = "\tMM:Z:C+m,0,1;\tML:B:C,255,128"
 
 
-@pytest.fixture
-def _fast_alignment_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_fast_samtools_collate(monkeypatch)
-    install_spawn_hooks(monkeypatch, cache_bwa_index=True, cache_minimap2_index=True)
+def _copy_bam(src: str | Path, dst: Path) -> str:
+    """Copy a BAM and its .bam.bai sidecar into a test directory."""
+    src_path = Path(src)
+    shutil.copy2(src_path, dst)
+    bai = Path(f"{src_path}.bai")
+    if bai.exists():
+        shutil.copy2(bai, Path(f"{dst}.bai"))
+    return str(dst)
 
 
 def _revcomp(seq: str) -> str:
@@ -103,17 +105,35 @@ def fake_pbmm2_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
     script.write_text(
         f"""#!/bin/sh
 set -eu
-if [ "${{1:-}}" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
     echo "pbmm2 1.13.0"
     exit 0
 fi
-if [ "${{1:-}}" != "align" ] || [ $# -lt 4 ]; then
+if [ "$#" -lt 4 ] || [ "$1" != "align" ]; then
     echo "pbmm2: unexpected args: $*" >&2
     exit 2
 fi
 ref="$2"
 reads="$3"
 out="$4"
+case "$ref" in
+    ""|-*)
+        echo "pbmm2: invalid ref operand: $ref" >&2
+        exit 2
+        ;;
+esac
+case "$reads" in
+    ""|-*)
+        echo "pbmm2: invalid reads operand: $reads" >&2
+        exit 2
+        ;;
+esac
+case "$out" in
+    ""|-*)
+        echo "pbmm2: invalid out operand: $out" >&2
+        exit 2
+        ;;
+esac
 shift 4
 median_filter=0
 unmapped=0
@@ -127,6 +147,12 @@ while [ $# -gt 0 ]; do
                 echo "pbmm2: missing value for $1" >&2
                 exit 2
             fi
+            case "$2" in
+                ""|-*)
+                    echo "pbmm2: invalid value for $1: $2" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         --median-filter)
@@ -192,7 +218,8 @@ def test_minimap2_aligns_long_reads_from_a_bam(
     """#447: minimap2 was handed the BAM itself unless the reads were ONT and
     failed with 'failed to parse the FASTA/FASTQ record'."""
     seq, ref = genome
-    bam, reads = shared_hifi_bam
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
     out = tmp_path / "out"
 
     fast_run_wgsextract(
@@ -266,7 +293,8 @@ def test_pbmm2_aligns_a_pacbio_bam_without_a_platform(
     """pbmm2 reads a PacBio BAM itself, so the short-read refusal must not
     stop 'align --r1 x.bam --aligner pbmm2' when --platform is left out."""
     _, ref = genome
-    bam, reads = shared_hifi_bam
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
     _use_fake_pbmm2(fake_pbmm2_bin, monkeypatch)
     out = tmp_path / "out"
 
@@ -289,7 +317,7 @@ def test_short_reads_in_a_bam_are_sent_to_realign(
 ):
     """#447: a short-read BAM --r1 reached minimap2 or bwa as if it were FASTQ.
     align refuses it before writing anything, and the realign it names works."""
-    bam = short_read_bam
+    bam = _copy_bam(short_read_bam, tmp_path / "s.bam")
     out = tmp_path / "out"
     common = ["--ref", str(bwa_ref), "--outdir", str(out), "--threads", "1",
               "--memory", "256M"]  # fmt: skip
@@ -431,7 +459,8 @@ def test_pacbio_reads_pbmm2_cannot_read_align_with_minimap2(
     or SAM, which pbmm2 can't read. auto now takes minimap2, which decodes them
     with samtools; an explicit --aligner pbmm2 is refused before any output."""
     _, ref = genome
-    bam, reads = shared_hifi_bam
+    shared_bam, reads = shared_hifi_bam
+    bam = _copy_bam(shared_bam, tmp_path / "hifi.bam")
     path = str(tmp_path / f"hifi{suffix}")
     run_command(["samtools", "view", "-h", "-T", str(ref), "-o", path, bam]
                 + (["-C"] if suffix == ".cram" else []))  # fmt: skip
