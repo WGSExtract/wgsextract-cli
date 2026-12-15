@@ -1,16 +1,66 @@
 """Focused server_paths resources regressions."""
 
+import contextlib
 import json
+import os
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.core import config
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
+
+
+@pytest.fixture(scope="module")
+def _home_relative_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path, Path]]:
+    """Module-scoped native daemon with HOME/USERPROFILE pointed at a private root."""
+    home_root = tmp_path_factory.mktemp("server_paths_resources_home")
+    genomes = home_root / "lib" / "genomes"
+    genomes.mkdir(parents=True)
+    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
+    shared_config = home_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        prev_env = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
+        try:
+            for name in ("HOME", "USERPROFILE"):
+                os.environ[name] = str(home_root)
+            with config.scoped_config(shared_config):
+                shared_client = stack.enter_context(_serve(home_root, [genomes]))
+        finally:
+            for name, old in prev_env.items():
+                if old is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = old
+        yield shared_client, home_root, genomes
+
+
+@pytest.fixture(scope="module")
+def _resources_allowed_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path, Path, Path]]:
+    """Module-scoped native daemon allowing only ``shared_allowed`` under ``shared_root``."""
+    shared_root = tmp_path_factory.mktemp("server_paths_resources_allowed")
+    shared_allowed = shared_root / "allowed"
+    shared_allowed.mkdir()
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            shared_client = stack.enter_context(_serve(shared_root, [shared_allowed]))
+        yield shared_client, shared_root, shared_allowed, shared_config
 
 
 def test_1087_inferred_output_symlink_cannot_escape_allowed_input_folder(tmp_path):
@@ -110,21 +160,19 @@ def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
     PathGuard([tmp_path / "library", tmp_path / "datasets"]).check(params)
 
 
+@pytest.mark.xdist_group("server_paths_resources_home_daemon")
 @pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])
 def test_path_guard_checks_the_library_of_a_home_relative_fasta(
-    tmp_path, monkeypatch, op
+    _home_relative_daemon, monkeypatch, op
 ):
     # PR #458 review: ~/lib/genomes/x.fa wasn't expanded before the library
     # check, so a server allowing only ~/lib/genomes wrote into ~/lib.
+    shared_client, home_root, genomes = _home_relative_daemon
     for name in ("HOME", "USERPROFILE"):
-        monkeypatch.setenv(name, str(tmp_path))
-    genomes = tmp_path / "lib" / "genomes"
-    genomes.mkdir(parents=True)
-    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
-    with _serve(tmp_path, [genomes]) as client:
-        status, body = client.request(
-            "POST", f"/ops/{op}", {"ref": "~/lib/genomes/x.fa"}
-        )
+        monkeypatch.setenv(name, str(home_root))
+    status, body = shared_client.request(
+        "POST", f"/ops/{op}", {"ref": "~/lib/genomes/x.fa"}
+    )
     assert (status, body["error"]["code"]) == (403, "path_not_allowed")
     # A Python caller's Params are checked the same way.
     with pytest.raises(RequestError, match="outside the folders"):
@@ -276,6 +324,7 @@ def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
     PathGuard([allowed, reference]).check(params)
 
 
+@pytest.mark.xdist_group("server_paths_resources_allowed_daemon")
 @pytest.mark.parametrize(
     "relative_path",
     [
@@ -283,27 +332,41 @@ def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
         "genomes/b37.fa.fai",
     ],
 )
-def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(tmp_path, relative_path):
-    library = tmp_path / "library"
+def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(
+    _resources_allowed_daemon, relative_path
+):
+    shared_client, shared_root, shared_allowed, shared_config = (
+        _resources_allowed_daemon
+    )
+    case_id = uuid4().hex
+    library = shared_allowed / f"lib_{case_id}"
+    outside = shared_root / f"outside_{case_id}"
     link = library / relative_path
     link.parent.mkdir(parents=True)
     genomes = library / "genomes"
     genomes.mkdir(exist_ok=True)
     (genomes / "b37.fa").write_text(">Y\nA\n", encoding="ascii")
-    outside = tmp_path / "outside"
     is_directory = relative_path.endswith("/hg19")
     if is_directory:
         outside.mkdir()
     else:
         outside.touch()
+    shared_config.write_text("", encoding="utf-8")
     try:
-        link.symlink_to(outside, target_is_directory=is_directory)
-    except OSError:
-        pytest.skip("symlinks are unavailable")
-    request = {"ref": str(library), "grch37": True}
-    with _serve(tmp_path, [library]) as client:
-        status, body = client.request("POST", "/ops/ref/ybrowse", request)
-    assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
+        try:
+            link.symlink_to(outside, target_is_directory=is_directory)
+        except OSError:
+            pytest.skip("symlinks are unavailable")
+        request = {"ref": str(library), "grch37": True}
+        status, body = shared_client.request("POST", "/ops/ref/ybrowse", request)
+        assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
+    finally:
+        shared_config.write_text("", encoding="utf-8")
+        shutil.rmtree(library, ignore_errors=True)
+        if outside.is_dir():
+            shutil.rmtree(outside, ignore_errors=True)
+        else:
+            outside.unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize(
@@ -467,6 +530,7 @@ def test_path_guard_refuses_home_relative_file_names_in_text_fields(
     assert refused.value.code == "usage"
 
 
+@pytest.mark.xdist_group("server_paths_resources_allowed_daemon")
 @pytest.mark.parametrize(
     ("key", "value"),
     [
@@ -475,25 +539,42 @@ def test_path_guard_refuses_home_relative_file_names_in_text_fields(
     ],
 )
 def test_a_library_list_request_checks_the_library_it_falls_back_to(
-    tmp_path, work, monkeypatch, key, value
+    _resources_allowed_daemon, monkeypatch, key, value
 ):
     # #478: with no ref, the configured FASTA's library (else the configured
     # library) is the one read, so it must be an allowed folder too.
     from wgsextract_cli.core.config import settings
 
-    fasta = tmp_path / "outside" / "genomes" / "hg38.fa"
+    shared_client, shared_root, shared_allowed, shared_config = (
+        _resources_allowed_daemon
+    )
+    case_id = uuid4().hex
+    case_work = shared_allowed / f"work_{case_id}"
+    case_work.mkdir()
+    case_outside_root = shared_root / f"case_{case_id}"
+    fasta = case_outside_root / "outside" / "genomes" / "hg38.fa"
     fasta.parent.mkdir(parents=True)
     fasta.write_text(">chr1\nA\n", encoding="utf-8")
     # The FASTA's library comes first, even when reference_library is allowed.
-    monkeypatch.setitem(settings, "reference_library", str(work))
-    monkeypatch.setitem(settings, key, str(tmp_path / value))
-    with _serve(tmp_path, [work]) as client:
-        status, body = client.request("POST", "/ops/ref/library-list", {})
+    monkeypatch.setitem(settings, "reference_library", str(case_work))
+    monkeypatch.setitem(settings, key, str(case_outside_root / value))
+    config_lines = [f"reference_library = {json.dumps(str(case_work))}"]
+    if key == "reference_library":
+        config_lines = [
+            f"reference_library = {json.dumps(str(case_outside_root / value))}"
+        ]
+    else:
+        config_lines.append(f"{key} = {json.dumps(str(case_outside_root / value))}")
+    shared_config.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
+    try:
+        status, body = shared_client.request("POST", "/ops/ref/library-list", {})
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
-        status, body = client.request(
-            "POST", "/ops/ref/library-list", {"ref": str(work)}
+        status, body = shared_client.request(
+            "POST", "/ops/ref/library-list", {"ref": str(case_work)}
         )
         assert status == 202, body
+    finally:
+        shared_config.write_text("", encoding="utf-8")
 
 
 @pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])
