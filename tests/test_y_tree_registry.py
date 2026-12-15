@@ -1,25 +1,55 @@
 """Issue #360: Y haplogroup trees from the registry, config.toml and --tree-file,
 run end to end with real bcftools on a synthetic VCF."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import ntpath
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from tests.yleaf_helpers import MARKERS
 from tests.yleaf_helpers import native_tables as native_tables
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native import custom_trees
 
-pytestmark = [needs_htslib, pytest.mark.usefixtures("native_tables")]
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+pytestmark = [
+    needs_htslib,
+    pytest.mark.usefixtures("native_tables", "reuse_tool_versions"),
+]
 
 ROOT = 'ROOT (Y-Chromosome "Adam")'
 TREE = {ROOT: ["X"], "X": ["X1", "X2"], "X1": ["X1a"], "X1a": [], "X2": []}
@@ -33,14 +63,266 @@ X_MARKERS = (
 GENOTYPES = ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
 
 
+def _resolve_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+class _ManagedCompletedProcess(_CompletedProcess):
+    def __enter__(self) -> _ManagedCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> bool:
+        for stream in (self.stdout, self.stderr):
+            if stream is not None and hasattr(stream, "close"):
+                stream.close()
+        return False
+
+
+def _run_y_tree_bcftools_query(
+    cmd: Sequence[Any],
+    *,
+    bcftools_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
+        return None
+    if not _matches_tool(exe, bcftools_expected, path_env):
+        return None
+    args = [str(item) for item in cmd[1:]]
+
+    # bcftools view [-h | --no-version -h | -h --no-version] <path>
+    if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
+        len(args) == 4
+        and args[0] == "view"
+        and set(args[1:3]) == {"-h", "--no-version"}
+    ):
+        target = args[-1]
+        if target == "-" or target.startswith("-"):
+            return None
+        if "##idx##" in target:
+            vcf_path, idx_path = target.split("##idx##", 1)
+            if not Path(vcf_path).is_file() or not Path(idx_path).is_file():
+                return None
+            target = vcf_path
+        elif not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    return (0, str(vf.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # bcftools view -r <contig> -i CHROM="Y" || CHROM="chrY" -H <path>
+    if (
+        len(args) == 7
+        and args[0] == "view"
+        and args[1] == "-r"
+        and args[3] == "-i"
+        and args[4] == 'CHROM="Y" || CHROM="chrY"'
+        and args[5] == "-H"
+    ):
+        region, target = args[2], args[6]
+        if (
+            not region
+            or region.startswith("-")
+            or ":" in region
+            or target == "-"
+            or target.startswith("-")
+            or not Path(target).is_file()
+            or not (Path(f"{target}.tbi").is_file() or Path(f"{target}.csi").is_file())
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    if len(vf.header.samples) != 1:
+                        return None
+                    if region not in vf.header.contigs:
+                        return (0, "", "")
+                    body = "".join(
+                        str(rec)
+                        for rec in vf.fetch(contig=region)
+                        if rec.chrom in {"Y", "chrY"}
+                    )
+                    return (0, body, "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    return None
+
+
+def _install_fast_y_tree_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    if _pysam is None:
+        return None
+    bcftools_expected = _resolve_tool("bcftools")
+    if bcftools_expected is None:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: Any,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory in (None, subprocess.Popen)
+            and isinstance(cmd, Sequence)
+            and not isinstance(cmd, (str, bytes))
+            and cmd
+            and isinstance(cmd[0], str)
+        ):
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            if (
+                same_cwd
+                and stdin in (None, subprocess.DEVNULL)
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+            ):
+                handled = _run_y_tree_bcftools_query(
+                    cmd,
+                    bcftools_expected=bcftools_expected,
+                    path_env=env["PATH"],
+                )
+                if handled is not None:
+                    rc, out_text, err_text = handled
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding") is not None
+                    )
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _ManagedCompletedProcess(
+                        [str(item) for item in cmd],
+                        rc,
+                        stdout=out_stream,
+                        stderr=err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_y_tree_registry_tools(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    hook = _install_fast_y_tree_queries(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
+
+
+def _cached_kit_dir(
+    tmp_path_factory: pytest.TempPathFactory,
+    vcf_bytes: bytes,
+) -> Path | None:
+    tool_stamps: list[str] = []
+    for name in ("bgzip", "tabix"):
+        resolved = _resolve_tool(name)
+        if resolved is None:
+            return None
+        tool_stamps.append(f"{name}={resolved}:{file_stamp(resolved)}")
+    key_material = "\n".join(
+        [hashlib.sha256(vcf_bytes).hexdigest(), *tool_stamps]
+    ).encode("utf-8")
+    digest = hashlib.sha256(key_material).hexdigest()[:16]
+    cache_root = shared_basetemp_cache(tmp_path_factory, "y-tree-registry-kit")
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    if (
+        ready.is_file()
+        and (entry / "kit.vcf.gz").is_file()
+        and (entry / "kit.vcf.gz.tbi").is_file()
+    ):
+        return entry
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if (
+            ready.is_file()
+            and (entry / "kit.vcf.gz").is_file()
+            and (entry / "kit.vcf.gz.tbi").is_file()
+        ):
+            return entry
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            plain = entry / "kit.vcf"
+            plain.write_bytes(vcf_bytes)
+            bgzip_index(plain)
+            ready.touch()
+        except BaseException:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(entry)
+            raise
+    return entry
+
+
 @pytest.fixture
-def kit(tmp_path) -> str:
-    return _kit_at_depth(tmp_path, 20)
+def kit(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
+    return _kit_at_depth(tmp_path, 20, tmp_path_factory)
 
 
-def _kit_at_depth(tmp_path: Path, depth: int) -> str:
-    plain = tmp_path / "kit.vcf"
-    plain.write_text(
+def _kit_at_depth(
+    tmp_path: Path,
+    depth: int,
+    tmp_path_factory: pytest.TempPathFactory | None = None,
+) -> str:
+    vcf_bytes = (
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
         "##contig=<ID=chrY,length=57227415>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
@@ -49,9 +331,20 @@ def _kit_at_depth(tmp_path: Path, depth: int) -> str:
         + "".join(
             f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:{depth}\n"
             for pos, gt in GENOTYPES
-        ),
-        encoding="utf-8",
+        )
+    ).encode("utf-8")
+    cached = (
+        _cached_kit_dir(tmp_path_factory, vcf_bytes)
+        if tmp_path_factory is not None
+        else None
     )
+    if cached is not None:
+        dst = tmp_path / "kit.vcf.gz"
+        shutil.copy2(cached / "kit.vcf.gz", dst)
+        shutil.copy2(cached / "kit.vcf.gz.tbi", tmp_path / "kit.vcf.gz.tbi")
+        return str(dst)
+    plain = tmp_path / "kit.vcf"
+    plain.write_bytes(vcf_bytes)
     return bgzip_index(plain)
 
 
@@ -159,8 +452,10 @@ def test_only_the_selected_marker_panel_is_needed(kit, tmp_path):
 
 
 @pytest.mark.parametrize("panel", ["remote", "same_path", "pinned_revision"])
-def test_1729_custom_tree_hint_needs_no_ancient_panel_download(tmp_path, panel):
-    kit = _kit_at_depth(tmp_path, 2)
+def test_1729_custom_tree_hint_needs_no_ancient_panel_download(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, panel: str
+):
+    kit = _kit_at_depth(tmp_path, 2, tmp_path_factory)
     _, markers = _x_tree(get_config_path().parent / "trees")
     url = 'url = "https://example.invalid/x_hg38.txt"'
     digest = hashlib.sha256(markers.read_bytes()).hexdigest()

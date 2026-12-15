@@ -1,20 +1,315 @@
 """The #1286 repeat table, catalog selection and personal-report contract."""
 
 import csv
+import hashlib
 import json
+import os
+import shutil
+import subprocess
 import sys
+import threading
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, write_fasta
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_genotyping_commands import EH_RESULT, HG38, SEQ, bam, fake_tools, pair
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import dispatch
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 
-pytestmark = needs_tools("samtools")
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+pytestmark = [needs_tools("samtools"), pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _resolve_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_str_samtools_query(
+    cmd: Sequence[Any],
+    *,
+    samtools_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
+        return None
+    if not _matches_tool(exe, samtools_expected, path_env):
+        return None
+    args = [str(item) for item in cmd[1:]]
+    sub = args[0]
+
+    # samtools view -H <bam>
+    if sub == "view" and len(args) == 3 and args[1] == "-H":
+        target = args[2]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # samtools quickcheck [-v] -u [--] <bam>
+    if sub == "quickcheck" and args[-1].lower().endswith(".bam"):
+        flags = args[1:-1]
+        target = args[-1]
+        if (
+            flags in (["-u"], ["-u", "--"], ["-v", "-u"], ["-v", "-u", "--"])
+            and target
+            and not target.startswith("-")
+            and Path(target).is_file()
+        ):
+            pysam_flags = [f for f in flags if f != "--"]
+            with _PYSAM_LOCK:
+                try:
+                    _pysam.quickcheck(*pysam_flags, target)
+                    return (0, "", "")
+                except (_pysam.SamtoolsError, OSError, ValueError):
+                    return None
+
+    # samtools head -h 0 -n 1 [-- | --reference <ref>] <bam>
+    if sub == "head" and (
+        (len(args) == 7 and args[1:6] == ["-h", "0", "-n", "1", "--"])
+        or (len(args) == 8 and args[1:6] == ["-h", "0", "-n", "1", "--reference"])
+    ):
+        target = args[-1]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    first = next(iter(af), None)
+                    return (
+                        0,
+                        f"{first.to_string()}\n" if first is not None else "",
+                        "",
+                    )
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # samtools view -F 0xF04 -q 20 -T <ref> <bam> <region>
+    if (
+        sub == "view"
+        and len(args) == 9
+        and args[1:6] == ["-F", "0xF04", "-q", "20", "-T"]
+    ):
+        target, region = args[7], args[8]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not region
+            or region.startswith("-")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    chrom = region.split(":", 1)[0]
+                    if chrom not in af.references:
+                        return (0, "", "")
+                    lines = [
+                        f"{seg.to_string()}\n"
+                        for seg in af.fetch(region=region)
+                        if not (seg.flag & 0xF04) and seg.mapping_quality >= 20
+                    ]
+                    return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # samtools coverage -H ... <bam>
+    if (
+        sub == "coverage"
+        and len(args) >= 3
+        and "-H" in args[1:-1]
+        and "--" not in args[1:]
+        and "-o" not in args[1:]
+    ):
+        target = args[-1]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _PYSAM_LOCK:
+            try:
+                return (0, str(_pysam.coverage(*args[1:])), "")
+            except (_pysam.SamtoolsError, OSError, ValueError):
+                return None
+
+    # samtools faidx <fasta>
+    if sub == "faidx" and len(args) == 2:
+        target = args[1]
+        if not target or target.startswith("-") or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            try:
+                _pysam.faidx(target)
+                return (0, "", "")
+            except (_pysam.SamtoolsError, OSError, ValueError):
+                return None
+
+    return None
+
+
+def _install_fast_str_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    if _pysam is None:
+        return None
+    samtools_expected = _resolve_tool("samtools")
+    if samtools_expected is None:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: Any,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory in (None, subprocess.Popen)
+            and isinstance(cmd, Sequence)
+            and not isinstance(cmd, (str, bytes))
+            and cmd
+            and isinstance(cmd[0], str)
+        ):
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            if (
+                same_cwd
+                and stdin in (None, subprocess.DEVNULL)
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+            ):
+                handled = _run_str_samtools_query(
+                    cmd,
+                    samtools_expected=samtools_expected,
+                    path_env=env["PATH"],
+                )
+                if handled is not None:
+                    rc, out_text, err_text = handled
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding") is not None
+                    )
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(item) for item in cmd],
+                        rc,
+                        stdout=out_stream,
+                        stderr=err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_str_structured_tools(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    hook = _install_fast_str_queries(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -31,8 +326,70 @@ def fixture_callers_on_windows(monkeypatch):
     monkeypatch.setattr(dispatch, "verify_platform_support", verify)
 
 
+def _cached_sample_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    resolved = _resolve_tool("samtools")
+    if resolved is None:
+        return None
+    reads = pair("p", "chr1", 1000)
+    contigs = {**HG38, "chr4": 190_214_555}
+    key_material = json.dumps(
+        {
+            "reads": reads,
+            "contigs": contigs,
+            "ref_len": 3000,
+            "samtools": f"{resolved}:{file_stamp(resolved)}",
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    digest = hashlib.sha256(key_material).hexdigest()[:16]
+    cache_root = shared_basetemp_cache(tmp_path_factory, "typing-str-sample")
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    if ready.is_file() and (entry / "s.bam").is_file() and (entry / "ref.fa").is_file():
+        return entry
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if (
+            ready.is_file()
+            and (entry / "s.bam").is_file()
+            and (entry / "ref.fa").is_file()
+        ):
+            return entry
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            bam(entry / "s.bam", reads, contigs=contigs)
+            write_fasta(entry / "ref.fa", {"chr1": "A" * 3000})
+            ready.touch()
+        except BaseException:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(entry)
+            raise
+    return entry
+
+
 @pytest.fixture
-def sample(tmp_path):
+def sample(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
+    cached = _cached_sample_inputs(tmp_path_factory)
+    if cached is not None:
+        bam_dst = tmp_path / "s.bam"
+        ref_dst = tmp_path / "ref.fa"
+        shutil.copy2(cached / "s.bam", bam_dst)
+        shutil.copy2(cached / "s.bam.bai", tmp_path / "s.bam.bai")
+        shutil.copy2(cached / "ref.fa", ref_dst)
+        if (cached / "ref.fa.fai").is_file():
+            shutil.copy2(cached / "ref.fa.fai", tmp_path / "ref.fa.fai")
+        return [
+            "-i",
+            str(bam_dst),
+            "--ref",
+            str(ref_dst),
+            "--sex",
+            "male",
+            "--threads",
+            "1",
+        ]
     path = bam(
         tmp_path / "s.bam",
         pair("p", "chr1", 1000),
