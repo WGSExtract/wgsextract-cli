@@ -134,6 +134,39 @@ def _ensure_git_template(
             shutil.rmtree(staging, ignore_errors=True)
 
 
+def _env_without_pythonpath(**overrides: str) -> dict[str, str]:
+    """Return a child environment stripped of ``PYTHONPATH`` for staged script runs."""
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env.update(overrides)
+    return env
+
+
+def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
+    """Replace process-global CI scanner caches for the duration of ``mp``."""
+
+    def _fresh_cache(fn: Any) -> Any:
+        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
+
+    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
+    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
+    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
+    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
+    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+
+    mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
+    mp.setattr(ci_moves, "test_inputs", fresh_inputs)
+    mp.setattr(ci_changes, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "import_graph", fresh_graph)
+    mp.setattr(ci_moves, "import_graph", fresh_graph)
+    mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
+    mp.setattr(ci_moves, "selection_context", fresh_ctx)
+    mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
+
+
 def _run_ci_changes_in_process(cwd: Path, *args: str) -> str:
     """Run ``scripts.ci_changes.main`` in-process against real ``ROOT`` from ``cwd``."""
     argv = [str(ROOT / "scripts/ci_changes.py"), *args]
@@ -141,6 +174,7 @@ def _run_ci_changes_in_process(cwd: Path, *args: str) -> str:
     with pytest.MonkeyPatch.context() as mp:
         mp.chdir(cwd)
         mp.setattr(sys, "argv", argv)
+        _isolate_ci_caches(mp)
         try:
             with redirect_stdout(stdout_buf):
                 ci_changes.main()
@@ -162,31 +196,10 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
         *args,
     ]
     stdout_buf = io.StringIO()
-
-    def _fresh_cache(fn: Any) -> Any:
-        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
-
-    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
-    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
-    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
-    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
-    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
-
     with pytest.MonkeyPatch.context() as mp:
         mp.chdir(root)
         mp.setattr(sys, "argv", argv)
-        mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
-        mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
-        mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
-        mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
-        mp.setattr(ci_moves, "test_inputs", fresh_inputs)
-        mp.setattr(ci_changes, "test_inputs", fresh_inputs)
-        mp.setattr(ci_select_tests, "import_graph", fresh_graph)
-        mp.setattr(ci_moves, "import_graph", fresh_graph)
-        mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
-        mp.setattr(ci_moves, "selection_context", fresh_ctx)
-        mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
-        mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
+        _isolate_ci_caches(mp)
         for name in (
             "ci_path",
             "ci_policy_tests",
@@ -438,23 +451,22 @@ def test_release_only_install_lab_no_longer_needs_a_live_label_lookup(
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
     output = tmp_path / "output"
-    environment = {
-        **os.environ,
-        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-        "BASE": "HEAD",
-        "HEAD": "HEAD",
-        "PR_NUMBER": "954",
-        "GITHUB_REPOSITORY": "WGSExtract/wgsextract-cli",
-        "GITHUB_OUTPUT": str(output),
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-        "DRAFT": "false",
-        "EVENT_NAME": "pull_request",
-        "CERT_GENERIC": "false",
-        "CERT_UBUNTU": "false",
-        "CERT_MACOS": "false",
-        "CERT_WINDOWS": "false",
-        "CERT_ARM64": "false",
-    }
+    environment = _env_without_pythonpath(
+        PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        BASE="HEAD",
+        HEAD="HEAD",
+        PR_NUMBER="954",
+        GITHUB_REPOSITORY="WGSExtract/wgsextract-cli",
+        GITHUB_OUTPUT=str(output),
+        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        DRAFT="false",
+        EVENT_NAME="pull_request",
+        CERT_GENERIC="false",
+        CERT_UBUNTU="false",
+        CERT_MACOS="false",
+        CERT_WINDOWS="false",
+        CERT_ARM64="false",
+    )
     result = subprocess.run(
         ["bash", "-c", command],
         cwd=empty_routing_checkout,
@@ -849,15 +861,14 @@ def test_802_router_exception_cannot_be_hidden_by_the_summary_pipeline(
     result = subprocess.run(
         ["bash", "-c", workflow_shell("Route the complete PR diff")],
         cwd=empty_routing_checkout,
-        env={
-            **os.environ,
-            "BASE": base,
-            "HEAD": "HEAD",
-            "PR_NUMBER": "",
-            "DRAFT": "false",
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-        },
+        env=_env_without_pythonpath(
+            BASE=base,
+            HEAD="HEAD",
+            PR_NUMBER="",
+            DRAFT="false",
+            GITHUB_OUTPUT=str(output),
+            GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+        ),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -918,20 +929,33 @@ def test_1373_main_push_dedupe_edits_run_the_cache_regressions() -> None:
 CODEQL_SCOPE = Path(__file__).resolve().parents[1] / "scripts/ci_codeql_scope.py"
 
 
-def codeql_scope(repo: Path, *args: str) -> list[str]:
+def codeql_scope(repo: Path, *args: str, in_process: bool = True) -> list[str]:
     argv = [str(CODEQL_SCOPE), *args]
-    stdout_buf = io.StringIO()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.chdir(repo)
-        mp.setattr(sys, "argv", argv)
-        try:
-            with redirect_stdout(stdout_buf):
-                ci_codeql_scope.main()
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 1
-            if code != 0:
-                raise subprocess.CalledProcessError(code, argv) from None
-    key, _, value = stdout_buf.getvalue().strip().partition("=")
+    if in_process:
+        stdout_buf = io.StringIO()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.chdir(repo)
+            mp.setattr(sys, "argv", argv)
+            try:
+                with redirect_stdout(stdout_buf):
+                    ci_codeql_scope.main()
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+                if code != 0:
+                    raise subprocess.CalledProcessError(code, argv) from None
+        output = stdout_buf.getvalue()
+    else:
+        result = subprocess.run(
+            [sys.executable, *argv],
+            cwd=repo,
+            env=_env_without_pythonpath(),
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        output = result.stdout
+    key, _, value = output.strip().partition("=")
     assert key == "analyze"
     languages: list[str] = json.loads(value)
     return languages
@@ -977,9 +1001,13 @@ def test_1373_codeql_pr_analyzes_only_the_languages_it_touches(
     head = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo, text=True, encoding="utf-8"
     ).strip()
-    assert codeql_scope(repo, "--base", base, "--head", head) == expected
+    use_in_process = expected != ["python"]
+    assert (
+        codeql_scope(repo, "--base", base, "--head", head, in_process=use_in_process)
+        == expected
+    )
     # Pushes and the nightly schedule keep every language.
-    assert codeql_scope(repo, "--all") == [
+    assert codeql_scope(repo, "--all", in_process=use_in_process) == [
         "python",
         "javascript-typescript",
         "actions",

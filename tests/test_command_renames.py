@@ -1088,7 +1088,7 @@ def _retired_word_tables() -> tuple[
 
 @functools.cache
 def _git_grep_prefilter_args() -> tuple[str, ...]:
-    """Return exact POSIX-ERE alternation + pathspec excludes for git grep."""
+    """Return exact POSIX-ERE alternation for multi-threaded git grep prefiltering."""
     (
         cmd_groups,
         op_groups,
@@ -1112,8 +1112,7 @@ def _git_grep_prefilter_args() -> tuple[str, ...]:
     ere_pat = "|".join(
         re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", needle) for needle in needles
     )
-    excludes = [f":(exclude)*{ext}" for ext in sorted(_BINARY_SUFFIXES)]
-    return ("grep", "--text", "-l", "-z", "-E", ere_pat, "--", ".", *excludes)
+    return ("grep", "--text", "-l", "-z", "-E", ere_pat)
 
 
 _CLI_ENTRY_RX = re.compile(
@@ -1303,7 +1302,7 @@ def _find_retired_command_references(root: Path) -> list[str]:
         if (
             _is_allowed(rel)
             or "vendor" in rel.split("/")[:-1]
-            or os.path.splitext(rel)[1].lower() in _BINARY_SUFFIXES
+            or Path(rel).suffix.lower() in _BINARY_SUFFIXES
         ):
             continue
         full = os.path.join(root_str, rel)
@@ -1535,6 +1534,23 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     assert "cli:realign" in by_file[".github/workflows/smoke.yml"]
     assert "cli:realign" in by_file["pixi.toml"]
     assert "cli:basecall" in by_file["pixi.toml"]
+
+    # Exercise the large-tree (>50 files) git-grep prefilter branch and confirm
+    # Path.suffix filtering still scans dotfiles like `.lock` while skipping `*.lock`.
+    pad_dir = bad / "docs"
+    pad_dir.mkdir()
+    for idx in range(51):
+        (pad_dir / f"note_{idx}.txt").write_text("clean text\n", encoding="utf-8")
+    (bad / ".lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    (bad / "skip.lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    git_bytes("add", "-f", "--", ".", cwd=bad)
+    large_by_file = {
+        entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
+        for entry in _find_retired_command_references(bad)
+    }
+    assert set(large_by_file) == {*by_file, ".lock"}
+    assert "extract ydna-vcf" in large_by_file[".lock"]
+    assert "skip.lock" not in large_by_file
 
     # Control tree with current command paths passes cleanly.
     good = tmp_path / "good"

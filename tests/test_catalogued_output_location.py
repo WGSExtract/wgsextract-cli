@@ -4,6 +4,7 @@ import json
 import shutil
 import sys
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,25 @@ class _SharedDaemonEnv:
     client: Any
 
 
+def _remove_tree(path: Path) -> None:
+    """Remove a per-test tree strictly, ignoring only an already-absent path."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+
+
+def _clear_dir(directory: Path) -> None:
+    """Remove all entries inside a shared output directory without suppressing errors."""
+    if not directory.is_dir():
+        return
+    for item in directory.iterdir():
+        if item.is_dir() and not item.is_symlink():
+            _remove_tree(item)
+        else:
+            item.unlink(missing_ok=True)
+
+
 def _write_minimal_bam(dest: Path) -> Path:
     if _pysam is not None:
         header = {
@@ -56,6 +76,7 @@ def _write_minimal_bam(dest: Path) -> Path:
             seg.query_sequence = "AAAAA"
             seg.query_qualities = _pysam.qualitystring_to_array("IIIII")
             handle.write(seg)
+        _pysam.index(str(dest))
         return dest
     return Path(
         sam_to_bam(
@@ -104,10 +125,11 @@ def _default_server(
     base = _default_layout["base"]
     srv_dir = base / "srv-default"
     srv_dir.mkdir()
-    with (
-        scoped_config(_default_layout["config"]),
-        _serve(srv_dir, [base], mygenomes_root=_default_layout["library"]) as client,
-    ):
+    with ExitStack() as stack:
+        with scoped_config(_default_layout["config"]):
+            client = stack.enter_context(
+                _serve(srv_dir, [base], mygenomes_root=_default_layout["library"])
+            )
         yield _SharedDaemonEnv(
             base=base,
             workspace=_default_layout["workspace"],
@@ -133,10 +155,11 @@ def _restricted_server(
         _default_layout["chosen"],
         _default_layout["folder_a"],
     ]
-    with (
-        scoped_config(_default_layout["config"]),
-        _serve(srv_dir, roots, mygenomes_root=_default_layout["library"]) as client,
-    ):
+    with ExitStack() as stack:
+        with scoped_config(_default_layout["config"]):
+            client = stack.enter_context(
+                _serve(srv_dir, roots, mygenomes_root=_default_layout["library"])
+            )
         yield _SharedDaemonEnv(
             base=base,
             workspace=_default_layout["workspace"],
@@ -174,10 +197,11 @@ def _settings_server(
     )
     srv_dir = base / "srv-settings"
     srv_dir.mkdir()
-    with (
-        scoped_config(config),
-        _serve(srv_dir, [base], mygenomes_root=library) as client,
-    ):
+    with ExitStack() as stack:
+        with scoped_config(config):
+            client = stack.enter_context(
+                _serve(srv_dir, [base], mygenomes_root=library)
+            )
         yield _SharedDaemonEnv(
             base=base,
             workspace=workspace,
@@ -220,63 +244,69 @@ def test_cli_api_server_output_location_contract(
 ):
     if choice == "read-only" and sys.platform == "win32":
         pytest.skip("Windows chmod does not revoke directory writes")
-    server_env: _SharedDaemonEnv | None = None
-    entry_dir: Path | None = None
-    if layer == "server":
-        fixture_name = (
-            "_settings_server"
-            if choice in {"settings", "per-run"}
-            else "_default_server"
-        )
-        server_env = request.getfixturevalue(fixture_name)
-        case_root = server_env.labs / f"contract-{choice}-{uuid4().hex[:8]}"
-        lab = case_root / "lab"
-        lab.mkdir(parents=True)
-        requested = case_root / "explicit"
-        workspace = server_env.workspace
-        library = server_env.library
-        configured = server_env.configured or (case_root / "settings")
-        config = server_env.config
-        entry_id = f"sample-{choice}-{uuid4().hex[:8]}"
-        entry_dir = library / entry_id
-        entry_dir.mkdir(parents=True)
-    else:
-        lab = tmp_path / "lab"
-        lab.mkdir()
-        requested = tmp_path / "explicit"
-        workspace = tmp_path / "workspace"
-        library = workspace / "MyGenomes"
-        configured = tmp_path / "settings"
-        config = tmp_path / "config.toml"
-        config.write_text(
-            f"mygenomes_library = {json.dumps(library.as_posix())}\n"
-            + (
-                f"output_directory = {json.dumps(configured.as_posix())}\n"
+    with ExitStack() as cleanup:
+        server_env: _SharedDaemonEnv | None = None
+        if layer == "server":
+            fixture_name = (
+                "_settings_server"
                 if choice in {"settings", "per-run"}
-                else ""
-            ),
-            encoding="utf-8",
-        )
-        entry_id = "sample"
-        entry_dir = library / entry_id
-        entry_dir.mkdir(parents=True)
-    vcf = write_build_vcf(lab / "sample.vcf")
-    original = vcf.read_bytes()
-    Entry(entry_id, entry_dir, "Sample", files=[CatalogFile(vcf, "vcf", "lab")]).save()
-    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
-    expected = {
-        "default": lab / "WGSEv6",
-        "settings": configured,
-        "per-run": requested,
-        "read-only": None,
-    }[choice]
-    params = {"vcf_input": str(vcf)}
-    if choice == "per-run":
-        params["outdir"] = str(requested)
-    with scoped_config(config):
-        # A real read-only directory, including under privileged POSIX test users.
-        try:
+                else "_default_server"
+            )
+            server_env = request.getfixturevalue(fixture_name)
+            case_root = server_env.labs / f"contract-{choice}-{uuid4().hex[:8]}"
+            cleanup.callback(_remove_tree, case_root)
+            lab = case_root / "lab"
+            lab.mkdir(parents=True)
+            requested = case_root / "explicit"
+            workspace = server_env.workspace
+            library = server_env.library
+            configured = server_env.configured or (case_root / "settings")
+            if choice == "settings" and server_env.configured is not None:
+                cleanup.callback(_clear_dir, server_env.configured)
+            config = server_env.config
+            entry_id = f"sample-{choice}-{uuid4().hex[:8]}"
+            entry_dir = library / entry_id
+            cleanup.callback(_remove_tree, entry_dir)
+            entry_dir.mkdir(parents=True)
+        else:
+            lab = tmp_path / "lab"
+            lab.mkdir()
+            requested = tmp_path / "explicit"
+            workspace = tmp_path / "workspace"
+            library = workspace / "MyGenomes"
+            configured = tmp_path / "settings"
+            config = tmp_path / "config.toml"
+            config.write_text(
+                f"mygenomes_library = {json.dumps(library.as_posix())}\n"
+                + (
+                    f"output_directory = {json.dumps(configured.as_posix())}\n"
+                    if choice in {"settings", "per-run"}
+                    else ""
+                ),
+                encoding="utf-8",
+            )
+            entry_id = "sample"
+            entry_dir = library / entry_id
+            entry_dir.mkdir(parents=True)
+        vcf = write_build_vcf(lab / "sample.vcf")
+        original = vcf.read_bytes()
+        Entry(
+            entry_id, entry_dir, "Sample", files=[CatalogFile(vcf, "vcf", "lab")]
+        ).save()
+        monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+        expected = {
+            "default": lab / "WGSEv6",
+            "settings": configured,
+            "per-run": requested,
+            "read-only": None,
+        }[choice]
+        params = {"vcf_input": str(vcf)}
+        if choice == "per-run":
+            params["outdir"] = str(requested)
+        with scoped_config(config):
+            # A real read-only directory, including under privileged POSIX test users.
             if choice == "read-only":
+                cleanup.callback(lab.chmod, 0o755)
                 lab.chmod(0o555)
             if layer == "cli":
                 flags = ["--outdir", str(requested)] if choice == "per-run" else []
@@ -350,17 +380,6 @@ def test_cli_api_server_output_location_contract(
                 assert not (lab / "WGSEv6").exists()
             else:
                 assert expected is not None and list(expected.glob("*.tsv"))
-        finally:
-            lab.chmod(0o755)
-            if server_env is not None:
-                if entry_dir is not None:
-                    shutil.rmtree(entry_dir, ignore_errors=True)
-                if choice == "settings" and server_env.configured is not None:
-                    for item in server_env.configured.iterdir():
-                        if item.is_dir():
-                            shutil.rmtree(item, ignore_errors=True)
-                        else:
-                            item.unlink(missing_ok=True)
 
 
 def test_catalogued_output_refuses_until_the_lab_folder_is_allowed(
@@ -369,20 +388,25 @@ def test_catalogued_output_refuses_until_the_lab_folder_is_allowed(
     monkeypatch,
 ):
     case_id = uuid4().hex[:8]
-    lab = _default_server.labs / f"refuse-{case_id}"
-    lab.mkdir(parents=True)
-    source = write_build_vcf(lab / "sample.vcf")
-    workspace = _default_server.workspace
-    library = _default_server.library
-    chosen = _default_server.chosen / f"chosen-{case_id}"
-    chosen.mkdir(parents=True)
-    entry_id = f"refuse-{case_id}"
-    entry = library / entry_id
-    entry.mkdir(parents=True)
-    Entry(entry_id, entry, "Sample", files=[CatalogFile(source, "vcf", "lab")]).save()
-    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
-    params = {"vcf_input": str(source)}
-    try:
+    with ExitStack() as cleanup:
+        lab = _default_server.labs / f"refuse-{case_id}"
+        cleanup.callback(_remove_tree, lab)
+        lab.mkdir(parents=True)
+        source = write_build_vcf(lab / "sample.vcf")
+        workspace = _default_server.workspace
+        library = _default_server.library
+        chosen = _default_server.chosen / f"chosen-{case_id}"
+        cleanup.callback(_remove_tree, chosen)
+        chosen.mkdir(parents=True)
+        entry_id = f"refuse-{case_id}"
+        entry = library / entry_id
+        cleanup.callback(_remove_tree, entry)
+        entry.mkdir(parents=True)
+        Entry(
+            entry_id, entry, "Sample", files=[CatalogFile(source, "vcf", "lab")]
+        ).save()
+        monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+        params = {"vcf_input": str(source)}
         with scoped_config(_default_server.config):
             client = _restricted_server.client
             est_status, check = client.request(
@@ -432,8 +456,6 @@ def test_catalogued_output_refuses_until_the_lab_folder_is_allowed(
             _, saved = client.request("GET", f"/jobs/{job['id']}?full=1")
             assert saved["status"] == "succeeded", saved
             assert Path(saved["params"]["outdir"]) == lab / "WGSEv6"
-    finally:
-        shutil.rmtree(entry, ignore_errors=True)
 
 
 def test_queued_output_directory_cannot_be_replaced_with_an_external_link(tmp_path):
@@ -491,16 +513,18 @@ def test_comprehensive_estimate_accepts_a_primary_lab_vcf_without_outdir(
     _default_server: _SharedDaemonEnv,
 ):
     case_dir = _default_server.labs / f"comprehensive-{uuid4().hex[:8]}"
-    case_dir.mkdir(parents=True)
-    source = write_build_vcf(case_dir / "sample.vcf")
-    status, check = _default_server.client.request(
-        "POST",
-        "/estimate",
-        {"op": "analyze/comprehensive", "params": {"vcf_inputs": [str(source)]}},
-    )
-    assert status == 200 and Path(check["params"]["outdir"]) == case_dir / "WGSEv6", (
-        check
-    )
+    with ExitStack() as cleanup:
+        cleanup.callback(_remove_tree, case_dir)
+        case_dir.mkdir(parents=True)
+        source = write_build_vcf(case_dir / "sample.vcf")
+        status, check = _default_server.client.request(
+            "POST",
+            "/estimate",
+            {"op": "analyze/comprehensive", "params": {"vcf_inputs": [str(source)]}},
+        )
+        assert (
+            status == 200 and Path(check["params"]["outdir"]) == case_dir / "WGSEv6"
+        ), check
 
 
 @needs_htslib
@@ -623,33 +647,35 @@ def test_guided_yfull_and_dfasta_isolate_per_run_directories(
         "_settings_server" if choice == "settings" else "_default_server"
     )
     lab = server_env.labs / f"guided-{choice}-{prefix}-{uuid4().hex[:8]}"
-    lab.mkdir(parents=True)
-    source = lab / "sample.bam"
-    source.write_bytes(b"")
-    expected_root = (
-        server_env.configured
-        if choice == "settings" and server_env.configured is not None
-        else lab / "WGSEv6"
-    )
-    first_id, second_id = str(uuid4()), str(uuid4())
-    outdirs = []
-    for job_id in (first_id, second_id):
-        status, check = server_env.client.request(
-            "POST",
-            "/estimate",
-            {"op": op, "params": {"input": str(source), **extra_params}},
-            headers={
-                "X-WGSE-Origin": '{"surface":"guided"}',
-                "X-WGSE-Job-ID": job_id,
-            },
+    with ExitStack() as cleanup:
+        cleanup.callback(_remove_tree, lab)
+        lab.mkdir(parents=True)
+        source = lab / "sample.bam"
+        source.write_bytes(b"")
+        expected_root = (
+            server_env.configured
+            if choice == "settings" and server_env.configured is not None
+            else lab / "WGSEv6"
         )
-        assert status == 200, check
-        outdirs.append(Path(check["params"]["outdir"]))
-    assert outdirs == [
-        expected_root / f"{prefix}-{first_id}",
-        expected_root / f"{prefix}-{second_id}",
-    ]
-    assert outdirs[0] != outdirs[1]
+        first_id, second_id = str(uuid4()), str(uuid4())
+        outdirs = []
+        for job_id in (first_id, second_id):
+            status, check = server_env.client.request(
+                "POST",
+                "/estimate",
+                {"op": op, "params": {"input": str(source), **extra_params}},
+                headers={
+                    "X-WGSE-Origin": '{"surface":"guided"}',
+                    "X-WGSE-Job-ID": job_id,
+                },
+            )
+            assert status == 200, check
+            outdirs.append(Path(check["params"]["outdir"]))
+        assert outdirs == [
+            expected_root / f"{prefix}-{first_id}",
+            expected_root / f"{prefix}-{second_id}",
+        ]
+        assert outdirs[0] != outdirs[1]
 
 
 def test_vcf_export_unallowed_lab_folder_names_overriding_vcf_folder(
@@ -658,23 +684,28 @@ def test_vcf_export_unallowed_lab_folder_names_overriding_vcf_folder(
     monkeypatch,
 ):
     case_id = uuid4().hex[:8]
-    folder_a = _default_server.folder_a / f"case-{case_id}"
-    folder_b = _default_server.labs / f"folder-b-{case_id}"
-    folder_a.mkdir(parents=True)
-    folder_b.mkdir(parents=True)
-    bam_a = folder_a / "sample.bam"
-    bam_a.write_bytes(b"")
-    vcf_b = write_build_vcf(folder_b / "sample.vcf")
-    workspace = _default_server.workspace
-    library = _default_server.library
-    entry_id = f"override-{case_id}"
-    entry = library / entry_id
-    entry.mkdir(parents=True)
-    Entry(entry_id, entry, "Sample", files=[CatalogFile(vcf_b, "vcf", "lab")]).save()
-    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
-    params = {"input": str(bam_a), "vcf_input": str(vcf_b)}
+    with ExitStack() as cleanup:
+        folder_a = _default_server.folder_a / f"case-{case_id}"
+        cleanup.callback(_remove_tree, folder_a)
+        folder_a.mkdir(parents=True)
+        folder_b = _default_server.labs / f"folder-b-{case_id}"
+        cleanup.callback(_remove_tree, folder_b)
+        folder_b.mkdir(parents=True)
+        bam_a = folder_a / "sample.bam"
+        bam_a.write_bytes(b"")
+        vcf_b = write_build_vcf(folder_b / "sample.vcf")
+        workspace = _default_server.workspace
+        library = _default_server.library
+        entry_id = f"override-{case_id}"
+        entry = library / entry_id
+        cleanup.callback(_remove_tree, entry)
+        entry.mkdir(parents=True)
+        Entry(
+            entry_id, entry, "Sample", files=[CatalogFile(vcf_b, "vcf", "lab")]
+        ).save()
+        monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+        params = {"input": str(bam_a), "vcf_input": str(vcf_b)}
 
-    try:
         with scoped_config(_default_server.config):
             client = _restricted_server.client
             est_status, check = client.request(
@@ -707,5 +738,3 @@ def test_vcf_export_unallowed_lab_folder_names_overriding_vcf_folder(
             assert status == 200 and job["status"] == "succeeded", job
             assert Path(job["params"]["outdir"]) == folder_b / "WGSEv6"
             assert list((folder_b / "WGSEv6").glob("*.tsv"))
-    finally:
-        shutil.rmtree(entry, ignore_errors=True)
