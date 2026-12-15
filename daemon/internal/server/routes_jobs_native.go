@@ -681,6 +681,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/subset":        {},
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
+	"info/chip":           {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
@@ -948,6 +949,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	}
 	if job.Op == "reads/extract" {
 		if r, _ := job.Params["region"].(string); r != "ymt" {
+			return false
+		}
+	}
+	if job.Op == "info/chip" {
+		if !isTruthyParam(job.Params["detailed"]) {
 			return false
 		}
 	}

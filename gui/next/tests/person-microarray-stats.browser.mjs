@@ -6,8 +6,10 @@ import { startPreview } from "./preview.mjs";
 const toniId = "e".repeat(32);
 const zip23Id = "1".repeat(64);
 const zipMhId = "2".repeat(64);
+const derivedRawId = "3".repeat(64);
 const zip23Path = "/fixture/toni/23andme_v5.zip";
 const zipMhPath = "/fixture/toni/myheritage_v2.zip";
+const derivedRawPath = "/fixture/toni/WGSEv6/toni_derived_v3.txt";
 
 let sharedUrl;
 let sharedBrowser;
@@ -277,6 +279,19 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
               status: "ready",
               build: "GRCh37",
             },
+            {
+              id: derivedRawId,
+              name: "toni_derived_v3.txt",
+              location: derivedRawPath,
+              kind: "RAW",
+              size_bytes: 6_100_000,
+              status: "ready",
+              build: "GRCh37",
+              origin: "generated",
+              folder: "WGSEv6",
+              source_ids: [zip23Id],
+              person_sources_complete: true,
+            },
           ],
         },
       ];
@@ -327,10 +342,14 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await page.getByRole("link", { name: "Liftover microarray file", exact: true }).waitFor();
           await page.getByRole("link", { name: "Merge microarray files", exact: true }).waitFor();
 
-          // Microarray stats card shows selector, primary one-click button, and Options… link.
+          // Microarray stats card shows selector (including person-owned derived RAW exports), primary one-click button, and Options… link.
           const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
           const select = stats.getByLabel("Microarray file", { exact: true });
           await select.waitFor();
+          assert.equal(
+            await select.getByRole("option", { name: "toni_derived_v3.txt", exact: true }).count(), // locator-guard: dynamic — fixture filename
+            1
+          );
           await select.selectOption(zipMhId);
 
           const calcBtn = stats.getByRole("button", { name: "Calculate microarray stats", exact: true });
@@ -521,26 +540,42 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
         }
       );
 
-      // Remote read-only session hides launch button & Options… while preserving saved summary & report link.
-      const savedJob = {
+      // Remote read-only session uses real redacted shapes: library files omit location/path
+      // and remote job rows omit input paths. Controls stay hidden cleanly without faking paths.
+      let remoteSourceLookups = 0;
+      const redactedRemotePeople = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+              kit: "23andMe v5",
+            },
+          ],
+        },
+      ];
+      const redactedRemoteJob = {
         id: "remotechip01",
         op: "info/chip",
         status: "succeeded",
         created: "2026-12-13T09:00:00Z",
         finished: "2026-12-13T09:00:05Z",
-        inputs: { paths: [zip23Path] },
-        result: {
-          metrics: { probes: 600000, nocalls: 12000, build: "hg19", inferred_sex: "Female" },
-          details: { vendor_version: "23andMe v5", totals: { num_probes: 600000, nocalls: 12000 } },
-          outputs: [{ path: "/fixture/toni/WGSEv6/23andme_v5_raw_info.html", role: "raw_info_html" }],
-        },
       };
       await withPersonPage(
         {
           remote: true,
-          people: singlePerson,
-          getJobs: () => [savedJob],
-          getSaved: () => [],
+          people: redactedRemotePeople,
+          getJobs: () => [redactedRemoteJob],
+          getSaved: () => {
+            remoteSourceLookups += 1;
+            return [];
+          },
           onStart: () => {
             throw new Error("Remote mode must not start jobs");
           },
@@ -550,11 +585,23 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
 
           const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          await stats.getByText("23andme_v5.zip", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
           await stats.getByText("23andMe v5", { exact: true }).waitFor(); // locator-guard: dynamic — fixture chip label
-          await stats.getByRole("link", { name: "View report", exact: true }).waitFor();
+          await stats.getByText("GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture build
           assert.equal(await stats.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(), 0);
           assert.equal(await stats.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
           assert.equal(await stats.getByRole("link", { name: "Options…", exact: true }).count(), 0);
+          assert.equal(await stats.getByRole("link", { name: "Microarray options", exact: true }).count(), 0);
+          assert.equal(
+            await stats
+              .getByText(
+                "Calculate microarray stats to see chip revision, call rate, zygosity, and inferred sex for this file.",
+                { exact: true }
+              )
+              .count(),
+            0
+          );
+          assert.equal(remoteSourceLookups, 0);
         }
       );
     }

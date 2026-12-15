@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopLocation } from "../../desktop-location.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
-  import type { Job, JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
+  import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { bytes, jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { formatNumber, message } from "../../locale.ts";
@@ -17,7 +17,6 @@
     person,
     select,
     saved = [],
-    jobs,
     installed = false,
     calc,
     api,
@@ -29,7 +28,6 @@
     person: Person;
     select: (id: string) => void;
     saved?: { file: GenomeFile; job: SavedResult }[];
-    jobs: ReadonlyMap<string, Job>;
     installed?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
@@ -43,13 +41,19 @@
   const scopeKey = $derived(`${person.id}:${file.id}`);
   const calcState = $derived(calc ? calc.stateFor("info/chip", scopeKey, file.path) : undefined);
   const onlineOnlyMessage = $derived(onlineOnlyReason([file]));
-  const latestJob = $derived(latestMicroarrayStatsJob(file, saved, jobs));
+  const latestJob = $derived(latestMicroarrayStatsJob(file, saved));
   const summary = $derived(latestJob ? extractMicroarrayStatsSummary(latestJob) : undefined);
 
   const facts = $derived.by(() => {
     const items: { key: string; label: string; value: string }[] = [];
     const chip = summary?.chip ?? (file.kit?.trim() || undefined);
-    const build = summary?.build ?? (file.build ? (buildName(file.build) ?? file.build) : undefined);
+    const build = summary?.build
+      ? summary.buildAssumed
+        ? message("next.microarrayStats.buildAssumed", { build: summary.build })
+        : summary.build
+      : file.build
+        ? (buildName(file.build) ?? file.build)
+        : undefined;
     if (chip) items.push({ key: "chip", label: message("next.microarrayStats.chip"), value: chip });
     if (build) items.push({ key: "build", label: message("next.microarrayStats.build"), value: build });
     if (summary?.markers !== undefined) {
@@ -63,7 +67,7 @@
       items.push({
         key: "callRate",
         label: message("next.microarrayStats.callRate"),
-        value: `${formatNumber(summary.callRate * 100, { maximumFractionDigits: 1 })}%`,
+        value: formatNumber(summary.callRate, { style: "percent", maximumFractionDigits: 1 }),
       });
     }
     if (summary?.sex) {

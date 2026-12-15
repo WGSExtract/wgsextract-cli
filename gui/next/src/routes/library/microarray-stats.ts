@@ -1,5 +1,4 @@
 import type { SavedResult } from "../../guided/saved-results.svelte.ts";
-import type { Job } from "../../jobs/api.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import { isRecord } from "../../json.ts";
 import type { GenomeFile } from "../../library.ts";
@@ -11,7 +10,6 @@ export type ChipStatsJob = {
   status: string;
   finished?: string;
   created?: string;
-  inputs?: { paths: string[] };
   result?: {
     metrics?: Record<string, unknown>;
     details?: Record<string, unknown>;
@@ -22,6 +20,7 @@ export type ChipStatsJob = {
 export interface MicroarrayStatsSummary {
   chip?: string;
   build?: string;
+  buildAssumed?: boolean;
   markers?: number;
   callRate?: number;
   sex?: string;
@@ -34,6 +33,12 @@ function nonEmptyString(value: unknown): string | undefined {
 
 function nonNegativeInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function isAssumedBuildSource(buildSource: string | undefined): boolean {
+  if (!buildSource) return false;
+  const lower = buildSource.toLowerCase();
+  return lower.startsWith("assumed") || lower.includes("assumed default");
 }
 
 export function isDetailedChipJob(job: ChipStatsJob): boolean {
@@ -74,6 +79,7 @@ export function extractMicroarrayStatsSummary(job: ChipStatsJob): MicroarrayStat
   const chip = detectedChipLabel(details) ?? nonEmptyString(metrics?.revision);
   const rawBuild = nonEmptyString(metrics?.build) ?? nonEmptyString(details?.build);
   const build = rawBuild ? (buildName(rawBuild) ?? rawBuild) : undefined;
+  const buildAssumed = build !== undefined && isAssumedBuildSource(nonEmptyString(details?.build_source));
   const markers = nonNegativeInteger(totals?.num_probes) ?? nonNegativeInteger(metrics?.probes);
   const nocalls = nonNegativeInteger(totals?.nocalls) ?? nonNegativeInteger(metrics?.nocalls);
   const callRate =
@@ -86,6 +92,7 @@ export function extractMicroarrayStatsSummary(job: ChipStatsJob): MicroarrayStat
   return {
     ...(chip ? { chip } : {}),
     ...(build ? { build } : {}),
+    ...(buildAssumed ? { buildAssumed: true } : {}),
     ...(markers !== undefined ? { markers } : {}),
     ...(callRate !== undefined ? { callRate } : {}),
     ...(sex ? { sex } : {}),
@@ -97,17 +104,12 @@ function timestampOf(job: ChipStatsJob): string {
   return job.finished ?? job.created ?? "";
 }
 
-function jobMatchesFile(job: Job, file: GenomeFile): boolean {
-  const target = file.path ?? file.location;
-  if (!target) return false;
-  const key = pathKey(target);
-  return Boolean(job.inputs?.paths.some((path) => path && pathKey(path) === key));
-}
-
+/** Return the newest fingerprint-verified detailed `info/chip` result for `file`
+ *  from `useSavedResults` (`/v1/jobs?source=...`). Never falls back to unverified
+ *  path-only matches from the live jobs list, which cannot distinguish a replaced file. */
 export function latestMicroarrayStatsJob(
   file: GenomeFile,
-  saved: readonly { file: GenomeFile; job: SavedResult }[],
-  liveJobs: ReadonlyMap<string, Job>
+  saved: readonly { file: GenomeFile; job: SavedResult }[]
 ): ChipStatsJob | undefined {
   const byId = new Map<string, ChipStatsJob>();
   for (const entry of saved) {
@@ -119,13 +121,6 @@ export function latestMicroarrayStatsJob(
     }
     if (isDetailedChipJob(entry.job)) {
       byId.set(entry.job.id, entry.job);
-    }
-  }
-  for (const job of liveJobs.values()) {
-    if (!jobMatchesFile(job, file) || !isDetailedChipJob(job)) continue;
-    const existing = byId.get(job.id);
-    if (!existing || (!existing.result && job.result)) {
-      byId.set(job.id, job);
     }
   }
   const matches = [...byId.values()].sort((left, right) => timestampOf(right).localeCompare(timestampOf(left)));

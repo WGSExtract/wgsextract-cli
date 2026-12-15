@@ -3871,6 +3871,7 @@
 "next.lineage.links.yfullMtTitle" = "Öffnet www.yfull.com (MTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Öffnet www.yfull.com (YTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f5fc5488
 "next.microarrayStats.build" = "Referenz-Build"  # i18n-source-hash:bbd80cf7
+"next.microarrayStats.buildAssumed" = "%{build} (angenommen)"  # i18n-source-hash:e3dc4ddf
 "next.microarrayStats.calculate" = "Microarray-Statistiken berechnen"  # i18n-source-hash:ddfe1938
 "next.microarrayStats.callRate" = "Abrufrate"  # i18n-source-hash:a3298b22
 "next.microarrayStats.chip" = "Chip"  # i18n-ignore

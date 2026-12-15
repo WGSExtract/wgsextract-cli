@@ -208,7 +208,15 @@
     coverageHeading?.focus({ preventScroll: true });
     coverageHeading?.scrollIntoView({ block: "start" });
   }
-  const microarrayFiles = $derived(files.filter((file) => isMicroarray(file) && file.status !== "being_made"));
+  const microarrayFiles = $derived(
+    person.files
+      .filter((file) => isMicroarray(file) && !copies.has(file.id) && file.status !== "being_made")
+      .sort(
+        (left, right) =>
+          Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
+          Number(Boolean(fileIssue(left))) - Number(Boolean(fileIssue(right)))
+      )
+  );
   let microarraySelection = $state<{ person: string; file: string }>();
   const usableMicroarrayFiles = $derived(microarrayFiles.filter((file) => file.status === "ready" && !fileIssue(file)));
   const microarrayFile = $derived(
@@ -425,7 +433,6 @@
         file={microarrayFile}
         select={selectMicroarray}
         {saved}
-        {jobs}
         {installed}
         {calc}
         {api}

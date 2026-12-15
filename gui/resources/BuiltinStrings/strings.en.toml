@@ -3871,6 +3871,7 @@
 "next.lineage.links.yfullMtTitle" = "Opens www.yfull.com (MTree) with haplogroup %{haplogroup}"
 "next.lineage.links.yfullYTitle" = "Opens www.yfull.com (YTree) with haplogroup %{haplogroup}"
 "next.microarrayStats.build" = "Build"
+"next.microarrayStats.buildAssumed" = "%{build} (assumed)"
 "next.microarrayStats.calculate" = "Calculate microarray stats"
 "next.microarrayStats.callRate" = "Call rate"
 "next.microarrayStats.chip" = "Chip"

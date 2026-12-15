@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SavedResult } from "../src/guided/saved-results.svelte.ts";
-import type { Job } from "../src/jobs/api.ts";
 import type { GenomeFile } from "../src/library.ts";
 import {
   extractMicroarrayStatsSummary,
   isDetailedChipJob,
   latestMicroarrayStatsJob,
+  type ChipStatsJob,
 } from "../src/routes/library/microarray-stats.ts";
 import { recipeErrors } from "../src/tools/recipes.ts";
 import { inspectionFacts } from "../src/tools/result-readers.ts";
@@ -25,7 +25,7 @@ function makeRawFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
 }
 
 test("isDetailedChipJob distinguishes detailed info/chip results from quick detection or list-only runs", () => {
-  const detailed: Job = {
+  const detailed: ChipStatsJob = {
     id: "j-det",
     op: "info/chip",
     status: "succeeded",
@@ -36,14 +36,14 @@ test("isDetailedChipJob distinguishes detailed info/chip results from quick dete
       outputs: [{ path: "/data/toni/WGSEv6/23andme_v5_raw_info.html", role: "raw_info_html" }],
     },
   };
-  const quickDetect: Job = {
+  const quickDetect: ChipStatsJob = {
     id: "j-quick",
     op: "info/chip",
     status: "succeeded",
     created: "2026-12-13T10:05:00Z",
     result: { metrics: { markers: 638463, revision: "23andme_v5" }, details: { confidence: 0.99 } },
   };
-  const listOnly: Job = {
+  const listOnly: ChipStatsJob = {
     id: "j-list",
     op: "info/chip",
     status: "succeeded",
@@ -57,8 +57,8 @@ test("isDetailedChipJob distinguishes detailed info/chip results from quick dete
   assert.equal(isDetailedChipJob({ ...detailed, status: "failed" }), false);
 });
 
-test("extractMicroarrayStatsSummary extracts chip, normalized build, markers, call rate, sex, and HTML output", () => {
-  const summary = extractMicroarrayStatsSummary({
+test("extractMicroarrayStatsSummary extracts chip, normalized build, build_source qualification, markers, call rate, sex, and HTML output", () => {
+  const verified = extractMicroarrayStatsSummary({
     id: "j-det",
     op: "info/chip",
     status: "succeeded",
@@ -67,6 +67,7 @@ test("extractMicroarrayStatsSummary extracts chip, normalized build, markers, ca
       metrics: { probes: 1000, nocalls: 15, build: "hg19", inferred_sex: "Female", revision: "23andme_v5" },
       details: {
         vendor_version: "23andMe v5",
+        build_source: "detected revision",
         totals: { num_probes: 1000, nocalls: 15 },
       },
       outputs: [
@@ -76,15 +77,33 @@ test("extractMicroarrayStatsSummary extracts chip, normalized build, markers, ca
     },
   });
 
-  assert.equal(summary.chip, "23andMe v5");
-  assert.equal(summary.build, "GRCh37");
-  assert.equal(summary.markers, 1000);
-  assert.equal(summary.callRate, 0.985);
-  assert.equal(summary.sex, "Female");
-  assert.equal(summary.htmlOutput?.role, "raw_info_html");
+  assert.equal(verified.chip, "23andMe v5");
+  assert.equal(verified.build, "GRCh37");
+  assert.equal(verified.buildAssumed, undefined);
+  assert.equal(verified.markers, 1000);
+  assert.equal(verified.callRate, 0.985);
+  assert.equal(verified.sex, "Female");
+  assert.equal(verified.htmlOutput?.role, "raw_info_html");
+
+  const assumed = extractMicroarrayStatsSummary({
+    id: "j-assumed",
+    op: "info/chip",
+    status: "succeeded",
+    finished: "2026-12-13T10:02:00Z",
+    result: {
+      metrics: { probes: 500, nocalls: 5, build: "GRCh37" },
+      details: {
+        build: "GRCh37",
+        build_source: "assumed default (no build detected or declared)",
+        totals: { num_probes: 500, nocalls: 5 },
+      },
+    },
+  });
+  assert.equal(assumed.build, "GRCh37");
+  assert.equal(assumed.buildAssumed, true);
 });
 
-test("latestMicroarrayStatsJob picks the newest detailed job for the selected file across saved and live jobs", () => {
+test("latestMicroarrayStatsJob picks the newest fingerprint-verified detailed saved job for the selected file", () => {
   const fileA = makeRawFile({ id: "a", name: "23andme_v5.zip", path: "/data/toni/23andme_v5.zip" });
   const fileB = makeRawFile({ id: "b", name: "myheritage_v2.zip", path: "/data/toni/myheritage_v2.zip" });
 
@@ -95,32 +114,38 @@ test("latestMicroarrayStatsJob picks the newest detailed job for the selected fi
     finished: "2026-12-13T09:00:00Z",
     result: { metrics: { probes: 500, nocalls: 10 } },
   };
-  const newerLive: Job = {
+  const newerSaved: SavedResult = {
     id: "job-new",
     op: "info/chip",
     status: "succeeded",
-    created: "2026-12-13T10:00:00Z",
     finished: "2026-12-13T10:01:00Z",
-    inputs: { paths: ["/data/toni/23andme_v5.zip"] },
     result: { metrics: { probes: 638463, nocalls: 6400 } },
   };
-  const otherFileJob: Job = {
+  const quickSaved: SavedResult = {
+    id: "job-quick",
+    op: "info/chip",
+    status: "succeeded",
+    finished: "2026-12-13T11:00:00Z",
+    result: { metrics: { markers: 638463, revision: "23andme_v5" } },
+  };
+  const otherFileSaved: SavedResult = {
     id: "job-b",
     op: "info/chip",
     status: "succeeded",
-    created: "2026-12-13T11:00:00Z",
     finished: "2026-12-13T11:01:00Z",
-    inputs: { paths: ["/data/toni/myheritage_v2.zip"] },
     result: { metrics: { probes: 700000, nocalls: 7000 } },
   };
 
-  const liveMap = new Map<string, Job>([
-    [newerLive.id, newerLive],
-    [otherFileJob.id, otherFileJob],
-  ]);
+  const saved = [
+    { file: fileA, job: olderSaved },
+    { file: fileA, job: newerSaved },
+    { file: fileA, job: quickSaved },
+    { file: fileB, job: otherFileSaved },
+  ];
 
-  assert.equal(latestMicroarrayStatsJob(fileA, [{ file: fileA, job: olderSaved }], liveMap)?.id, "job-new");
-  assert.equal(latestMicroarrayStatsJob(fileB, [{ file: fileA, job: olderSaved }], liveMap)?.id, "job-b");
+  assert.equal(latestMicroarrayStatsJob(fileA, saved)?.id, "job-new");
+  assert.equal(latestMicroarrayStatsJob(fileB, saved)?.id, "job-b");
+  assert.equal(latestMicroarrayStatsJob(fileA, []), undefined);
 });
 
 test("inspectionFacts preserves scalar metrics when details contains an array with the same key", () => {
