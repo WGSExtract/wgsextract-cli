@@ -1,7 +1,7 @@
 .detail-shell {
   position: relative;
   min-width: 0;
-  height: 100vh;
+  height: calc(100vh - var(--dev-build-bar-height, 0px));
   display: grid;
   grid-template-rows: minmax(260px, 1fr) 8px var(--terminal-height, 20vh);
   overflow: hidden;

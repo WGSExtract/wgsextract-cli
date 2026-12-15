@@ -76,6 +76,7 @@ export function previewBundlePath(root) {
     "package-lock.json",
     "node_modules/.package-lock.json",
     "scripts/dev-build-info.mjs",
+    "../app/scripts/dev-build-info.mjs",
     "scripts/preview-html.mjs",
     "scripts/locale-catalogues.mjs",
     "scripts/dev.mjs",
