@@ -5,8 +5,8 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.paths import PathInput, online_only_message
-from wgsextract_cli.core.utils import UsageError
 
 # Use the host kernel: command tests can spoof sys.platform even before import.
 IS_DARWIN = hasattr(os, "uname") and os.uname().sysname == "Darwin"

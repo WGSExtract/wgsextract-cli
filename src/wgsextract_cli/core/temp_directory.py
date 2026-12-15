@@ -13,10 +13,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
+from wgsextract_cli.core.atomic_output import (
+    _NO_HARD_LINK as _NO_HARD_LINK,
+)
+from wgsextract_cli.core.atomic_output import (
+    link_new_file as link_new_file,
+)
 from wgsextract_cli.core.atomic_output import publication_lock
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 from wgsextract_cli.core.storage_placement import StorageInspector, warn_storage
-from wgsextract_cli.core.utils import WGSExtractError
 
 
 @dataclass(eq=False)
@@ -168,72 +174,6 @@ def _publishing(
     final: Path, locked: bool = True
 ) -> contextlib.AbstractContextManager[None]:
     return publication_lock(final) if locked else contextlib.nullcontext()
-
-
-# link() errors meaning the volume can't hard-link at all (exFAT, FAT32, some
-# SMB and NFS shares), or the file has too many links. Windows reports FAT's
-# ERROR_INVALID_FUNCTION as EINVAL.
-_NO_HARD_LINK = frozenset(
-    {
-        errno.EPERM,
-        errno.ENOTSUP,
-        errno.EOPNOTSUPP,
-        errno.ENOSYS,
-        errno.EMLINK,
-        errno.EINVAL,
-    }
-)
-
-
-def link_new_file(
-    source: PathInput, destination: PathInput, *, locked: bool = True
-) -> os.stat_result:
-    """Publish a finished file from the temporary work as ``destination``
-    only if no file has that name: FileExistsError otherwise. A hard link on
-    one volume; across volumes a copy beside ``destination``, then a link. On
-    a volume without hard links, the copy is renamed into place instead.
-    Returns the published identity before releasing its lock. With
-    ``locked=False`` the caller must already hold the publication lock."""
-    final = Path(destination)
-    # Every link or rename into ``final`` holds its publication lock (copies
-    # happen outside it), so another run's link or locked replacement can't
-    # land between a fallback's existence check and its rename.
-    with _publishing(final, locked):
-        try:
-            os.link(source, final)
-        except OSError as error:
-            if error.errno != errno.EXDEV and error.errno not in _NO_HARD_LINK:
-                raise
-            linkable = error.errno == errno.EXDEV
-        else:
-            return final.lstat()
-    staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
-    try:
-        shutil.copy2(source, staged)
-        with _publishing(final, locked):
-            if linkable:
-                try:
-                    os.link(staged, final)
-                except OSError as error:
-                    if error.errno not in _NO_HARD_LINK:
-                        raise
-                else:
-                    return final.lstat()
-            # Without hard links nothing both checks that a name is free and
-            # fills it with a complete file in one step (macOS's RENAME_EXCL
-            # is unsupported on exFAT too). Under the lock, WGS Extract runs
-            # can't race each other and readers only ever see a complete
-            # file, but a program that ignores the lock and creates ``final``
-            # between the check and the rename has its file replaced. On
-            # Windows os.rename itself refuses an existing name.
-            if os.path.lexists(final):
-                raise FileExistsError(
-                    errno.EEXIST, os.strerror(errno.EEXIST), str(final)
-                )
-            os.rename(staged, final)
-            return final.lstat()
-    finally:
-        staged.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager

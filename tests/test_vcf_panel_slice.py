@@ -5,21 +5,30 @@ import gc
 import gzip
 import hashlib
 import json
+import shutil
 import socket
 import sqlite3
 import warnings
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     reference_for_vcf,
     write_fasta,
+)
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import (
+    atomic_fixture_cache,
+    bgzip_index_fast,
+    shared_basetemp_cache,
 )
 from wgsextract_cli import api
 from wgsextract_cli.core.results import manifest_path_for
@@ -27,15 +36,62 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "vcf_panel_grch38.vcf"
+_THIS_FILE = Path(__file__).resolve()
 pytestmark = needs_htslib
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_panel_slice_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture(scope="session")
+def _panel_slice_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "vcf-panel-slice")
+
+
+def _cached_panel_vcf(cache_dir: Path, *, prefixed: bool) -> Path:
+    key = b"panel-vcf-v1:" + (b"chr" if prefixed else b"bare")
+
+    def build(staging: Path) -> None:
+        text = _FIXTURE.read_text(encoding="utf-8")
+        plain = staging / "sample.vcf"
+        plain.write_text(
+            text if prefixed else text.replace("chr", ""), encoding="utf-8"
+        )
+        bgzip_index_fast(plain)
+
+    return atomic_fixture_cache(
+        cache_dir,
+        key,
+        source_files=(_THIS_FILE, _FIXTURE),
+        tools=("bgzip", "tabix"),
+        names=("sample.vcf.gz", "sample.vcf.gz.tbi"),
+        build=build,
+    )
+
+
+def _copy_cached_vcf(cached: Path, dest_dir: Path) -> str:
+    vcf = dest_dir / "sample.vcf.gz"
+    shutil.copy2(cached / "sample.vcf.gz", vcf)
+    shutil.copy2(cached / "sample.vcf.gz.tbi", dest_dir / "sample.vcf.gz.tbi")
+    return str(vcf)
 
 
 @pytest.fixture(params=["chr", "bare"])
-def panel_inputs(tmp_path, request):
+def panel_inputs(tmp_path, request, _panel_slice_cache_dir):
     prefixed = request.param == "chr"
-    text = _FIXTURE.read_text(encoding="utf-8")
-    vcf = tmp_path / "sample.vcf"
-    vcf.write_text(text if prefixed else text.replace("chr", ""), encoding="utf-8")
+    vcf = _copy_cached_vcf(
+        _cached_panel_vcf(_panel_slice_cache_dir, prefixed=prefixed), tmp_path
+    )
     bed = tmp_path / "panel.bed"
     bed_chrom = "" if prefixed else "chr"
     bed.write_text(
@@ -44,10 +100,13 @@ def panel_inputs(tmp_path, request):
     )
     genes = tmp_path / "genes.txt"
     genes.write_text("BRCA2,\nBRCA1 # comment\n", encoding="utf-8")
-    return bgzip_index(vcf), bed, genes
+    return vcf, bed, genes
 
 
 def _ids(vcf):
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            return [rec.id if rec.id is not None else "." for rec in vf]
     return run_command(
         ["bcftools", "query", "-f", r"%ID\n", str(vcf)], capture_output=True
     ).stdout.splitlines()
@@ -140,11 +199,13 @@ def test_1290_table_keeps_provenance_and_annotations_when_sliced(
 
 @pytest.mark.parametrize("broken_index", [False, True], ids=["success", "read-error"])
 def test_1473_vcf_table_api_does_not_leak_a_pipe(
-    tmp_path: Path, broken_index: bool
+    tmp_path: Path, broken_index: bool, _panel_slice_cache_dir: Path
 ) -> None:
-    plain = tmp_path / "sample.vcf"
-    plain.write_bytes(_FIXTURE.read_bytes())
-    vcf = Path(bgzip_index(plain))
+    vcf = Path(
+        _copy_cached_vcf(
+            _cached_panel_vcf(_panel_slice_cache_dir, prefixed=True), tmp_path
+        )
+    )
     out = tmp_path / "out"
     if broken_index:
         Path(f"{vcf}.tbi").write_text("not a tabix index", encoding="utf-8")

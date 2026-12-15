@@ -121,14 +121,14 @@ def clear_tool_caches() -> None:
     _cached_host_fallback.cache_clear()
     tool_versions.clear()
     clear_pixi_caches()
-    if "wgsextract_cli.core.mimalloc" in sys.modules:
-        from wgsextract_cli.core.mimalloc import clear_allocator_caches
-
-        clear_allocator_caches()
-    if "wgsextract_cli.core.remote_input" in sys.modules:
-        from wgsextract_cli.core.remote_input import clear_remote_input_cache
-
-        clear_remote_input_cache()
+    if (mimalloc_mod := sys.modules.get(f"{__package__}.mimalloc")) is not None:
+        clear_allocator = getattr(mimalloc_mod, "clear_allocator_caches", None)
+        if callable(clear_allocator):
+            clear_allocator()
+    if (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None:
+        clear_remote = getattr(remote_mod, "clear_remote_input_cache", None)
+        if callable(clear_remote):
+            clear_remote()
 
 
 def managed_jar_dir() -> Path:

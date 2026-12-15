@@ -2492,8 +2492,13 @@
 "next.intake.realignStopping" = "Arrêt du réalignement en cours"  # i18n-source-hash:245b4efb
 "next.intake.reviewJobs" = "Examiner les tâches"  # i18n-source-hash:71890d1f
 "next.intake.whyGRCh38" = "Pourquoi créer une copie GRCh38 ?"  # i18n-source-hash:5e8b105e
+"next.jobs.actionAlreadyFinished" = "Cette tâche est déjà terminée."  # i18n-source-hash:b0d474ef
 "next.jobs.actionDemo" = "Les travaux ne peuvent pas être modifiés dans la bibliothèque de démonstration."  # i18n-source-hash:3f5c8849
+"next.jobs.actionDismiss" = "Fermer"  # i18n-source-hash:70afe9ef
 "next.jobs.actionError" = "Impossible de confirmer si cette modification a été prise en compte. Vérifiez la liste des tâches avant de réessayer."  # i18n-source-hash:d438dbaa
+"next.jobs.actionJobMissing" = "Cette tâche ne figure plus dans l’historique — la liste a été actualisée."  # i18n-source-hash:81e257b5
+"next.jobs.actionReload" = "Recharger la page"  # i18n-source-hash:37614e96
+"next.jobs.actionSessionExpired" = "Votre session a été actualisée — rechargez la page pour vous reconnecter."  # i18n-source-hash:7201366a
 "next.jobs.actionUnavailable" = "WGS Extract ne peut pas exécuter de tâches pour le moment. Patientez un instant ou redémarrez l’application, puis réessayez."  # i18n-source-hash:20b0c49b
 "next.jobs.activeCount.one" = "Fonction %{count} en cours ou en file d'attente"  # i18n-source-hash:60f00fd3
 "next.jobs.activeCount.other" = "Jobs %{count} en cours ou en file d'attente"  # i18n-source-hash:9099f933
@@ -2519,7 +2524,11 @@
 "next.jobs.confirmRemoveHistory" = "Retirer de l’historique"  # i18n-source-hash:5c3f6c86
 "next.jobs.confirmStop" = "Arrêter la tâche"  # i18n-source-hash:b3372d6b
 "next.jobs.copyCommand" = "Copier la commande"  # i18n-source-hash:a8e10478
+"next.jobs.copyErrorAndLog" = "Copier l’erreur et le journal"  # i18n-source-hash:fa3b92c8
 "next.jobs.copyLog" = "Copier le journal visible"  # i18n-source-hash:584a9fb7
+"next.jobs.copySectionCommand" = "Commande"  # i18n-source-hash:8901895f
+"next.jobs.copySectionError" = "Erreur"  # i18n-source-hash:7f2f6a15
+"next.jobs.copySectionLog" = "Journal"  # i18n-source-hash:8bf95ea3
 "next.jobs.countInRail" = "%{count} actif"  # i18n-source-hash:15362f4e
 "next.jobs.disconnected" = "Connexion à WGS Extract perdue"  # i18n-source-hash:98f24488
 "next.jobs.dismissAttention" = "Retirer des tâches à vérifier"  # i18n-source-hash:19f6970d
@@ -2539,6 +2548,7 @@
 "next.jobs.downloadsHelp" = "Les téléchargements s’exécutent en parallèle des tâches d’analyse, sauf s’ils écrivent dans le même dossier."  # i18n-source-hash:0eb099d8
 "next.jobs.empty" = "Pas encore de tâches"  # i18n-source-hash:b876de5e
 "next.jobs.emptyHelp" = "Les emplois apparaissent ici quand une opération commence sur cet ordinateur."  # i18n-source-hash:d97053fa
+"next.jobs.errorAndLogCopied" = "Erreur et journal copiés."  # i18n-source-hash:78c28271
 "next.jobs.estimate.with" = "À propos de %{time} gauche"  # i18n-source-hash:71013c30
 "next.jobs.estimate.without" = "A propos de %{time} gauche dans cette étape"  # i18n-source-hash:96be3992
 "next.jobs.failure.allowOrChooseOutputFolder" = "Autorisez ce dossier ou choisissez un dossier de sortie dans les paramètres ou pour cette exécution."  # i18n-source-hash:c12ecbff
@@ -2605,6 +2615,7 @@
 "next.jobs.headline.samples.other" = "%{count} échantillons"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Haplogroupe Y : %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
+"next.jobs.hideLog" = "Masquer le journal"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Jusqu'à 50 sorties enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c
@@ -2624,8 +2635,11 @@
 "next.jobs.logCopied" = "Journal copié."  # i18n-source-hash:acb7a386
 "next.jobs.logCopyFailed" = "Impossible de copier le journal. Sélectionnez le texte pour le copier manuellement."  # i18n-source-hash:3dcd7ee3
 "next.jobs.logFailed" = "Je ne pouvais pas charger le journal de travail."  # i18n-source-hash:cd032a5b
+"next.jobs.logMissing" = "Le fichier journal de cette tâche n’est plus disponible."  # i18n-source-hash:3ed4e91c
 "next.jobs.logOnDesktop" = "Ouvrez cette tâche sur l’ordinateur qui exécute l’application pour consulter son journal. Il peut contenir des chemins privés et des détails d’exécution."  # i18n-source-hash:2d845782
+"next.jobs.logSessionExpired" = "Votre session a été actualisée — rechargez la page pour charger le journal."  # i18n-source-hash:75406d8c
 "next.jobs.logTruncated" = "La sortie précédente n'est pas affichée. Téléchargez le journal complet pour le voir."  # i18n-source-hash:d75e9816
+"next.jobs.logUnavailable" = "Impossible de joindre l’application pour charger le journal. Patientez un instant puis réessayez."  # i18n-source-hash:25dcf5e3
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Aucun téléchargement en cours d'exécution ou en attente."  # i18n-source-hash:300015ae
 "next.jobs.noFiles" = "Aucun fichier de sortie n’a été enregistré pour cette tâche."  # i18n-source-hash:7c3fda25
@@ -2792,6 +2806,7 @@
 "next.jobs.unavailable" = "Impossible de charger les tâches"  # i18n-source-hash:8a527448
 "next.jobs.unavailableResult" = "Aucun détail de résultat n’a été enregistré pour cette tâche."  # i18n-source-hash:49670429
 "next.jobs.unknownDiagnostic" = "Aucun détail n’a été enregistré."  # i18n-source-hash:c10bfa03
+"next.jobs.viewLog" = "Voir le journal"  # i18n-source-hash:7af488b2
 "next.jobs.viewResult" = "Affichage du résultat"  # i18n-source-hash:a4a3e204
 "next.jobs.waitForLog" = "Attendre que le travail écrive la sortie."  # i18n-source-hash:9b014ccc
 "next.jobs.warningCount.one" = "Avertissement %{count}"  # i18n-source-hash:e87cb006

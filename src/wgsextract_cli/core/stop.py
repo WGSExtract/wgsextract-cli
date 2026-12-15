@@ -1,6 +1,7 @@
 """Cooperative checkpoints for the process-wide CLI stop request."""
 
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -15,7 +16,7 @@ from contextlib import contextmanager
 from types import FrameType
 from typing import TypeVar
 
-from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.execution_context import context_thread, current
 
 signum: int | None = None
 _delivered = False
@@ -74,11 +75,17 @@ def child_exit_code(returncode: int) -> int | None:
 
 
 def propagate_child_stop(returncode: int | None) -> None:
-    from wgsextract_cli.core.operation_signals import checkpoint
-
     if signum is not None:
         raise SystemExit(128 + signum)
-    checkpoint()
+    op_signals = sys.modules.get(f"{__package__}.operation_signals")
+    op_checkpoint = getattr(op_signals, "checkpoint", None)
+    if callable(op_checkpoint):
+        op_checkpoint()
+    else:
+        checkpoint()
+        token = current().cancel
+        if token is not None:
+            token.raise_if_cancelled()
     if returncode is not None and (code := child_exit_code(returncode)):
         raise SystemExit(code)
 

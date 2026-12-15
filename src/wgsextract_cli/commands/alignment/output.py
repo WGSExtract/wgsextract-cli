@@ -24,6 +24,7 @@ from wgsextract_cli.core.alignment.publication import (
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
+    get_sam_sort_cmd,
     indexed_output,
     samtools_sort_resources,
     written_index,
@@ -38,7 +39,6 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     WGSExtractError,
-    get_sam_sort_cmd,
     run_command,
     run_pipeline,
 )

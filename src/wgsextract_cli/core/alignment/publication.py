@@ -1,63 +1,28 @@
 """Protect alignment inputs and publish complete alignment generations."""
 
-import gzip
-import stat
 import tempfile
-import zlib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
 
+from wgsextract_cli.core.alignment._index_sidecars import (
+    AlignmentFormat as AlignmentFormat,
+)
+from wgsextract_cli.core.alignment._index_sidecars import (
+    alignment_format as alignment_format,
+)
+from wgsextract_cli.core.alignment._index_sidecars import (
+    alignment_sidecars as alignment_sidecars,
+)
+from wgsextract_cli.core.alignment._index_sidecars import (
+    retired_alignment_indexes as retired_alignment_indexes,
+)
 from wgsextract_cli.core.alignment.samtools_commands import written_index
 from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.paths import PathInput, append_suffix, same_path
 from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
-
-AlignmentFormat = Literal["bam", "cram"]
-
-
-def alignment_format(file: Path) -> AlignmentFormat | None:
-    if not file.is_file():
-        return None
-    try:
-        with file.open("rb") as stream:
-            magic = stream.read(4)
-        if magic == b"CRAM":
-            return "cram"
-        if magic.startswith(b"\x1f\x8b"):
-            with gzip.open(file, "rb") as stream:
-                magic = stream.read(4)
-        if magic == b"BAM\x01":
-            return "bam"
-    except (OSError, EOFError, zlib.error):
-        pass  # The alignment tool reports unreadable inputs.
-    return None
-
-
-def alignment_sidecars(
-    path: PathInput,
-    *,
-    fmt: AlignmentFormat | None = None,
-    unknown_format: bool = False,
-) -> tuple[Path, ...]:
-    file = Path(path)
-    if not file.name:
-        return ()
-    fallback = (".csi", ".bai", ".crai") if unknown_format else ()
-    suffixes = {".bam": (".csi", ".bai"), ".cram": (".crai",)}.get(
-        f".{fmt}" if fmt else file.suffix.lower(), fallback
-    )
-    return tuple(
-        dict.fromkeys(
-            index
-            for suffix in suffixes
-            for index in (append_suffix(file, suffix), file.with_suffix(suffix))
-            if index != file
-        )
-    )
 
 
 def alignment_unindex_candidates(source: Path) -> tuple[Path, ...]:
@@ -114,45 +79,6 @@ def guard_alignment_output(
     final: PathInput, *inputs: PathInput, fmt: AlignmentFormat | None = None
 ) -> None:
     refuse_output_aliases((final, *alignment_sidecars(final, fmt=fmt)), inputs)
-
-
-def retired_alignment_indexes(
-    final: Path,
-    *,
-    fmt: AlignmentFormat | None = None,
-    unknown_format: bool = False,
-) -> tuple[Path, ...]:
-    indexes = alignment_sidecars(final, fmt=fmt, unknown_format=unknown_format)
-    for index in indexes:
-        try:
-            mode = index.lstat().st_mode
-        except FileNotFoundError:
-            continue
-        if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
-            raise WGSExtractError(
-                f"Cannot replace {index}: not a regular file or symlink"
-            )
-    owners = {
-        ".bai": (".bam",),
-        ".crai": (".cram",),
-        ".csi": (".bam", ".gz", ".bgz", ".bcf"),
-    }
-    for extension, suffixes in owners.items():
-        short = final.with_suffix(extension)
-        if short not in indexes or not (short.exists() or short.is_symlink()):
-            continue
-        for suffix in suffixes:
-            sibling = final.with_suffix(suffix)
-            if sibling == final or not sibling.is_file():
-                continue
-            if sibling.name.casefold() == final.name.casefold() and same_path(
-                sibling, final
-            ):
-                continue
-            raise WGSExtractError(
-                f"Cannot replace {final}: {sibling.name} may share {short}."
-            )
-    return indexes
 
 
 def publish_alignment(

@@ -24,10 +24,31 @@ function settingsPayload(overrides = {}) {
   };
 }
 
-async function desktopPage(t, settings) {
+async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
+  const before = getCount();
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
+  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
+  void response.catch(() => undefined);
+  let advanced = 0;
+  while (getCount() === before && advanced < maxBudgetMs) {
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    if (getCount() > before) break;
+    const step = Math.min(tickMs, maxBudgetMs - advanced);
+    await page.clock.fastForward(step);
+    advanced += step;
+  }
+  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+  const settled = await response;
+  await settled.finished();
+  return settled;
+}
+
+async function desktopPage(t, settings, { installClock = false } = {}) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  if (installClock) await page.clock.install();
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
@@ -114,16 +135,18 @@ test(
   async (t) => {
     const newFolder = "/fixture/busy-genomes";
     let browseCount = 0;
+    let jobsPolls = 0;
     let activeJob = true;
     let applied = false;
     let failRestart = false;
     const applyCalls = [];
-    const { page, url } = await desktopPage(t, () => settingsPayload());
+    const { page, url } = await desktopPage(t, () => settingsPayload(), { installClock: true });
     await page.route("**/api/next/jobs*", (route) => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname.endsWith("/events")) {
         return route.fulfill({ status: 503, json: { error: { code: "busy", message: "busy" } } });
       }
+      if (pathname === "/api/next/jobs") jobsPolls += 1;
       return route.fulfill({
         json: {
           jobs: [
@@ -194,6 +217,12 @@ test(
     // Once the job finishes and the jobs poll observes idle, inline Apply now becomes enabled.
     activeJob = false;
     failRestart = true;
+    await advancePoll(
+      page,
+      () => jobsPolls,
+      (response) => new URL(response.url()).pathname === "/api/next/jobs" && response.request().method() === "GET",
+      5_000
+    );
     await page.getByRole("button", { name: "Apply now", exact: true, disabled: false }).waitFor({ timeout: 10_000 });
 
     // A failed server restart surfaces an explicit alert and does not refresh the picker.
