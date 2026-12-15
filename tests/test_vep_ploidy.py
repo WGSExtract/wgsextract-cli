@@ -1,20 +1,465 @@
 """`annotate vep` ploidy for calling a BAM or CRAM (#1244)."""
 
+from __future__ import annotations
+
 import gzip
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
-from tests.test_vep_run import _bam_with_snps
-from tests.test_vep_run import fake_vep as fake_vep
+from tests.fake_tool_launchers import python_tool
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_GENOME = "ACGTTGCAAGCTTCGATCGGATCCTAGCATGCAAGTCCGATAGCTAGCTTACGGATCAGTCAGGATC" * 8
+_T2T = {"chr1": 248387328, "chrX": 154259566, "chrY": 62460029, "chrM": 16569}
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+_FAKE_VEP_SCRIPT = """\
+import json, subprocess, sys
+from pathlib import Path
+argv = sys.argv[1:]
+if argv == ["--version"]:
+    print("ensembl-vep : 116.0")
+    sys.exit(0)
+if "-i" not in argv or "-o" not in argv:
+    sys.exit(2)
+i_idx, o_idx = argv.index("-i"), argv.index("-o")
+if i_idx + 1 >= len(argv) or o_idx + 1 >= len(argv):
+    sys.exit(2)
+inp, out = argv[i_idx + 1], argv[o_idx + 1]
+if not inp or inp.startswith("-") or not out or out.startswith("-"):
+    sys.exit(2)
+with open({log!r}, "a", encoding="utf-8", newline="\\n") as handle:
+    handle.write(json.dumps(argv) + "\\n")
+if "--compress_output" in argv:
+    subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out, inp], check=True)
+else:
+    Path(out).write_bytes(b"#Uploaded_variation\\tLocation\\n")
+Path(out + "_summary.html").write_bytes(b"<html/>")
+sys.exit(0)
+"""
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_exe(exe: str, path_env: str) -> Path | None:
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return Path(candidate).resolve() if candidate else None
+    except OSError:
+        return None
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    raw = os.fspath(cwd) if isinstance(cwd, os.PathLike) else cwd
+    if not isinstance(raw, str) or not raw:
+        return False
+    try:
+        return Path(raw).resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _run_fake_vep_in_process(
+    argv: list[str], log: Path, bcftools_path: str
+) -> tuple[int, str, str]:
+    if argv == ["--version"]:
+        return (0, "ensembl-vep : 116.0\n", "")
+    if "-i" not in argv or "-o" not in argv:
+        return (2, "", "")
+    i_idx, o_idx = argv.index("-i"), argv.index("-o")
+    if i_idx + 1 >= len(argv) or o_idx + 1 >= len(argv):
+        return (2, "", "")
+    inp, out = argv[i_idx + 1], argv[o_idx + 1]
+    if not inp or inp.startswith("-") or not out or out.startswith("-"):
+        return (2, "", "")
+    with log.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(argv) + "\n")
+    if "--compress_output" in argv:
+        if is_bgzf(inp):
+            shutil.copy2(inp, out)
+        else:
+            pysam = _get_pysam()
+            if pysam is not None:
+                with _PYSAM_LOCK:
+                    raw = Path(inp).read_bytes()
+                    with pysam.BGZFile(out, "wb") as sink:
+                        sink.write(raw)
+            else:
+                subprocess.run(
+                    [bcftools_path, "view", "-Oz", "-o", out, inp], check=True
+                )
+    else:
+        Path(out).write_bytes(b"#Uploaded_variation\tLocation\n")
+    Path(out + "_summary.html").write_bytes(b"<html/>")
+    return (0, "", "")
+
+
+def _run_vep_ploidy_pysam_op(
+    cmd: Sequence[Any],
+    *,
+    samtools_expected: Path | None,
+    bcftools_expected: Path | None,
+    tabix_expected: Path | None,
+    fake_vep_targets: dict[Path, tuple[Path, str]],
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    if len(cmd) < 2 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    str_args: list[str] = []
+    for part in cmd[1:]:
+        raw = os.fspath(part) if isinstance(part, os.PathLike) else part
+        if not isinstance(raw, str):
+            return None
+        str_args.append(raw)
+
+    resolved_exe = _resolve_exe(exe, path_env)
+    if resolved_exe is None:
+        return None
+
+    fake_target = fake_vep_targets.get(resolved_exe)
+    if fake_target is not None:
+        log, bcftools_path = fake_target
+        return _run_fake_vep_in_process(str_args, log, bcftools_path)
+
+    pysam = _get_pysam()
+    if pysam is None or len(str_args) < 2:
+        return None
+
+    if samtools_expected is not None and resolved_exe == samtools_expected:
+        if len(str_args) == 3 and str_args[0] == "view" and str_args[1] == "-H":
+            target = str_args[2]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.AlignmentFile(target, "rb") as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        if (
+            len(str_args) == 5
+            and str_args[0] == "view"
+            and str_args[1] == "-H"
+            and str_args[2] == "-T"
+        ):
+            ref_path, target = str_args[3], str_args[4]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not Path(ref_path).is_file()
+            ):
+                return None
+            mode = "rc" if target.endswith(".cram") else "rb"
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.AlignmentFile(
+                        target, mode, reference_filename=ref_path
+                    ) as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        if len(str_args) == 4 and str_args[:3] == ["quickcheck", "-v", "-u"]:
+            target = str_args[3]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            if not target.endswith(".bam"):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.AlignmentFile(target, "rb") as af:
+                        _ = af.header
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+        return None
+
+    if bcftools_expected is not None and resolved_exe == bcftools_expected:
+        # Intercept `--no-version -h` only (delegate plain `bcftools view -h`).
+        if (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1] == "--no-version"
+            and str_args[2] == "-h"
+        ):
+            target = str_args[3]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+        return None
+
+    if tabix_expected is not None and resolved_exe == tabix_expected:
+        if (len(str_args) == 4 and str_args[:3] == ["-f", "-p", "vcf"]) or (
+            len(str_args) == 3 and str_args[:2] == ["-p", "vcf"]
+        ):
+            force = str_args[0] == "-f"
+            target = str_args[-1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or (not force and Path(f"{target}.tbi").exists())
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.tabix_index(target, preset="vcf", force=force)
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture
+def _vep_ploidy_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> dict[Path, tuple[Path, str]]:
+    from tests.vcf_pipeline_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
+    samtools_expected = _resolve_pinned_tool("samtools")
+    bcftools_expected = _resolve_pinned_tool("bcftools")
+    tabix_expected = _resolve_pinned_tool("tabix")
+    fake_vep_targets: dict[Path, tuple[Path, str]] = {}
+
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[Any],
+        *,
+        new_group: bool = True,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory is None
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and len(command) >= 2
+            and isinstance(command[0], str)
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and kwargs.get("stderr") != subprocess.STDOUT
+            and _same_cwd(kwargs.get("cwd"))
+        ):
+            env = kwargs.get("env")
+            if isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
+                result = _run_vep_ploidy_pysam_op(
+                    command,
+                    samtools_expected=samtools_expected,
+                    bcftools_expected=bcftools_expected,
+                    tabix_expected=tabix_expected,
+                    fake_vep_targets=fake_vep_targets,
+                    path_env=env["PATH"],
+                )
+                if result is not None:
+                    rc, out_text, err_text = result
+                    is_text = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding")
+                        or kwargs.get("errors")
+                    )
+                    stdout_stream, stdout_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=is_text,
+                        fallback_stream=sys.stdout,
+                    )
+                    stderr_stream, stderr_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=is_text,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(part) for part in command],
+                        rc,
+                        stdout=stdout_stream,
+                        stderr=stderr_stream,
+                        stdout_data=stdout_data,
+                        stderr_data=stderr_data,
+                    )
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    install_session_probe_cache(monkeypatch, tmp_path_factory, trusted_spawns=(_spawn,))
+    return fake_vep_targets
+
+
+@pytest.fixture
+def fake_vep(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _vep_ploidy_runtime: dict[Path, tuple[Path, str]],
+) -> Any:
+    """Install a lightweight fake `vep` / `vep-rs` with in-process dispatch."""
+    from wgsextract_cli.api import _platform_support
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "vep_engine", "ensembl")
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
+    for assembly in ("GRCh38", "GRCh37"):
+        release = tmp_path / "homo_sapiens" / f"116_{assembly}"
+        (release / "1").mkdir(parents=True)
+        (release / "info.txt").touch()
+    log = tmp_path / "vep_calls.jsonl"
+    bcftools_path = shutil.which("bcftools") or "bcftools"
+
+    def install(dirname: str = "fakebin", tool: str = "vep") -> None:
+        bindir = tmp_path / dirname
+        bindir.mkdir(exist_ok=True)
+        source = _FAKE_VEP_SCRIPT.format(log=str(log), bcftools=bcftools_path)
+        launcher = python_tool(bindir, tool, source)
+        _vep_ploidy_runtime[launcher.resolve()] = (log, bcftools_path)
+        monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+        clear_tool_caches()
+
+    def calls() -> list[list[str]]:
+        if not log.exists():
+            return []
+        return [
+            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+        ]
+
+    install()
+    calls.install = install  # type: ignore[attr-defined]
+    return calls
+
+
+@pytest.fixture(scope="session")
+def _cached_snps_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the shared SNP BAM + reference once per session under basetemp."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "vep-ploidy-snps-bam")
+    entry = cache_root / "snps-v1"
+    marker = entry / ".ready"
+    needed = ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai")
+    if not (marker.is_file() and all((entry / name).is_file() for name in needed)):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (
+                marker.is_file() and all((entry / name).is_file() for name in needed)
+            ):
+                staging = cache_root / f"snps-v1.staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    write_fasta(staging / "ref.fa", {"chr1": _GENOME})
+                    alt = {"A": "C", "C": "G", "G": "T", "T": "A"}
+                    lines = [
+                        "@HD\tVN:1.6\tSO:unsorted",
+                        f"@SQ\tSN:chr1\tLN:{len(_GENOME)}",
+                    ]
+                    for snp in (101, 301):
+                        start = snp - 50
+                        seq = list(_GENOME[start - 1 : start + 99])
+                        seq[snp - start] = alt[seq[snp - start]]
+                        for i in range(20):
+                            lines.append(
+                                f"r{snp}_{i}\t0\tchr1\t{start}\t60\t100M\t*\t0\t0\t"
+                                f"{''.join(seq)}\t{'I' * 100}"
+                            )
+                    sam_to_bam(lines, staging / "s.bam")
+                    (staging / ".ready").write_bytes(b"ok\n")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    return entry
+
+
+def _copy_bam_with_snps(tmp_path: Path, cached_dir: Path) -> tuple[str, str]:
+    for name in ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai"):
+        shutil.copy2(cached_dir / name, tmp_path / name)
+    return str(tmp_path / "ref.fa"), str(tmp_path / "s.bam")
 
 
 def _vep_rs_caches(tmp_path: Path, *assemblies: str) -> None:
@@ -22,7 +467,33 @@ def _vep_rs_caches(tmp_path: Path, *assemblies: str) -> None:
         (tmp_path / "vep-rs" / "homo_sapiens" / f"116_{assembly}").mkdir(parents=True)
 
 
-_T2T = {"chr1": 248387328, "chrX": 154259566, "chrY": 62460029, "chrM": 16569}
+def _write_header_only_bam(
+    bam_path: Path,
+    contigs: list[tuple[str, int]],
+    *,
+    comments: list[str] | None = None,
+) -> str:
+    pysam = _get_pysam()
+    if pysam is None:
+        header_lines = ["@HD\tVN:1.6\tSO:coordinate"]
+        header_lines += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs]
+        header_lines += [f"@CO\t{comment}" for comment in (comments or ())]
+        return sam_to_bam(header_lines, bam_path)
+    header: dict[str, Any] = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": name, "LN": length} for name, length in contigs],
+    }
+    if comments:
+        header["CO"] = list(comments)
+    with _PYSAM_LOCK:
+        prev = pysam.set_verbosity(0)
+        try:
+            with pysam.AlignmentFile(str(bam_path), "wb", header=header):
+                pass
+            pysam.index(str(bam_path))
+        finally:
+            pysam.set_verbosity(prev)
+    return str(bam_path)
 
 
 def _read_less_bam(
@@ -31,22 +502,50 @@ def _read_less_bam(
     """A FASTA stand-in indexed with ``contigs`` and a read-less BAM whose
     header lists ``bam_contigs`` of them (default: all)."""
     fasta = tmp_path / "ref.fa"
-    fasta.write_text("".join(f">{name}\nA\n" for name in contigs), encoding="utf-8")
-    Path(f"{fasta}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in contigs.items()),
-        encoding="utf-8",
+    fasta.write_bytes("".join(f">{name}\nA\n" for name in contigs).encode("utf-8"))
+    Path(f"{fasta}.fai").write_bytes(
+        "".join(
+            f"{name}\t{length}\t0\t1\t2\n" for name, length in contigs.items()
+        ).encode("utf-8")
     )
-    bam = sam_to_bam(
-        ["@HD\tVN:1.6\tSO:coordinate"]
-        + [f"@SQ\tSN:{name}\tLN:{contigs[name]}" for name in bam_contigs or contigs],
-        tmp_path / "s.bam",
-    )
+    selected = [(name, contigs[name]) for name in (bam_contigs or contigs)]
+    bam = _write_header_only_bam(tmp_path / "s.bam", selected)
     return str(fasta), bam
+
+
+def _fast_vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
+    pysam = _get_pysam()
+    if pysam is None:
+        return vcf_calls(vcf)
+    with _PYSAM_LOCK:
+        prev = pysam.set_verbosity(0)
+        try:
+            with pysam.VariantFile(str(vcf)) as vf:
+                if len(vf.header.samples) != 1:
+                    return vcf_calls(vcf)
+                sample = vf.header.samples[0]
+                rows: list[tuple[str, ...]] = []
+                for rec in vf:
+                    alts = ",".join(rec.alts) if rec.alts else "."
+                    s = rec.samples[sample]
+                    alleles = s.allele_indices
+                    sep = "|" if s.phased else "/"
+                    gt = (
+                        sep.join("." if a is None else str(a) for a in alleles)
+                        if alleles
+                        else "."
+                    )
+                    rows.append((rec.chrom, str(rec.pos), rec.ref, alts, gt))
+                return rows
+        except (OSError, ValueError):
+            return vcf_calls(vcf)
+        finally:
+            pysam.set_verbosity(prev)
 
 
 @pytest.mark.parametrize("build", ["unknown", "t2t"])
 def test_1244_bam_of_a_build_without_a_ploidy_preset_is_refused(
-    tmp_path, fake_vep, build
+    tmp_path, fake_vep, _cached_snps_bam_dir, build
 ):
     """#1244: a BAM of an unrecognised build was called with GRCh37's ploidy,
     and a T2T one with GRCh38's, whose PAR coordinates aren't CHM13's. Like
@@ -54,7 +553,9 @@ def test_1244_bam_of_a_build_without_a_ploidy_preset_is_refused(
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "T2T-CHM13v2.0" if build == "t2t" else "GRCh38")
     fasta, bam = (
-        _read_less_bam(tmp_path, _T2T) if build == "t2t" else _bam_with_snps(tmp_path)
+        _read_less_bam(tmp_path, _T2T)
+        if build == "t2t"
+        else _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     )
     # With the sex known, the other build's sex-dependent preset applied.
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
@@ -131,11 +632,11 @@ def test_1346_cached_contig_count_does_not_choose_ploidy_or_override_assembly(
 
 
 def test_1346_vep_refuses_a_filename_only_preset_until_assembly_is_given(
-    tmp_path, fake_vep
+    tmp_path, fake_vep, _cached_snps_bam_dir
 ):
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "GRCh38")
-    fasta, bam = _bam_with_snps(tmp_path)
+    fasta, bam = _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     named_ref = Path(fasta).with_name("hg38.fa")
     Path(fasta).rename(named_ref)
     params = AnnotateVepParams(
@@ -151,7 +652,7 @@ def test_1346_vep_refuses_a_filename_only_preset_until_assembly_is_given(
     assert not (tmp_path / "WGSEv6" / "s_vep.vcf.gz").exists()
 
     api.annotate.vep(replace(params, vep_assembly="GRCh38"))
-    assert [row[1] for row in vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
+    assert [row[1] for row in _fast_vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
         "101", "301",
     ]  # fmt: skip
 
@@ -161,7 +662,7 @@ def test_1435_vep_refuses_t2t_reference_for_grch38_bam(tmp_path, fake_vep, assem
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "GRCh38", "T2T-CHM13v2.0")
     fasta, _ = _read_less_bam(tmp_path, _T2T)
-    bam = sam_to_bam(["@SQ\tSN:chr1\tLN:248956422"], tmp_path / "grch38.bam")
+    bam = _write_header_only_bam(tmp_path / "grch38.bam", [("chr1", 248956422)])
 
     result = api.annotate.vep(
         AnnotateVepParams(
@@ -186,10 +687,10 @@ def test_1346_stale_header_md5_does_not_choose_ploidy_over_contig_lengths(
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "GRCh38", "T2T-CHM13v2.0")
     fasta, _ = _read_less_bam(tmp_path, _T2T)
-    bam = sam_to_bam(
-        [f"@SQ\tSN:{name}\tLN:{length}" for name, length in _T2T.items()]
-        + ["@CO\tMD5:bd894134bddba260df88a90123a2ee9c"],
+    bam = _write_header_only_bam(
         tmp_path / "t2t-with-grch38-tag.bam",
+        list(_T2T.items()),
+        comments=["MD5:bd894134bddba260df88a90123a2ee9c"],
     )
 
     result = api.annotate.vep(
@@ -218,9 +719,9 @@ def test_1346_stale_header_md5_does_not_choose_ploidy_over_contig_lengths(
     ],
 )
 def test_1435_raw_vep_arguments_cannot_replace_validated_inputs(
-    tmp_path, fake_vep, override
+    tmp_path, fake_vep, _cached_snps_bam_dir, override
 ):
-    fasta, bam = _bam_with_snps(tmp_path)
+    fasta, bam = _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     result = api.annotate.vep(
         AnnotateVepParams(
             input=Path(bam), ref=Path(fasta), engine="ensembl", vep_cache=tmp_path,
@@ -236,11 +737,11 @@ def test_1435_raw_vep_arguments_cannot_replace_validated_inputs(
 
 @pytest.mark.parametrize("case", ["mismatch", "missing_cache", "matching_cache"])
 def test_1435_vep_detects_an_unindexed_gzip_reference_by_signature(
-    tmp_path, fake_vep, monkeypatch, case
+    tmp_path, fake_vep, _cached_snps_bam_dir, monkeypatch, case
 ):
     from wgsextract_cli.core.constants import REFERENCE_MODELS
 
-    source, bam = _bam_with_snps(tmp_path)
+    source, bam = _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     original = Path(source).read_bytes()
     fasta = tmp_path / "reference.fa.gz"
     fasta.write_bytes(gzip.compress(original + b">chr2\nCCCC\n"))
@@ -259,7 +760,9 @@ def test_1435_vep_detects_an_unindexed_gzip_reference_by_signature(
 
     if case == "matching_cache":
         assert result.status == "ok", result.error
-        assert [row[1] for row in vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
+        assert [
+            row[1] for row in _fast_vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
+        ] == [
             "101", "301",
         ]  # fmt: skip
         [args] = fake_vep()
@@ -282,14 +785,14 @@ def test_1435_vep_detects_an_unindexed_gzip_reference_by_signature(
     [("ploidy.txt", None), ("ploidy_t2t.txt", "T2T-CHM13v2.0")],
 )
 def test_1244_unknown_build_bam_uses_the_library_ploidy_file(
-    tmp_path, fake_vep, name, assembly
+    tmp_path, fake_vep, _cached_snps_bam_dir, name, assembly
 ):
     """Copilot review of #1333 (annotate vep wrong-build ploidy): an unknown-build
     BAM ignored the build-agnostic ploidy.txt beside its FASTA, and with
     `--assembly T2T-CHM13v2.0` ignored ploidy_t2t.txt, so both were refused."""
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "GRCh38", "T2T-CHM13v2.0")
-    fasta, bam = _bam_with_snps(tmp_path)
+    fasta, bam = _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     (tmp_path / name).write_text("* * * M 1\n* * * F 1\n", encoding="utf-8")
 
     api.annotate.vep(
@@ -302,5 +805,5 @@ def test_1244_unknown_build_bam_uses_the_library_ploidy_file(
         )
     )
 
-    calls = vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
+    calls = _fast_vcf_calls(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[1], c[4]) for c in calls] == [("101", "1"), ("301", "1")]
