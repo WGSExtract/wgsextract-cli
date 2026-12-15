@@ -246,6 +246,7 @@ export function stopChildProcess(
 async function runWarmCache(root, stagingDir, signal) {
   const child = spawn(process.execPath, ["scripts/dev.mjs", "--warm-cache", "--cache-dir", stagingDir], {
     cwd: root,
+    env: { ...process.env, WGSE_DEV_BUILD: "0" },
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
