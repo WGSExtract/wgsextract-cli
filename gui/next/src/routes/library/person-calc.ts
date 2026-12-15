@@ -4,20 +4,15 @@ import { active, type Job, type Progress } from "../../jobs/api.ts";
 import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, Person } from "../../library.ts";
-import { formatList } from "../../locale.ts";
 import { ApiError, type Diagnostic, type Estimate, type PublicDownloadTarget } from "../../tools/api.ts";
+import { repairOnlineOnlyFromEstimate, type RepairOnlineOnly } from "../../tools/inline-repair.ts";
 import { downloadTarget } from "../../tools/public-data.ts";
 import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment } from "./model.ts";
 
 export type PersonCalcOp = "info/calculate-coverage" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
 
-export interface PersonCalcOnlineOnly {
-  name: string;
-  references: string[];
-  digest?: string;
-  changed?: boolean;
-}
+export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
 export interface PersonCalcLaunchError {
   diagnostic?: Partial<Diagnostic>;
@@ -47,20 +42,7 @@ export function onlineOnlyFromPlan(
   fallbackName: string,
   changed = false
 ): PersonCalcOnlineOnly | undefined {
-  const issues = plan.diagnostics.filter((item) => item.code === "input_online_only");
-  const references = plan.online_only_references ?? [];
-  if (!issues.length && !(plan.online_only_digest && references.length)) return undefined;
-  const names = [
-    ...new Set(
-      issues.map((issue) => (issue.path ? issue.path.split(/[/\\]/).at(-1) || issue.path : "")).filter(Boolean)
-    ),
-  ];
-  return {
-    name: names.length ? formatList(names) : fallbackName,
-    references: [...references],
-    digest: plan.online_only_digest,
-    ...(changed ? { changed: true } : {}),
-  };
+  return repairOnlineOnlyFromEstimate(plan, fallbackName, changed);
 }
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {

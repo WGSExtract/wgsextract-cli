@@ -4,15 +4,17 @@ import { analyses, analysisPeople } from "../src/batch/analyses.ts";
 import { JobRequestError } from "../src/jobs/api.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
-import { indexRepair } from "../src/routes/library/repair-plan.ts";
+import { fixReviewRepairs, indexRepair, showReviewAddIndex } from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
-import type { Estimate } from "../src/tools/api.ts";
+import { ApiError, type Estimate } from "../src/tools/api.ts";
 import {
   activeRepair,
   canInlineRepair,
   forgetActiveRepair,
   inlineRepairLabel,
+  inlineRepairQueuedMessage,
   isInPlaceRepair,
+  isOnlineOnlyRefusal,
   rememberActiveRepair,
   repairKey,
   reserveActiveRepair,
@@ -175,6 +177,152 @@ test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate ex
   assert.equal(inlineRepairLabel(indexHint, "index_mismatch"), "Rebuild index");
   assert.equal(inlineRepairLabel(indexHint, "index_missing"), "Build variant index");
   assert.equal(inlineRepairLabel(sortHint), "Coordinate-sort and index");
+  assert.equal(inlineRepairLabel(vcfSortHint), "Sort and index");
+  assert.equal(inlineRepairQueuedMessage(indexHint), "Index job submitted.");
+  assert.equal(inlineRepairQueuedMessage(vcfSortHint), "Sort and index queued.");
+  assert.equal(inlineRepairQueuedMessage(compressHint), "Copy and index queued.");
+  assert.equal(inlineRepairQueuedMessage(sortHint), "Repair job queued.");
+});
+
+test("fixReviewRepairs restricts synthesized vcf/sort to compressed-sibling conflicts, never synthesizes reads/sort, and preserves AddIndex", () => {
+  const existingCopyBlocker = "A compressed file with this name already exists. It won't be replaced.";
+  const existingCopyIndexBlocker = "An existing index uses the compressed copy's name. It won't be replaced.";
+  const existingSortedBlocker = "A sorted file with this name already exists. It won't be replaced.";
+  const existingSortedIndexBlocker = "An existing index uses the sorted copy's name. It won't be replaced.";
+  const unwritableFolderBlocker = "The file's folder isn't writable.";
+  const unwritableIndexBlocker = "The file's folder isn't writable. Use a copy in a writable folder to make an index.";
+
+  for (const [tag, name, blocker] of [
+    ["VCF", "high_impact_variants.vcf", existingCopyBlocker],
+    ["gVCF", "sample.g.vcf", existingCopyBlocker],
+    ["BCF", "calls.bcf", existingCopyIndexBlocker],
+  ] as const) {
+    const blocked = makeFile({
+      tag,
+      name,
+      location: `/fixture/mahyar/${name}`,
+      readiness: { index_blocker: blocker },
+    });
+    assert.equal(showReviewAddIndex(blocked), false);
+    const repairs = fixReviewRepairs(blocked);
+    assert.deepEqual(repairs, [
+      { op: "vcf/sort", path: `/fixture/mahyar/${name}`, params: { input: `/fixture/mahyar/${name}`, new_copy: true } },
+    ]);
+    const [firstRepair] = repairs;
+    assert.ok(firstRepair);
+    assert.equal(canInlineRepair(firstRepair), true);
+    assert.equal(isInPlaceRepair(firstRepair), false);
+  }
+
+  // Sorted-destination-exists and unwritable-folder blockers must NOT synthesize vcf/sort (keep tool-form fallback).
+  for (const blocker of [
+    existingSortedBlocker,
+    existingSortedIndexBlocker,
+    unwritableFolderBlocker,
+    unwritableIndexBlocker,
+    "The file's folder isn't allowed for writes by this app.",
+  ]) {
+    const blocked = makeFile({
+      tag: "VCF",
+      name: "blocked.vcf",
+      location: "/fixture/mahyar/blocked.vcf",
+      readiness: { index_blocker: blocker },
+    });
+    assert.equal(showReviewAddIndex(blocked), false);
+    assert.deepEqual(
+      fixReviewRepairs(blocked),
+      [],
+      `Blocker "${blocker}" must fall back to the tool form rather than synthesizing inline vcf/sort`
+    );
+  }
+
+  // Unsorted VCF handled by AddIndex (quick_sort, no index_blocker) stays on AddIndex without duplicate button.
+  const quickSortVcf = makeFile({
+    name: "unsorted.vcf.gz",
+    location: "/fixture/unsorted.vcf.gz",
+    readiness: {
+      coordinate_sorted: false,
+      quick_sort: true,
+      repairs: [
+        {
+          op: "vcf/sort",
+          path: "/fixture/unsorted.vcf.gz",
+          params: { input: "/fixture/unsorted.vcf.gz", new_copy: true },
+        },
+      ],
+    },
+  });
+  assert.equal(showReviewAddIndex(quickSortVcf), true);
+  assert.deepEqual(fixReviewRepairs(quickSortVcf), []);
+
+  // Backend-supplied vcf/sort with new_copy: true alongside an index_blocker is surfaced inline.
+  const explicitBlockedSort = makeFile({
+    name: "nucleus_dna_download.vcf",
+    location: "/fixture/nucleus_dna_download.vcf",
+    readiness: {
+      index_blocker: existingCopyBlocker,
+      repairs: [
+        {
+          op: "vcf/sort",
+          path: "/fixture/nucleus_dna_download.vcf",
+          params: { input: "/fixture/nucleus_dna_download.vcf", new_copy: true },
+        },
+      ],
+    },
+  });
+  assert.equal(showReviewAddIndex(explicitBlockedSort), false);
+  assert.equal(fixReviewRepairs(explicitBlockedSort).length, 1);
+  assert.equal(fixReviewRepairs(explicitBlockedSort)[0]?.params.new_copy, true);
+
+  // Unsorted alignment WITHOUT an explicit daemon repair hint (e.g. invalid trailer) must never synthesize reads/sort.
+  const unsortedDamagedBam = makeFile({
+    tag: "BAM",
+    name: "unsorted_bad_trailer.bam",
+    location: "/fixture/unsorted_bad_trailer.bam",
+    readiness: { coordinate_sorted: false, index_blocker: unwritableFolderBlocker },
+  });
+  assert.deepEqual(fixReviewRepairs(unsortedDamagedBam), []);
+
+  // Explicit daemon reads/sort repair hint continues to work inline.
+  const unsortedHintedBam = makeFile({
+    tag: "BAM",
+    name: "unsorted.bam",
+    location: "/fixture/unsorted.bam",
+    readiness: {
+      coordinate_sorted: false,
+      repairs: [{ op: "reads/sort", path: "/fixture/unsorted.bam", params: { input: "/fixture/unsorted.bam" } }],
+    },
+  });
+  assert.deepEqual(fixReviewRepairs(unsortedHintedBam), [
+    { op: "reads/sort", path: "/fixture/unsorted.bam", params: { input: "/fixture/unsorted.bam" } },
+  ]);
+
+  const sortedBlockedBam = makeFile({
+    tag: "BAM",
+    name: "sorted.bam",
+    location: "/fixture/sorted.bam",
+    readiness: { coordinate_sorted: true, index_blocker: unwritableFolderBlocker },
+  });
+  assert.deepEqual(fixReviewRepairs(sortedBlockedBam), []);
+
+  // Damaged variant_problem or missing/non-local paths never synthesize an inline repair.
+  assert.deepEqual(
+    fixReviewRepairs(
+      makeFile({
+        location: "/fixture/cut.vcf",
+        readiness: { variant_problem: "Truncated VCF", index_blocker: existingCopyBlocker },
+      })
+    ),
+    []
+  );
+  assert.deepEqual(
+    fixReviewRepairs(makeFile({ location: undefined, readiness: { index_blocker: existingCopyBlocker } })),
+    []
+  );
+  assert.deepEqual(
+    fixReviewRepairs(makeFile({ location: "relative/file.vcf", readiness: { index_blocker: existingCopyBlocker } })),
+    []
+  );
 });
 
 test("downloadTarget maps consent-required ref/library catalog hints to PublicDataPrompt without guessing unknown FASTAs", () => {
@@ -366,4 +514,105 @@ test("waitForRepairJob stops immediately without retrying on JobRequestError(404
   );
   assert.equal(calls, 1, "Must issue strictly one GET and never retry 404 unknown_job");
   assert.equal(transientNotified, 0);
+});
+
+test("submitRepairOnce releases reservation on 409 file_online_only and forwards online-only approval on retry", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const originalLocation = globalThis.location;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    globalThis.location = originalLocation;
+  });
+  Object.defineProperty(globalThis, "location", {
+    value: { origin: "http://127.0.0.1:8787" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", {
+    value: { querySelector: () => null },
+    configurable: true,
+    writable: true,
+  });
+
+  const digest = "c".repeat(64);
+  const urls: string[] = [];
+  globalThis.fetch = (input) => {
+    urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (urls.length === 1) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: { code: "file_online_only", message: "Download file first." },
+            online_only: { files: ["cloud.vcf"], references: [], digest },
+          }),
+          { status: 409, headers: { "content-type": "application/json" } }
+        )
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ id: "repair-online-2" }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      })
+    );
+  };
+
+  const repair = {
+    op: "vcf/sort" as const,
+    path: "/cloud/cloud.vcf",
+    params: { input: "/cloud/cloud.vcf", new_copy: true },
+  };
+  const key = repairKey(repair);
+  t.after(() => forgetActiveRepair(key, "repair-online-2"));
+
+  const first = await submitRepairOnce(key, repair, "repair-online-1", { surface: "library" });
+  assert.equal(first.kind, "refused");
+  assert.equal(activeRepair(key), undefined, "409 refusal must clear active reservation so approved retry can run");
+
+  const second = await submitRepairOnce(key, repair, "repair-online-2", { surface: "library" }, { digest });
+  assert.deepEqual(second, { kind: "started", id: "repair-online-2" });
+  const retryTarget = urls[1];
+  assert.ok(retryTarget);
+  const retryUrl = new URL(retryTarget);
+  assert.equal(retryUrl.searchParams.get("allow_online_only"), "1");
+  assert.equal(retryUrl.searchParams.get("online_only_digest"), digest);
+});
+
+test("isOnlineOnlyRefusal classifies 409 file_online_only and structured 409 reference_unconfirmed only", () => {
+  const digest = "b".repeat(64);
+  const disclosure = { files: [], references: ["/cloud/refs/genomes"], digest };
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "file_online_only", "Online only.")), true);
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "file_online_only", "Online only.", disclosure)), true);
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "reference_unconfirmed", "Unconfirmed.", disclosure)), true);
+  assert.equal(
+    isOnlineOnlyRefusal(new ApiError(409, "reference_unconfirmed", "Missing ref without disclosure.")),
+    false
+  );
+  assert.equal(isOnlineOnlyRefusal(new ApiError(400, "reference_unconfirmed", "Missing ref.", disclosure)), false);
+  assert.equal(isOnlineOnlyRefusal(new Error("generic")), false);
+});
+
+test("waitForRepairJob reports queued and running statuses via onStatus before resolving", async () => {
+  const controller = new AbortController();
+  const statuses: string[] = [];
+  const sequence = ["queued", "running", "succeeded"] as const;
+  let index = 0;
+  const mockApi = {
+    get: (id: string) => {
+      const status = sequence[Math.min(index, sequence.length - 1)];
+      index += 1;
+      return Promise.resolve({ id, op: "vcf/sort", status, created: "2026-12-15T10:00:00Z" });
+    },
+  };
+
+  const outcome = await waitForRepairJob("repair-status-1", controller.signal, mockApi as never, 5, {
+    onStatus: (status) => statuses.push(status),
+  });
+  assert.equal(outcome, "succeeded");
+  assert.deepEqual(statuses, ["queued", "running", "succeeded"]);
 });

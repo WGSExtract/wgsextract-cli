@@ -10,9 +10,9 @@
   import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
   import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
-  import { canInlineRepair } from "../../tools/inline-repair.ts";
+  import { canInlineRepair, repairKey } from "../../tools/inline-repair.ts";
   import { fileIssue, isAlignment, isVariant } from "./model.ts";
-  import { possibleSources } from "./repair-plan.ts";
+  import { fixReviewRepairs, possibleSources, showReviewAddIndex } from "./repair-plan.ts";
 
   let {
     files,
@@ -85,22 +85,13 @@
   <div class="library-dialog-body">
     <ul class="fix-list">
       {#each files as file (file.id)}
-        {@const sources = possibleSources(file, owner(file.id))}
-        {@const directRepairs =
-          file.readiness?.repairs?.filter(
-            ({ op, params }) =>
-              op === "reads/sort" ||
-              op === "ref/index" ||
-              ((op === "vcf/compress" || op === "vcf/sort") && !params.new_copy)
-          ) ?? []}
-        {@const showAddIndex =
-          (file.readiness?.index === "missing" ||
-            file.readiness?.index === "stale" ||
-            file.readiness?.quick_compress ||
-            file.readiness?.quick_sort) &&
-          !file.readiness.variant_problem &&
-          !file.readiness.index_blocker &&
-          !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
+        {@const fileOwner = owner(file.id)}
+        {@const sources = possibleSources(file, fileOwner)}
+        {@const showAddIndex = showReviewAddIndex(file)}
+        {@const directRepairs = fixReviewRepairs(file)}
+        {@const repairOrigin = fileOwner
+          ? { surface: "library" as const, people: [fileOwner] }
+          : { surface: "library" as const }}
         {@const showBlockerTool =
           !showAddIndex &&
           directRepairs.length === 0 &&
@@ -125,10 +116,10 @@
           {/if}
           <div class="fix-actions">
             {#if canEdit && !reserved(file.id)}
-              {#each directRepairs as repair (repair.op)}
+              {#each directRepairs as repair (repairKey(repair))}
                 {@const action = repairTarget({ repair }, "")}
                 {#if canInlineRepair(repair)}
-                  <InlineRepairAction {repair} origin={{ surface: "library" }} primary onSubmitted={submitted} />
+                  <InlineRepairAction {repair} origin={repairOrigin} primary onSubmitted={submitted} />
                 {/if}
                 {#if action}
                   <a
