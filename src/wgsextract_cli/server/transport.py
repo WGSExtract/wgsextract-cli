@@ -214,6 +214,7 @@ class CoverageSummary(CoverageSummaryRequired, total=False):
     mapped_pct: float
     read_length: float
     paired: bool
+    sex_evidence: LibrarySex
 
 
 class CoverageBandRow(TypedDict):

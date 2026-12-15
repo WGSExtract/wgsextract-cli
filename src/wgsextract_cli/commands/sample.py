@@ -1,16 +1,41 @@
-"""`sample show|set|unset`: a sample's workspace, wgsextract.sample.toml."""
+"""`sample show|set|unset|detect-sex`: a sample's workspace, wgsextract.sample.toml."""
+
+from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.api._specs.sample import (
+    SampleDetectSexParams,
     SampleSetParams,
     SampleShowParams,
     SampleUnsetParams,
 )
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.quick_sex import SexEvidence, file_sex
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_types import OverrideChanges
 from wgsextract_cli.core.sample_workspace import (
     FACTS,
     SampleWorkspace,
+)
+from wgsextract_cli.core.step_identity import file_fingerprint
+from wgsextract_cli.core.variant_files import is_vcf_path, verify_paths_exist
+from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
+
+_RAW_CANDIDATE_SUFFIXES = (
+    ".raw",
+    ".raw.gz",
+    ".txt",
+    ".txt.gz",
+    ".csv",
+    ".csv.gz",
+    ".tsv",
+    ".tsv.gz",
+    ".zip",
 )
 
 _LABEL_WIDTH = 15
@@ -117,4 +142,97 @@ def run_unset(params: SampleUnsetParams) -> None:
     _report(params)
 
 
-__all__ = ["run_set", "run_show", "run_unset"]
+def _is_microarray_raw_candidate(path: Path) -> bool:
+    suffix = path.suffix.lower()
+    if suffix in {".bam", ".cram", ".bcf"} or is_vcf_path(path) or is_dfasta_path(path):
+        return False
+    return path.name.lower().endswith(_RAW_CANDIDATE_SUFFIXES)
+
+
+def _resolve_local_cram_ref(input_path: Path, ref: Path | None) -> Path | None:
+    if input_path.suffix.lower() != ".cram":
+        return None
+    if ref is not None:
+        ref = ref.expanduser().absolute()
+        if not read_scope.may_follow(ref) or is_cloud_offline_path(ref):
+            return None
+        if ref.is_file():
+            return ref
+        if not ref.is_dir():
+            return None
+    with online_only.local_reads_only():
+        try:
+            resolved = resolve_y_lineage_reference(input_path, ref).fasta
+        except (OnlineOnlyError, OSError, WGSExtractError):
+            return None
+    if not resolved:
+        return None
+    candidate = Path(resolved)
+    if not read_scope.may_follow(candidate) or is_cloud_offline_path(candidate):
+        return None
+    return candidate
+
+
+def run_detect_sex(params: SampleDetectSexParams) -> None:
+    result = current_result()
+    input_path = params.input.expanduser().absolute()
+    verify_paths_exist({"--input": str(input_path)})
+
+    if is_cloud_offline_path(input_path):
+        effective = SexEvidence(method="the file is online-only; sex was not checked")
+        observed: SexEvidence | None = effective
+        fingerprint: str | None = None
+    else:
+        is_raw = params.raw or _is_microarray_raw_candidate(input_path)
+        ref = _resolve_local_cram_ref(input_path, params.ref)
+        with online_only.local_reads_only():
+            effective, observed = file_sex(input_path, ref=ref, raw=is_raw, record=True)
+        fingerprint = file_fingerprint(input_path)
+
+    observed_ev = observed if observed is not None else effective
+    result.add_metrics(
+        sex=effective.value,
+        sex_method=effective.method,
+        sex_confidence=effective.confidence,
+        declared=effective.declared,
+    )
+    if effective.declared and observed is not None:
+        result.add_metrics(
+            observed_sex=observed.value,
+            observed_sex_method=observed.method,
+            observed_sex_confidence=observed.confidence,
+        )
+
+    details: dict[str, Any] = {
+        "file": str(input_path),
+        "input_fingerprint": fingerprint,
+        "sex": effective.value,
+        "sex_method": effective.method,
+        "sex_confidence": effective.confidence,
+        "declared": effective.declared,
+        "supported": effective.supported,
+        "sex_inference_version": FACTS["sex"].version,
+        "observed": {
+            "value": observed_ev.value,
+            "method": observed_ev.method,
+            "confidence": observed_ev.confidence,
+            "declared": False,
+            "supported": observed_ev.supported,
+        },
+    }
+    result.set_details(details)
+
+    source = (
+        "declared"
+        if effective.declared
+        else f"{effective.method}; {effective.confidence} confidence"
+    )
+    human_output(f"Sample sex: {effective.value} ({source})")
+    if effective.declared and observed is not None:
+        human_output(
+            f"Observed:   {observed.value} "
+            f"({observed.method}; {observed.confidence} confidence)"
+        )
+
+
+__all__ = ["run_detect_sex", "run_set", "run_show", "run_unset"]

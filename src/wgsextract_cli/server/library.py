@@ -9,7 +9,7 @@ import stat
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,7 +48,7 @@ if sys.platform == "win32":
         open_windows_viewer,
         windows_directory,
     )
-from wgsextract_cli.core.quick_sex import SexEvidence
+from wgsextract_cli.core.quick_sex import SexEvidence, combine_sex
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
@@ -62,7 +62,14 @@ from .library_people import (
     unowned_processing_folder,
 )
 from .path_guard import PathGuard
-from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
+from .transport import (
+    CoverageSummary,
+    LibraryDisk,
+    LibraryDisks,
+    LibraryFile,
+    LibraryPerson,
+    LibrarySex,
+)
 
 _LIBRARY_LIMITS = load_default_policy().limits.library
 FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
@@ -273,6 +280,90 @@ def _add_facts(
             "confidence": observed.confidence,
             "declared": False,
         }
+
+
+def _sex_evidence_supported(evidence: LibrarySex | None) -> bool:
+    if evidence is None:
+        return False
+    return evidence["value"] in {"Male", "Female"} and (
+        evidence["declared"] or evidence["confidence"] != "low"
+    )
+
+
+def apply_observed_sex(file: LibraryFile, observed: LibrarySex | None) -> bool:
+    """Attach verified observed sex to ``file`` without overriding a manual declaration."""
+    if observed is None or not _sex_evidence_supported(observed):
+        return False
+    if _sex_evidence_supported(file.get("observed_sex")):
+        return False
+    normalized: LibrarySex = {
+        "value": observed["value"],
+        "method": observed["method"],
+        "confidence": observed["confidence"],
+        "declared": False,
+    }
+    file["observed_sex"] = normalized
+    existing = file.get("sex_evidence")
+    if existing is None or not existing["declared"]:
+        if not _sex_evidence_supported(existing):
+            file["sex"] = normalized["value"]
+            file["sex_evidence"] = LibrarySex(
+                value=normalized["value"],
+                method=normalized["method"],
+                confidence=normalized["confidence"],
+                declared=False,
+            )
+    return True
+
+
+def summarize_person_sex(person: LibraryPerson) -> None:
+    """Compute person-level sex evidence across ``person['files']``, matching Go's SummarizePersonSex."""
+    facts = [
+        SexEvidence(
+            value=ev["value"],
+            method=ev["method"],
+            confidence=ev["confidence"],
+            declared=ev["declared"],
+        )
+        for file in person["files"]
+        if (ev := file.get("sex_evidence")) is not None
+    ]
+    combined = combine_sex(facts)
+    person["sex_evidence"] = {
+        "value": combined.value,
+        "method": combined.method,
+        "confidence": combined.confidence,
+        "declared": combined.declared,
+    }
+
+
+def apply_coverage_enrichment(
+    people: list[LibraryPerson],
+    unassigned: list[LibraryFile],
+    summaries: Mapping[str, CoverageSummary],
+) -> None:
+    """Attach verified whole-file coverage summaries and hydrate observed sex."""
+    if not summaries:
+        return
+
+    def enrich(files: list[LibraryFile]) -> bool:
+        sex_changed = False
+        for file in files:
+            summary = summaries.get(file["id"])
+            if summary is None:
+                continue
+            file["coverage"] = summary
+            if "mean_depth" in summary:
+                file["depth"] = summary["mean_depth"]
+            file["depth_estimated"] = summary.get("depth_method") == "sampled_windows"
+            if apply_observed_sex(file, summary.get("sex_evidence")):
+                sex_changed = True
+        return sex_changed
+
+    enrich(unassigned)
+    for person in people:
+        if enrich(person["files"]):
+            summarize_person_sex(person)
 
 
 @dataclass

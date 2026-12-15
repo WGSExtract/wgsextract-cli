@@ -362,6 +362,9 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "sample show": _n(INSTANT),
         "sample set": _n(INSTANT),
         "sample unset": _n(INSTANT),
+        "sample detect-sex": _n(
+            SECONDS, optional="samtools bcftools", scale=" on an indexed file"
+        ),
         # mygenomes
         "mygenomes list": _n(INSTANT),
         "mygenomes show": _n(INSTANT),

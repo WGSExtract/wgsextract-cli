@@ -745,6 +745,9 @@
         },
         "paired": {
           "type": "boolean"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
         }
       },
       "required": [

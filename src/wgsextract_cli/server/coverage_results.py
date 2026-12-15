@@ -12,8 +12,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
+from wgsextract_cli.core.alignment.metrics import (
+    DEPTH_SAMPLED,
+    SEX_MEASUREMENT_UNAVAILABLE,
+)
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
+from wgsextract_cli.core.quick_sex import _ALIGNMENT_METHOD, _LEGACY_METHODS
 from wgsextract_cli.core.region_selection import region_coordinates, resolved_region
 from wgsextract_cli.core.step_identity import file_fingerprint
 
@@ -27,6 +31,7 @@ from .transport import (
     CoverageOutcome,
     CoverageSummary,
     Job,
+    LibrarySex,
 )
 
 EXACT = "info/calculate-coverage"
@@ -36,6 +41,9 @@ _DIGEST = re.compile(r"wgse-fp1:[0-9a-f]{64}")
 _MAX_BANDS_BYTES = 1 << 20
 _MAX_ROWS = 2048
 _BANDS = ("0", "1-3", "4-7", "8+")
+_MIN_SEX_INFERENCE_VERSION = 7
+_SUPPORTED_SEX_VALUES = frozenset({"Male", "Female"})
+_SUPPORTED_SEX_CONFIDENCES = frozenset({"high", "medium"})
 
 
 class Source(NamedTuple):
@@ -65,6 +73,59 @@ def _name(value: object) -> bool:
 
 def _data(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
+
+
+def _sex_evidence(
+    metrics: Mapping[str, object], details: Mapping[str, object]
+) -> LibrarySex | None:
+    """Extract verified, non-stale observed sex evidence (Male/Female, medium/high)."""
+    version = details.get("sex_inference_version")
+    if version is not None:
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version < _MIN_SEX_INFERENCE_VERSION
+        ):
+            return None
+
+    call_sex: str | None = None
+    call_method: str | None = None
+    call_conf: str | None = None
+    raw_call = details.get("sex_call")
+    if isinstance(raw_call, list) and len(raw_call) == 3:
+        if all(isinstance(part, str) for part in raw_call):
+            call_sex, call_method, call_conf = raw_call
+
+    raw_metric_sex = metrics.get("sex")
+    metric_sex = raw_metric_sex if isinstance(raw_metric_sex, str) else None
+    raw_metric_method = metrics.get("sex_method")
+    metric_method = raw_metric_method if isinstance(raw_metric_method, str) else None
+    raw_metric_conf = metrics.get("sex_confidence")
+    metric_conf = raw_metric_conf if isinstance(raw_metric_conf, str) else None
+
+    if metric_sex is not None and call_sex is not None and metric_sex != call_sex:
+        return None
+    sex = metric_sex if metric_sex is not None else call_sex
+    if sex not in _SUPPORTED_SEX_VALUES:
+        return None
+
+    if metric_conf is not None and call_conf is not None and metric_conf != call_conf:
+        return None
+    confidence = metric_conf if metric_conf is not None else call_conf
+    if confidence not in _SUPPORTED_SEX_CONFIDENCES:
+        return None
+
+    method = (metric_method or call_method or _ALIGNMENT_METHOD).strip()
+    method = _LEGACY_METHODS.get(method, method)
+    if not _name(method) or method == SEX_MEASUREMENT_UNAVAILABLE:
+        return None
+
+    return LibrarySex(
+        value=sex,
+        method=method,
+        confidence="high" if confidence == "high" else "medium",
+        declared=False,
+    )
 
 
 def _chromosomes(
@@ -182,6 +243,8 @@ def coverage_receipt(
                 paired := metrics.get("is_paired", details.get("is_paired")), bool
             ):
                 summary["paired"] = paired
+        if (sex_ev := _sex_evidence(metrics, details)) is not None:
+            summary["sex_evidence"] = sex_ev
     return Source(source, digest), summary
 
 

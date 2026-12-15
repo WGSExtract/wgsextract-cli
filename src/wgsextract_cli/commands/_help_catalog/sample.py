@@ -20,4 +20,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract sample unset --genome HG002 --sex",
         "wgsextract sample unset --input sample.cram --platform",
     ),
+    "sample detect-sex": _h(
+        "Records detected sex in wgsextract.sample.toml when the file belongs to a "
+        "sample workspace; writes nothing to plain folders.",
+        "wgsextract sample detect-sex --input sample.cram",
+        "wgsextract sample detect-sex --input microarray.txt --raw --json",
+    ),
 }

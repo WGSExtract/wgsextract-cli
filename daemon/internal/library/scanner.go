@@ -64,6 +64,14 @@ type CoverageLookupFunc func(
 	fingerprint func(path string, stamp FileStamp) string,
 ) map[string]*CoverageSummary
 
+// SexLookupFunc resolves saved verified observed-sex evidence (from sample/detect-sex
+// or detailed info/chip jobs) for visible local files lacking observed sex.
+type SexLookupFunc func(
+	ctx context.Context,
+	targets []CoverageFileTarget,
+	fingerprint func(path string, stamp FileStamp) string,
+) map[string]*LibrarySex
+
 // LineageResult describes one succeeded job's artifact-to-source relationship for library files.
 type LineageResult struct {
 	JobID           string
@@ -89,6 +97,8 @@ type SnapshotOptions struct {
 	JobEpoch uint64
 	// CoverageLookup optionally attaches verified saved coverage job summaries to visible BAM/CRAM files.
 	CoverageLookup CoverageLookupFunc
+	// SexLookup optionally attaches verified saved observed-sex job receipts to visible local files.
+	SexLookup SexLookupFunc
 	// LineageLookup optionally links succeeded job outputs to their source library files.
 	LineageLookup LineageLookupFunc
 }
@@ -571,6 +581,7 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.lastBuiltGen == startGen &&
 			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
 			(snapOpts.CoverageLookup == nil || s.cache.lastHasCoverage) &&
+			(snapOpts.SexLookup == nil || s.cache.lastHasSex) &&
 			sameStringSlice(s.cache.lastRoots, normRoots) &&
 			s.cache.lastMyGenomesRoot == normMG &&
 			s.cache.lastRegistryPath == opts.RegistryPath &&
@@ -622,6 +633,21 @@ func (s *Service) loadFullSnapshotLocked(
 				return nil, nil, nil, nil, Options{}, 0, nil, err
 			}
 		}
+		if snapOpts.SexLookup != nil {
+			if err := s.applySexEnrichment(
+				ctx,
+				full,
+				locs,
+				stamps,
+				opts,
+				scanRoots,
+				opts.IsOnlineOnlyPath != nil,
+				isOnlineOnly,
+				snapOpts.SexLookup,
+			); err != nil {
+				return nil, nil, nil, nil, Options{}, 0, nil, err
+			}
+		}
 		if snapOpts.LineageLookup != nil {
 			s.applyLineageEnrichment(ctx, full, locs, stamps, opts, snapOpts.LineageLookup)
 		}
@@ -647,6 +673,7 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastVerdictsStamp = verdictsStamp
 		s.cache.lastJobEpoch = snapOpts.JobEpoch
 		s.cache.lastHasCoverage = snapOpts.CoverageLookup != nil
+		s.cache.lastHasSex = snapOpts.SexLookup != nil
 		s.cache.lastBuiltGen = startGen
 		s.cache.mu.Unlock()
 
@@ -782,6 +809,131 @@ func (s *Service) applyCoverageEnrichment(
 			f.Depth = &v
 		}
 		f.DepthEstimated = cloned.DepthMethod == "sampled_windows"
+		if cloned.SexEvidence != nil {
+			applyObservedSex(f, cloned.SexEvidence)
+		}
+	}
+	for i := range full.People {
+		for j := range full.People[i].Files {
+			if summary := summaries[full.People[i].Files[j].ID]; summary != nil && summary.SexEvidence != nil && sexEvidenceSupported(*summary.SexEvidence) {
+				SummarizePersonSex(&full.People[i])
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func applyObservedSex(f *LibraryFile, observed *LibrarySex) bool {
+	if f == nil || observed == nil || !sexEvidenceSupported(*observed) {
+		return false
+	}
+	if f.ObservedSex != nil && sexEvidenceSupported(*f.ObservedSex) {
+		return false
+	}
+	obs := observed.Clone()
+	obs.Declared = false
+	f.ObservedSex = obs
+	if f.SexEvidence == nil || !f.SexEvidence.Declared {
+		if f.SexEvidence == nil || !sexEvidenceSupported(*f.SexEvidence) {
+			f.Sex = obs.Value
+			f.SexEvidence = obs.Clone()
+		}
+	}
+	return true
+}
+
+func isSexEnrichableKind(kind FileKind) bool {
+	switch kind {
+	case KindBAM, KindCRAM, KindVCF, KindGVCF, KindRAW, KindDFASTA:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) applySexEnrichment(
+	ctx context.Context,
+	full *Library,
+	locs map[string]string,
+	stamps map[string]FileStamp,
+	opts Options,
+	scanRoots []string,
+	overrideOnlineOnly bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	lookup SexLookupFunc,
+) error {
+	if full == nil || lookup == nil {
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rootAliases := configuredRootAliases(opts)
+	byID := make(map[string]*LibraryFile)
+	personIdxByFileID := make(map[string]int)
+	targets := make([]CoverageFileTarget, 0)
+	collect := func(files []LibraryFile, personIdx int) {
+		for i := range files {
+			f := &files[i]
+			if !isSexEnrichableKind(f.Kind) || f.Status == StatusOnlineOnly || f.OnlineOnly {
+				continue
+			}
+			if f.ObservedSex != nil && sexEvidenceSupported(*f.ObservedSex) {
+				continue
+			}
+			path, ok := locs[f.ID]
+			if !ok || path == "" {
+				continue
+			}
+			stamp, hasStamp := stamps[f.ID]
+			if !hasStamp {
+				continue
+			}
+			byID[f.ID] = f
+			if personIdx >= 0 {
+				personIdxByFileID[f.ID] = personIdx
+			}
+			targets = append(targets, CoverageFileTarget{
+				FileID:  f.ID,
+				Path:    path,
+				Aliases: aliasesForTargetPath(path, rootAliases),
+				Stamp:   stamp,
+			})
+		}
+	}
+	collect(full.Unassigned, -1)
+	for i := range full.People {
+		collect(full.People[i].Files, i)
+	}
+	if len(targets) == 0 {
+		return ctx.Err()
+	}
+
+	fingerprintFn := func(path string, stamp FileStamp) string {
+		return s.computeConfinedFingerprint(ctx, scanRoots, path, stamp, overrideOnlineOnly, isOnlineOnly)
+	}
+	evidences := lookup(ctx, targets, fingerprintFn)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dirtyPeople := make(map[int]struct{})
+	for fileID, ev := range evidences {
+		if ev == nil {
+			continue
+		}
+		f, ok := byID[fileID]
+		if !ok {
+			continue
+		}
+		if applyObservedSex(f, ev) {
+			if pIdx, hasPerson := personIdxByFileID[fileID]; hasPerson {
+				dirtyPeople[pIdx] = struct{}{}
+			}
+		}
+	}
+	for pIdx := range dirtyPeople {
+		SummarizePersonSex(&full.People[pIdx])
 	}
 	return nil
 }

@@ -171,6 +171,7 @@ type CoverageSummary struct {
 	MappedPct     *float64             `json:"mapped_pct,omitempty"`
 	ReadLength    *float64             `json:"read_length,omitempty"`
 	Paired        *bool                `json:"paired,omitempty"`
+	SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`
 	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
@@ -200,6 +201,7 @@ func (s *CoverageSummary) Clone() *CoverageSummary {
 		v := *s.Paired
 		cp.Paired = &v
 	}
+	cp.SexEvidence = s.SexEvidence.Clone()
 	cp.Chromosomes = make([]CoverageChromosome, len(s.Chromosomes))
 	for i, row := range s.Chromosomes {
 		cp.Chromosomes[i] = row.Clone()
@@ -533,6 +535,7 @@ func sanitizeRemoteCoverage(c *CoverageSummary) *CoverageSummary {
 	if cp.Region != "" && containsPathLikeText(cp.Region) {
 		cp.Region = ""
 	}
+	cp.SexEvidence = sanitizeRemoteSex(cp.SexEvidence)
 	kept := make([]CoverageChromosome, 0, len(cp.Chromosomes))
 	for _, row := range cp.Chromosomes {
 		if row.Name == "" || strings.ContainsAny(row.Name, `/\:~`) || containsPathLikeText(row.Name) {

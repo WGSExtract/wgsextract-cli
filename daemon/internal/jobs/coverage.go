@@ -62,6 +62,7 @@ type CoverageSummary struct {
 	MappedPct     *float64             `json:"mapped_pct,omitempty"`
 	ReadLength    *float64             `json:"read_length,omitempty"`
 	Paired        *bool                `json:"paired,omitempty"`
+	SexEvidence   *SexEvidence         `json:"sex_evidence,omitempty"`
 	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
@@ -88,6 +89,7 @@ func (s CoverageSummary) Clone() CoverageSummary {
 		v := *s.Paired
 		cp.Paired = &v
 	}
+	cp.SexEvidence = s.SexEvidence.Clone()
 	cp.Chromosomes = make([]CoverageChromosome, len(s.Chromosomes))
 	for i, row := range s.Chromosomes {
 		cp.Chromosomes[i] = row.Clone()
@@ -299,6 +301,9 @@ type coverageMetricsPayload struct {
 	ReadsMappedPct json.RawMessage `json:"reads_mapped_pct"`
 	AvgReadLen     json.RawMessage `json:"avg_read_len"`
 	IsPaired       json.RawMessage `json:"is_paired"`
+	Sex            json.RawMessage `json:"sex"`
+	SexMethod      json.RawMessage `json:"sex_method"`
+	SexConfidence  json.RawMessage `json:"sex_confidence"`
 }
 
 type coverageChromosomeRow struct {
@@ -309,15 +314,17 @@ type coverageChromosomeRow struct {
 }
 
 type coverageDetailsPayload struct {
-	Region           json.RawMessage            `json:"region"`
-	DepthMethod      string                     `json:"depth_method"`
-	RefinedNs        json.RawMessage            `json:"refined_ns"`
-	AvgReadLen       json.RawMessage            `json:"avg_read_len"`
-	IsPaired         json.RawMessage            `json:"is_paired"`
-	Chromosomes      []coverageChromosomeRow    `json:"chromosomes"`
-	ChromosomeDepths map[string]json.RawMessage `json:"chromosome_depths"`
-	Breadth          map[string]json.RawMessage `json:"breadth"`
-	Metrics          *coverageMetricsPayload    `json:"metrics"`
+	Region              json.RawMessage            `json:"region"`
+	DepthMethod         string                     `json:"depth_method"`
+	RefinedNs           json.RawMessage            `json:"refined_ns"`
+	AvgReadLen          json.RawMessage            `json:"avg_read_len"`
+	IsPaired            json.RawMessage            `json:"is_paired"`
+	SexCall             json.RawMessage            `json:"sex_call"`
+	SexInferenceVersion json.RawMessage            `json:"sex_inference_version"`
+	Chromosomes         []coverageChromosomeRow    `json:"chromosomes"`
+	ChromosomeDepths    map[string]json.RawMessage `json:"chromosome_depths"`
+	Breadth             map[string]json.RawMessage `json:"breadth"`
+	Metrics             *coverageMetricsPayload    `json:"metrics"`
 }
 
 type coverageJobResult struct {
@@ -476,6 +483,10 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 			if paired, ok := parseJSONBool(pairedRaw); ok {
 				summary.Paired = &paired
 			}
+		}
+
+		if sexEv := extractCoverageSexEvidence(result.Metrics, details); sexEv != nil {
+			summary.SexEvidence = sexEv
 		}
 	}
 

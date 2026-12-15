@@ -20,6 +20,7 @@ from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._shared import optional_input_param as optional_input_param
 from ._specs.sample import _INPUT as _INPUT
+from ._specs.sample import SampleDetectSexParams as SampleDetectSexParams
 from ._specs.sample import SampleSetParams as SampleSetParams
 from ._specs.sample import SampleShowParams as SampleShowParams
 from ._specs.sample import SampleUnsetParams as SampleUnsetParams
@@ -69,3 +70,20 @@ def unset_overrides(
     from wgsextract_cli.commands.sample import run_unset
 
     return execute(params, run_unset, progress=progress, cancel=cancel, check=check)
+
+
+def detect_sex(
+    params: SampleDetectSexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Detect sample sex quickly from a local indexed alignment, single-sample
+    VCF, microarray raw file or diploid FASTA without building indexes or
+    overriding manual declarations."""
+    from wgsextract_cli.commands.sample import run_detect_sex
+
+    return execute(
+        params, run_detect_sex, progress=progress, cancel=cancel, check=check
+    )

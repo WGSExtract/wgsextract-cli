@@ -219,6 +219,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "ReportParams": ("._specs.report", "ReportParams"),
     "Result": ("wgsextract_cli.core.results", "CommandResult"),
     "ResultWarning": ("wgsextract_cli.core.result_warnings", "ResultWarning"),
+    "SampleDetectSexParams": ("._specs.sample", "SampleDetectSexParams"),
     "SampleSetParams": ("._specs.sample", "SampleSetParams"),
     "SampleShowParams": ("._specs.sample", "SampleShowParams"),
     "SampleUnsetParams": ("._specs.sample", "SampleUnsetParams"),

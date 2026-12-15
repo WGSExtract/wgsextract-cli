@@ -214,6 +214,7 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		RedactRemote:    false,
 		JobEpoch:        jobEpoch,
 		CoverageLookup:  s.libraryCoverageLookup(ws),
+		SexLookup:       s.librarySexLookup(ws),
 		LineageLookup:   s.libraryLineageLookup(ws),
 	})
 	if err != nil {
@@ -948,6 +949,7 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		RedactRemote:    redactRemote,
 		JobEpoch:        jobEpoch,
 		CoverageLookup:  s.libraryCoverageLookup(ws),
+		SexLookup:       s.librarySexLookup(ws),
 		LineageLookup:   s.libraryLineageLookup(ws),
 	})
 	if err != nil {
