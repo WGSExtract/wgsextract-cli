@@ -58,7 +58,9 @@ def _drain_active_jobs(client: Client) -> None:
     """Cancel and await any queued or running daemon jobs before folder cleanup."""
     status, body = client.request("GET", "/jobs")
     if status != 200 or not isinstance(body, dict):
-        return
+        raise AssertionError(
+            f"Could not verify daemon job status before cleanup (HTTP {status})"
+        )
     active = [
         job["id"]
         for job in body.get("jobs", [])
@@ -70,13 +72,21 @@ def _drain_active_jobs(client: Client) -> None:
         client.request("DELETE", f"/jobs/{job_id}")
     deadline = time.monotonic() + 15.0
     for job_id in active:
+        settled = False
         while time.monotonic() < deadline:
             remaining = max(1, int(deadline - time.monotonic()))
             st, rec = client.request("GET", f"/jobs/{job_id}?wait={remaining}")
             if st != 200 or not isinstance(rec, dict):
-                break
+                raise AssertionError(
+                    f"Could not verify daemon job {job_id} status before cleanup (HTTP {st})"
+                )
             if rec.get("status") not in {"queued", "running"}:
+                settled = True
                 break
+        if not settled:
+            raise AssertionError(
+                f"Daemon job {job_id} did not reach a terminal state before folder cleanup"
+            )
 
 
 @contextlib.contextmanager
