@@ -8,6 +8,7 @@
   import { exportDestination } from "../guided/export-destinations.ts";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
   import ArtifactReader from "../tools/ArtifactReader.svelte";
+  import { describeJobActionError, formatTechnicalMeta, type JobActionErrorInfo } from "./action-errors.ts";
   import { JobRequestError, type Job, type JobsApi, type SavedOutput, type SavedSource } from "./api.ts";
   import { bytes } from "./format.ts";
   import { listedFile, resultError } from "./result-details.ts";
@@ -42,8 +43,9 @@
   );
   let revision = $state(0);
   let scope: AbortController;
-  let problem = $state("");
-  let actionError = $state("");
+  let problem = $state<JobActionErrorInfo>();
+  let actionError = $state<JobActionErrorInfo>();
+  const activeError = $derived(actionError ?? problem);
   let revealing = $state<string>();
   let reading = $state<{ receipt: string; kind: "report" | "variants" }>();
   let readerHeading = $state<HTMLElement>();
@@ -61,7 +63,7 @@
     checked = undefined;
     folderReceipt = undefined;
     source = undefined;
-    problem = "";
+    problem = undefined;
     void api
       .outputs(target, controller.signal)
       .then((value) => {
@@ -72,8 +74,12 @@
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted)
-          problem = resultError(failure instanceof JobRequestError ? failure.status : undefined);
+        if (!controller.signal.aborted) {
+          problem = describeJobActionError(failure, {
+            fallback: resultError(failure instanceof JobRequestError ? failure.status : undefined),
+            preferFallbackTitle: true,
+          });
+        }
       });
     return () => controller.abort();
   });
@@ -82,12 +88,16 @@
     if (!receipt || revealing) return;
     const active = scope;
     revealing = receipt;
-    actionError = "";
+    actionError = undefined;
     try {
       await api.reveal(job.id, receipt, active.signal);
     } catch (failure) {
-      if (!active.signal.aborted)
-        actionError = resultError(failure instanceof JobRequestError ? failure.status : undefined);
+      if (!active.signal.aborted) {
+        actionError = describeJobActionError(failure, {
+          fallback: resultError(failure instanceof JobRequestError ? failure.status : undefined),
+          preferFallbackTitle: true,
+        });
+      }
     } finally {
       revealing = undefined;
     }
@@ -172,18 +182,39 @@
   {:else}
     <p class="job-muted">{text.noFiles}</p>
   {/if}
-  {#if problem || actionError}
-    <StateNotice kind="failed" title={actionError || problem} announce={actionError ? "alert" : "status"}>
+  {#if activeError}
+    {@const technical = formatTechnicalMeta(activeError)}
+    <StateNotice
+      kind="failed"
+      title={activeError.title}
+      announce={actionError ? "alert" : "status"}
+      description={activeError.detail || technical ? fileErrorDetails : undefined}
+    >
       {#snippet actions()}
+        {#if activeError.recoverable === "reload"}
+          <button type="button" class="job-button" onclick={() => window.location.reload()}>
+            {text.actionReload}
+          </button>
+        {/if}
         <button
           type="button"
           class="job-button"
           onclick={() => {
-            actionError = "";
+            actionError = undefined;
             revision++;
           }}
         >
           {message("next.ui.jobs.resultFiles.refresh-files")}
+        </button>
+        <button
+          type="button"
+          class="job-button"
+          onclick={() => {
+            actionError = undefined;
+            problem = undefined;
+          }}
+        >
+          {text.actionDismiss}
         </button>
       {/snippet}
     </StateNotice>
@@ -239,7 +270,34 @@
   </section>
 {/if}
 
+{#snippet fileErrorDetails()}
+  {#if activeError}
+    {#if activeError.detail}<p class="action-error-detail">{activeError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(activeError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
+
 <style>
+  .action-error-detail {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .action-error-technical {
+    margin-top: 4px;
+  }
+  .action-error-technical summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .action-error-technical p {
+    margin: 4px 0 0;
+  }
   .section-head {
     display: flex;
     flex-wrap: wrap;

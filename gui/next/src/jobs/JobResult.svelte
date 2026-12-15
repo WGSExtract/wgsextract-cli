@@ -11,6 +11,12 @@
   import StateNotice from "../components/StateNotice.svelte";
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import {
+    describeJobActionError,
+    formatJobErrorSummary,
+    formatTechnicalMeta,
+    type JobActionErrorInfo,
+  } from "./action-errors.ts";
+  import {
     active,
     jobMayHaveStarted,
     JobRequestError,
@@ -116,6 +122,8 @@
     workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy)
   );
   const alternatePending = $derived(store.alternateAttempts.has(id));
+  const failedOrInterrupted = $derived(job?.status === "failed" || job?.status === "interrupted");
+  const jobErrorSummary = $derived(job ? formatJobErrorSummary(job) : undefined);
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
   let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
@@ -128,9 +136,9 @@
     changed: boolean;
   }>();
   let onlineDialog = $state<HTMLDialogElement>();
-  let rerunError = $state("");
+  let rerunError = $state<JobActionErrorInfo>();
   let reusePending = $state(false);
-  let reuseFailed = $state(false);
+  let reuseError = $state<JobActionErrorInfo>();
   let recovery = $state<ReturnType<typeof recoveryLink>>();
 
   function load(target: string, reset = true) {
@@ -201,15 +209,20 @@
     if (!signal || signal.aborted || reusePending) return;
     const savedJob = job;
     reusePending = true;
-    reuseFailed = false;
+    reuseError = undefined;
     try {
       const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
       if (!signal.aborted) {
         onNewExport(savedJob, path, person);
         navigate(href);
       }
-    } catch {
-      if (!signal.aborted) reuseFailed = true;
+    } catch (failure) {
+      if (!signal.aborted) {
+        reuseError = describeJobActionError(failure, {
+          fallback: message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input"),
+          preferFallbackTitle: true,
+        });
+      }
     } finally {
       reusePending = false;
     }
@@ -221,7 +234,7 @@
     const reservation = store.reserveRerun(target);
     if (!reservation) return;
     const signal = request?.signal;
-    rerunError = "";
+    rerunError = undefined;
     recovery = undefined;
     onlineOnly = undefined;
     try {
@@ -253,28 +266,49 @@
         return;
       }
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
-      const code = failure instanceof JobRequestError ? failure.code : undefined;
-      recovery = recoveryLink(code);
-      rerunError =
-        code === "path_not_allowed"
-          ? text.pathIssue
-          : code === "job_rerun_original_tool"
-            ? text.downloadResumeHelp
-            : text.actionError;
+      const info = describeJobActionError(failure, { fallback: text.actionError });
+      recovery = recoveryLink(info.code);
+      rerunError = info;
     } finally {
       reservation.release();
-      if (!onlineOnly) await store.refresh();
+      if (!onlineOnly) await store.refresh().catch(() => undefined);
     }
   }
 
   async function allowRerun() {
     if (alternatePending || !store.allowRerun(id)) return;
-    rerunError = "";
+    rerunError = undefined;
     recovery = undefined;
     await tick();
     (reviewButton ?? rerunButton)?.focus();
   }
 </script>
+
+{#snippet rerunErrorDetails()}
+  {#if rerunError}
+    {#if rerunError.detail}<p class="action-error-detail">{rerunError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(rerunError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet reuseErrorDetails()}
+  {#if reuseError}
+    {#if reuseError.detail}<p class="action-error-detail">{reuseError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(reuseError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet resultHeading()}
   <header class="heading">
@@ -435,7 +469,17 @@
         {/if}
         {#if job.result && !active(job) && !remote()}<ResultProvenance {id} {api} />{/if}
         {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
-        {#key id}<JobLog {id} {api} running={active(job)} />{/key}
+        {#key id}
+          <JobLog
+            {id}
+            {api}
+            running={active(job)}
+            defaultOpen={failedOrInterrupted}
+            showCommand={failedOrInterrupted && !job.invocation}
+            command={job.invocation?.command}
+            errorSummary={jobErrorSummary}
+          />
+        {/key}
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
@@ -466,15 +510,28 @@
               </button>{/if}
           {/if}
         </div>
-        {#if reuseFailed}
+        {#if reuseError}
+          {@const reuseTechnical = formatTechnicalMeta(reuseError)}
           <StateNotice
             kind="failed"
-            title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
+            title={reuseError.title}
             announce="alert"
+            description={reuseError.detail || reuseTechnical ? reuseErrorDetails : undefined}
           >
-            {#snippet actions()}<a class="job-button" href={taskHref("microarray")}>
+            {#snippet actions()}
+              <a class="job-button" href={taskHref("microarray")}>
                 {message("next.ui.jobs.jobResult.choose-an-input")}
-              </a>{/snippet}
+              </a>
+              <button
+                type="button"
+                class="job-button"
+                onclick={() => {
+                  reuseError = undefined;
+                }}
+              >
+                {text.actionDismiss}
+              </button>
+            {/snippet}
           </StateNotice>
         {/if}
         {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
@@ -494,10 +551,35 @@
             {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
         {:else if rerunError}
-          <StateNotice kind="failed" title={rerunError} announce="alert">
-            {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>
-                  {recovery.label}
-                </a>{/if}{/snippet}
+          {@const rerunTechnical = formatTechnicalMeta(rerunError)}
+          <StateNotice
+            kind="failed"
+            title={rerunError.title}
+            announce="alert"
+            description={rerunError.detail || rerunTechnical ? rerunErrorDetails : undefined}
+          >
+            {#snippet actions()}
+              {#if rerunError?.recoverable === "reload"}
+                <button type="button" class="job-button" onclick={() => window.location.reload()}>
+                  {text.actionReload}
+                </button>
+              {/if}
+              {#if recovery}
+                <a class="job-button" href={recovery.href}>{recovery.label}</a>
+              {:else if rerunError?.recoverable === "settings"}
+                <a class="job-button" href="/next/settings">{text.openSettings}</a>
+              {/if}
+              <button
+                type="button"
+                class="job-button"
+                onclick={() => {
+                  rerunError = undefined;
+                  recovery = undefined;
+                }}
+              >
+                {text.actionDismiss}
+              </button>
+            {/snippet}
           </StateNotice>
         {/if}
       {/if}
@@ -551,5 +633,19 @@
   }
   .result-footer {
     margin-block-start: 14px;
+  }
+  .action-error-detail {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .action-error-technical {
+    margin-top: 4px;
+  }
+  .action-error-technical summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .action-error-technical p {
+    margin: 4px 0 0;
   }
 </style>

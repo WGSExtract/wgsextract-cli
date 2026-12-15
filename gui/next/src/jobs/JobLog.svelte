@@ -3,6 +3,7 @@
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
+  import { describeLogLoadError, type LogLoadErrorInfo } from "./action-errors.ts";
   import type { JobInvocation, JobsApi } from "./api.ts";
   import JobCommand from "./JobCommand.svelte";
   import { jobsText as text } from "./text.ts";
@@ -13,21 +14,37 @@
     api,
     running = false,
     showCommand = false,
+    defaultOpen = false,
+    command,
+    errorSummary,
+    open = $bindable(false),
   }: {
     id: string;
     api: JobsApi;
     running?: boolean;
     showCommand?: boolean;
+    defaultOpen?: boolean;
+    command?: string;
+    errorSummary?: string;
+    open?: boolean;
   } = $props();
-  let open = $state(false);
+  let initializedDefault = false;
   let latest = $state.raw<Awaited<ReturnType<JobsApi["log"]>>>();
   let shown = $state.raw<typeof latest>();
   let logState = $state<"loading" | "error" | "ready">("loading");
+  let logError = $state<LogLoadErrorInfo>();
   let paused = $state(false);
   let notice = $state("");
   let refresh = $state(0);
   let viewport = $state<HTMLPreElement>();
   let invocation = $state<JobInvocation>();
+
+  $effect(() => {
+    if (defaultOpen && !initializedDefault) {
+      initializedDefault = true;
+      open = true;
+    }
+  });
 
   function follow() {
     paused = false;
@@ -64,10 +81,14 @@
         if (request.signal.aborted) return;
         const changed = latest?.text !== value.text || latest.truncated !== value.truncated;
         latest = value;
+        logError = undefined;
         logState = "ready";
         if (!paused && changed) follow();
-      } catch {
-        if (!request.signal.aborted) logState = "error";
+      } catch (failure) {
+        if (!request.signal.aborted) {
+          logError = describeLogLoadError(failure);
+          logState = "error";
+        }
       }
       if (live && !request.signal.aborted) timer = setTimeout(() => void read(), 1200);
     }
@@ -87,6 +108,23 @@
       notice = text.logCopyFailed;
     }
   }
+
+  async function copyErrorAndLog() {
+    const sections: string[] = [];
+    const summary = errorSummary?.trim();
+    if (summary) sections.push(`Error: ${summary}`);
+    const recordedCommand = (command ?? invocation?.command)?.trim();
+    if (recordedCommand) sections.push(`Command: ${recordedCommand}`);
+    const visibleLog = shown?.text.trimEnd();
+    if (visibleLog?.trim()) sections.push(`Log:\n${visibleLog}`);
+    if (!sections.length) return;
+    try {
+      await navigator.clipboard.writeText(sections.join("\n\n"));
+      notice = text.errorAndLogCopied;
+    } catch {
+      notice = text.logCopyFailed;
+    }
+  }
 </script>
 
 <details class="job-log" bind:open>
@@ -96,7 +134,7 @@
   {:else if open}
     {#if invocation}<JobCommand {invocation} />{/if}
     {#if logState === "loading" && !shown}<p role="status">{text.loadLog}</p>
-    {:else if logState === "error"}<p role="alert">{text.logFailed}</p>
+    {:else if logState === "error"}<p role="alert">{logError?.message ?? text.logFailed}</p>
     {:else if logState === "ready" && !shown?.text.trim()}<p>{running ? text.waitForLog : text.noLog}</p>{/if}
     {#if shown?.text.trim()}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling needs a focus target.) -->
@@ -116,6 +154,12 @@
       {#if paused}<button type="button" class="job-button" onclick={follow}>{text.followLog}</button>{/if}
       {#if shown?.text.trim()}
         <button type="button" class="job-button" onclick={copy}>{text.copyLog}</button>
+      {/if}
+      {#if errorSummary?.trim()}
+        <button type="button" class="job-button" onclick={copyErrorAndLog}>{text.copyErrorAndLog}</button>
+      {/if}
+      {#if logState === "error" && logError?.recoverable === "reload"}
+        <button type="button" class="job-button" onclick={() => window.location.reload()}>{text.actionReload}</button>
       {/if}
       {#if (installed || desktopWebview()) && latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
         <ArtifactActions
