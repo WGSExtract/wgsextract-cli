@@ -22,6 +22,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # Windows NTSTATUS STATUS_STACK_BUFFER_OVERRUN (0xC0000409), surfaced as
 # unsigned 3221226505 or signed -1073740791 by Windows/Python.
@@ -545,14 +551,14 @@ def smoke(command: list[str] | None = None) -> None:
                 )
             else:
                 try:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    safe_killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 if sys.platform != "win32":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    safe_killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
                 process.wait()

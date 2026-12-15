@@ -1436,12 +1436,12 @@ def test_issue872_cancelled_staged_worker_reaps_its_sort_child(tmp_path):
                 [], output, output, memory="16M", fmt="BAM", ref="",
                 index_suffixes=(), expected_reads=1,
             )  # fmt: skip
-        os.killpg(worker.pid, signal.SIGTERM)
+        process_registry.safe_killpg(worker.pid, signal.SIGTERM)
         worker.wait(timeout=10)
         assert not psutil.pid_exists(child_pid)
     finally:
         if worker.poll() is None:
-            os.killpg(worker.pid, signal.SIGKILL)
+            process_registry.safe_killpg(worker.pid, signal.SIGKILL)
             worker.wait()
         if child_pid and psutil.pid_exists(child_pid):
             psutil.Process(child_pid).kill()

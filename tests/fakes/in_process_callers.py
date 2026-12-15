@@ -1100,8 +1100,8 @@ def _run_fake_docker(
         with suppress(OSError, ValueError):
             pid = json.loads(record_path.read_text(encoding="utf-8"))["pid"]
             record_path.unlink()
-            if pid > 0 and hasattr(signal, "SIGKILL"):
-                os.kill(pid, signal.SIGKILL)
+            if pid > 1 and hasattr(signal, "SIGKILL"):
+                process_registry.safe_kill_pid(pid, signal.SIGKILL)
         return 0, "", ""
     if args[0] != "run":
         return 1, "", f"fake docker: unknown command {args}\n"

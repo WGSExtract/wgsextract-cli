@@ -252,7 +252,9 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
             assert process.poll() is None, log.read_text(encoding="utf-8")
         finally:
             if publisher is not None and process.poll() is None:
-                os.kill(publisher, signal.SIGTERM)
+                from scripts.safe_kill import safe_kill_pid
+
+                safe_kill_pid(publisher, signal.SIGTERM)
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:

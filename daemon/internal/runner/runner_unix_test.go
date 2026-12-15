@@ -84,8 +84,8 @@ func TestProcessManagerTreeKillLeavesDetachedOpenerAlive(t *testing.T) {
 	}
 	detachedPID := waitForPIDFile(t, detachedPidFile)
 	defer func() {
-		_ = syscall.Kill(-detachedPID, syscall.SIGKILL)
-		_ = syscall.Kill(detachedPID, syscall.SIGKILL)
+		_ = SafeKillProcessGroup(detachedPID, syscall.SIGKILL)
+		_ = SafeKillPID(detachedPID, syscall.SIGKILL)
 	}()
 
 	// Start a tracked child that spawns a grandchild ignoring SIGTERM so SIGKILL escalation is exercised too.

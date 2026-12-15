@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -119,5 +121,20 @@ func TestWithConfinedFileLockRefusesSymlinkFIFOOnlineOnlyAndOversized(t *testing
 	}
 	if _, serr := os.Lstat(lockPath); !errors.Is(serr, os.ErrNotExist) {
 		t.Fatalf("expected lock released after action, stat err=%v", serr)
+	}
+}
+
+func TestLockProcessAlivePreservesLockOnInvalidPIDs(t *testing.T) {
+	badPIDs := []int{-5, -1, 0, 1}
+	if strconv.IntSize > 32 {
+		for _, overflow := range []int64{math.MaxInt32 + 1, (1 << 32) - 1, (1 << 32) + 1} {
+			badPIDs = append(badPIDs, int(overflow))
+		}
+	}
+	for _, pid := range badPIDs {
+		alive, known := lockProcessAlive(pid)
+		if !alive || known {
+			t.Fatalf("lockProcessAlive(%d) = (%v, %v), want (true, false) to preserve lock", pid, alive, known)
+		}
 	}
 }

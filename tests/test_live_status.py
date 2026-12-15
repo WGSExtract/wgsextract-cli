@@ -194,7 +194,9 @@ def test_1213_cancellation_stops_relay_after_launcher_exits():
                 assert process.wait(timeout=1) == 0
             finally:
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+                    from wgsextract_cli.core.process_registry import safe_killpg
+
+                    safe_killpg(process.pid, signal.SIGKILL)
 
 
 def _read(fd: int) -> bytes:

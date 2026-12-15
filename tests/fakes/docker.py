@@ -24,6 +24,12 @@ def flag(args, name):
     return args[args.index(name) + 1]
 
 
+def safe_kill_pid(pid, sig):
+    if type(pid) is not int or pid <= 1 or pid > 0x7FFFFFFF:
+        raise ValueError(f"Refusing to signal invalid POSIX pid: {pid!r}")
+    os.kill(pid, sig)
+
+
 args, st = sys.argv[1:], state()
 running = os.path.join(ROOT, "running")
 if args[0] != "run":
@@ -58,9 +64,8 @@ elif args[0] == "kill":
     try:
         pid = json.load(open(record))["pid"]
         os.unlink(record)
-        if pid > 0:
-            os.kill(pid, signal.SIGKILL)
-    except (OSError, ValueError):
+        safe_kill_pid(pid, signal.SIGKILL)
+    except OSError:
         pass
 elif args[0] == "events":
     name = next(f.split("=", 1)[1] for f in args if f.startswith("container="))

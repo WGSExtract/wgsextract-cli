@@ -5,11 +5,14 @@
  */
 
 import {
+    BUNDLED_CLAIR3_RERIO_MODELS,
     BUNDLED_POLICY_SOURCES,
     BUNDLED_POLICY_V1_SCHEMA,
 } from "./generated/policy-bundle.js";
 
-export { BUNDLED_POLICY_SOURCES, BUNDLED_POLICY_V1_SCHEMA };
+export { BUNDLED_CLAIR3_RERIO_MODELS, BUNDLED_POLICY_SOURCES, BUNDLED_POLICY_V1_SCHEMA };
+
+const CLAIR3_RERIO_MODEL_SET: ReadonlySet<string> = new Set(BUNDLED_CLAIR3_RERIO_MODELS);
 
 export const SUPPORTED_POLICY_REGIONS = ["default", "US", "EU", "GB"] as const;
 export type PolicyRegionCode = (typeof SUPPORTED_POLICY_REGIONS)[number];
@@ -1713,6 +1716,73 @@ export function usePolicyDecision(
         return "disallowed";
     }
     return "unverified";
+}
+
+/**
+ * Resolve a pinned Clair3 model name or local model directory path (`NAME|DIR`)
+ * to its central policy ID if its final path component is a Rerio-derived model.
+ */
+export function clair3ModelPolicyId(modelName: string | null | undefined): string | undefined {
+    const raw = (modelName ?? "").trim();
+    if (!raw) return undefined;
+    const unprefixed = raw.startsWith("clair3:") ? raw.slice("clair3:".length).trim() : raw;
+    const stripped = unprefixed.replace(/[/\\]+$/, "");
+    if (!stripped) return undefined;
+    const base = stripped.split(/[/\\]/).pop() ?? "";
+    if (CLAIR3_RERIO_MODEL_SET.has(base)) {
+        return "clair3_models_rerio";
+    }
+    return undefined;
+}
+
+/** Resolve the localized licence summary for any central-policy resource, tool, or PGS restriction. */
+export function useRestrictionSummary(
+    resourceOrFeatureId: string,
+    options: PolicyResolveOptions = {},
+): string {
+    const resolved = cachedDefaultPolicyFor(options);
+    const restriction = useRestriction(resourceOrFeatureId, resolved);
+    if (restriction === undefined) {
+        throw new Error(`Unknown resource or feature license: ${resourceOrFeatureId}`);
+    }
+    if (getOwn(resolved.licenses.resource_licenses, restriction.id) !== undefined) {
+        return getOwn(resolved.resolved_texts, `licenses.resource.${restriction.id}.summary`) ?? restriction.summary;
+    }
+    const toolLocaleKey = `licenses.tool.${restriction.id}.summary`;
+    const toolText = getOwn(resolved.resolved_texts, toolLocaleKey);
+    if (toolText !== undefined) return toolText;
+    const pgsLocaleKey = `licenses.pgs.${restriction.id}.summary`;
+    const pgsText = getOwn(resolved.resolved_texts, pgsLocaleKey);
+    if (pgsText !== undefined) return pgsText;
+    return restriction.summary;
+}
+
+/** Return true when `value` is an exact licence terms URL listed in central policy. */
+export function licenseTermsUrl(
+    value: unknown,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): URL | undefined {
+    if (typeof value !== "string" || !value.trim()) return undefined;
+    const allowed = new Set<string>();
+    for (const entry of Object.values(policy.licenses.resource_licenses)) {
+        if (entry.license_url) allowed.add(entry.license_url);
+    }
+    const tools = policy.licenses.tool_licenses;
+    if (tools.cyrius.license_url) allowed.add(tools.cyrius.license_url);
+    if (tools.dorado.url) allowed.add(tools.dorado.url);
+    if (tools.gene_iobio.license_url) allowed.add(tools.gene_iobio.license_url);
+    if (tools.paraphase.license_url) allowed.add(tools.paraphase.license_url);
+    for (const entry of Object.values(policy.licenses.pgs_catalog.restricted_scores)) {
+        if (entry.license_url) allowed.add(entry.license_url);
+    }
+    if (!allowed.has(value)) return undefined;
+    try {
+        const parsed = new URL(value);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+        return parsed;
+    } catch {
+        return undefined;
+    }
 }
 
 /** Return true ONLY when useType has a verified grant for resourceOrFeatureId. */

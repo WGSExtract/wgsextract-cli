@@ -1431,7 +1431,9 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     )
                 else:
                     try:
-                        os.kill(pid, signal.SIGKILL)
+                        from scripts.safe_kill import safe_kill_pid
+
+                        safe_kill_pid(pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 

@@ -17,6 +17,12 @@ def state():
         return json.load(source)
 
 
+def safe_kill_pid(pid, sig):
+    if type(pid) is not int or pid <= 1 or pid > 0x7FFFFFFF:
+        raise ValueError(f"Refusing to signal invalid POSIX pid: {pid!r}")
+    os.kill(pid, sig)
+
+
 def log(record):
     with open(os.path.join(ROOT, "runs.jsonl"), "a") as out:
         out.write(json.dumps(record) + "\n")
@@ -55,7 +61,7 @@ def fail_here(stage, task=None, write=lambda: None):
     if failure["oom"]:
         open(os.path.join(os.environ["FAKE_OOM_DIR"], os.environ["FAKE_CONTAINER"]), "w").close()
     if failure["interrupt"]:
-        os.kill(failure["interrupt"], signal.SIGINT)
+        safe_kill_pid(failure["interrupt"], signal.SIGINT)
         time.sleep(30)
     sys.exit(137)
 
