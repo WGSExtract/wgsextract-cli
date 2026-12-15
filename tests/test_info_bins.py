@@ -1,16 +1,136 @@
 import csv
 import io
+import os
+import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests._vcf_cli_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests._vcf_cli_helpers import (
+    install_cached_build_parser,
+)
+from tests.htslib_helpers import needs_tools
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.info.bins import count_depth_bins
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_samtools = needs_tools("samtools")
+
+
+@pytest.fixture(autouse=True)
+def _cache_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+def _write_fasta_and_fai(path: Path, contigs: dict[str, str]) -> Path:
+    fa_chunks: list[bytes] = []
+    fai_lines: list[bytes] = []
+    offset = 0
+    for name, seq in contigs.items():
+        header = f">{name}\n".encode()
+        fa_chunks.append(header)
+        offset += len(header)
+        seq_bytes = seq.encode("ascii")
+        line_bases = len(seq_bytes)
+        body = seq_bytes + b"\n"
+        fa_chunks.append(body)
+        fai_lines.append(
+            f"{name}\t{line_bases}\t{offset}\t{line_bases}\t{line_bases + 1}\n".encode(
+                "ascii"
+            )
+        )
+        offset += len(body)
+    path.write_bytes(b"".join(fa_chunks))
+    Path(f"{path}.fai").write_bytes(b"".join(fai_lines))
+    return path
+
+
+def _write_alignment(
+    lines: Sequence[str],
+    path: Path,
+    *,
+    reference: Path | None = None,
+    index: bool = False,
+) -> str:
+    try:
+        import pysam
+    except ImportError:
+        sam_path = path.with_suffix(".unsorted.sam")
+        sam_lines = [
+            "@HD\tVN:1.6\tSO:unsorted",
+            *(line for line in lines if not line.startswith("@HD\t")),
+        ]
+        sam_path.write_bytes(("\n".join(sam_lines) + "\n").encode())
+        sort_cmd = ["samtools", "sort"]
+        if reference is not None:
+            sort_cmd += ["-O", "cram", "--reference", str(reference)]
+        sort_cmd += ["-o", str(path), str(sam_path)]
+        run_command(sort_cmd)
+        if index:
+            run_command(["samtools", "index", str(path)])
+        return str(path)
+
+    sq: list[dict[str, object]] = []
+    records_text: list[str] = []
+    for line in lines:
+        if line.startswith("@SQ\t"):
+            fields = dict(part.split(":", 1) for part in line.split("\t")[1:])
+            sq.append({"SN": fields["SN"], "LN": int(fields["LN"])})
+        elif not line.startswith("@"):
+            records_text.append(line)
+    header = pysam.AlignmentHeader.from_dict(
+        {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": sq}
+    )
+    records = [pysam.AlignedSegment.fromstring(line, header) for line in records_text]
+    records.sort(
+        key=lambda r: (
+            r.reference_id if r.reference_id >= 0 else 1_000_000,
+            r.reference_start,
+        )
+    )
+    mode = "wc" if reference is not None else "wb"
+    kwargs: dict[str, object] = {"header": header}
+    if reference is not None:
+        kwargs["reference_filename"] = str(reference)
+    with pysam.AlignmentFile(str(path), mode, **kwargs) as out:
+        for rec in records:
+            out.write(rec)
+    if index:
+        pysam.index(str(path))
+    return str(path)
+
+
+def _cached_indexed_bam(
+    tmp_path_factory: pytest.TempPathFactory,
+    key: str,
+    lines: Sequence[str],
+    dest: Path,
+) -> str:
+    """Build and index a reusable BAM once per pytest basetemp, copying BAM+BAI."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, f"info_bins_{key}")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    cached_bam = cache_root / dest.name
+    cached_bai = Path(f"{cached_bam}.bai")
+    ready = cache_root / ".ready"
+    if not (ready.is_file() and cached_bam.is_file() and cached_bai.is_file()):
+        with build_lock(str(cache_root / ".lock")):
+            if not (ready.is_file() and cached_bam.is_file() and cached_bai.is_file()):
+                _write_alignment(lines, cached_bam, index=True)
+                tmp_ready = cache_root / f".ready.{os.getpid()}.tmp"
+                tmp_ready.write_bytes(b"ok\n")
+                tmp_ready.replace(ready)
+    shutil.copy2(cached_bam, dest)
+    shutil.copy2(cached_bai, Path(f"{dest}.bai"))
+    return str(dest)
 
 
 def _saved_bins(folder: Path) -> list[dict[str, str]]:
@@ -87,7 +207,7 @@ def test_chunked_counter_rejects_sites_exceeding_length():
 @pytest.mark.parametrize("region", [None, "Y:2-5"])
 @pytest.mark.parametrize("cram", [False, True])
 def test_bins_real_samtools_default_filters_and_region(
-    tmp_path: Path, capsys, region, cram
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys, region, cram
 ):
     lines = ["@SQ\tSN:chrY\tLN:10", "@SQ\tSN:chrM\tLN:3"]
     for position, depth in enumerate([0, 1, 3, 4, 7, 8, 9, 0, 0, 0], 1):
@@ -103,16 +223,18 @@ def test_bins_real_samtools_default_filters_and_region(
         "pair\t65\tchrY\t8\t60\t1M\t=\t8\t1\tA\tI",
         "pair\t129\tchrY\t8\t60\t1M\t=\t8\t-1\tA\tI",
     ]
-    bam = sam_to_bam(lines, tmp_path / "tiny.bam")
     reference = None
     if cram:
-        reference = write_fasta(
+        reference = _write_fasta_and_fai(
             tmp_path / "reference.fa", {"chrY": "A" * 10, "chrM": "AAA"}
         )
-        encoded = tmp_path / "tiny.cram"
-        run_command(["samtools", "view", "-C", "-T", reference, "-o", encoded, bam])
-        run_command(["samtools", "index", encoded])
-        bam = str(encoded)
+        bam = _write_alignment(
+            lines, tmp_path / "tiny.cram", reference=reference, index=True
+        )
+    else:
+        bam = _cached_indexed_bam(
+            tmp_path_factory, "default_filters_v1", lines, tmp_path / "tiny.bam"
+        )
     args = [
         "info",
         "calculate-coverage",
@@ -150,13 +272,12 @@ def test_cram_bins_require_a_usable_explicit_reference(
 ):
     from wgsextract_cli.commands.info import bins
 
-    reference = write_fasta(tmp_path / "reference.fa", {"chrY": "AAAA"})
-    bam = sam_to_bam(
+    reference = _write_fasta_and_fai(tmp_path / "reference.fa", {"chrY": "AAAA"})
+    cram = _write_alignment(
         ["@SQ\tSN:chrY\tLN:4", "read\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"],
-        tmp_path / "sample.bam",
+        tmp_path / "sample.cram",
+        reference=reference,
     )
-    cram = tmp_path / "sample.cram"
-    run_command(["samtools", "view", "-C", "-T", reference, "-o", cram, bam])
     launch = Mock(
         side_effect=AssertionError("depth must not decode without a reference")
     )
@@ -181,8 +302,12 @@ def test_cram_bins_require_a_usable_explicit_reference(
 
 @needs_samtools
 @pytest.mark.parametrize("region", ["MT", "MT:2-5"])
-def test_bins_honor_exact_name_before_mitochondrial_aliases(tmp_path, capsys, region):
-    bam = sam_to_bam(
+def test_bins_honor_exact_name_before_mitochondrial_aliases(
+    tmp_path, tmp_path_factory: pytest.TempPathFactory, capsys, region
+):
+    bam = _cached_indexed_bam(
+        tmp_path_factory,
+        "dual_mt_v1",
         [
             "@SQ\tSN:chrM\tLN:6",
             "@SQ\tSN:MT\tLN:10",
@@ -215,7 +340,7 @@ def test_bins_parquet_holds_the_printed_table(tmp_path: Path, capsys):
     pq = pytest.importorskip("pyarrow.parquet")
     lines = ["@SQ\tSN:chrY\tLN:4", "@SQ\tSN:chrM\tLN:3"]
     lines += [f"r{i}\t0\tchrY\t{i}\t60\t1M\t*\t0\t0\tA\tI" for i in (1, 2, 2)]
-    bam = sam_to_bam(lines, tmp_path / "tiny.bam")
+    bam = _write_alignment(lines, tmp_path / "tiny.bam")
     out = tmp_path / "o"
     run_wgsextract(
         "info", "calculate-coverage", "--bins", "--format", "parquet",
@@ -243,8 +368,7 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
             lines.append(
                 f"p{position}_{read}\t0\tchrY\t{position}\t60\t1M\t*\t0\t0\tA\tI"
             )
-    bam = sam_to_bam(lines, tmp_path / "tiny.bam")
-    run_command(["samtools", "index", bam])
+    bam = _write_alignment(lines, tmp_path / "tiny.bam", index=True)
     args = ["info", "calculate-coverage", "--with-bins", "--input", bam]
     args += ["--outdir", str(tmp_path / "o")]
 
@@ -274,20 +398,26 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
 
 
 @needs_samtools
-def test_status_says_whether_with_bins_would_show_its_reports_again(tmp_path, capsys):
+def test_status_says_whether_with_bins_would_show_its_reports_again(
+    tmp_path, tmp_path_factory: pytest.TempPathFactory, capsys
+):
     """#825: the app's Detailed Coverage button asks this instead of a script."""
     import json
-    import os
 
-    from wgsextract_cli.main import main
+    from tests.fakes.in_process_cli import run_cli_in_process
 
     lines = ["@SQ\tSN:chrY\tLN:4", "r1\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"]
-    bam = sam_to_bam(lines, tmp_path / "tiny.bam")
+    bam = _cached_indexed_bam(
+        tmp_path_factory, "tiny_single_read_v1", lines, tmp_path / "tiny.bam"
+    )
     out = tmp_path / "o"
 
     def status(*input_args: str) -> dict:
-        main(["--json", "info", "calculate-coverage", "--status", *input_args])
-        return json.loads(capsys.readouterr().out)["details"]
+        code, stdout, stderr = run_cli_in_process(
+            ["--json", "info", "calculate-coverage", "--status", *input_args]
+        )
+        assert code == 0, stderr
+        return json.loads(stdout)["details"]
 
     assert status("--input", bam, "--outdir", str(out))["current"] is False
     assert not out.exists()  # a status run makes nothing
@@ -349,10 +479,14 @@ def test_cat_autosomes_are_rows_of_the_bins_table():
 
 
 @needs_samtools
-def test_with_bins_csv_prints_the_bins_rows_as_csv(tmp_path: Path, capsys):
+def test_with_bins_csv_prints_the_bins_rows_as_csv(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys
+):
     """Review: `info --csv calculate-coverage --with-bins` printed the table."""
     lines = ["@SQ\tSN:chrY\tLN:4", "r1\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"]
-    bam = sam_to_bam(lines, tmp_path / "tiny.bam")
+    bam = _cached_indexed_bam(
+        tmp_path_factory, "tiny_single_read_v1", lines, tmp_path / "tiny.bam"
+    )
     run_wgsextract(
         "info", "--csv", "calculate-coverage", "--with-bins",
         "--input", bam, "--outdir", str(tmp_path / "o"),

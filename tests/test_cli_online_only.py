@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.consent_disclosure import record_consent_access
-from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
+from tests.htslib_helpers import needs_tools, write_build_vcf
 from tests.online_only_helpers import _forbid_reads, _offline
-from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,
     AncestryRelateParams,
@@ -51,6 +51,54 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server import job_paths, online_only_inputs
 from wgsextract_cli.server.online_only_approval import approval_keys
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _cache_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+def _bgzf_bytes(data: bytes) -> bytes:
+    from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
+
+    return bgzf_block(data) + BGZF_EOF
+
+
+def _write_header_bam(path: Path, contigs: Sequence[tuple[str, int]]) -> Path:
+    try:
+        import pysam
+    except ImportError:
+        sam_path = path.with_suffix(".sam")
+        sam_lines = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs),
+        ]
+        sam_path.write_bytes(("\n".join(sam_lines) + "\n").encode())
+        run_command(["samtools", "view", "-b", "-o", str(path), str(sam_path)])
+        return path
+
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": name, "LN": length} for name, length in contigs],
+    }
+    with pysam.AlignmentFile(str(path), "wb", header=header):
+        pass
+    return path
+
+
+def _write_native_fake(
+    bindir: Path, name: str, posix_script: bytes, windows_script: bytes
+) -> Path:
+    if os.name == "nt":
+        launcher = bindir / f"{name}.cmd"
+        launcher.write_bytes(windows_script)
+        return launcher
+    launcher = bindir / name
+    launcher.write_bytes(posix_script)
+    launcher.chmod(0o755)
+    return launcher
 
 
 def test_check_reference_inputs_skips_admission_on_linux(
@@ -109,11 +157,129 @@ def test_qc_vcf_ignores_online_only_configured_fasta_for_reference_free_engines(
     ref.touch()
     _offline(monkeypatch, ref)
     config = tmp_path / "config.toml"
-    granite = python_tool(
+    granite = _write_native_fake(
         tmp_path,
         "granite",
-        "import pathlib, sys\n"
-        "pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_text('{}')\n",
+        b"#!/bin/sh\n"
+        b'if [ "$1" != "qcVCF" ]; then exit 2; fi\n'
+        b"shift\n"
+        b'in=""\n'
+        b'out=""\n'
+        b'ped=""\n'
+        b'has_sample=""\n'
+        b'while [ "$#" -gt 0 ]; do\n'
+        b'  case "$1" in\n'
+        b"    -i)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      in="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
+        b"    -o)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      out="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
+        b"    -p)\n"
+        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+        b'      case "$2" in -*) exit 2 ;; esac\n'
+        b'      ped="$2"\n'
+        b"      shift 2\n"
+        b"      ;;\n"
+        b"    --samples)\n"
+        b"      shift\n"
+        b'      if [ "$#" -eq 0 ] || [ -z "$1" ]; then exit 2; fi\n'
+        b'      case "$1" in -*) exit 2 ;; esac\n'
+        b'      while [ "$#" -gt 0 ]; do\n'
+        b'        case "$1" in\n'
+        b"          -i|-o|-p|--ti_tv|--het_hom|--trio_errors) break ;;\n"
+        b"          -*) exit 2 ;;\n"
+        b"          *)\n"
+        b"            has_sample=1\n"
+        b"            shift\n"
+        b"            ;;\n"
+        b"        esac\n"
+        b"      done\n"
+        b"      ;;\n"
+        b"    --ti_tv|--het_hom|--trio_errors)\n"
+        b"      shift\n"
+        b"      ;;\n"
+        b"    *)\n"
+        b"      exit 2\n"
+        b"      ;;\n"
+        b"  esac\n"
+        b"done\n"
+        b'if [ -z "$in" ] || [ -z "$out" ] || [ -z "$ped" ] || [ -z "$has_sample" ]; then exit 2; fi\n'
+        b"printf '{}' > \"$out\"\n",
+        b"@echo off\n"
+        b'if not "%~1"=="qcVCF" exit /b 2\n'
+        b"shift\n"
+        b'set "IN="\n'
+        b'set "OUT="\n'
+        b'set "PED="\n'
+        b'set "HAS_SAMPLE="\n'
+        b":loop\n"
+        b'if "%~1"=="" goto done\n'
+        b'if "%~1"=="-i" goto opt_i\n'
+        b'if "%~1"=="-o" goto opt_o\n'
+        b'if "%~1"=="-p" goto opt_p\n'
+        b'if "%~1"=="--samples" goto opt_samples\n'
+        b'if "%~1"=="--ti_tv" goto opt_flag\n'
+        b'if "%~1"=="--het_hom" goto opt_flag\n'
+        b'if "%~1"=="--trio_errors" goto opt_flag\n'
+        b"exit /b 2\n"
+        b":opt_i\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "IN=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_o\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "OUT=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_p\n"
+        b'if "%~2"=="" exit /b 2\n'
+        b'set "VAL=%~2"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "PED=%~2"\n'
+        b"shift\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":opt_samples\n"
+        b"shift\n"
+        b'if "%~1"=="" exit /b 2\n'
+        b'set "VAL=%~1"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b":sample_loop\n"
+        b'if "%~1"=="" goto done\n'
+        b'if "%~1"=="-i" goto loop\n'
+        b'if "%~1"=="-o" goto loop\n'
+        b'if "%~1"=="-p" goto loop\n'
+        b'if "%~1"=="--ti_tv" goto loop\n'
+        b'if "%~1"=="--het_hom" goto loop\n'
+        b'if "%~1"=="--trio_errors" goto loop\n'
+        b'set "VAL=%~1"\n'
+        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+        b'set "HAS_SAMPLE=1"\n'
+        b"shift\n"
+        b"goto sample_loop\n"
+        b":opt_flag\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":done\n"
+        b'if "%IN%"=="" exit /b 2\n'
+        b'if "%OUT%"=="" exit /b 2\n'
+        b'if "%PED%"=="" exit /b 2\n'
+        b'if "%HAS_SAMPLE%"=="" exit /b 2\n'
+        b'echo {}> "%OUT%"\n',
     )
     config.write_text(
         f"reference_fasta = {json.dumps(str(ref))}\n"
@@ -256,9 +422,7 @@ def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
 ) -> None:
     source = tmp_path / "consensus.fa.gz"
-    source.write_bytes(
-        bgzf_block(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n") + BGZF_EOF
-    )
+    source.write_bytes(_bgzf_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n"))
     indexes = {Path(f"{source}.fai"), Path(f"{source}.gzi")}
     for index in indexes:
         index.touch()
@@ -512,11 +676,11 @@ def test_verify_reference_fasta_refuses_sidecars_after_admission_hits_probe_boun
 ) -> None:
     library = tmp_path / "library"
     library.mkdir()
-    bam = Path(sam_to_bam(["@SQ\tSN:chr1\tLN:4"], tmp_path / "sample.bam"))
+    bam = _write_header_bam(tmp_path / "sample.bam", [("chr1", 4)])
     hidden = tmp_path / "hidden"
     hidden.mkdir()
     fasta = hidden / "ref.fa.gz"
-    fasta.write_bytes(bgzf_block(b">chr1\nACGT\n") + BGZF_EOF)
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     sidecars = {hidden / "ref.dict", hidden / "ref.fa.gz.fai", hidden / "ref.fa.gz.gzi"}
     for sidecar in sidecars:
         sidecar.touch()
@@ -561,13 +725,17 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
 ) -> None:
     genomes = tmp_path / "genomes"
     genomes.mkdir()
-    plain = genomes / "ref.fa"
-    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
-    run_command(["bgzip", str(plain)])
     fasta = genomes / "ref.fa.gz"
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     dictionary = genomes / "ref.dict"
-    run_command(["samtools", "faidx", str(fasta)])
-    run_command(["samtools", "dict", "-o", str(dictionary), str(fasta)])
+    (genomes / "ref.fa.gz.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    (genomes / "ref.fa.gz.gzi").write_bytes(struct.pack("<Q", 0))
+    dictionary.write_bytes(
+        (
+            "@HD\tVN:1.0\tSO:unsorted\n"
+            f"@SQ\tSN:chr1\tLN:4\tM5:f1f8f4bf413b16ad135722aa4591043e\tUR:{fasta.as_uri()}\n"
+        ).encode()
+    )
     sidecars = {dictionary, genomes / "ref.fa.gz.fai", genomes / "ref.fa.gz.gzi"}
     _offline(monkeypatch, *sidecars)
     params = RefVerifyParams(ref=tmp_path)
@@ -608,10 +776,8 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
 def test_ref_index_does_not_need_approval_for_indexes_it_replaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    plain = tmp_path / "ref.fa"
-    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
-    run_command(["bgzip", str(plain)])
     fasta = tmp_path / "ref.fa.gz"
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     fai, gzi, dictionary = (
         tmp_path / n for n in ("ref.fa.gz.fai", "ref.fa.gz.gzi", "ref.dict")
     )
@@ -736,19 +902,67 @@ def test_ref_dense_sa_list_estimates_without_fasta_approval(
 def dense_sa_wgse_bwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     binary = tmp_path / "bin"
     binary.mkdir()
-    python_tool(
+    caps = (
+        '{"schema_version": 1, "engine": "bwa", "engine_version": "0.7.19", '
+        '"version": "0.14.1", "cpu_available": true, "dense_sa": {"interval": 16}}'
+    )
+    _write_native_fake(
         binary,
         "wgse-bwa",
-        """\
-import json, sys
-from pathlib import Path
-if sys.argv[1] == "densify-sa":
-    Path(sys.argv[-1] + ".wgse-sa16").write_bytes(b"built")
-else:
-    print(json.dumps({"schema_version": 1, "engine": "bwa", "engine_version": "0.7.19",
-                      "version": "0.14.1", "cpu_available": True,
-                      "dense_sa": {"interval": 16}}))
-""",
+        (
+            "#!/bin/sh\n"
+            'if [ "$1" = "densify-sa" ]; then\n'
+            '  if [ "$#" -ne 6 ] || [ "$2" != "-i" ] || [ "$3" != "16" ] '
+            '|| [ "$4" != "-t" ] || [ -z "$6" ]; then exit 2; fi\n'
+            '  case "$5" in ""|*[!0-9]*) exit 2 ;; esac\n'
+            '  if [ "$5" -le 0 ]; then exit 2; fi\n'
+            '  case "$6" in -*) exit 2 ;; esac\n'
+            "  printf 'built' > \"${6}.wgse-sa16\"\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "capabilities" ] && [ "$2" = "--json" ]; then\n'
+            '  if [ "$#" -eq 2 ]; then\n'
+            f"    printf '%s\\n' '{caps}'\n"
+            "    exit 0\n"
+            "  fi\n"
+            '  if [ "$#" -eq 3 ] && [ -n "$3" ]; then\n'
+            '    case "$3" in -*) exit 2 ;; esac\n'
+            f"    printf '%s\\n' '{caps}'\n"
+            "    exit 0\n"
+            "  fi\n"
+            "fi\n"
+            "exit 2\n"
+        ).encode(),
+        (
+            "@echo off\n"
+            'if "%~1"=="densify-sa" goto densify\n'
+            'if "%~1"=="capabilities" goto caps\n'
+            "exit /b 2\n"
+            ":densify\n"
+            'if not "%~2"=="-i" exit /b 2\n'
+            'if not "%~3"=="16" exit /b 2\n'
+            'if not "%~4"=="-t" exit /b 2\n'
+            'if "%~5"=="" exit /b 2\n'
+            'for /f "delims=0123456789" %%A in ("%~5") do exit /b 2\n'
+            'for /f "delims=0" %%A in ("%~5") do goto densify_t_ok\n'
+            "exit /b 2\n"
+            ":densify_t_ok\n"
+            'if "%~6"=="" exit /b 2\n'
+            'set "IDX=%~6"\n'
+            'if "%IDX:~0,1%"=="-" exit /b 2\n'
+            'if not "%~7"=="" exit /b 2\n'
+            '<nul set /p=built> "%~6.wgse-sa16"\n'
+            "exit /b 0\n"
+            ":caps\n"
+            'if not "%~2"=="--json" exit /b 2\n'
+            'if not "%~4"=="" exit /b 2\n'
+            'if "%~3"=="" goto caps_ok\n'
+            'set "IDX=%~3"\n'
+            'if "%IDX:~0,1%"=="-" exit /b 2\n'
+            ":caps_ok\n"
+            f"echo {caps}\n"
+            "exit /b 0\n"
+        ).encode(),
     )
     monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")
 
@@ -781,6 +995,21 @@ def test_ref_dense_sa_build_requires_exact_sa_approval(
     main([*args, "--allow-online-only", str(sa)])
 
     assert target.read_bytes() == b"built"
+
+    bad_target = tmp_path / "bad_ref.fa"
+    bad_out = Path(f"{bad_target}.wgse-sa16")
+    import shutil
+    import subprocess
+
+    wgse_bwa = shutil.which("wgse-bwa")
+    assert wgse_bwa is not None
+    bad_run = subprocess.run(
+        [wgse_bwa, "densify-sa", "-i", "16", "-t", "00", str(bad_target)],
+        check=False,
+        capture_output=True,
+    )
+    assert bad_run.returncode == 2
+    assert not bad_out.exists()
 
 
 def test_ref_dense_sa_list_estimate_guards_online_only_sa_at_runtime(

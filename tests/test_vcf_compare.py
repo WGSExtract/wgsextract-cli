@@ -1,20 +1,341 @@
 """Issue #1295: local allele agreement is not genotype or reference agreement."""
 
+from __future__ import annotations
+
 import csv
 import gzip
 import hashlib
 import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    candidate = Path(cwd)
+    try:
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _run_compare_pysam_op(
+    cmd: Sequence[Any],
+    *,
+    bcftools_expected: Path | None,
+    tabix_expected: Path | None,
+    samtools_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    pysam = _get_pysam()
+    if pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    str_args: list[str] = []
+    for part in cmd[1:]:
+        raw = os.fspath(part) if isinstance(part, os.PathLike) else part
+        if not isinstance(raw, str):
+            return None
+        str_args.append(raw)
+
+    if _matches_tool(exe, bcftools_expected, path_env):
+        # Intercept `bcftools view --no-version -h <path>` only (delegate plain `-h`).
+        if (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1] == "--no-version"
+            and str_args[2] == "-h"
+        ):
+            target = str_args[3]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Intercept single-sample `bcftools view --no-version <path>`.
+        if (
+            len(str_args) == 3
+            and str_args[0] == "view"
+            and str_args[1] == "--no-version"
+        ):
+            target = str_args[2]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        if len(vf.header.samples) != 1:
+                            return None
+                        return (0, str(vf.header) + "".join(str(r) for r in vf), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Intercept `bcftools query -l <path>`.
+        if len(str_args) == 3 and str_args[0] == "query" and str_args[1] == "-l":
+            target = str_args[2]
+            if not target or target.startswith("-") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        samples = list(vf.header.samples)
+                        out = ("\n".join(samples) + "\n") if samples else ""
+                        return (0, out, "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Intercept CSI indexing on BGZF VCFs only (never `-n`/`--nrecords`/`-s`).
+        if (len(str_args) == 2 and str_args[0] == "index") or (
+            len(str_args) == 3 and str_args[0] == "index" and str_args[1] == "--csi"
+        ):
+            target = str_args[-1]
+            if (
+                not target
+                or target.startswith("-")
+                or not target.endswith((".vcf.gz", ".vcf.bgz"))
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or Path(f"{target}.csi").exists()
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.tabix_index(target, preset="vcf", csi=True, force=False)
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+        return None
+
+    if _matches_tool(exe, tabix_expected, path_env):
+        if (len(str_args) == 4 and str_args[:3] == ["-f", "-p", "vcf"]) or (
+            len(str_args) == 3 and str_args[:2] == ["-p", "vcf"]
+        ):
+            force = str_args[0] == "-f"
+            target = str_args[-1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or (not force and Path(f"{target}.tbi").exists())
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.tabix_index(target, preset="vcf", force=force)
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+        return None
+
+    if _matches_tool(exe, samtools_expected, path_env):
+        if len(str_args) == 2 and str_args[0] == "faidx":
+            target = str_args[1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or is_bgzf(target)
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.faidx(target)
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_compare_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    from tests.vcf_pipeline_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
+    bcftools_expected = _resolve_pinned_tool("bcftools")
+    tabix_expected = _resolve_pinned_tool("tabix")
+    samtools_expected = _resolve_pinned_tool("samtools")
+    trusted: list[Any] = []
+    if _get_pysam() is not None and (
+        bcftools_expected or tabix_expected or samtools_expected
+    ):
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[Any],
+            *,
+            new_group: bool = True,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if (
+                factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
+                and isinstance(command, Sequence)
+                and not isinstance(command, (str, bytes))
+                and len(command) >= 3
+                and isinstance(command[0], str)
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stderr") != subprocess.STDOUT
+                and _same_cwd(kwargs.get("cwd"))
+            ):
+                env = kwargs.get("env")
+                if isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
+                    result = _run_compare_pysam_op(
+                        command,
+                        bcftools_expected=bcftools_expected,
+                        tabix_expected=tabix_expected,
+                        samtools_expected=samtools_expected,
+                        path_env=env["PATH"],
+                    )
+                    if result is not None:
+                        rc, out_text, err_text = result
+                        is_text = bool(
+                            kwargs.get("text")
+                            or kwargs.get("universal_newlines")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
+                        stdout_stream, stdout_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            out_text,
+                            text=is_text,
+                            fallback_stream=sys.stdout,
+                        )
+                        stderr_stream, stderr_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            err_text,
+                            text=is_text,
+                            fallback_stream=sys.stderr,
+                        )
+                        return _ContextCompletedProcess(
+                            [str(part) for part in command],
+                            rc,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream,
+                            stdout_data=stdout_data,
+                            stderr_data=stderr_data,
+                        )
+            return prev_spawn(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        trusted.append(_spawn)
+
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
+    )
 
 
 def _vcf(path, records, *, chrom="chr1", length=80, metadata="", samples=("NA",)):
@@ -323,7 +644,7 @@ def test_compare_1295_unverified_override_does_not_bypass_known_mismatch(tmp_pat
 def test_compare_1295_bed_is_applied_after_left_alignment(tmp_path):
     ref = tmp_path / "reference.fa"
     seq = "C" + "A" * 79
-    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
     run_command(["samtools", "faidx", ref])
     md5 = hashlib.md5(seq.encode()).hexdigest()
     a = _vcf(tmp_path / "shifted.vcf", ["7\t.\tAA\tA\t.\tPASS\t.\tGT\t0/1"])
@@ -377,7 +698,7 @@ def test_compare_1295_bed_is_applied_after_left_alignment(tmp_path):
 
 def test_compare_1582_atomizes_mnps_without_losing_original_dosage(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\nCAAAAAAA" + "AC" * 36 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\nCAAAAAAA" + "AC" * 36 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     build = "##reference=GRCh38\n"
     a = _vcf(
@@ -444,7 +765,7 @@ def test_compare_1582_atomizes_mnps_without_losing_original_dosage(tmp_path):
 
 def test_compare_1582_does_not_carry_primitives_from_uncalled_alts(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\n" + "AC" * 40 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\n" + "AC" * 40 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     a = _vcf(tmp_path / "a.vcf", ["9\t.\tAC\tG,GTC\t.\tPASS\t.\tGT\t0/1"])
     b = _vcf(tmp_path / "b.vcf", ["9\t.\tA\tAT\t.\tPASS\t.\tGT\t0/1"])
@@ -523,7 +844,7 @@ def test_compare_1582_partition_vcfs_follow_observed_pairs(callsets, tmp_path):
 
 def test_compare_1582_atomized_sites_use_intact_gvcf_blocks(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\n" + "AC" * 40 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\n" + "AC" * 40 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     build = "##reference=GRCh38\n"
     a = _vcf(tmp_path / "a.vcf", ["9\t.\tAC\tGT\t.\tPASS\t.\tGT\t0/1"], metadata=build)
@@ -614,7 +935,7 @@ def test_compare_1295_nway_parquet_excludes_conflicting_duplicates_from_support(
 def test_compare_1295_gvcf_scopes_normalized_insertion_with_adjacent_base(tmp_path):
     seq = "A" * 80
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
     run_command(["samtools", "faidx", ref])
     first = _vcf(tmp_path / "a.vcf", ["10\t.\tA\tAT\t.\tPASS\t.\tGT\t0/1"])
     second = _vcf(
@@ -647,7 +968,7 @@ def test_compare_1295_gvcf_scopes_normalized_insertion_with_adjacent_base(tmp_pa
 
 def test_compare_1295_missing_gzi_does_not_modify_input_reference(tmp_path):
     fasta = tmp_path / "reference.fa"
-    fasta.write_text(">chr1\n" + "A" * 80 + "\n", encoding="utf-8", newline="\n")
+    fasta.write_bytes((">chr1\n" + "A" * 80 + "\n").encode("ascii"))
     ref = tmp_path / "reference.fasta.bgzf"
     with ref.open("wb") as compressed:
         run_command(["bgzip", "-c", fasta], stdout=compressed)
