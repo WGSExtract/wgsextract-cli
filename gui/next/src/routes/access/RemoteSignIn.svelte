@@ -82,7 +82,7 @@
 
 <style>
   .remote-signin-shell {
-    min-height: 100dvh;
+    min-height: calc(100dvh - var(--dev-build-bar-height, 0px));
     display: grid;
     place-items: center;
     padding: 20px 16px;

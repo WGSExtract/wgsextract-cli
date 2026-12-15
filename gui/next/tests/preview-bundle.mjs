@@ -75,6 +75,7 @@ export function previewBundlePath(root) {
     "package.json",
     "package-lock.json",
     "node_modules/.package-lock.json",
+    "scripts/dev-build-info.mjs",
     "scripts/locale-catalogues.mjs",
     "scripts/dev.mjs",
   ]) {
@@ -137,6 +138,7 @@ export function pruneStaleBundleDirs(root, currentBundleDir, { force = false } =
 async function runBundleBuild(root, outDir, signal) {
   const child = spawn(process.execPath, ["scripts/dev.mjs", "--build-test-bundle", "--bundle-dir", outDir], {
     cwd: root,
+    env: { ...process.env, WGSE_DEV_BUILD: "0" },
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import App from "./App.svelte";
+  import DevBuildBar from "./components/DevBuildBar.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import RemoteSignIn from "./routes/access/RemoteSignIn.svelte";
   import {
@@ -127,3 +128,4 @@
 {:else}
   <RemoteSignIn {hostName} {reason} onSignedIn={signedIn} />
 {/if}
+<DevBuildBar />
