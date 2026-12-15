@@ -496,6 +496,12 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             uncertainty: [],
           }),
           onStart: (op, body, request) => {
+            if (op !== "info/chip") {
+              return {
+                status: 409,
+                json: { code: "file_online_only", error: "23andme_v5.zip is stored online only." },
+              };
+            }
             const id = request.headers()["x-wgse-job-id"] || "chip-online-job";
             const params = new URL(request.url()).searchParams;
             startApprovals.push({
