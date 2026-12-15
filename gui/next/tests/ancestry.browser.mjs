@@ -1541,7 +1541,15 @@ test(
       size_bytes: 500,
       status: "ready",
     };
-    const person = { id: "byron", name: "Byron", files: [file] };
+    const longFile = {
+      id: "byron-long-cram",
+      location: "/data/byron-long.cram",
+      name: "byron-long.cram",
+      kind: "CRAM",
+      size_bytes: 500,
+      status: "ready",
+    };
+    const person = { id: "byron", name: "Byron", files: [file, longFile] };
     const yJob = {
       id: "byron-y",
       op: "lineage/y",
@@ -1562,6 +1570,18 @@ test(
         },
       },
     };
+    const longYCall = "R1b1a1b1a1a2c1a1a1a1a1a1_BY3269_A10683_FT98765";
+    const longYJob = {
+      id: "byron-long-y",
+      op: "lineage/y",
+      status: "succeeded",
+      result: {
+        metrics: {
+          haplogroup: longYCall,
+          haplogroup_marker: "BY3269",
+        },
+      },
+    };
     const mtJob = {
       id: "byron-mt",
       op: "lineage/mt",
@@ -1576,17 +1596,22 @@ test(
     await page.route("**/v1/library?include_unlisted=1", (route) =>
       route.fulfill({ json: { people: [person], unassigned: [] } })
     );
-    await page.route("**/v1/jobs?source=*", (route) =>
-      route.fulfill({
-        json: {
-          jobs: [
-            { id: yJob.id, op: yJob.op, status: yJob.status },
-            { id: mtJob.id, op: mtJob.op, status: mtJob.status },
-          ],
-        },
-      })
-    );
+    await page.route("**/v1/jobs?source=*", (route) => {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      const jobs =
+        source === longFile.location
+          ? [
+              { id: longYJob.id, op: longYJob.op, status: longYJob.status },
+              { id: mtJob.id, op: mtJob.op, status: mtJob.status },
+            ]
+          : [
+              { id: yJob.id, op: yJob.op, status: yJob.status },
+              { id: mtJob.id, op: mtJob.op, status: mtJob.status },
+            ];
+      return route.fulfill({ json: { jobs } });
+    });
     await page.route(`**/v1/jobs/${yJob.id}`, (route) => route.fulfill({ json: yJob }));
+    await page.route(`**/v1/jobs/${longYJob.id}`, (route) => route.fulfill({ json: longYJob }));
     await page.route(`**/v1/jobs/${mtJob.id}`, (route) => route.fulfill({ json: mtJob }));
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
@@ -1700,7 +1725,8 @@ test(
     await yCard.getByText("Marker evidence", { exact: true }).click();
     await yCard.getByText(/Supported by 530 derived markers/).waitFor();
 
-    // 4. Footer controls: View saved lineage result + Run again reveals quiet secondary button.
+    // 4. Footer controls: View saved lineage result + Run again reveals quiet secondary button,
+    // and subgrid keeps both cards' footer top borders aligned even when footer heights differ.
     await yCard.getByRole("link", { name: "View saved lineage result", exact: true }).waitFor();
     await mtCard.getByRole("link", { name: "View saved lineage result", exact: true }).waitFor();
     await yCard.getByText("Run again", { exact: true }).click();
@@ -1710,6 +1736,26 @@ test(
       await rerunButton.getAttribute("data-kind"),
       null,
       "Run lineage again must not use primary button style"
+    );
+    const expandedFooters = await page.evaluate(() => {
+      const yFooter = document.querySelector('.lineage[data-line="y"] .lineage-footer');
+      const mtFooter = document.querySelector('.lineage[data-line="mt"] .lineage-footer');
+      const yRunBody = yFooter.querySelector(".lineage-run-body").getBoundingClientRect();
+      const mtLink = mtFooter.querySelector("a.ui-button").getBoundingClientRect();
+      return {
+        yTop: yFooter.getBoundingClientRect().top,
+        mtTop: mtFooter.getBoundingClientRect().top,
+        yContentBottom: yRunBody.bottom,
+        mtContentBottom: mtLink.bottom,
+      };
+    });
+    assert.ok(
+      expandedFooters.yContentBottom > expandedFooters.mtContentBottom + 20,
+      "expected expanded Paternal footer content to be taller than collapsed Maternal footer"
+    );
+    assert.ok(
+      Math.abs(expandedFooters.yTop - expandedFooters.mtTop) <= 1,
+      `expected aligned footer top borders with unequal footer content: y=${expandedFooters.yTop}, mt=${expandedFooters.mtTop}`
     );
 
     // Capture desktop screenshots for light & dark themes, plus verify single-column mobile layout (< 700px).
@@ -1727,17 +1773,64 @@ test(
       const y = document.querySelector('.lineage[data-line="y"]');
       const mt = document.querySelector('.lineage[data-line="mt"]');
       const mtStyle = globalThis.getComputedStyle(mt);
+      const summaryBox = y.querySelector(".lineage-footer > .lineage-run > summary").getBoundingClientRect();
       return {
         yRect: y.getBoundingClientRect(),
         mtRect: mt.getBoundingClientRect(),
         mtBorderTopWidth: parseFloat(mtStyle.borderTopWidth),
         mtBorderLeftWidth: parseFloat(mtStyle.borderLeftWidth),
+        summaryHeight: summaryBox.height,
       };
     });
     assert.ok(mobile.mtRect.top >= mobile.yRect.bottom - 1, "expected stacked single-column layout below 700px");
     assert.ok(mobile.mtBorderTopWidth >= 1, "expected horizontal divider on narrow mobile");
     assert.equal(mobile.mtBorderLeftWidth, 0, "expected no vertical divider on narrow mobile");
+    assert.ok(
+      mobile.summaryHeight >= 44,
+      `expected Run again summary touch target >= 44px at 390px viewport, got ${mobile.summaryHeight}`
+    );
     await assertMainFits(page);
     await capture(page, "lineage-mobile", directory);
+
+    // 5. Unbroken long Y call wider than a 390px card wraps onto multiple lines without horizontal overflow.
+    await gotoAndLoadSavedResults(page, `${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(longFile.id)}`, {
+      ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Byron" }).waitFor(),
+    });
+    await yCard.getByText(longYCall, { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
+    const longWrap = await page.evaluate(() => {
+      const card = document.querySelector('.lineage[data-line="y"]');
+      const call = card.querySelector(".lineage-call > strong");
+      const style = globalThis.getComputedStyle(call);
+      const lineHeight = parseFloat(style.lineHeight);
+      const cardRect = card.getBoundingClientRect();
+      const callRect = call.getBoundingClientRect();
+      return {
+        singleLineHeight: lineHeight * 1.4,
+        callHeight: callRect.height,
+        callScrollWidth: call.scrollWidth,
+        callClientWidth: call.clientWidth,
+        cardScrollWidth: card.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        callRight: callRect.right,
+        cardRight: cardRect.right,
+      };
+    });
+    assert.ok(
+      longWrap.callHeight > longWrap.singleLineHeight,
+      `expected unbroken long Y call to wrap onto multiple lines: height=${longWrap.callHeight}, singleLine=${longWrap.singleLineHeight}`
+    );
+    assert.ok(
+      longWrap.callScrollWidth <= longWrap.callClientWidth,
+      `expected long Y call scrollWidth <= clientWidth: ${longWrap.callScrollWidth} > ${longWrap.callClientWidth}`
+    );
+    assert.ok(
+      longWrap.cardScrollWidth <= longWrap.cardClientWidth,
+      `expected lineage card scrollWidth <= clientWidth: ${longWrap.cardScrollWidth} > ${longWrap.cardClientWidth}`
+    );
+    assert.ok(
+      longWrap.callRight <= longWrap.cardRight + 1,
+      `expected long Y call right edge inside card: ${longWrap.callRight} > ${longWrap.cardRight}`
+    );
+    await assertMainFits(page);
   }
 );
