@@ -80,12 +80,31 @@ export function resolveArtifactActions({
   ];
 }
 
+const GENERIC_HTTP_ERRORS = new Set([
+  "bad request",
+  "unauthorized",
+  "forbidden",
+  "not found",
+  "conflict",
+  "unprocessable entity",
+  "internal server error",
+  "service unavailable",
+]);
+
+function meaningfulErrorText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || GENERIC_HTTP_ERRORS.has(trimmed.toLowerCase())) return undefined;
+  return trimmed;
+}
+
 export function extractFileActionError(body: unknown): string | undefined {
   if (!isRecord(body)) return undefined;
-  if (typeof body.error === "string" && body.error.trim()) return body.error.trim();
-  if (isRecord(body.error) && typeof body.error.message === "string" && body.error.message.trim()) {
-    return body.error.message.trim();
+  const direct = meaningfulErrorText(body.error);
+  if (direct) return direct;
+  if (isRecord(body.error)) {
+    const nested = meaningfulErrorText(body.error.message);
+    if (nested) return nested;
   }
-  if (typeof body.message === "string" && body.message.trim()) return body.message.trim();
-  return undefined;
+  return meaningfulErrorText(body.message);
 }

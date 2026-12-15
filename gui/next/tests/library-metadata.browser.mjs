@@ -745,7 +745,7 @@ test(
     await rawRow.getByText("MICROARRAY", { exact: true }).waitFor(); // locator-guard: dynamic — fixture file format tag
     await rawRow.getByText("Lab original", { exact: true }).waitFor();
     await rawRow.getByText("Ready", { exact: true }).waitFor();
-    await rawRow.getByRole("button", { name: `Open: ${rawName}`, exact: true }).waitFor();
+    await rawRow.getByRole("button", { name: `Download: ${rawName}`, exact: true }).waitFor();
     await rawRow.getByRole("link", { name: "Estimate Mixture", exact: true }).waitFor();
 
     for (const viewport of [
@@ -788,7 +788,6 @@ test(
     // Unified overflow menu exposes both transfer actions and library management actions.
     await page.setViewportSize({ width: 1280, height: 800 });
     await rawRow.getByLabel(`Actions for ${rawName}`, { exact: true }).click();
-    await rawRow.getByRole("button", { name: "Download", exact: true }).waitFor();
     await rawRow.getByRole("button", { name: "Show in folder", exact: true }).waitFor();
     await rawRow.getByRole("button", { name: "Mark as generated", exact: true }).waitFor();
     await rawRow.getByRole("button", { name: /^Unlist/ }).waitFor();

@@ -1678,7 +1678,8 @@ def test_prepare_public_download_analysis_isolates_distinct_launches_without_pla
     ref_lib.mkdir()
     cfg = tmp_path / "config.toml"
     cfg.write_text(
-        f'reference_library = "{ref_lib}"\noutput_directory = "{out_root}"\n',
+        f"reference_library = {json.dumps(str(ref_lib))}\n"
+        f"output_directory = {json.dumps(str(out_root))}\n",
         encoding="utf-8",
     )
     sample = tmp_path / "byron.vcf"

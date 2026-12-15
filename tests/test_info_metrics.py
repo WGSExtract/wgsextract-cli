@@ -131,7 +131,7 @@ def _field(text: str, label: str) -> str:
 def _table(path, outdir: Path) -> dict[str, list[str]]:
     rows = csv.reader(io.StringIO(_info(path, "--detailed", "--csv", outdir=outdir)))
     next(rows)
-    return {row[0]: row[1:] for row in rows}
+    return {row[0]: row[1:] for row in rows if row}
 
 
 @pytest.fixture

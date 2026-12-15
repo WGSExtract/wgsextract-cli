@@ -61,22 +61,20 @@
                 decisionDiag?.repair && canInlineRepair(decisionDiag.repair) ? decisionDiag.repair : undefined}
               <li>
                 <span class="filename">{item.label}</span>
-                {#if decisionDiag}
+                {#if decisionDiag && inlineRepair}
                   <FailureNotice
                     diagnostic={decisionDiag}
                     fallback={item.eligibility.kind === "decision" ? item.eligibility.reason : undefined}
                     inline
-                    actions={inlineRepair ? repairAction : undefined}
+                    actions={repairAction}
                   />
                   {#snippet repairAction()}
-                    {#if inlineRepair}
-                      <InlineRepairAction
-                        repair={inlineRepair}
-                        code={decisionDiag.code}
-                        origin={{ surface: "batch", people: item.person ? [item.person.name] : undefined }}
-                        primary
-                      />
-                    {/if}
+                    <InlineRepairAction
+                      repair={inlineRepair}
+                      code={decisionDiag.code}
+                      origin={{ surface: "batch", people: item.person ? [item.person.name] : undefined }}
+                      primary
+                    />
                   {/snippet}
                 {:else}
                   <span>
