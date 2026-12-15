@@ -1,14 +1,46 @@
+import shlex
 import sys
 import time
 from contextlib import suppress
+from pathlib import Path
 from unittest.mock import Mock
 
 import psutil
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import keep_awake as awake
+from wgsextract_cli.core import process_registry
+
+
+def _write_tiny_y_bam(bam_path: Path) -> str:
+    try:
+        import pysam
+    except ImportError:
+        return sam_to_bam(
+            ["@SQ\tSN:chrY\tLN:10", "read\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"],
+            bam_path,
+        )
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chrY", "LN": 10}],
+    }
+    with pysam.AlignmentFile(str(bam_path), "wb", header=header) as writer:
+        seg = pysam.AlignedSegment(writer.header)
+        seg.query_name = "read"
+        seg.flag = 0
+        seg.reference_id = 0
+        seg.reference_start = 0
+        seg.mapping_quality = 60
+        seg.cigar = ((0, 1),)
+        seg.query_sequence = "A"
+        seg.query_qualities = pysam.qualitystring_to_array("I")
+        writer.write(seg)
+    pysam.index(str(bam_path))
+    return str(bam_path)
 
 
 def test_disabled_does_not_probe_or_launch(monkeypatch):
@@ -25,20 +57,57 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
     tmp_path, monkeypatch, platform
 ):
     pids = tmp_path / "pids"
-    child = (
-        "import os, signal, sys, time; from pathlib import Path; "
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-        f"p = Path({str(pids)!r}); "
-        "p.with_suffix('.new').write_text(sys.argv[1] + ' ' + str(os.getpid())); "
-        "p.with_suffix('.new').replace(p); time.sleep(60)"
-    )
     name = "systemd-inhibit" if platform == "linux" else "caffeinate"
-    helper = python_tool(
-        tmp_path,
-        name,
-        "import os, subprocess, sys\n"
-        f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())])\n",
+    if platform == "linux":
+        arg_check = (
+            '[ "$#" -ge 5 ] '
+            '&& [ "$1" = "--what=idle:sleep" ] '
+            '&& [ "$2" = "--who=wgsextract" ] '
+            '&& [ "$4" = "--mode=block" ] '
+            "|| exit 2\n"
+        )
+    else:
+        arg_check = (
+            '[ "$#" -eq 3 ] '
+            '&& [ "$1" = "-i" ] '
+            '&& [ "$2" = "-w" ] '
+            '&& [ "$3" -ge 2 ] 2>/dev/null '
+            '&& [ "$3" -le 2147483647 ] 2>/dev/null '
+            "|| exit 2\n"
+        )
+    helper = tmp_path / name
+    helper.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"{arg_check}"
+        "trap '' TERM\n"
+        "sleep 60 </dev/null >/dev/null 2>&1 &\n"
+        "child_pid=$!\n"
+        f"pids={shlex.quote(str(pids))}\n"
+        'printf "%s %s\\n" "$$" "$child_pid" > "${pids}.new"\n'
+        'mv "${pids}.new" "$pids"\n',
+        encoding="utf-8",
     )
+    helper.chmod(0o755)
+
+    real_time = process_registry.time
+    grace_polls = 0
+    virtual_offset = 0.0
+
+    class _FastGraceTime:
+        def monotonic(self) -> float:
+            return real_time.monotonic() + virtual_offset
+
+        def sleep(self, seconds: float) -> None:
+            nonlocal grace_polls, virtual_offset
+            # Run two short real polls so SIGTERM is delivered and confirmed
+            # ignored before advancing past the 0.5 s grace window into SIGKILL.
+            real_time.sleep(min(seconds, 0.005))
+            grace_polls += 1
+            if grace_polls == 2:
+                virtual_offset = 0.5
+
+    monkeypatch.setattr(process_registry, "time", _FastGraceTime())
     monkeypatch.setattr(awake.sys, "platform", platform)
     monkeypatch.setattr(
         awake.shutil, "which", lambda tool: str(helper) if tool == name else None
@@ -46,9 +115,10 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
     with pytest.raises(RuntimeError, match="command failed"), awake.keep_awake(True):
         deadline = time.monotonic() + 10
         while not pids.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
+            time.sleep(0.002)
         helper_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
         raise RuntimeError("command failed")
+    assert grace_polls >= 2
     assert not psutil.pid_exists(helper_pid)
     with suppress(psutil.NoSuchProcess):
         process = psutil.Process(child_pid)
@@ -56,7 +126,7 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
             terminated = {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
             deadline = time.monotonic() + 2
             while process.status() not in terminated and time.monotonic() < deadline:
-                time.sleep(0.01)
+                time.sleep(0.002)
             assert process.status() in terminated
         finally:
             with suppress(psutil.NoSuchProcess):
@@ -99,6 +169,7 @@ def test_config_and_run_specific_disable_override(monkeypatch):
     from tests.cli_helpers import parse_wgsextract
     from wgsextract_cli.core.config import settings
 
+    install_cached_build_parser(monkeypatch)
     monkeypatch.setitem(settings, "keep_awake", True)
     args, _ = parse_wgsextract("reads", "extract", "--region", "y")
     assert args.keep_awake is True
@@ -109,13 +180,12 @@ def test_config_and_run_specific_disable_override(monkeypatch):
 
 
 @needs_htslib
-def test_tiny_extract_succeeds_with_unavailable_inhibitor(tmp_path, monkeypatch):
-    from wgsextract_cli.main import main
-
-    bam = sam_to_bam(
-        ["@SQ\tSN:chrY\tLN:10", "read\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"],
-        tmp_path / "tiny.bam",
-    )
+def test_tiny_extract_succeeds_with_unavailable_inhibitor(
+    tmp_path, monkeypatch, reuse_tool_versions
+):
+    del reuse_tool_versions
+    install_cached_build_parser(monkeypatch)
+    bam = _write_tiny_y_bam(tmp_path / "tiny.bam")
     original_which = awake.shutil.which
     monkeypatch.setattr(
         awake.shutil,
@@ -125,7 +195,7 @@ def test_tiny_extract_succeeds_with_unavailable_inhibitor(tmp_path, monkeypatch)
         ),
     )
     # Only the inhibitor launch is unavailable; actual samtools still executes.
-    main(
+    code, _stdout, stderr = run_cli_in_process(
         [
             "reads",
             "extract",
@@ -140,4 +210,5 @@ def test_tiny_extract_succeeds_with_unavailable_inhibitor(tmp_path, monkeypatch)
             "2",
         ]
     )
+    assert code == 0, stderr
     assert (tmp_path / "o" / "tiny_Y.bam").is_file()
