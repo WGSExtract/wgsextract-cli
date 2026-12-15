@@ -15,6 +15,7 @@ from scripts.ci_bugfix_verdict import (
     combine_test_runs,
     evaluate_red_green,
     parse_junit,
+    parse_junit_runner_errors,
 )
 
 CI_POLICY = True
@@ -35,6 +36,103 @@ def test_2290_parse_junit_keeps_fixture_errors_that_mention_collection(
     _, failed, _, collection_errors = parse_junit(report)
     assert failed == {("tests.test_pool", "test_pool")}
     assert not collection_errors
+
+
+def test_2290_parse_junit_excludes_xdist_worker_crash_from_red_and_fails_as_parent_error(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "crash.xml"
+    report.write_text(
+        "<testsuite>"
+        '<testcase classname="tests.test_ok" name="test_ok"/>'
+        '<testcase classname="tests.test_crash0" name="test_boom">'
+        '<error message="failed on setup with &quot;worker &#x27;gw0&#x27; crashed while running &#x27;tests/test_crash0.py::test_boom&#x27;&quot;">'
+        "worker 'gw0' crashed while running 'tests/test_crash0.py::test_boom'"
+        "</error></testcase>"
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    passed, failed, skipped, collection_errors = parse_junit(report)
+    assert passed == {("tests.test_ok", "test_ok")}
+    assert not failed
+    assert not skipped
+    assert not collection_errors
+
+    runner_errors = parse_junit_runner_errors(
+        report,
+        stdout="[gw0] node down: Not properly terminated\n",
+    )
+    assert len(runner_errors) == 2
+    assert any("crashed while running" in err for err in runner_errors)
+    assert "[gw0] node down: Not properly terminated" in runner_errors
+
+    head = _run(
+        passed={("tests.test_ok", "test_ok"), ("tests.test_crash0", "test_boom")}
+    )
+    parent = ReplayRunResult(
+        passed=passed,
+        failed=failed,
+        skipped=skipped,
+        collection_errors=collection_errors,
+        exit_code=1,
+        timed_out=False,
+        runner_errors=runner_errors,
+    )
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["tests/test_crash0.py", "tests/test_ok.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert (verdict.outcome, verdict.classification) == ("fail", "parent-error")
+    assert verdict.red_tests == ()
+
+    # A crashed parent worker must still return parent-error even alongside a failing sibling.
+    mixed_head = _run(
+        passed={
+            ("tests.test_ok", "test_ok"),
+            ("tests.test_sib", "test_sib"),
+            ("tests.test_crash0", "test_boom"),
+        }
+    )
+    mixed_parent = ReplayRunResult(
+        passed=passed,
+        failed=frozenset({("tests.test_sib", "test_sib")}),
+        skipped=skipped,
+        collection_errors=collection_errors,
+        exit_code=1,
+        timed_out=False,
+        runner_errors=runner_errors,
+    )
+    mixed_verdict = evaluate_red_green(
+        mixed_head,
+        mixed_parent,
+        targets=["tests/test_crash0.py", "tests/test_sib.py", "tests/test_ok.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert (mixed_verdict.outcome, mixed_verdict.classification) == (
+        "fail",
+        "parent-error",
+    )
+    assert mixed_verdict.red_tests == ()
+
+    crashed_head = ReplayRunResult(
+        passed=passed,
+        failed=frozenset(),
+        skipped=frozenset(),
+        collection_errors=(),
+        exit_code=1,
+        timed_out=False,
+        runner_errors=runner_errors,
+    )
+    assert not crashed_head.passed_cleanly
+    head_verdict = evaluate_red_green(
+        crashed_head, None, targets=["tests/test_crash0.py"], parent_sha=PARENT_SHA
+    )
+    assert (head_verdict.outcome, head_verdict.classification) == (
+        "fail",
+        "head-failed",
+    )
 
 
 def _run(
@@ -460,3 +558,44 @@ def test_2607_parse_node_report_preserves_per_frame_file_identity() -> None:
     )
     assert not verdict.passed
     assert verdict.classification == "green-green"
+
+
+def test_2709_head_failed_verdict_includes_failure_and_output_diagnostics() -> None:
+    failed_head = ReplayRunResult(
+        passed=frozenset(),
+        failed=frozenset({("tests.test_calc", "test_cases")}),
+        skipped=frozenset(),
+        collection_errors=(("", "tests.test_broken", "ImportError: no demo"),),
+        exit_code=2,
+        timed_out=False,
+        stdout="FAILED tests/test_calc.py::test_cases",
+        stderr="ERROR: unrecognized arguments: --bogus",
+    )
+    verdict = evaluate_red_green(
+        failed_head,
+        None,
+        targets=["tests/test_calc.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert verdict.classification == "head-failed"
+    assert "tests.test_calc::test_cases" in verdict.summary
+    assert "ImportError: no demo" in verdict.summary
+    assert "unrecognized arguments: --bogus" in verdict.summary
+
+    timed_out_head = ReplayRunResult(
+        passed=frozenset(),
+        failed=frozenset(),
+        skipped=frozenset(),
+        collection_errors=(),
+        exit_code=-1,
+        timed_out=True,
+        stderr="collecting tests...",
+    )
+    timeout_verdict = evaluate_red_green(
+        timed_out_head,
+        None,
+        targets=["tests/test_calc.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert timeout_verdict.classification == "head-failed"
+    assert "collecting tests..." in timeout_verdict.summary
