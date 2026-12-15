@@ -597,6 +597,7 @@ type JobRecord struct {
 	ServerPID           int               `json:"server_pid"`
 	ConversionSignature *string           `json:"conversion_signature,omitempty"`
 	BatchMember         bool              `json:"batch_member,omitempty"`
+	IsolatedOutdir      bool              `json:"isolated_outdir,omitempty"`
 	Invocation          *JobInvocation    `json:"invocation,omitempty"`
 	Origin              *JobOrigin        `json:"origin,omitempty"`
 
@@ -817,6 +818,7 @@ func (s *JobSnapshot) Done() bool             { return s.rec.Done() }
 func (s *JobSnapshot) IsDownload() bool       { return s.rec.IsDownload() }
 func (s *JobSnapshot) Card() *bool            { return cloneBoolPtr(s.rec.Card) }
 func (s *JobSnapshot) Origin() *JobOrigin     { return s.rec.Origin.Clone() }
+func (s *JobSnapshot) IsolatedOutdir() bool   { return s.rec.IsolatedOutdir }
 func (s *JobSnapshot) Error() *JobError       { return s.rec.Error.Clone() }
 func (s *JobSnapshot) ExitCode() *int         { return cloneIntPtr(s.rec.ExitCode) }
 func (s *JobSnapshot) Params() map[string]any { return cloneMap(s.rec.Params) }

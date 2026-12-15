@@ -1454,3 +1454,457 @@ def test_run_serve_loop_clears_catalog_allowlist_cache_between_requests(
     out = io.StringIO()
     assert plan_helper.run_serve_loop(io.StringIO(req), out) == 0
     assert sentinel not in library_mygenomes._ALLOWED_CACHE
+
+
+@pytest.mark.parametrize(
+    ("op", "surface", "expected_prefix"),
+    [
+        ("lineage/y", "person", "ancestry"),
+        ("lineage/mt", "person", "ancestry"),
+        ("lineage/y-str", "person", "ancestry"),
+        ("ancestry/admixture", "person", "ancestry"),
+        ("ancestry/relate", "tools", "relate"),
+        ("extract/hirisplex-s", "tools", "hirisplex"),
+        ("lineage/y", "tools", "ancestry"),
+        ("lineage/mt", "api", "ancestry"),
+        ("lineage/y", None, "ancestry"),
+    ],
+)
+def test_prepare_and_estimate_isolate_lineage_and_fixed_filename_ops_across_surfaces(
+    tmp_path: Path,
+    op: str,
+    surface: str | None,
+    expected_prefix: str,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    sample = tmp_path / "byron.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tbyron\n",
+        encoding="utf-8",
+    )
+    second = tmp_path / "ken.vcf"
+    second.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tken\n",
+        encoding="utf-8",
+    )
+    job_id = "11111111-2222-4333-8444-555555555555"
+    params: dict[str, object] = (
+        {"inputs": [str(sample), str(second)]}
+        if op == "ancestry/relate"
+        else {"input": str(sample)}
+    )
+    origin = {"surface": surface} if surface is not None else None
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "default_outdir": str(out_root),
+        "network": "off",
+    }
+
+    prep = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": op,
+            "params": params,
+            "job_id": job_id,
+            **({"origin": origin} if origin is not None else {}),
+            "context": ctx,
+        }
+    )
+    assert prep["ok"] is True, prep
+    expected_dir = str((out_root / f"{expected_prefix}-{job_id}").resolve())
+    assert prep["data"]["outdir"] == expected_dir
+    assert prep["data"]["params"]["outdir"] == expected_dir
+    assert prep["data"].get("isolated_outdir") is True
+
+    # Explicit outdir must remain untouched (even if named like an isolated dir).
+    explicit_out = tmp_path / "chosen" / f"{expected_prefix}-{job_id}"
+    explicit_out.mkdir(parents=True)
+    explicit = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": op,
+            "params": {**params, "outdir": str(explicit_out)},
+            "job_id": job_id,
+            **({"origin": origin} if origin is not None else {}),
+            "context": ctx,
+        }
+    )
+    assert explicit["ok"] is True, explicit
+    assert explicit["data"]["outdir"] == str(explicit_out.resolve())
+    assert not explicit["data"].get("isolated_outdir")
+
+
+def test_prepare_analysis_batch_isolates_members_when_outdir_omitted(
+    tmp_path: Path,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    byron = tmp_path / "byron.vcf"
+    ladan = tmp_path / "ladan.vcf"
+    header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts\n"
+    byron.write_text(header, encoding="utf-8")
+    ladan.write_text(header, encoding="utf-8")
+    id_a = "aaaaaaaa-1111-4111-8111-111111111111"
+    id_b = "bbbbbbbb-2222-4222-8222-222222222222"
+
+    resp = plan_helper.handle_request(
+        {
+            "action": "prepare_analysis_batch",
+            "body": {
+                "op": "lineage/mt",
+                "jobs": [
+                    {"id": id_a, "params": {"input": str(byron)}},
+                    {"id": id_b, "params": {"input": str(ladan)}},
+                ],
+            },
+            "context": {
+                "allowed": [str(tmp_path)],
+                "default_outdir": str(out_root),
+                "network": "off",
+            },
+        }
+    )
+    assert resp["ok"] is True, resp
+    by_id = {m["id"]: m["outdir"] for m in resp["data"]["members"]}
+    assert by_id[id_a] == str((out_root / f"batch-{id_a}").resolve())
+    assert by_id[id_b] == str((out_root / f"batch-{id_b}").resolve())
+    assert by_id[id_a] != by_id[id_b]
+
+
+def test_estimate_and_prepare_match_isolation_explicit_outdir_and_folder_scope(
+    tmp_path: Path,
+) -> None:
+    allowed_root = tmp_path / "allowed"
+    allowed_root.mkdir()
+    out_root = allowed_root / "output"
+    out_root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sample = allowed_root / "byron.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tbyron\n",
+        encoding="utf-8",
+    )
+    job_id = "33333333-4444-4555-8666-777777777777"
+    ctx = {
+        "allowed": [str(allowed_root)],
+        "default_outdir": str(out_root),
+        "network": "off",
+    }
+
+    est = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "lineage/y",
+            "params": {"input": str(sample)},
+            "job_id": job_id,
+            "origin": {"surface": "person", "people": ["Byron"]},
+            "context": ctx,
+        }
+    )
+    assert est["ok"] is True, est
+    expected_dir = str((out_root / f"ancestry-{job_id}").resolve())
+    assert est["data"]["params"]["outdir"] == expected_dir
+
+    prep = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "lineage/y",
+            "params": {"input": str(sample)},
+            "job_id": job_id,
+            "origin": {"surface": "person", "people": ["Byron"]},
+            "context": ctx,
+        }
+    )
+    assert prep["ok"] is True, prep
+    assert prep["data"]["outdir"] == expected_dir
+    assert prep["data"]["params"]["outdir"] == expected_dir
+
+    # Explicit allowed outdir is preserved identically by estimate and prepare.
+    custom = allowed_root / "custom"
+    custom.mkdir()
+    est_custom = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "lineage/y",
+            "params": {"input": str(sample), "outdir": str(custom)},
+            "job_id": job_id,
+            "context": ctx,
+        }
+    )
+    assert est_custom["ok"] is True, est_custom
+    assert est_custom["data"]["params"]["outdir"] == str(custom.resolve())
+
+    # Unallowed outdir is rejected by both estimate and prepare.
+    est_outside = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "lineage/y",
+            "params": {"input": str(sample), "outdir": str(outside)},
+            "job_id": job_id,
+            "context": ctx,
+        }
+    )
+    assert (
+        est_outside["ok"] is False
+        and est_outside["error"]["code"] == "path_not_allowed"
+    )
+
+    prep_outside = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "lineage/y",
+            "params": {"input": str(sample), "outdir": str(outside)},
+            "job_id": job_id,
+            "context": ctx,
+        }
+    )
+    assert (
+        prep_outside["ok"] is False
+        and prep_outside["error"]["code"] == "path_not_allowed"
+    )
+
+
+def test_prepare_public_download_analysis_isolates_distinct_launches_without_plan_drift(
+    tmp_path: Path,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    ref_lib = tmp_path / "reflib"
+    ref_lib.mkdir()
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f'reference_library = "{ref_lib}"\noutput_directory = "{out_root}"\n',
+        encoding="utf-8",
+    )
+    sample = tmp_path / "byron.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tbyron\n",
+        encoding="utf-8",
+    )
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "config_path": str(cfg),
+        "default_outdir": str(out_root),
+        "network": "full",
+        "allow_large_download": False,
+    }
+
+    review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(sample)},
+            },
+            "context": ctx,
+        }
+    )
+    assert review["ok"] is True and review["data"]["review"] is True, review
+    plan_hash = review["data"]["plan"]["plan"]
+
+    id_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    id_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    launch_a = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "job_id": id_a,
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(sample)},
+                "plan": plan_hash,
+                "network": "full",
+                "allow_large_download": False,
+            },
+            "context": ctx,
+        }
+    )
+    launch_b = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "job_id": id_b,
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(sample)},
+                "plan": plan_hash,
+                "network": "full",
+                "allow_large_download": False,
+            },
+            "context": ctx,
+        }
+    )
+    assert launch_a["ok"] is True and launch_b["ok"] is True, (launch_a, launch_b)
+    assert launch_a["data"]["submission"]["outdir"] == str(
+        (out_root / f"ancestry-{id_a}").resolve()
+    )
+    assert launch_b["data"]["submission"]["outdir"] == str(
+        (out_root / f"ancestry-{id_b}").resolve()
+    )
+
+    # Explicit outdir in options is preserved untouched.
+    explicit_out = tmp_path / "explicit-mt"
+    explicit_out.mkdir()
+    review_exp = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(sample), "outdir": str(explicit_out)},
+            },
+            "context": ctx,
+        }
+    )
+    assert review_exp["ok"] is True, review_exp
+    launch_exp = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "job_id": id_a,
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(sample), "outdir": str(explicit_out)},
+                "plan": review_exp["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            "context": ctx,
+        }
+    )
+    assert launch_exp["ok"] is True, launch_exp
+    assert launch_exp["data"]["submission"]["outdir"] == str(explicit_out.resolve())
+
+
+def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_resume(
+    tmp_path: Path,
+) -> None:
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    sample = tmp_path / "byron.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tbyron\n",
+        encoding="utf-8",
+    )
+    orig_id = "11111111-1111-4111-8111-111111111111"
+    new_id = "22222222-2222-4222-8222-222222222222"
+    orig_isolated = out_root / f"ancestry-{orig_id}"
+    orig_isolated.mkdir()
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "default_outdir": str(out_root),
+        "network": "off",
+    }
+
+    # 1. Fresh rerun of a defaulted (isolated_outdir=True) job allocates a new isolated folder.
+    fresh = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job_id": new_id,
+            "resume": False,
+            "offline": True,
+            "job": {
+                "id": orig_id,
+                "op": "lineage/y",
+                "status": "succeeded",
+                "isolated_outdir": True,
+                "params": {"input": str(sample), "outdir": str(orig_isolated)},
+            },
+            "context": ctx,
+        }
+    )
+    assert fresh["ok"] is True, fresh
+    assert fresh["data"]["outdir"] == str((out_root / f"ancestry-{new_id}").resolve())
+    assert fresh["data"]["outdir"] != str(orig_isolated.resolve())
+    assert fresh["data"].get("isolated_outdir") is True
+
+    # 2. Fresh rerun of an explicit caller-chosen outdir preserves that exact folder verbatim,
+    #    even when the folder basename literally matches ancestry-<orig_id>!
+    explicit_dir = tmp_path / "chosen" / f"ancestry-{orig_id}"
+    explicit_dir.mkdir(parents=True)
+    explicit = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job_id": new_id,
+            "resume": False,
+            "offline": True,
+            "job": {
+                "id": orig_id,
+                "op": "lineage/y",
+                "status": "succeeded",
+                "params": {"input": str(sample), "outdir": str(explicit_dir)},
+            },
+            "context": ctx,
+        }
+    )
+    assert explicit["ok"] is True, explicit
+    assert explicit["data"]["outdir"] == str(explicit_dir.resolve())
+    assert not explicit["data"].get("isolated_outdir")
+
+    # 3. Genuine step-resume (resume=True) keeps the original isolated directory AND carries
+    #    isolated_outdir=True forward so a subsequent fresh rerun allocates a new directory.
+    resumable_dir = out_root / f"batch-{orig_id}"
+    resumable_dir.mkdir()
+    bam = tmp_path / "byron.bam"
+    bam.write_bytes(b"bam")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+    resumed = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job_id": new_id,
+            "resume": True,
+            "offline": True,
+            "job": {
+                "id": orig_id,
+                "op": "reads/realign",
+                "status": "interrupted",
+                "isolated_outdir": True,
+                "params": {
+                    "input": str(bam),
+                    "ref": str(ref),
+                    "outdir": str(resumable_dir),
+                    "restart": False,
+                    "force_steps": [],
+                },
+            },
+            "context": ctx,
+        }
+    )
+    assert resumed["ok"] is True, resumed
+    assert resumed["data"]["outdir"] == str(resumable_dir.resolve())
+    assert resumed["data"].get("isolated_outdir") is True
+
+    # 4. A later fresh rerun of that step-resumed job (whose ID is new_id, while its outdir
+    #    is still batch-<orig_id>) allocates a fresh isolated directory batch-<third_id>.
+    third_id = "33333333-3333-4333-8333-333333333333"
+    fresh_after_resume = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job_id": third_id,
+            "resume": False,
+            "offline": True,
+            "job": {
+                "id": new_id,
+                "op": "reads/realign",
+                "status": "succeeded",
+                "isolated_outdir": resumed["data"]["isolated_outdir"],
+                "params": resumed["data"]["params"],
+            },
+            "context": ctx,
+        }
+    )
+    assert fresh_after_resume["ok"] is True, fresh_after_resume
+    assert fresh_after_resume["data"]["outdir"] == str(
+        (out_root / f"batch-{third_id}").resolve()
+    )
+    assert fresh_after_resume["data"]["outdir"] != str(resumable_dir.resolve())
+    assert fresh_after_resume["data"].get("isolated_outdir") is True
