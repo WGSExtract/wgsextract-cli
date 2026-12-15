@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+import functools
+import io
 import json
+import os
+import shutil
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from scripts import (
+    ci_changes,
+    ci_moves,
+    ci_run_tests,
+    ci_select_tests,
+    ci_test_dependencies,
+)
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
 from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
@@ -30,9 +43,175 @@ from scripts.ci_test_dependencies import (
     repository_guard_targets,
 )
 from scripts.ci_test_tiers import shared_fake_data
-from tests.ci_routing_helpers import run_router
+from tests.ci_routing_helpers import stage_router
 
 CI_POLICY = True
+
+_FAST_GIT_COMMIT = [
+    "git",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "user.name=CI Test",
+    "-c",
+    "user.email=ci@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "commit",
+    "-qm",
+]
+
+_PACKAGE_SMOKE_TEMPLATE_FILES = {
+    "pyproject.toml": '[build-system]\nrequires = ["hatchling"]\n',
+    "scripts/gen_server_openapi.py": (
+        "from wgsextract_cli.server.http_api import openapi_document\n"
+    ),
+    "src/wgsextract_cli/__init__.py": "",
+    "src/wgsextract_cli/main.py": (
+        "from . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n"
+    ),
+    "src/wgsextract_cli/entry_helper.py": "def boot() -> None:\n    pass\n",
+    "src/wgsextract_cli/server/__init__.py": "",
+    "src/wgsextract_cli/server/http_api.py": (
+        "from . import reference_probe\n"
+        "def openapi_document() -> dict[str, object]:\n"
+        "    return {'probe': reference_probe}\n"
+    ),
+    "src/wgsextract_cli/server/reference_probe.py": "def probe() -> None:\n    pass\n",
+    "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
+    "docs/guide.md": "initial docs\n",
+}
+
+
+def _env_without_pythonpath() -> dict[str, str]:
+    """Return a child environment stripped of ``PYTHONPATH`` for standalone script runs."""
+    return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+
+def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
+    """Replace process-global CI scanner caches for the duration of ``mp``."""
+
+    def _fresh_cache(fn: Any) -> Any:
+        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
+
+    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
+    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
+    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
+    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
+    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+
+    mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
+    mp.setattr(ci_moves, "test_inputs", fresh_inputs)
+    mp.setattr(ci_changes, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "import_graph", fresh_graph)
+    mp.setattr(ci_moves, "import_graph", fresh_graph)
+    mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
+    mp.setattr(ci_moves, "selection_context", fresh_ctx)
+    mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
+
+
+def _run_router_in_process(root: Path, base: str, *args: str) -> str:
+    """Run ``scripts.ci_changes.main`` in-process against synthetic ``root``."""
+    argv = [
+        str(root / "scripts" / "ci_changes.py"),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        *args,
+    ]
+    stdout_buf = io.StringIO()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(root)
+        mp.setattr(sys, "argv", argv)
+        _isolate_ci_caches(mp)
+        for name in (
+            "ci_path",
+            "ci_policy_tests",
+            "ci_test_targets",
+            "docs_test_targets",
+            "documentation_targets",
+            "os_selection",
+            "package_smoke_required",
+            "queue_test_targets",
+            "ready_optional_tests",
+            "ready_test_selection",
+            "repository_guard_targets",
+            "routed_suites",
+            "routes",
+            "select_moves",
+            "select_tests",
+            "structural_test_targets",
+        ):
+            orig = getattr(ci_changes, name)
+            mp.setattr(ci_changes, name, functools.partial(orig, repository=root))
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_changes.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    return stdout_buf.getvalue()
+
+
+def _run_ci_run_tests_in_process(selection: list[str]) -> tuple[int, str]:
+    """Run ``scripts.ci_run_tests.main`` in-process and assert pixi is not spawned."""
+    argv = [
+        str(ROOT / "scripts/ci_run_tests.py"),
+        "--selection",
+        json.dumps(selection),
+    ]
+    stdout_buf = io.StringIO()
+
+    def _forbid_subprocess(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("ci_run_tests must skip without spawning pixi")
+
+    code = 0
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys, "argv", argv)
+        mp.setattr(ci_run_tests.subprocess, "run", _forbid_subprocess)
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_run_tests.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+    return code, stdout_buf.getvalue()
+
+
+@pytest.fixture(scope="module")
+def _package_smoke_git_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str]:
+    """Build the base synthetic repository once per worker for package-smoke diff cases."""
+    repo_dir = tmp_path_factory.mktemp("pkg_smoke_git_template")
+    for rel, content in _PACKAGE_SMOKE_TEMPLATE_FILES.items():
+        target = repo_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content.encode("utf-8"))
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "init", "-q"],
+        cwd=repo_dir,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "maintenance.auto", "false"], cwd=repo_dir, check=True
+    )
+    subprocess.run(["git", "config", "gc.auto", "0"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
+    subprocess.run([*_FAST_GIT_COMMIT, "base"], cwd=repo_dir, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True, encoding="utf-8"
+    ).strip()
+    return repo_dir, head
 
 
 def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
@@ -789,11 +968,11 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
 
     def commit(*paths: str) -> None:
         git("add", "--", *paths)
-        git("commit", "--quiet", "-m", "selection fixture")
+        subprocess.run(
+            [*_FAST_GIT_COMMIT, "selection fixture"], cwd=tmp_path, check=True
+        )
 
     git("init", "--quiet")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci@example.invalid")
     guards = {"tests/test_import_layers.py", "tests/test_text_newlines.py"}
     repository(tmp_path, dict.fromkeys(guards, "def test_guard(): pass\n"))
     commit(*guards)
@@ -826,7 +1005,7 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
 
     output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--queue").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--queue").splitlines()
     )
     assert guards <= set(json.loads(output["queue_tests"]))
     assert json.loads(output["ubuntu_tests"]) == []
@@ -885,6 +1064,7 @@ def test_914_empty_selection_skips_without_starting_pixi() -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=_env_without_pythonpath(),
     )
     assert result.returncode == 0
     assert "skipping" in result.stdout
@@ -969,19 +1149,9 @@ def test_914_collection_errors_are_reported_in_replay() -> None:
 
 
 def test_914_explicit_e2e_paths_keep_the_dedicated_runner() -> None:
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_run_tests.py"),
-            "--selection",
-            json.dumps(["tests/test_e2e_full_genome.py"]),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert result.returncode == 0
-    assert "skipping" in result.stdout
+    returncode, stdout = _run_ci_run_tests_in_process(["tests/test_e2e_full_genome.py"])
+    assert returncode == 0
+    assert "skipping" in stdout
 
 
 def test_914_shared_workflow_change_exercises_all_os_smokes() -> None:
@@ -1001,18 +1171,35 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
         ).strip()
 
     git("init", "--quiet")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci@example.invalid")
-    (tmp_path / "README.md").write_text("initial", encoding="utf-8")
+    (tmp_path / "README.md").write_bytes(b"initial")
     repository(tmp_path, {"tests/test_unrelated.py": "def test_unrelated(): pass\n"})
     git("add", ".")
-    git("commit", "--quiet", "-m", "base")
+    subprocess.run([*_FAST_GIT_COMMIT, "base"], cwd=tmp_path, check=True)
     base = git("rev-parse", "HEAD")
-    (tmp_path / "README.md").write_text("changed", encoding="utf-8")
+    (tmp_path / "README.md").write_bytes(b"changed")
     git("add", ".")
-    git("commit", "--quiet", "-m", "prose")
-    assert json.loads(run_router(tmp_path, base, "--print-tests")) == []
-    assert json.loads(run_router(tmp_path, base, "--print-tests", "--ready")) == []
+    subprocess.run([*_FAST_GIT_COMMIT, "prose"], cwd=tmp_path, check=True)
+    script = stage_router(tmp_path)
+    standalone = subprocess.check_output(
+        [
+            sys.executable,
+            str(script),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            "--print-tests",
+        ],
+        cwd=tmp_path,
+        text=True,
+        encoding="utf-8",
+        env=_env_without_pythonpath(),
+    )
+    assert json.loads(standalone) == []
+    assert (
+        json.loads(_run_router_in_process(tmp_path, base, "--print-tests", "--ready"))
+        == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -1343,65 +1530,40 @@ def test_2397_package_smoke_routes_build_config_hooks_and_reached_modules(
     ],
 )
 def test_2397_router_cli_routes_package_smoke_from_git_diff(
-    tmp_path: Path, change: tuple[str, str], expected: bool
+    tmp_path: Path,
+    _package_smoke_git_template: tuple[Path, str],
+    change: tuple[str, str],
+    expected: bool,
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
-        ).strip()
-
-    repository(
-        tmp_path,
-        {
-            "pyproject.toml": '[build-system]\nrequires = ["hatchling"]\n',
-            "scripts/gen_server_openapi.py": (
-                "from wgsextract_cli.server.http_api import openapi_document\n"
-            ),
-            "src/wgsextract_cli/__init__.py": "",
-            "src/wgsextract_cli/main.py": (
-                "from . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n"
-            ),
-            "src/wgsextract_cli/entry_helper.py": "def boot() -> None:\n    pass\n",
-            "src/wgsextract_cli/server/__init__.py": "",
-            "src/wgsextract_cli/server/http_api.py": (
-                "from . import reference_probe\n"
-                "def openapi_document() -> dict[str, object]:\n"
-                "    return {'probe': reference_probe}\n"
-            ),
-            "src/wgsextract_cli/server/reference_probe.py": "def probe() -> None:\n    pass\n",
-            "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
-            "docs/guide.md": "initial docs\n",
-        },
-    )
-    git("init", "--quiet")
-    git("config", "user.name", "CI routing test")
-    git("config", "user.email", "ci@example.invalid")
-    git("add", ".")
-    git("commit", "--quiet", "-m", "base")
-    base = git("rev-parse", "HEAD")
+    template_repo, base = _package_smoke_git_template
+    shutil.copytree(template_repo, tmp_path, dirs_exist_ok=True)
 
     changed_path, content = change
     target = tmp_path / changed_path
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    git("add", changed_path)
-    git("commit", "--quiet", "-m", "change")
+    target.write_bytes(content.encode("utf-8"))
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "add", changed_path],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run([*_FAST_GIT_COMMIT, "change"], cwd=tmp_path, check=True)
 
     ready_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--ready").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--ready").splitlines()
     )
     assert ready_output["package_smoke"] == str(expected).lower()
 
     queue_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--queue").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--queue").splitlines()
     )
     assert queue_output["package_smoke"] == str(expected).lower()
 
     draft_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--draft").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--draft").splitlines()
     )
     assert draft_output["package_smoke"] == "false"
 
