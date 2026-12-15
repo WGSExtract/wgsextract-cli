@@ -49,107 +49,39 @@ def temp_config(tmp_path, monkeypatch):
     config.settings.update(saved)
 
 
-# Persistent peer process standing in for the app saving config.toml from a
-# separate OS PID: for each request it acquires the shared lock, reads the file,
-# signals "holding", then either appends its setting ("write") or releases
-# without writing ("abort") before signalling "done".
-_APP_SAVE_WORKER = """
-import json
+# Stands in for the app saving config.toml at the same moment: it reads the
+# file under the shared lock, then writes its change once the parent releases it.
+_APP_SAVE = """
 import sys
 from pathlib import Path
 from wgsextract_cli.core.file_lock import shared_file_lock
-
-for raw in sys.stdin:
-    line = raw.strip()
-    if not line or line == "quit":
-        break
-    path = Path(json.loads(line)["path"])
-    with shared_file_lock(path) as target:
-        text = target.read_text(encoding="utf-8")
-        print("holding", flush=True)
-        action = sys.stdin.readline().strip()
-        if action == "write":
-            target.write_text(text + 'app_setting = "kept"\\n', encoding="utf-8")
-    print("done", flush=True)
+with shared_file_lock(Path(sys.argv[1])) as target:
+    text = target.read_text(encoding="utf-8")
+    print("holding", flush=True)
+    sys.stdin.readline()
+    target.write_text(text + 'app_setting = "kept"\\n', encoding="utf-8")
 """
-
-
-class _AppSaveWorker:
-    def __init__(self) -> None:
-        self._proc = subprocess.Popen(
-            [sys.executable, "-c", _APP_SAVE_WORKER],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
-        self._holding = False
-        self._released = False
-
-    def hold(self, path: Path) -> None:
-        assert self._proc.stdin is not None and self._proc.stdout is not None
-        assert self._proc.poll() is None
-        self._proc.stdin.write(json.dumps({"path": str(path)}) + "\n")
-        self._proc.stdin.flush()
-        assert self._proc.stdout.readline() == "holding\n"
-        self._holding = True
-        self._released = False
-
-    def trigger_release(self, *, write: bool) -> None:
-        assert self._proc.stdin is not None
-        self._released = True
-        self._proc.stdin.write("write\n" if write else "abort\n")
-        self._proc.stdin.flush()
-
-    def finish(self) -> None:
-        if not self._holding:
-            return
-        assert self._proc.stdout is not None
-        self._holding = False
-        self._released = False
-        assert self._proc.stdout.readline() == "done\n"
-
-    def ensure_released(self) -> None:
-        if self._holding and self._proc.poll() is None:
-            if not self._released:
-                self.trigger_release(write=False)
-            self.finish()
-
-    def close(self) -> None:
-        try:
-            if self._proc.poll() is None:
-                try:
-                    self.ensure_released()
-                    if self._proc.stdin is not None and not self._proc.stdin.closed:
-                        self._proc.stdin.write("quit\n")
-                        self._proc.stdin.flush()
-                        self._proc.stdin.close()
-                    self._proc.wait(timeout=5)
-                except (OSError, subprocess.SubprocessError, AssertionError):
-                    self._proc.kill()
-                    self._proc.wait()
-        finally:
-            for stream in (self._proc.stdin, self._proc.stdout):
-                if stream is not None and not stream.closed:
-                    stream.close()
-
-
-@pytest.fixture(scope="module")
-def app_save_worker():
-    worker = _AppSaveWorker()
-    try:
-        yield worker
-    finally:
-        worker.close()
 
 
 def _lock_record(pid: int) -> str:
     return json.dumps({"pid": pid, "host": socket.gethostname(), "token": "test"})
 
 
+def _start_app_save(path: Path) -> subprocess.Popen[str]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", _APP_SAVE, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    assert child.stdout is not None and child.stdout.readline() == "holding\n"
+    return child
+
+
 @pytest.mark.parametrize("alias", [False, True])
 def test_1230_concurrent_saves_keep_both_changes(
-    temp_config, tmp_path, monkeypatch, alias, app_save_worker
+    temp_config, tmp_path, monkeypatch, alias
 ):
     # Issue #1230: the app and a command saving config.toml at once each read
     # it, and the later write silently dropped the other's change.
@@ -163,7 +95,7 @@ def test_1230_concurrent_saves_keep_both_changes(
             pytest.skip(f"symlinks unavailable: {error}")
         path = link / "config.toml"
     lock_path = temp_config.resolve().with_name(".config.toml.lock")
-    app_save_worker.hold(path)
+    child = _start_app_save(path)
     contended = threading.Event()
     real_open = os.open
 
@@ -178,16 +110,21 @@ def test_1230_concurrent_saves_keep_both_changes(
         except FileExistsError:
             if Path(target_path) == lock_path and not contended.is_set():
                 contended.set()
-                app_save_worker.trigger_release(write=True)
+                assert child.stdin is not None
+                child.stdin.write("release\n")
+                child.stdin.flush()
             raise
 
     monkeypatch.setattr(os, "open", release_child_once_save_contends)
     try:
         config.save_config({"reference_library": "/ref"})
-        if contended.is_set():
-            app_save_worker.finish()
+        assert child.wait(10) == 0
     finally:
-        app_save_worker.ensure_released()
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        if child.stdin is not None:
+            child.stdin.close()
     assert contended.is_set()
     assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {
         "output_directory": "/out",
@@ -270,12 +207,10 @@ def test_1230_a_lock_still_being_written_is_not_taken(temp_config, monkeypatch):
             pytest.fail("took a lock its maker is still writing")
 
 
-def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(
-    temp_config, monkeypatch, app_save_worker
-):
+def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config, monkeypatch):
     # Issue #1230: a save must fail rather than overwrite a concurrent one.
     temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
-    app_save_worker.hold(temp_config)
+    child = _start_app_save(temp_config)
     # However long the save has taken, its owner is alive: never overtake it.
     hour_ago = time.time() - 3600
     os.utime(temp_config.with_name(".config.toml.lock"), (hour_ago, hour_ago))
@@ -285,7 +220,10 @@ def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(
             with shared_file_lock(temp_config, timeout=0.2):
                 pytest.fail("took a lock another save holds")
     finally:
-        app_save_worker.ensure_released()
+        child.kill()
+        child.wait()
+        if child.stdin is not None:
+            child.stdin.close()
     assert temp_config.read_text(encoding="utf-8") == 'output_directory = "/out"\n'
 
 

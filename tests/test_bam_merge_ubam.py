@@ -14,7 +14,6 @@ from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
 from wgsextract_cli.commands.bam import cmd_merge
@@ -45,10 +44,9 @@ def _pysam() -> Any:
     return pysam
 
 
-def _samtools(*args: str, stdin: str | None = None) -> str:
+def _samtools(*args: str) -> str:
     return subprocess.run(
         [get_tool_path("samtools"), *args],
-        input=stdin,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -69,7 +67,12 @@ def _bam(path: Path, records: list[str], sq: str = _SQ, rg: str = _RG) -> str:
                 out.write(pysam.AlignedSegment.fromstring(line, hdr))
         return str(path)
     body = "".join(line + "\n" for line in formatted)
-    _samtools("view", "-b", "-o", str(path), "-", stdin=header_text + body)
+    subprocess.run(
+        [get_tool_path("samtools"), "view", "-b", "-o", str(path), "-"],
+        input=(header_text + body).encode("utf-8"),
+        capture_output=True,
+        check=True,
+    )
     return str(path)
 
 
@@ -148,6 +151,8 @@ def _bam_index(
 
 @pytest.fixture(scope="module")
 def _bam_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "bam-merge-ubam")
     cache_root.mkdir(parents=True, exist_ok=True)
     ready = cache_root / ".ready"

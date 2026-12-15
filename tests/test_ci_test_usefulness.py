@@ -22,7 +22,6 @@ from scripts.ci_github import GitHub, gh_api_bytes
 from scripts.ci_test_usefulness import summarize
 from scripts.ci_test_usefulness_inputs import Case, Report, artifact_rows, junit
 from scripts.ci_test_usefulness_report import measure, publish
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -225,6 +224,8 @@ def observation_map(run: int) -> bytes:
 
 @pytest.fixture(scope="module")
 def _git_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "ci-test-usefulness-git")
     cache_root.mkdir(parents=True, exist_ok=True)
     ready = cache_root / ".ready"

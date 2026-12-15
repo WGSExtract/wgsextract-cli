@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,16 +17,49 @@ from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_annotation_helpers import SAMPLE_ROWS, _query, _sample, _tsv
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.annotate import chain as chain_mod
+from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 
 _CADD_HEADER = "#Chrom\tPos\tRef\tAlt\tRawScore\tPHRED"
+_SUPPORTED_SPAWN_KEYS = frozenset(
+    {"stdout", "stderr", "stdin", "text", "encoding", "errors", "env", "cwd"}
+)
+
+
+class _InProcessCliProcess:
+    """Minimal Popen-compatible handle returned to production ``run_command``."""
+
+    def __init__(self, returncode: int, stdout: str, stderr: str) -> None:
+        self.pid = 0
+        self.returncode = returncode
+        self.stdin = None
+        self.stdout = None
+        self.stderr = None
+        self._stdout = stdout
+        self._stderr = stderr
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        return self.returncode
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+    def communicate(
+        self, input: str | None = None, timeout: float | None = None
+    ) -> tuple[str, str]:
+        del input, timeout
+        return self._stdout, self._stderr
 
 
 @pytest.fixture(autouse=True)
@@ -33,35 +68,72 @@ def _in_process_chain_cadd(
 ) -> None:
     del reuse_tool_versions
     install_cached_build_parser(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
 
-    def run_step_command(command: list[str], **kwargs: Any) -> Any:
-        if isinstance(command, (list, tuple)) and list(command[:3]) == [
-            sys.executable,
-            "-m",
-            "wgsextract_cli.main",
-        ]:
-            tokens = list(command[3:])
-            admitted_by = None
-            if tokens and tokens[0].startswith(WORKSPACE_LEASE_ARGUMENT):
-                admitted_by = tokens.pop(0)[len(WORKSPACE_LEASE_ARGUMENT) :]
-            code, out, err = run_cli_in_process(
-                tokens,
-                env=kwargs.get("env"),
-                cwd=kwargs.get("cwd"),
-                admitted_by=admitted_by,
-            )
-            if code != 0 and kwargs.get("check", True):
-                raise subprocess.CalledProcessError(
-                    code, command, output=out, stderr=err
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        label: str,
+        args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            isinstance(args, (list, tuple))
+            and len(args) >= 3
+            and isinstance(args[0], str)
+            and args[0] == sys.executable
+            and args[1] == "-m"
+            and args[2] == "wgsextract_cli.main"
+            and all(isinstance(part, str) for part in args)
+            and set(kwargs).issubset(_SUPPORTED_SPAWN_KEYS)
+            and kwargs.get("stdout") is subprocess.PIPE
+            and kwargs.get("stderr") is subprocess.PIPE
+            and kwargs.get("stdin") is None
+            and kwargs.get("text") is True
+            and kwargs.get("encoding", "utf-8") == "utf-8"
+            and kwargs.get("errors", "replace") == "replace"
+        ):
+            env = kwargs.get("env")
+            cwd = kwargs.get("cwd")
+            valid_env = (
+                isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+                and all(
+                    isinstance(k, str) and isinstance(v, str) for k, v in env.items()
                 )
-            return subprocess.CompletedProcess(command, code, out, err)
-        return run_command(command, **kwargs)
+            )
+            valid_cwd = cwd is None or (
+                isinstance(cwd, (str, os.PathLike)) and Path(cwd).is_dir()
+            )
+            if valid_env and valid_cwd:
+                tokens = list(args[3:])
+                admitted_by = None
+                if tokens and tokens[0].startswith(WORKSPACE_LEASE_ARGUMENT):
+                    admitted_by = tokens.pop(0)[len(WORKSPACE_LEASE_ARGUMENT) :]
+                code, out, err = run_cli_in_process(
+                    tokens,
+                    env=env,
+                    cwd=cwd,
+                    admitted_by=admitted_by,
+                )
+                return _InProcessCliProcess(code, out, err)
+        return real_spawn(self, label, args, **kwargs)
 
-    monkeypatch.setattr(chain_mod, "run_command", run_step_command)
+    real_run_command = utils.run_command
+
+    def _chain_run_command(command: Any, **kwargs: Any) -> Any:
+        if "env" not in kwargs:
+            kwargs["env"] = dict(os.environ)
+        return real_run_command(command, **kwargs)
+
+    monkeypatch.setattr(chain_mod, "run_command", _chain_run_command)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(scope="module")
 def _cadd_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vcf_annotation_helpers import SAMPLE_ROWS, _sample, _tsv
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "chain-cadd")
     cache_root.mkdir(parents=True, exist_ok=True)
     ready = cache_root / ".ready"
@@ -90,6 +162,8 @@ def _cadd_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_1093_chain_cadd_applies_the_resolved_snv_and_indel_resources(
     tmp_path: Path, with_indels: bool, _cadd_inputs: Path
 ) -> None:
+    from tests.vcf_annotation_helpers import _query
+
     library = tmp_path / "lib"
     resources = library / "downloads"
     genomes = library / "genomes"
