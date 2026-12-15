@@ -13,6 +13,7 @@ var alwaysIsolatedRunOps = map[string]struct{}{
 	"ancestry/admixture":  {},
 	"ancestry/relate":     {},
 	"extract/hirisplex-s": {},
+	"info/chip":           {},
 	"lineage/y":           {},
 	"lineage/mt":          {},
 	"lineage/y-str":       {},

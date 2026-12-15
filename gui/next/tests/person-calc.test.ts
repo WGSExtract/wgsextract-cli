@@ -7,6 +7,7 @@ import {
   bestAdmixtureSource,
   bestLineageSource,
   canCalculateCoverage,
+  canCalculateMicroarrayStats,
   classifyCalcPreflight,
   classifyCalcStartError,
   derivePersonCalcState,
@@ -40,9 +41,13 @@ function makeJob(overrides: Partial<Job> = {}): Job {
   };
 }
 
-test("personCalcParams builds exact default params for coverage, lineage, and admixture", () => {
+test("personCalcParams builds exact default params for coverage, chip stats, lineage, and admixture", () => {
   assert.deepEqual(personCalcParams("info/calculate-coverage", " /data/ada/sample.cram "), {
     input: "/data/ada/sample.cram",
+  });
+  assert.deepEqual(personCalcParams("info/chip", " /data/toni/23andme.zip "), {
+    input: "/data/toni/23andme.zip",
+    detailed: true,
   });
   for (const op of ["lineage/y", "lineage/mt", "ancestry/admixture"] as const) {
     assert.deepEqual(personCalcParams(op, "/data/ada/sample.cram"), {
@@ -51,6 +56,18 @@ test("personCalcParams builds exact default params for coverage, lineage, and ad
       network: "off",
     });
   }
+});
+
+test("canCalculateMicroarrayStats enforces ready local RAW file in installed local sessions", () => {
+  const readyRaw = makeFile({ id: "raw-1", name: "23andme.zip", tag: "RAW", path: "/data/toni/23andme.zip" });
+  assert.equal(canCalculateMicroarrayStats(readyRaw, true, false), true);
+  assert.equal(canCalculateMicroarrayStats(readyRaw, false, false), false);
+  assert.equal(canCalculateMicroarrayStats(readyRaw, true, true), false);
+  assert.equal(canCalculateMicroarrayStats(makeFile(), true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, status: "online_only" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, status: "being_made" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, path: "relative/23andme.zip" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, path: undefined }, true, false), false);
 });
 
 test("canCalculateCoverage enforces ready local alignment in installed local sessions", () => {
@@ -134,6 +151,24 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   assert.equal(
     findActiveCalcJob([tracked], "lineage/y", { filePath: "/data/ada/a.cram", person, trackedJobId: "tracked-y" })?.id,
     "tracked-y"
+  );
+
+  const chipA = makeJob({ id: "chip-a", op: "info/chip", inputs: { paths: ["/data/toni/23andme.zip"] } });
+  const toni: Person = {
+    id: "toni",
+    name: "Toni Li",
+    files: [
+      makeFile({ id: "r1", tag: "RAW", path: "/data/toni/23andme.zip" }),
+      makeFile({ id: "r2", tag: "RAW", path: "/data/toni/myheritage.zip" }),
+    ],
+  };
+  assert.equal(
+    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/23andme.zip", person: toni })?.id,
+    "chip-a"
+  );
+  assert.equal(
+    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/myheritage.zip", person: toni }),
+    undefined
   );
 });
 

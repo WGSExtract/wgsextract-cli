@@ -14,6 +14,7 @@ const ops = new Set([
   "lineage/mt",
   "reads/extract",
   "consensus/dfasta",
+  "info/chip",
 ]);
 
 export function resultRevision(jobs: readonly SavedResultSummary[]) {

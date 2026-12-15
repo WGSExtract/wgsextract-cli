@@ -681,6 +681,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/subset":        {},
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
+	"info/chip":           {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
@@ -951,6 +952,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 	}
+	if job.Op == "info/chip" {
+		if !isTruthyParam(job.Params["detailed"]) {
+			return false
+		}
+	}
 	inputFields := []string{"input"}
 	if job.Op == "bam/to-ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
@@ -1040,6 +1046,12 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 		foundOutput = true
+	}
+	// Detailed info/chip with --no-html records structured metrics/details without
+	// writing an HTML file; accept it once input verification passed (while still
+	// verifying every output above whenever outputs were recorded).
+	if !foundOutput && job.Op == "info/chip" && len(job.Result.Outputs) == 0 {
+		return true
 	}
 	return foundOutput
 }

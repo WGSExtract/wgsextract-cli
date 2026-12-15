@@ -171,6 +171,10 @@ def test_params_coerce_paths_and_validate():
         api.CallSmallParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
     with pytest.raises(api.UsageError, match="microarray raw-data file"):
         api.ChipParams()
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True)
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True, list_revisions=True)
     assert api.ChipParams(list_revisions=True).input is None
     with pytest.raises(AttributeError):
         params.detailed = True  # type: ignore[misc]
@@ -242,6 +246,48 @@ def test_chip_list_saves_html_page(tmp_path, given):
     assert {o.role: Path(o.path) for o in result.outputs} == {"chip_list_html": page}
     assert all(r["id"] in page.read_text("utf-8") for r in result.details["revisions"])
     assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
+
+
+def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
+    raw = tmp_path / "sample.txt"
+    raw.write_text(
+        "# 23andMe raw data\n"
+        "# build 37\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAA\n"
+        "rs2\t1\t2000\tAG\n",
+        encoding="utf-8",
+    )
+    params = api.ChipParams(input=raw, detailed=True, list_revisions=True)
+    detailed_folder = params.detailed_page_folder()
+    list_folder = params.list_page_folder()
+    assert detailed_folder is not None and list_folder is not None
+    implied = list(params.implied_paths())
+    implied_folders = {
+        p.expanduser().absolute() for name, p in implied if name == "outdir"
+    }
+    assert detailed_folder.expanduser().absolute() in implied_folders
+    assert list_folder.expanduser().absolute() in implied_folders
+
+    result = api.info.chip(params)
+    assert result.status == "ok"
+    assert result.details["totals"]["num_probes"] == 2
+    assert result.details["revisions"]
+    assert result.metrics["probes"] == 2
+    assert result.metrics["revisions"] == len(result.details["revisions"])
+    expected_raw_page = (
+        (detailed_folder / "sample_raw_info.html").expanduser().absolute()
+    )
+    # with_config_defaults fills outdir from input (WGSEv6/ beside sample), so both
+    # HTML reports land together in detailed_folder.
+    expected_list_page = (detailed_folder / "known_chips.html").expanduser().absolute()
+    assert {o.role: Path(o.path) for o in result.outputs} == {
+        "raw_info_html": expected_raw_page,
+        "chip_list_html": expected_list_page,
+    }
+    assert expected_raw_page.is_file()
+    assert expected_list_page.is_file()
+    assert_valid(result)
 
 
 def test_cancelled_before_start():
