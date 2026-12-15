@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli import api
-from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -24,6 +22,23 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
+def _cached_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests._vcf_cli_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture
+def _onnx_probe_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    from tests.session_probe_cache import install_session_probe_cache
+
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture
 def paths(tmp_path: Path) -> tuple[Path, Path]:
     model = tmp_path / "altered model.onnx"
     model.write_bytes(b"not the pinned graph")
@@ -33,22 +48,20 @@ def paths(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _infer(model: Path, tensors: Path, output: Path) -> None:
-    args, _ = parse_args(
-        *build_parser(lazy=True),
-        [
-            "vcf",
-            "clair3-onnx",
-            "--stage",
-            "pileup",
-            "--model",
-            str(model),
-            "--tensors",
-            str(tensors),
-            "--output",
-            str(output),
-        ],
+    from tests._vcf_cli_helpers import fast_run_wgsextract
+
+    fast_run_wgsextract(
+        "vcf",
+        "clair3-onnx",
+        "--stage",
+        "pileup",
+        "--model",
+        str(model),
+        "--tensors",
+        str(tensors),
+        "--output",
+        str(output),
     )
-    args.func(args)
 
 
 def test_1120_inference_requires_an_explicit_optional_install(
@@ -72,6 +85,7 @@ def test_1120_inference_requires_an_explicit_optional_install(
     assert not output.exists()
 
 
+@pytest.mark.usefixtures("_cached_parser")
 @pytest.mark.parametrize(
     ("group", "input_field"), [("ref", "checkpoint"), ("vcf", "model")]
 )
@@ -100,9 +114,12 @@ def test_1120_inference_refuses_to_replace_input(
     assert model.read_bytes() == before
 
 
+@pytest.mark.usefixtures("_onnx_probe_cache")
 def test_1120_modified_onnx_graph_cannot_replace_existing_predictions(
     tmp_path: Path, paths: tuple[Path, Path]
 ) -> None:
+    from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
+
     if installed_onnx_python_argv() is None:
         pytest.skip("requires the optional onnx environment")
     output = tmp_path / "previous.prediction"
@@ -112,8 +129,11 @@ def test_1120_modified_onnx_graph_cannot_replace_existing_predictions(
     assert output.read_bytes() == b"previous output"
 
 
+@pytest.mark.usefixtures("_onnx_probe_cache")
 @pytest.mark.skipif(sys.platform != "linux", reason="Clair3 export uses Linux")
 def test_1120_onnx_matches_clair3_cpu_on_both_tensor_shapes(tmp_path: Path) -> None:
+    from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
+
     argv = installed_onnx_python_argv()
     if not argv:
         pytest.skip("requires the optional onnx environment")
