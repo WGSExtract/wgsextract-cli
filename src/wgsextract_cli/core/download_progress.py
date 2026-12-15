@@ -33,13 +33,62 @@ def retryable_http_status(code: int) -> bool:
 
 # Malformed URLs can contain spaces/quotes; do not expose their query tails.
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
-_SPLIT_USERINFO_URL_RE = re.compile(
-    r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/<>\r\n]*(?:[\x00-\x1f\x7f]+[^/<>\r\n]*)+@[^\s<>]*"
-)
+_SCHEME_PREFIX_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://")
 _URL_PATTERN = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\r\n<>]+?"
     r"(?=\b[a-zA-Z][a-zA-Z0-9+.-]*://|[\r\n<>]|$)"
 )
+
+
+def _is_control_char(ch: str) -> bool:
+    code = ord(ch)
+    return code <= 0x1F or code == 0x7F
+
+
+def _redact_split_userinfo_urls(text: str) -> str:
+    """Linear-time scan removing malformed URLs whose userinfo contains control chars."""
+    if not _CONTROL_CHAR_RE.search(text):
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while True:
+        match = _SCHEME_PREFIX_RE.search(text, pos)
+        if match is None:
+            out.append(text[pos:])
+            return "".join(out)
+        start = match.start()
+        idx = match.end()
+        saw_control = False
+        at_idx = -1
+        while idx < n:
+            ch = text[idx]
+            if ch in "/<>":
+                break
+            if ch == "@":
+                if saw_control:
+                    at_idx = idx
+                    break
+            elif _is_control_char(ch):
+                saw_control = True
+            idx += 1
+        if at_idx == -1:
+            out.append(text[pos : match.end()])
+            pos = match.end()
+            continue
+        # Consume through the rest of the URL's line (matching _URL_PATTERN) so
+        # signed query tails containing spaces are never left behind.
+        end = at_idx + 1
+        while end < n and text[end] not in "\r\n<>":
+            end += 1
+        next_scheme = _SCHEME_PREFIX_RE.search(text, at_idx + 1, end)
+        if next_scheme is not None:
+            end = next_scheme.start()
+        out.append(text[pos:start])
+        out.append("<redacted-url>")
+        pos = end
+
+
 _SAFE_HOSTNAME_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$"
 )
@@ -66,7 +115,7 @@ def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
             for variant in (source, repr(source)[1:-1]):
                 if variant:
                     text = text.replace(variant, "<redacted-url>")
-    text = _SPLIT_USERINFO_URL_RE.sub("<redacted-url>", text)
+    text = _redact_split_userinfo_urls(text)
     text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
     # Client errors may echo a relative request path or credentials without a URL.
     for source in source_list:

@@ -798,9 +798,11 @@ def test_ftp_crlf_split_credentials_never_leak_in_errors_or_redaction(
 
 
 def test_redact_urls_preserves_one_shot_sources_iterator() -> None:
-    url = "ftp://alice:two words\r\nrest@example.test/pub/file.fa.gz"
-    # A one-shot iterator must scrub both full control-bearing URLs and echoed
-    # credential pieces in the same call.
+    url = (
+        "ftp://alice:two words\r\nrest@example.test/pub/file.fa.gz?token= private-token"
+    )
+    # A one-shot iterator must scrub both full control-bearing URLs (including
+    # whitespace-bearing query tails through EOL) and echoed credential pieces.
     scrubbed = redact_urls(
         f"URL={url} user=alice",
         sources=iter([url]),
@@ -808,6 +810,15 @@ def test_redact_urls_preserves_one_shot_sources_iterator() -> None:
     assert "alice" not in scrubbed
     assert "two words" not in scrubbed
     assert "rest" not in scrubbed
+    assert "private-token" not in scrubbed
+    # Without sources, split-userinfo URLs still scrub signed query tails through EOL.
+    direct = redact_urls(f"URL={url}\nnext line ok")
+    assert "alice" not in direct
+    assert "private-token" not in direct
+    assert "next line ok" in direct
+    # Linear-time scan does not backtrack on long control-character runs with no '@'.
+    hostile = "ftp://" + ("\r\n" * 4000) + "example.test/pub/file.fa.gz"
+    assert isinstance(redact_urls(hostile), str)
 
 
 def test_ftp_enforces_public_download_origins_without_touching_existing_partial(

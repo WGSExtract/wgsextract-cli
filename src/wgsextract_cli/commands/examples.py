@@ -214,11 +214,10 @@ def _print_plan(
     human_output(f"{example.example_id}: {example.label}")
     files = []
     for source, destination, role, _transfer_method in planned:
-        human_output(f"  {role}: {redact_urls(source)}")
+        display_source = redact_url(source) if "://" in source else redact_urls(source)
+        human_output(f"  {role}: {display_source}")
         human_output(f"        -> {destination}")
-        files.append(
-            {"role": role, "source": redact_urls(source), "path": str(destination)}
-        )
+        files.append({"role": role, "source": display_source, "path": str(destination)})
     return {"id": example.example_id, "label": example.label, "files": files}
 
 
