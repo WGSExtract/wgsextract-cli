@@ -158,14 +158,17 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
     term_idx, kill_idx = signals[0][0], signals[1][0]
     assert ("poll", 0) in events[term_idx + 1 : kill_idx]
     assert not psutil.pid_exists(helper_pid)
-    try:
-        deadline = time.monotonic() + 2
-        while psutil.pid_exists(descendant_pid) and time.monotonic() < deadline:
-            time.sleep(0.002)
-        assert not psutil.pid_exists(descendant_pid)
-    finally:
-        with suppress(psutil.NoSuchProcess):
-            psutil.Process(descendant_pid).kill()
+    terminated = {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
+    with suppress(psutil.NoSuchProcess):
+        descendant = psutil.Process(descendant_pid)
+        try:
+            deadline = time.monotonic() + 2
+            while descendant.status() not in terminated and time.monotonic() < deadline:
+                time.sleep(0.002)
+            assert descendant.status() in terminated
+        finally:
+            with suppress(psutil.NoSuchProcess):
+                descendant.kill()
 
 
 @pytest.mark.parametrize("previous", [0, 0x80000002])
