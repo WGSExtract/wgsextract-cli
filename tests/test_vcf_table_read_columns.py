@@ -367,6 +367,41 @@ def _read_gnomad_tags(
                 pass
             finally:
                 pysam.set_verbosity(prev)
+    return _read_gnomad_tags_fallback(vcf, want_pairs=want_pairs)
+
+
+def _parse_info_gnomad_pairs(
+    info_text: str,
+) -> list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]:
+    pairs: list[tuple[tuple[float | None, ...], tuple[int | None, ...]]] = []
+    for line in info_text.splitlines():
+        fields: dict[str, str] = {}
+        if line and line != ".":
+            for token in line.split(";"):
+                key, sep, val = token.partition("=")
+                if sep:
+                    fields[key] = val
+        pm_raw = fields.get("GNOMAD_POPMAX_AF")
+        nh_raw = fields.get("GNOMAD_NHOMALT")
+        pm_vec: tuple[float | None, ...] = (
+            ()
+            if pm_raw is None
+            else tuple(None if v == "." else float(v) for v in pm_raw.split(","))
+        )
+        nh_vec: tuple[int | None, ...] = (
+            ()
+            if nh_raw is None
+            else tuple(None if v == "." else int(v) for v in nh_raw.split(","))
+        )
+        pairs.append((pm_vec, nh_vec))
+    return pairs
+
+
+def _read_gnomad_tags_fallback(
+    vcf: Path, *, want_pairs: bool
+) -> tuple[
+    str, set[str], list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]
+]:
     header = run_command(
         ["bcftools", "view", "-h", str(vcf)],
         capture_output=True,
@@ -380,31 +415,7 @@ def _read_gnomad_tags(
         for line in info.splitlines()
         for field in line.split(";")
     }
-    pairs = []
-    if want_pairs:
-        values = run_command(
-            [
-                "bcftools",
-                "query",
-                "-f",
-                "%GNOMAD_POPMAX_AF\t%GNOMAD_NHOMALT\n",
-                str(vcf),
-            ],
-            capture_output=True,
-        ).stdout
-        for line in values.splitlines():
-            a, b = line.split("\t", 1)
-            pm_vec = (
-                ()
-                if a == "."
-                else tuple(None if v == "." else float(v) for v in a.split(","))
-            )
-            nh_vec = (
-                ()
-                if b == "."
-                else tuple(None if v == "." else int(v) for v in b.split(","))
-            )
-            pairs.append((pm_vec, nh_vec))
+    pairs = _parse_info_gnomad_pairs(info) if want_pairs else []
     return header, keys, pairs
 
 
@@ -687,7 +698,13 @@ def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
     popmax_vec, nhomalt_vec = first_pairs[0]
     assert len(popmax_vec) == 1 and popmax_vec[0] == pytest.approx(0.08)
     assert nhomalt_vec == (12,)
-    header, keys, _ = _read_gnomad_tags(second / "gnomad_annotated.vcf.gz")
+    assert _parse_info_gnomad_pairs(
+        "GNOMAD_AF=0.1\nGNOMAD_POPMAX_AF=.;GNOMAD_NHOMALT=.\n"
+    ) == [((), ()), ((None,), (None,))]
+    header, keys, second_pairs = _read_gnomad_tags_fallback(
+        second / "gnomad_annotated.vcf.gz", want_pairs=True
+    )
+    assert second_pairs == [((), ())]
     defined = {tag for tag in ("GNOMAD_AF", "GNOMAD_POPMAX_AF", "GNOMAD_NHOMALT")
                if f"##INFO=<ID={tag}," in header}  # fmt: skip
     assert defined == {"GNOMAD_AF"}
