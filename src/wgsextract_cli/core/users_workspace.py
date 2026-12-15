@@ -108,7 +108,7 @@ def claim_users_workspace(folder: Path) -> None:
 def write_initial_config(config_path: Path, contents: str) -> bool:
     """Claim the default workspace before a CLI-first bootstrap populates it.
     False when the app or another command created the file first."""
-    from wgsextract_cli.core.atomic_output import atomic_write
+    from wgsextract_cli.core._atomic_write import atomic_write
     from wgsextract_cli.core.file_lock import shared_file_lock
 
     config_path = relocated_config_path(config_path)

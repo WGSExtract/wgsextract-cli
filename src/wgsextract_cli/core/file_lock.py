@@ -17,8 +17,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.execution_context import context_thread
-from wgsextract_cli.core.utils import WGSExtractError
 
 _REMOTE_STALE_SECONDS = 7 * 24 * 60 * 60
 _HEARTBEAT_INTERVAL = 60
