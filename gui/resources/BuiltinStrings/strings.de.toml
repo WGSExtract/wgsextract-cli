@@ -2526,6 +2526,9 @@
 "next.jobs.copyCommand" = "Befehl über das Kopieren"  # i18n-source-hash:a8e10478
 "next.jobs.copyErrorAndLog" = "Fehler & Protokoll kopieren"  # i18n-source-hash:fa3b92c8
 "next.jobs.copyLog" = "Kopieren Sie sichtbares Protokoll"  # i18n-source-hash:584a9fb7
+"next.jobs.copySectionCommand" = "Befehl"  # i18n-source-hash:8901895f
+"next.jobs.copySectionError" = "Fehler"  # i18n-source-hash:7f2f6a15
+"next.jobs.copySectionLog" = "Protokoll"  # i18n-source-hash:8bf95ea3
 "next.jobs.countInRail" = "%{count} aktiv"  # i18n-source-hash:15362f4e
 "next.jobs.disconnected" = "Verbindung zu WGS Extract unterbrochen"  # i18n-source-hash:98f24488
 "next.jobs.dismissAttention" = "Aus „Handlung nötig“ ausblenden"  # i18n-source-hash:19f6970d

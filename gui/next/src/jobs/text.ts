@@ -210,6 +210,15 @@ export const jobsText = {
   get copyErrorAndLog() {
     return message("next.jobs.copyErrorAndLog");
   },
+  get copySectionCommand() {
+    return message("next.jobs.copySectionCommand");
+  },
+  get copySectionError() {
+    return message("next.jobs.copySectionError");
+  },
+  get copySectionLog() {
+    return message("next.jobs.copySectionLog");
+  },
   get errorAndLogCopied() {
     return message("next.jobs.errorAndLogCopied");
   },

@@ -65,13 +65,18 @@ test(
     );
     await page.route("**/api/next/jobs/running-1", (route) => {
       if (route.request().method() === "DELETE") {
+        // Real DELETE /api/next/jobs/:id envelope uses flat { error, code }.
         return route.fulfill({
           status: 409,
-          json: { error: { code: "already_stopped", message: "Job already stopped before cancel arrived." } },
+          json: { error: "Job already stopped before cancel arrived.", code: "already_stopped" },
         });
       }
       return route.fulfill({ json: jobs[0] });
     });
+    await page.route("**/api/next/jobs/running-1?connect=1", (route) => route.fulfill({ json: jobs[0] }));
+    await page.route("**/api/next/jobs/running-1/log", (route) =>
+      route.fulfill({ body: "Job: running-1\nSorting alignment chunks...\n" })
+    );
     let historyAttempt = 0;
     await page.route("**/v1/job-history/done-1", (route) => {
       historyAttempt++;
@@ -97,7 +102,7 @@ test(
     await alert.getByText("Missing required parameter(s): input.").waitFor(); // locator-guard: dynamic — mocked server validation message
     assert.equal(
       await alert.getByRole("link", { name: "View log", exact: true }).getAttribute("href"),
-      "/next/jobs/failed-1"
+      "/next/jobs/failed-1?log=1"
     );
     await alert.getByText("Technical details", { exact: true }).click();
     await alert.getByText("HTTP 400 · usage").waitFor(); // locator-guard: dynamic — composed HTTP status and error code
@@ -105,16 +110,20 @@ test(
     assert.equal(await alert.count(), 0);
     assert.equal(await rerunButton.isDisabled(), false);
 
-    // 2. 409 cancel conflict surfaces specific conflict reason + View log.
+    // 2. 409 cancel conflict (flat {error, code}) surfaces specific conflict reason + clickable View log link.
     const runningSection = page.getByRole("region", { name: "Running" });
     await runningSection.getByRole("button", { name: "Stop job…", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Stop job", exact: true }).click();
     await alert.getByText("Job already stopped before cancel arrived.").waitFor(); // locator-guard: dynamic — mocked conflict message
-    assert.equal(
-      await alert.getByRole("link", { name: "View log", exact: true }).getAttribute("href"),
-      "/next/jobs/running-1"
-    );
-    await alert.getByRole("button", { name: "Dismiss", exact: true }).click();
+    const runningLogLink = alert.getByRole("link", { name: "View log", exact: true });
+    assert.equal(await runningLogLink.getAttribute("href"), "/next/jobs/running-1?log=1");
+    await runningLogLink.click();
+    await page.waitForURL(/\/next\/jobs\/running-1\?log=1$/);
+    await page
+      .getByRole("region", { name: "Job output" })
+      .getByText(/Sorting alignment chunks/)
+      .waitFor(); // locator-guard: dynamic — mocked log line
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
 
     // 3. Failed dismiss shows clear feedback and keeps card controls enabled.
     const dismissAttentionBtn = attention.getByRole("button", { name: "Dismiss from Needs you", exact: true });
@@ -197,6 +206,7 @@ test(
         op: "reads/sort",
         status: "failed",
         kind: "job",
+        output_count: 1,
         created: "2026-12-15T01:00:00Z",
         finished: "2026-12-15T01:01:00Z",
         invocation: { shell: "posix", command, argv: ["wgsextract", "reads", "sort"] },
@@ -204,6 +214,9 @@ test(
           code: "failure",
           message:
             "The worker exited (1) without a result; its log has details. Last log line: ImportError: libhts.so.3",
+        },
+        result: {
+          outputs: [{ path: "/allowed/partial.bam" }],
         },
       },
       "fail-missing-log": {
@@ -228,7 +241,7 @@ test(
     );
     await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
     await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
-      route.fulfill({ json: { jobs: Object.values(jobs) } })
+      route.fulfill({ json: { jobs: Object.values(jobs), complete: true } })
     );
     for (const [id, job] of Object.entries(jobs)) {
       await page.route(`**/api/next/jobs/${id}?connect=1`, (route) => route.fulfill({ json: job }));
@@ -242,10 +255,24 @@ test(
     await page.route("**/api/next/jobs/fail-unauth-log/log", (route) =>
       route.fulfill({ status: 401, json: { error: { code: "unauthorized" } } })
     );
-    await page.route("**/v1/jobs/fail-with-log/rerun", (route) =>
+    let rerunCalls = 0;
+    await page.route("**/v1/jobs/fail-with-log/rerun", (route) => {
+      rerunCalls++;
+      if (rerunCalls === 1) {
+        return route.fulfill({
+          status: 422,
+          json: { error: { code: "invalid_params", message: "Reference FASTA is required for CRAM." } },
+        });
+      }
+      return route.fulfill({
+        status: 500,
+        json: { error: { code: "worker_spawn_failed", message: "Daemon lost connection while queueing rerun." } },
+      });
+    });
+    await page.route("**/api/next/jobs/fail-with-log/outputs", (route) =>
       route.fulfill({
-        status: 422,
-        json: { error: { code: "invalid_params", message: "Reference FASTA is required for CRAM." } },
+        status: 500,
+        json: { error: { code: "outputs_failed", message: "Storage volume is temporarily busy." } },
       })
     );
 
@@ -266,12 +293,25 @@ test(
     await page.getByText("Log", { exact: true }).click();
     assert.equal(await output.count(), 0);
 
+    // Dismissing an outputs-load error must not resurrect "Checking saved files…".
+    const filesRegion = page.getByRole("region", { name: "Files made" });
+    await filesRegion.getByText("Storage volume is temporarily busy.").waitFor(); // locator-guard: dynamic — mocked outputs error detail
+    await filesRegion.getByRole("button", { name: "Dismiss", exact: true }).click();
+    assert.equal(await filesRegion.getByText("Checking saved files…").count(), 0);
+
     // Rerun failure on JobResult surfaces exact server message and is dismissible.
-    await page.getByRole("button", { name: "Run again", exact: true }).click();
+    const runAgain = page.getByRole("button", { name: "Run again", exact: true });
+    await runAgain.click();
     const alert = page.getByRole("alert");
     await alert.getByText("Reference FASTA is required for CRAM.").waitFor(); // locator-guard: dynamic — mocked validation message
     await alert.getByRole("button", { name: "Dismiss", exact: true }).click();
     assert.equal(await alert.count(), 0);
+
+    // 500 rerun failure keeps uncertain-rerun lock AND still renders the rerun error detail.
+    await runAgain.click();
+    await alert.getByText("Daemon lost connection while queueing rerun.").waitFor(); // locator-guard: dynamic — mocked 500 error message
+    assert.equal(await runAgain.isDisabled(), true);
+    await page.getByRole("button", { name: "No new job appeared — allow retry", exact: true }).waitFor();
 
     // 2. 404 log load explains missing log file.
     await page.goto(`${url}/next/jobs/fail-missing-log`, { waitUntil: "domcontentloaded" });

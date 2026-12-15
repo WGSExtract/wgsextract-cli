@@ -28,7 +28,7 @@
   } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import { taskHref } from "../tasks/routes.ts";
-  import { navigate } from "../router.ts";
+  import { currentRoute, navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
@@ -123,7 +123,15 @@
   );
   const alternatePending = $derived(store.alternateAttempts.has(id));
   const failedOrInterrupted = $derived(job?.status === "failed" || job?.status === "interrupted");
+  const openLogRequested = $derived.by(() => {
+    const route = currentRoute();
+    const qIndex = route.indexOf("?");
+    const query = new URLSearchParams(qIndex >= 0 ? route.slice(qIndex + 1) : "");
+    return query.get("log") === "1" || (typeof location !== "undefined" && location.hash === "#log");
+  });
+  const autoOpenLog = $derived(failedOrInterrupted || openLogRequested);
   const jobErrorSummary = $derived(job ? formatJobErrorSummary(job) : undefined);
+  let logSection = $state<HTMLDivElement>();
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
   let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
@@ -190,6 +198,13 @@
     const delay = pollFailures > 0 ? Math.min(30_000, 5_000 * 2 ** (pollFailures - 1)) : 3_000;
     const timer = setTimeout(() => load(targetId, false), delay);
     return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!openLogRequested || !job) return;
+    void tick().then(() => {
+      logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    });
   });
 
   async function reuseSource(event: MouseEvent, href: string) {
@@ -469,17 +484,19 @@
         {/if}
         {#if job.result && !active(job) && !remote()}<ResultProvenance {id} {api} />{/if}
         {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
-        {#key id}
-          <JobLog
-            {id}
-            {api}
-            running={active(job)}
-            defaultOpen={failedOrInterrupted}
-            showCommand={failedOrInterrupted && !job.invocation}
-            command={job.invocation?.command}
-            errorSummary={jobErrorSummary}
-          />
-        {/key}
+        <div id="log" bind:this={logSection}>
+          {#key id}
+            <JobLog
+              {id}
+              {api}
+              running={active(job)}
+              defaultOpen={autoOpenLog}
+              showCommand={autoOpenLog && !job.invocation}
+              command={job.invocation?.command}
+              errorSummary={jobErrorSummary}
+            />
+          {/key}
+        </div>
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
@@ -519,6 +536,11 @@
             description={reuseError.detail || reuseTechnical ? reuseErrorDetails : undefined}
           >
             {#snippet actions()}
+              {#if reuseError?.recoverable === "reload"}
+                <button type="button" class="job-button" onclick={() => window.location.reload()}>
+                  {text.actionReload}
+                </button>
+              {/if}
               <a class="job-button" href={taskHref("microarray")}>
                 {message("next.ui.jobs.jobResult.choose-an-input")}
               </a>
@@ -550,7 +572,8 @@
             <a href="/next/jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
             {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
-        {:else if rerunError}
+        {/if}
+        {#if rerunError && rerunState !== "sending" && rerunState !== "accepted"}
           {@const rerunTechnical = formatTechnicalMeta(rerunError)}
           <StateNotice
             kind="failed"

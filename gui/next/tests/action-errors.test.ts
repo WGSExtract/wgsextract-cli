@@ -6,7 +6,7 @@ import {
   formatJobErrorSummary,
   formatTechnicalMeta,
 } from "../src/jobs/action-errors.ts";
-import { JobRequestError, type Job } from "../src/jobs/api.ts";
+import { createJobsApi, JobRequestError, type Job } from "../src/jobs/api.ts";
 
 test("describeJobActionError preserves friendly translations for known job action codes", () => {
   const pathErr = describeJobActionError(
@@ -39,6 +39,55 @@ test("describeJobActionError preserves friendly translations for known job actio
   );
   assert.equal(useType.title, "Not allowed under the selected intended use.");
   assert.equal(useType.recoverable, "settings");
+
+  const notWritable = describeJobActionError(
+    new JobRequestError(400, "output_not_writable", undefined, "The chosen output path is a file, not a directory."),
+    { fallback: "Fallback" }
+  );
+  assert.match(notWritable.detail ?? "", /is a file, not a directory/);
+  assert.match(notWritable.detail ?? "", /Choose an output folder/);
+  assert.equal(notWritable.recoverable, "settings");
+});
+
+test("createJobsApi decodes both flat {error, code} and nested {error: {message, code}} error envelopes", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const api = createJobsApi(false, () => "token-123");
+
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ error: "This job has already finished.", code: "finished" }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      })
+    );
+  await assert.rejects(
+    () => api.cancel("job-1"),
+    (err: unknown) =>
+      err instanceof JobRequestError &&
+      err.status === 409 &&
+      err.code === "finished" &&
+      err.message === "This job has already finished."
+  );
+
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ error: { code: "usage", message: "Missing required parameter(s): input." } }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      })
+    );
+  await assert.rejects(
+    () => api.get("job-1", new AbortController().signal),
+    (err: unknown) =>
+      err instanceof JobRequestError &&
+      err.status === 400 &&
+      err.code === "usage" &&
+      err.message === "Missing required parameter(s): input."
+  );
 });
 
 test("describeJobActionError handles 401, 404, 409, 400/422, and real server messages", () => {

@@ -2526,6 +2526,9 @@
 "next.jobs.copyCommand" = "Copier la commande"  # i18n-source-hash:a8e10478
 "next.jobs.copyErrorAndLog" = "Copier l’erreur et le journal"  # i18n-source-hash:fa3b92c8
 "next.jobs.copyLog" = "Copier le journal visible"  # i18n-source-hash:584a9fb7
+"next.jobs.copySectionCommand" = "Commande"  # i18n-source-hash:8901895f
+"next.jobs.copySectionError" = "Erreur"  # i18n-source-hash:7f2f6a15
+"next.jobs.copySectionLog" = "Journal"  # i18n-source-hash:8bf95ea3
 "next.jobs.countInRail" = "%{count} actif"  # i18n-source-hash:15362f4e
 "next.jobs.disconnected" = "Connexion à WGS Extract perdue"  # i18n-source-hash:98f24488
 "next.jobs.dismissAttention" = "Retirer des tâches à vérifier"  # i18n-source-hash:19f6970d

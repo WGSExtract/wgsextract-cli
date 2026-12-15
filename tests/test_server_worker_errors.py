@@ -4,26 +4,79 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from wgsextract_cli.api._runtime import CancelToken
 from wgsextract_cli.server import worker
 from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.request_errors import RequestError
 
 
 def _run_in_process(
-    request: dict[str, Any], capsys: pytest.CaptureFixture[str]
+    request: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+    *,
+    cancel_stream: str = "",
 ) -> tuple[int, list[dict[str, Any]], str]:
-    control_in = io.StringIO("")
+    r_fd, w_fd = os.pipe()
+    control_in = os.fdopen(r_fd, "r", encoding="utf-8")
+    control_writer = os.fdopen(w_fd, "w", encoding="utf-8")
     out = io.StringIO()
-    exit_code = worker._run(request, control_in, out)
+    try:
+        if cancel_stream:
+            control_writer.write(cancel_stream)
+            control_writer.flush()
+        exit_code = worker._run(request, control_in, out)
+    finally:
+        control_writer.close()
+        control_in.close()
     events = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     captured = capsys.readouterr()
     return exit_code, events, captured.err
+
+
+def _run_worker_subprocess(
+    request: dict[str, Any],
+    *,
+    env: dict[str, str] | None = None,
+) -> tuple[int, list[dict[str, Any]], str]:
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "wgsextract_cli.server.worker"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    assert proc.stdin is not None
+    assert proc.stdout is not None
+    assert proc.stderr is not None
+    try:
+        proc.stdin.write(json.dumps(request) + "\n")
+        proc.stdin.flush()
+        stdout_lines: list[str] = []
+        for line in proc.stdout:
+            if line.strip():
+                stdout_lines.append(line)
+            if '"event": "result"' in line or '"event":"result"' in line:
+                break
+        proc.stdin.close()
+        stderr = proc.stderr.read()
+        returncode = proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+    events = [json.loads(line) for line in stdout_lines]
+    return returncode, events, stderr
 
 
 def test_missing_required_param_emits_structured_error_and_logs_traceback(
@@ -94,6 +147,69 @@ def test_changed_download_plan_emits_structured_error_and_logs_traceback(
     assert "Traceback (most recent call last):" in stderr
 
 
+def test_destination_check_preserves_request_error_code_and_logs_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reads = tmp_path / "sample.fastq"
+    reads.write_text("@r1\nACTG\n+\nIIII\n", encoding="utf-8")
+
+    def bad_output(*_args: Any, **_kwargs: Any) -> Any:
+        raise RequestError(400, "usage", "'outdir' must not contain a '..' component.")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.server.operations.resolved_fastq_outputs", bad_output
+    )
+    exit_code, events, stderr = _run_in_process(
+        {
+            "op": "fastq/info",
+            "params": {"input": str(reads)},
+            "allowed": [str(tmp_path)],
+        },
+        capsys,
+    )
+    assert exit_code == 0
+    assert len(events) == 1
+    result = events[0]["result"]
+    assert result["status"] == "failed"
+    assert result["error"]["kind"] == "usage"
+    assert result["error"]["code"] == "usage"
+    assert "must not contain" in result["error"]["message"]
+    assert "Traceback (most recent call last):" in stderr
+
+
+def test_cancelled_startup_exception_emits_cancelled_not_failed(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cancelled_seen = threading.Event()
+
+    class _TrackedCancelToken(CancelToken):
+        def cancel(self) -> None:
+            super().cancel()
+            cancelled_seen.set()
+
+    def slow_find(_name: str) -> Any:
+        cancelled_seen.wait(timeout=2.0)
+        raise RuntimeError("interrupted startup")
+
+    monkeypatch.setattr(worker, "CancelToken", _TrackedCancelToken)
+    monkeypatch.setattr("wgsextract_cli.server.operations.find", slow_find)
+
+    exit_code, events, _stderr = _run_in_process(
+        {"op": "fastq/info", "params": {}},
+        capsys,
+        cancel_stream="cancel\n",
+    )
+    assert exit_code == 0
+    assert len(events) == 1
+    result = events[0]["result"]
+    assert result["status"] == "cancelled"
+    assert result["exit_code"] == 130
+    assert result["error"]["kind"] == "cancelled"
+
+
 def test_unexpected_runtime_exception_emits_structured_error_and_logs_traceback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -127,23 +243,38 @@ def test_unexpected_runtime_exception_emits_structured_error_and_logs_traceback(
 
 
 def test_worker_subprocess_emits_clean_jsonl_result_on_request_error() -> None:
-    payload = json.dumps({"op": "fastq/info", "params": {}}) + "\n"
-    proc = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.server.worker"],
-        input=payload,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=30,
+    returncode, events, stderr = _run_worker_subprocess(
+        {"op": "fastq/info", "params": {}}
     )
-    assert proc.returncode == 0, proc.stderr
-    lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    assert len(lines) == 1
-    envelope = json.loads(lines[0])
-    assert envelope["event"] == "result"
-    error = envelope["result"]["error"]
+    assert returncode == 0, stderr
+    assert len(events) == 1
+    assert events[0]["event"] == "result"
+    error = events[0]["result"]["error"]
     assert error["code"] == "usage"
     assert error["message"] == "Missing required parameter(s): input."
-    assert "Traceback (most recent call last):" in proc.stderr
-    assert "Missing required parameter(s): input." in proc.stderr
+    assert "Traceback (most recent call last):" in stderr
+    assert "Missing required parameter(s): input." in stderr
+
+
+def test_worker_subprocess_emits_structured_error_on_lost_workspace_lease(
+    tmp_path: Path,
+) -> None:
+    env = dict(os.environ)
+    env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
+    env["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
+    returncode, events, stderr = _run_worker_subprocess(
+        {
+            "op": "fastq/info",
+            "params": {},
+            "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
+        },
+        env=env,
+    )
+    assert returncode == 0, stderr
+    assert len(events) == 1
+    assert events[0]["event"] == "result"
+    result = events[0]["result"]
+    assert result["status"] == "failed"
+    assert result["error"]["code"] == "failure"
+    assert "workspace lease" in result["error"]["message"].lower()
+    assert "Traceback (most recent call last):" in stderr

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,8 +20,19 @@ const (
 )
 
 var (
-	ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	isoNotePrefix     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z WGS Extract: `)
+	ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	isoNotePrefix     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}) WGS Extract: `)
+	recognizedErrLine = regexp.MustCompile(
+		`^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning|Failure)\s*:|(?i:fatal|error|panic|segmentation fault|bus error|killed|out of memory|cannot execute|exec format error|no such file or directory|permission denied|abort(?:ed)?|illegal instruction|stack overflow)\b)`,
+	)
+	urlCredsPattern      = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@`)
+	authHeaderPattern    = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}\b`)
+	secretAssignPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|cookie|credential|session)[A-Za-z0-9_.-]*)\s*([=:])\s*(?:'[^']*'|"[^"]*"|[^\s,;'"\)\]]+)`)
+	fileURIPattern       = regexp.MustCompile(`(?i)file://[^\s'"\)\],;]+`)
+	windowsUNCPattern    = regexp.MustCompile(`\\\\[A-Za-z0-9._-]+\\[^\s'"\)\],;]+`)
+	windowsDrivePattern  = regexp.MustCompile(`\b[A-Za-z]:[\\/][^\s'"\)\],;]+`)
+	tildePathPattern     = regexp.MustCompile(`(^|[\s'"(\[=:])(~/[^\s'"\)\],;:]*)`)
+	posixAbsPathPattern  = regexp.MustCompile(`(^|[\s'"(\[=:])(/[^\s'"\)\],;:]*)`)
 )
 
 var boilerplateLogPrefixes = []string{
@@ -43,12 +55,13 @@ var boilerplateLogPrefixes = []string{
 	"WGS Extract: Stopped by",
 	"WGS Extract: Stopped on request",
 	"WGS Extract: omitted oversized",
+	"WGS Extract: log output truncated",
 	"WGS Extract: log truncated",
 }
 
 // ExtractLogErrorSummary reads at most the last 16 KiB of logPath (refusing symlinks
-// via a confined *os.Root) and returns the last meaningful error/exception line
-// bounded to 240 bytes, or "" if no actionable trailing line exists.
+// via a confined *os.Root) and returns a scrubbed summary of the last recognized
+// error/exception line bounded to 240 bytes, or "" if none is found.
 func ExtractLogErrorSummary(logPath string) string {
 	if logPath == "" {
 		return ""
@@ -62,8 +75,8 @@ func ExtractLogErrorSummary(logPath string) string {
 }
 
 // ExtractLogErrorSummaryInRoot reads at most the last 16 KiB of name inside root
-// without following symlinks and returns the last meaningful error/exception line
-// bounded to 240 bytes, or "" if none is found.
+// in a single bounded read without following symlinks, and returns a scrubbed summary
+// of the last recognized error/exception line bounded to 240 bytes, or "" if none is found.
 func ExtractLogErrorSummaryInRoot(root *os.Root, name string) string {
 	if root == nil || name == "" {
 		return ""
@@ -82,33 +95,31 @@ func ExtractLogErrorSummaryInRoot(root *os.Root, name string) string {
 	var start int64
 	if size > maxLogErrorSummaryReadBytes {
 		start = size - maxLogErrorSummaryReadBytes
-	}
-	if start > 0 {
-		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			return ""
-		}
-		// Advance past any partial UTF-8 continuation bytes when seeking mid-file.
-		var one [1]byte
-		for i := 0; i < 3; i++ {
-			n, rerr := f.Read(one[:])
-			if n == 0 || rerr != nil || (one[0]&0xC0) != 0x80 {
-				break
-			}
-			start++
-		}
 		if _, err := f.Seek(start, io.SeekStart); err != nil {
 			return ""
 		}
 	}
 
-	data, err := io.ReadAll(io.LimitReader(f, maxLogErrorSummaryReadBytes))
-	if err != nil || len(data) == 0 {
+	readCap := maxLogErrorSummaryReadBytes
+	if size-start < int64(readCap) {
+		readCap = int(size - start)
+	}
+	buf := make([]byte, readCap)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return ""
+	}
+	data := buf[:n]
+	if len(data) == 0 {
 		return ""
 	}
 	if start > 0 {
-		if idx := bytes.IndexByte(data, '\n'); idx >= 0 && idx+1 < len(data) {
-			data = data[idx+1:]
+		// Always discard any partial first line when seeking mid-file.
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 || idx+1 >= len(data) {
+			return ""
 		}
+		data = data[idx+1:]
 	}
 	return extractLogErrorSummaryFromBytes(data)
 }
@@ -123,12 +134,36 @@ func extractLogErrorSummaryFromBytes(data []byte) string {
 
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := cleanLogSummaryLine(lines[i])
-		if line == "" || isBoilerplateLogLine(line) {
+		if line == "" || isBoilerplateLogLine(line) || !recognizedErrLine.MatchString(line) {
 			continue
 		}
-		return truncateLogSummaryLine(line, maxLogErrorSummaryBytes)
+		scrubbed := scrubLogSummaryLine(line)
+		if scrubbed == "" {
+			continue
+		}
+		return truncateLogSummaryLine(scrubbed, maxLogErrorSummaryBytes)
 	}
 	return ""
+}
+
+func scrubLogSummaryLine(line string) string {
+	s := urlCredsPattern.ReplaceAllString(line, "${1}[redacted]@")
+	s = authHeaderPattern.ReplaceAllString(s, "${1} [redacted]")
+	s = secretAssignPattern.ReplaceAllString(s, "${1}${2}[redacted]")
+	s = fileURIPattern.ReplaceAllString(s, "[path]")
+	s = windowsUNCPattern.ReplaceAllString(s, "[path]")
+	s = windowsDrivePattern.ReplaceAllString(s, "[path]")
+	s = tildePathPattern.ReplaceAllString(s, "${1}[path]")
+	s = posixAbsPathPattern.ReplaceAllStringFunc(s, func(match string) string {
+		if strings.HasPrefix(match, "://") {
+			return match
+		}
+		if len(match) > 0 && match[0] != '/' {
+			return match[:1] + "[path]"
+		}
+		return "[path]"
+	})
+	return strings.TrimSpace(s)
 }
 
 func cleanLogSummaryLine(raw string) string {

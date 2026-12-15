@@ -43,6 +43,7 @@
   );
   let revision = $state(0);
   let scope: AbortController;
+  let checking = $state(false);
   let problem = $state<JobActionErrorInfo>();
   let actionError = $state<JobActionErrorInfo>();
   const activeError = $derived(actionError ?? problem);
@@ -58,8 +59,12 @@
 
   $effect(() => {
     const target = job.id;
-    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) return;
+    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) {
+      checking = false;
+      return;
+    }
     const controller = (scope = new AbortController());
+    checking = true;
     checked = undefined;
     folderReceipt = undefined;
     source = undefined;
@@ -68,6 +73,7 @@
       .outputs(target, controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) {
+          checking = false;
           checked = value.files;
           folderReceipt = value.folderReceipt;
           source = value.source;
@@ -75,6 +81,7 @@
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) {
+          checking = false;
           problem = describeJobActionError(failure, {
             fallback: resultError(failure instanceof JobRequestError ? failure.status : undefined),
             preferFallbackTitle: true,
@@ -176,7 +183,7 @@
         </li>
       {/each}
     </ul>
-    {#if !demo && !checked && !problem}<p class="job-muted" role="status">
+    {#if checking}<p class="job-muted" role="status">
         {message("next.ui.jobs.resultFiles.checking-saved-files")}
       </p>{/if}
   {:else}

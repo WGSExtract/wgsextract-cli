@@ -36,6 +36,15 @@ function distinctDetail(title: string, candidate?: string): string | undefined {
   return trimmed;
 }
 
+function combineDetail(title: string, serverMessage?: string, help?: string): string | undefined {
+  const serverDetail = distinctDetail(title, serverMessage);
+  const helpDetail = distinctDetail(title, help);
+  if (serverDetail && helpDetail && serverDetail !== helpDetail) {
+    return `${serverDetail} ${helpDetail}`;
+  }
+  return serverDetail ?? helpDetail;
+}
+
 function fallbackTitle(options: JobActionErrorOptions): string {
   if (options.preferFallbackTitle || !options.actionLabel) return options.fallback;
   return `${options.actionLabel}: ${options.fallback}`;
@@ -85,7 +94,7 @@ export function describeJobActionError(error: unknown, options: JobActionErrorOp
       const title = advice?.title ?? serverMessage ?? fallbackTitle(options);
       return {
         title,
-        detail: advice?.help ?? distinctDetail(title, serverMessage),
+        detail: combineDetail(title, serverMessage, advice?.help),
         code,
         status,
         recoverable: "settings",
@@ -115,7 +124,7 @@ export function describeJobActionError(error: unknown, options: JobActionErrorOp
     if (advice) {
       return {
         title: advice.title,
-        detail: advice.help ?? distinctDetail(advice.title, serverMessage),
+        detail: combineDetail(advice.title, serverMessage, advice.help),
         code,
         status,
         recoverable: advice.href?.startsWith("/next/settings") ? "settings" : undefined,

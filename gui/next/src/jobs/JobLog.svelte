@@ -112,11 +112,11 @@
   async function copyErrorAndLog() {
     const sections: string[] = [];
     const summary = errorSummary?.trim();
-    if (summary) sections.push(`Error: ${summary}`);
+    if (summary) sections.push(`${text.copySectionError}: ${summary}`);
     const recordedCommand = (command ?? invocation?.command)?.trim();
-    if (recordedCommand) sections.push(`Command: ${recordedCommand}`);
+    if (recordedCommand) sections.push(`${text.copySectionCommand}: ${recordedCommand}`);
     const visibleLog = shown?.text.trimEnd();
-    if (visibleLog?.trim()) sections.push(`Log:\n${visibleLog}`);
+    if (visibleLog?.trim()) sections.push(`${text.copySectionLog}:\n${visibleLog}`);
     if (!sections.length) return;
     try {
       await navigator.clipboard.writeText(sections.join("\n\n"));

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-func TestExtractLogErrorSummaryTracebackAndBoilerplate(t *testing.T) {
+func TestExtractLogErrorSummaryTracebackAndDaemonMarkers(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "job-1.log")
 	content := strings.Join([]string{
@@ -26,7 +26,9 @@ func TestExtractLogErrorSummaryTracebackAndBoilerplate(t *testing.T) {
 		`    params = params_from_json(op, request["params"])`,
 		"    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
 		"wgsextract_cli.server.request_errors.RequestError: Missing required parameter(s): input.",
-		"2026-12-15T00:00:01Z WGS Extract: The worker exited (1) without a result; its log has details.",
+		"WGS Extract: log output truncated at 16777216 bytes.",
+		"2026-12-15T00:00:01+00:00 WGS Extract: The worker exited (1) without a result; its log has details.",
+		"2026-12-15T00:00:02Z WGS Extract: Failed (exit 1): The worker exited (1) without a result; its log has details.",
 		"",
 	}, "\n")
 	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
@@ -40,7 +42,7 @@ func TestExtractLogErrorSummaryTracebackAndBoilerplate(t *testing.T) {
 	}
 }
 
-func TestExtractLogErrorSummarySkipsBoilerplateOnly(t *testing.T) {
+func TestExtractLogErrorSummarySkipsBoilerplateAndArbitraryNonErrorLines(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "boilerplate.log")
 	content := strings.Join([]string{
@@ -50,18 +52,73 @@ func TestExtractLogErrorSummarySkipsBoilerplateOnly(t *testing.T) {
 		"Library context: Ada",
 		"Input: /allowed/sample.bam",
 		"Command: wgsextract reads sort --input /allowed/sample.bam",
+		"API_TOKEN=secret123",
+		"loaded /private/person/sample.bam",
 		"Traceback (most recent call last):",
 		`  File "/app/worker.py", line 10, in main`,
 		"    ~~~~~~~~~^^^^^^",
-		"WGS Extract: The worker exited (1) without a result; its log has details.",
-		"2026-12-15T00:00:01Z WGS Extract: Failed (exit 1): The worker exited (1) without a result; its log has details.",
+		"WGS Extract: log output truncated at 16777216 bytes.",
+		"2026-12-15T00:00:01+00:00 WGS Extract: Failed (exit 1): The worker exited (1) without a result; its log has details.",
 	}, "\n")
 	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("write log: %v", err)
 	}
 
 	if got := ExtractLogErrorSummary(logPath); got != "" {
-		t.Fatalf("expected empty summary for boilerplate-only log, got %q", got)
+		t.Fatalf("expected empty summary for boilerplate/non-error log, got %q", got)
+	}
+}
+
+func TestExtractLogErrorSummaryScrubsPrivatePathsAndSecrets(t *testing.T) {
+	cases := []struct {
+		name      string
+		line      string
+		wantHas   string
+		forbidAll []string
+	}{
+		{
+			name:      "posix path in PermissionError",
+			line:      "PermissionError: [Errno 13] Permission denied: '/private/person/sample.bam'",
+			wantHas:   "PermissionError: [Errno 13] Permission denied: '[path]'",
+			forbidAll: []string{"/private", "person", "sample.bam"},
+		},
+		{
+			name:      "windows drive and UNC paths",
+			line:      `OSError: cannot copy C:\example\person\sample.bam to \\server\genomics\out.cram`,
+			wantHas:   "OSError: cannot copy [path] to [path]",
+			forbidAll: []string{"example", "sample.bam", "server", "out.cram"},
+		},
+		{
+			name:      "secret env token and bearer auth in exception",
+			line:      "RuntimeError: auth failed API_TOKEN=secret123 Bearer aaaaaaaa11111111 https://user:topsecret@example.test/data",
+			wantHas:   "RuntimeError: auth failed API_TOKEN=[redacted] Bearer [redacted] https://[redacted]@example.test/data",
+			forbidAll: []string{"secret123", "aaaaaaaa11111111", "topsecret"},
+		},
+		{
+			name:      "CSI and OSC ANSI escapes stripped",
+			line:      "\x1b]0;Window Title\x07\x1b[31mImportError:\x1b[0m \x1b]8;;https://example.test\x1b\\libhts.so.3\x1b]8;;\x1b\\: cannot open shared object file",
+			wantHas:   "ImportError: libhts.so.3: cannot open shared object file",
+			forbidAll: []string{"Window Title", "\x1b"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			logPath := filepath.Join(dir, "case.log")
+			if err := os.WriteFile(logPath, []byte(tc.line+"\n"), 0o600); err != nil {
+				t.Fatalf("write log: %v", err)
+			}
+			got := ExtractLogErrorSummary(logPath)
+			if got != tc.wantHas {
+				t.Fatalf("ExtractLogErrorSummary = %q, want %q", got, tc.wantHas)
+			}
+			for _, forbidden := range tc.forbidAll {
+				if strings.Contains(got, forbidden) {
+					t.Fatalf("summary leaked forbidden substring %q: %q", forbidden, got)
+				}
+			}
+		})
 	}
 }
 
@@ -72,7 +129,7 @@ func TestExtractLogErrorSummaryBoundedTailAndLineLength(t *testing.T) {
 	// Exceed 16 KiB tail window with multibyte UTF-8 characters and ANSI escapes.
 	var sb strings.Builder
 	sb.WriteString("Job: 20261215-000000-large1\n")
-	sb.WriteString("Earlier error that must be outside tail window\n")
+	sb.WriteString("RuntimeError: Earlier error outside tail window\n")
 	for i := 0; i < 600; i++ {
 		sb.WriteString("🧬 progress line filler padding 012345678901234567890123456789\n")
 	}
@@ -98,13 +155,25 @@ func TestExtractLogErrorSummaryBoundedTailAndLineLength(t *testing.T) {
 	}
 }
 
+func TestExtractLogErrorSummaryDiscardsSingleOverlongLineWhenSeekingMidFile(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "single-huge-line.log")
+	payload := "RuntimeError: " + strings.Repeat("x", maxLogErrorSummaryReadBytes+2048)
+	if err := os.WriteFile(logPath, []byte(payload), 0o600); err != nil {
+		t.Fatalf("write log: %v", err)
+	}
+	if got := ExtractLogErrorSummary(logPath); got != "" {
+		t.Fatalf("expected empty summary when mid-file tail has no newline boundary, got %q", got)
+	}
+}
+
 func TestExtractLogErrorSummaryRefusesSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privilege on Windows")
 	}
 	dir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")
-	if err := os.WriteFile(outside, []byte("SECRET_TOKEN=should-not-leak\n"), 0o600); err != nil {
+	if err := os.WriteFile(outside, []byte("RuntimeError: SECRET_TOKEN=should-not-leak\n"), 0o600); err != nil {
 		t.Fatalf("write outside file: %v", err)
 	}
 	linkPath := filepath.Join(dir, "evil.log")
@@ -117,18 +186,26 @@ func TestExtractLogErrorSummaryRefusesSymlink(t *testing.T) {
 	}
 }
 
-func TestManagerUnexpectedExitEnrichesErrorFromLogTail(t *testing.T) {
+func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 	dir := t.TempDir()
 	spawner := &fakeSpawner{
 		handler: func(spec WorkerLaunchSpec) *fakeWorker {
 			return newFakeWorker(spec, func(_ context.Context, req WorkerRequest, _ io.Reader, _ io.Writer, stderr io.Writer, _ <-chan struct{}) (int, string) {
-				if req.Op == "info/silent-crash" {
+				switch req.Op {
+				case "info/silent-crash":
+					return 1, ""
+				case "info/secret-crash":
+					fmt.Fprintln(stderr, "PermissionError: /private/person/sample.bam API_TOKEN=secret123")
+					return 1, ""
+				case "info/raw-env-crash":
+					fmt.Fprintln(stderr, "API_TOKEN=secret123")
+					return 1, ""
+				default:
+					fmt.Fprintln(stderr, "Traceback (most recent call last):")
+					fmt.Fprintln(stderr, `  File "/pkg/worker.py", line 42, in _run`)
+					fmt.Fprintln(stderr, "ImportError: libhts.so.3: cannot open shared object file")
 					return 1, ""
 				}
-				fmt.Fprintln(stderr, "Traceback (most recent call last):")
-				fmt.Fprintln(stderr, `  File "/pkg/worker.py", line 42, in _run`)
-				fmt.Fprintln(stderr, "ImportError: libhts.so.3: cannot open shared object file")
-				return 1, ""
 			})
 		},
 	}
@@ -144,7 +221,7 @@ func TestManagerUnexpectedExitEnrichesErrorFromLogTail(t *testing.T) {
 	}
 	defer func() { _ = mgr.Close(context.Background()) }()
 
-	// 1. Crash with stderr error line enriches JobError.Message.
+	// 1. Safe recognized exception enriches JobError.Message.
 	snap, err := mgr.Submit(SubmitRequest{Op: "info/import-crash", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit import-crash: %v", err)
@@ -154,15 +231,43 @@ func TestManagerUnexpectedExitEnrichesErrorFromLogTail(t *testing.T) {
 		t.Fatalf("Wait import-crash: %v", err)
 	}
 	rec := gotSnap.Record()
-	if rec.Status != StatusFailed || rec.Error == nil {
-		t.Fatalf("expected failed record with error, got status=%s err=%+v", rec.Status, rec.Error)
-	}
 	wantSubstr := "The worker exited (1) without a result; its log has details. Last log line: ImportError: libhts.so.3: cannot open shared object file"
-	if rec.Error.Message != wantSubstr {
-		t.Fatalf("enriched error message = %q, want %q", rec.Error.Message, wantSubstr)
+	if rec.Status != StatusFailed || rec.Error == nil || rec.Error.Message != wantSubstr {
+		t.Fatalf("enriched error = %+v, want %q", rec.Error, wantSubstr)
 	}
 
-	// 2. Crash with only daemon log headers keeps exact base UnexpectedExitMessage.
+	// 2. Private path and API_TOKEN inside an exception are scrubbed before persisting JobError.Message.
+	snapSecret, err := mgr.Submit(SubmitRequest{Op: "info/secret-crash", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit secret-crash: %v", err)
+	}
+	secretSnap, err := mgr.Wait(context.Background(), snapSecret.ID(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("Wait secret-crash: %v", err)
+	}
+	secretMsg := secretSnap.Record().Error.Message
+	if strings.Contains(secretMsg, "/private/person/sample.bam") || strings.Contains(secretMsg, "secret123") {
+		t.Fatalf("JobError.Message leaked private path or secret: %q", secretMsg)
+	}
+	if !strings.Contains(secretMsg, "PermissionError: [path] API_TOKEN=[redacted]") {
+		t.Fatalf("expected scrubbed PermissionError summary, got %q", secretMsg)
+	}
+
+	// 3. Raw non-exception secret line is NOT promoted at all.
+	snapRaw, err := mgr.Submit(SubmitRequest{Op: "info/raw-env-crash", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit raw-env-crash: %v", err)
+	}
+	rawSnap, err := mgr.Wait(context.Background(), snapRaw.ID(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("Wait raw-env-crash: %v", err)
+	}
+	_, wantBase := UnexpectedExitMessage(1, "")
+	if rawSnap.Record().Error == nil || rawSnap.Record().Error.Message != wantBase {
+		t.Fatalf("raw env crash message = %+v, want %q", rawSnap.Record().Error, wantBase)
+	}
+
+	// 4. Crash with only daemon log headers keeps exact base UnexpectedExitMessage.
 	snapSilent, err := mgr.Submit(SubmitRequest{Op: "info/silent-crash", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit silent-crash: %v", err)
@@ -171,9 +276,7 @@ func TestManagerUnexpectedExitEnrichesErrorFromLogTail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait silent-crash: %v", err)
 	}
-	silentRec := silentSnap.Record()
-	_, wantBase := UnexpectedExitMessage(1, "")
-	if silentRec.Error == nil || silentRec.Error.Message != wantBase {
-		t.Fatalf("silent crash message = %+v, want %q", silentRec.Error, wantBase)
+	if silentSnap.Record().Error == nil || silentSnap.Record().Error.Message != wantBase {
+		t.Fatalf("silent crash message = %+v, want %q", silentSnap.Record().Error, wantBase)
 	}
 }

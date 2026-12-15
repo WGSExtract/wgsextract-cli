@@ -21,7 +21,16 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from wgsextract_cli.api._runtime import CancelToken, ProgressEvent, use_config
+from wgsextract_cli.core.operation_signals import EXIT_CANCELLED
+from wgsextract_cli.core.results import (
+    EXIT_FAILURE,
+    EXIT_USAGE,
+    CommandResult,
+    ErrorKind,
+)
 from wgsextract_cli.core.workspace_activity import workspace_use
+
+from .request_errors import RequestError
 
 _VALID_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]*$")
 
@@ -47,85 +56,152 @@ def _private_pipes() -> tuple[TextIO, TextIO]:
     return control_in, control_out
 
 
+def _emit_json(out: TextIO, lock: threading.Lock, message: dict[str, Any]) -> None:
+    with lock:
+        out.write(json.dumps(message, default=str) + "\n")
+        out.flush()
+
+
+def _emit_cancelled(out: TextIO, lock: threading.Lock, command_name: str) -> int:
+    result = CommandResult(command_name)
+    result.fail("cancelled", "Cancelled.", EXIT_CANCELLED)
+    _emit_json(out, lock, {"event": "result", "result": result.to_dict()})
+    return 0
+
+
+def _emit_failure(
+    out: TextIO,
+    lock: threading.Lock,
+    command_name: str,
+    error: Exception,
+    *,
+    kind: ErrorKind = "failure",
+    code: str | None = None,
+    exit_code: int = EXIT_FAILURE,
+    log_traceback: bool = True,
+) -> int:
+    if log_traceback:
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+    safe_code = (
+        code
+        if (code and _VALID_ERROR_CODE.match(code))
+        else ("usage" if kind == "usage" else "failure")
+    )
+    message = str(error).strip() or type(error).__name__
+    result = CommandResult(command_name)
+    result.fail(kind, message, exit_code, code=safe_code)
+    _emit_json(out, lock, {"event": "result", "result": result.to_dict()})
+    return 0
+
+
+def _handle_exception(
+    out: TextIO,
+    lock: threading.Lock,
+    command_name: str,
+    error: Exception,
+    *,
+    token: CancelToken | None = None,
+) -> int:
+    if token is not None and token.cancelled:
+        return _emit_cancelled(out, lock, command_name)
+    if isinstance(error, RequestError):
+        kind: ErrorKind = (
+            "usage" if error.code == "usage" or error.status == 400 else "failure"
+        )
+        return _emit_failure(
+            out,
+            lock,
+            command_name,
+            error,
+            kind=kind,
+            code=error.code,
+            exit_code=EXIT_USAGE if kind == "usage" else EXIT_FAILURE,
+        )
+    if isinstance(error, ValueError):
+        return _emit_failure(
+            out,
+            lock,
+            command_name,
+            error,
+            kind="usage",
+            code="usage",
+            exit_code=EXIT_USAGE,
+        )
+    return _emit_failure(
+        out,
+        lock,
+        command_name,
+        error,
+        kind="failure",
+        code="failure",
+        exit_code=EXIT_FAILURE,
+    )
+
+
 def main() -> int:
-    from wgsextract_cli.core.process_registry import proc_registry
-
     control_in, out = _private_pipes()
-    request = json.loads(control_in.readline())
-    with (
-        workspace_use(request.get("workspace_lease")),
-        proc_registry.track_detached_tools(),
-    ):
-        return _run(request, control_in, out)
-
-
-def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
-    from wgsextract_cli.cli.bootstrap import configure_logging
-    from wgsextract_cli.core import execution_context, read_scope
-    from wgsextract_cli.core.config import settings
-    from wgsextract_cli.core.keep_awake import keep_awake
-    from wgsextract_cli.core.results import (
-        EXIT_FAILURE,
-        EXIT_USAGE,
-        CommandResult,
-        ErrorKind,
-    )
-    from wgsextract_cli.core.working_copies import (
-        working_copy_args,
-        working_copy_options,
-    )
-
-    from .job_invocation import recorded_invocation
-    from .job_origin import log_line
-    from .job_paths import unchanged_destination
-    from .operations import (
-        PathGuard,
-        RequestError,
-        find,
-        params_from_json,
-        resolved_fastq_outputs,
-    )
-    from .repair_hints import failed_job_hint
-
-    configure_logging(debug=bool(request.get("debug")))
     lock = threading.Lock()
+    command_name = "worker"
+    try:
+        from wgsextract_cli.core.process_registry import proc_registry
 
-    def emit(message: dict[str, Any]) -> None:
-        with lock:
-            out.write(json.dumps(message, default=str) + "\n")
-            out.flush()
+        request = json.loads(control_in.readline())
+        if not isinstance(request, dict):
+            raise ValueError("The worker request must be a JSON object.")
+        raw_op = request.get("op")
+        if isinstance(raw_op, str) and raw_op.strip():
+            command_name = raw_op.replace("/", " ")
+        with (
+            workspace_use(request.get("workspace_lease")),
+            proc_registry.track_detached_tools(),
+        ):
+            return _run(request, control_in, out, lock=lock)
+    except Exception as error:
+        return _handle_exception(out, lock, command_name, error)
 
+
+def _run(
+    request: dict[str, Any],
+    control_in: TextIO,
+    out: TextIO,
+    *,
+    lock: threading.Lock | None = None,
+) -> int:
+    emit_lock = lock if lock is not None else threading.Lock()
     raw_op = request.get("op")
     command_name = (
         raw_op.replace("/", " ")
         if isinstance(raw_op, str) and raw_op.strip()
         else "worker"
     )
+    token = CancelToken()
 
-    def emit_failure(
-        error: Exception,
-        *,
-        kind: ErrorKind = "failure",
-        code: str | None = None,
-        exit_code: int = EXIT_FAILURE,
-        log_traceback: bool = True,
-    ) -> int:
-        if log_traceback:
-            traceback.print_exc(file=sys.stderr)
-            sys.stderr.flush()
-        safe_code = (
-            code
-            if (code and _VALID_ERROR_CODE.match(code))
-            else ("usage" if kind == "usage" else "failure")
-        )
-        message = str(error).strip() or type(error).__name__
-        result = CommandResult(command_name)
-        result.fail(kind, message, exit_code, code=safe_code)
-        emit({"event": "result", "result": result.to_dict()})
-        return 0
+    def emit(message: dict[str, Any]) -> None:
+        _emit_json(out, emit_lock, message)
 
     try:
-        token = CancelToken()
+        from wgsextract_cli.cli.bootstrap import configure_logging
+        from wgsextract_cli.core import execution_context, read_scope
+        from wgsextract_cli.core.config import settings
+        from wgsextract_cli.core.keep_awake import keep_awake
+        from wgsextract_cli.core.working_copies import (
+            working_copy_args,
+            working_copy_options,
+        )
+
+        from .job_invocation import recorded_invocation
+        from .job_origin import log_line
+        from .job_paths import unchanged_destination
+        from .operations import (
+            PathGuard,
+            find,
+            params_from_json,
+            resolved_fastq_outputs,
+        )
+        from .repair_hints import failed_job_hint
+
+        configure_logging(debug=bool(request.get("debug")))
         threading.Thread(target=_watch, args=(control_in, token), daemon=True).start()
         use_config(request.get("config"))
         if not isinstance(raw_op, str) or not raw_op.strip():
@@ -206,19 +282,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
                 for field, path in resolved_fastq_outputs(params, command=op.command):
                     guard.check_output_path(field, path)
 
-        def refuse_destination(error: Exception) -> int:
-            return emit_failure(
-                error,
-                kind="failure",
-                code="path_not_allowed",
-                exit_code=EXIT_FAILURE,
-                log_traceback=False,
-            )
-
-        try:
-            check_destinations()
-        except RequestError as error:
-            return refuse_destination(error)
+        check_destinations()
         origins = None
         if approved := request.get("approved_download_plan"):
             from .job_rerun_plan import public_download_plan
@@ -272,8 +336,18 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             boundary("start", 0.0)
             try:
                 check_destinations()
-            except (OSError, RequestError) as error:
-                return refuse_destination(error)
+            except OSError as error:
+                if token.cancelled:
+                    return _emit_cancelled(out, emit_lock, command_name)
+                return _emit_failure(
+                    out,
+                    emit_lock,
+                    command_name,
+                    error,
+                    kind="failure",
+                    code="path_not_allowed",
+                    exit_code=EXIT_FAILURE,
+                )
             outcome = op.run(params, progress=progress, cancel=token, check=False)
             result = outcome.to_dict()
             if outcome.error and outcome.failure_artifact and allowed is not None:
@@ -289,30 +363,8 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             boundary("finish", 1.0)
         emit({"event": "result", "result": result})
         return 0
-    except RequestError as error:
-        kind: ErrorKind = (
-            "usage" if error.code == "usage" or error.status == 400 else "failure"
-        )
-        return emit_failure(
-            error,
-            kind=kind,
-            code=error.code,
-            exit_code=EXIT_USAGE if kind == "usage" else EXIT_FAILURE,
-        )
-    except ValueError as error:
-        return emit_failure(
-            error,
-            kind="usage",
-            code="usage",
-            exit_code=EXIT_USAGE,
-        )
     except Exception as error:
-        return emit_failure(
-            error,
-            kind="failure",
-            code="failure",
-            exit_code=EXIT_FAILURE,
-        )
+        return _handle_exception(out, emit_lock, command_name, error, token=token)
 
 
 if __name__ == "__main__":
