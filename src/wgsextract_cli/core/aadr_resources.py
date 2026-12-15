@@ -10,6 +10,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 AADR_2M_URL = "https://dataverse.harvard.edu/api/access/datafile/13994517"
 AADR_2M_SHA256 = "39312150ce88ec757a88e52a7921ca7fd1190d9cce11cfe39c756ea5737b7a9b"
+AADR_2M_SIZE = 134_963_073
 AADR_2M_FILENAME = "v66.p1_2M.aadr.patch.PUB.snp"
 
 

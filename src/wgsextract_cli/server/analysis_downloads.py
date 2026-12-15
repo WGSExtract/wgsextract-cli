@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.core import online_only
 
-from .catalog_sizes import transfer_bytes
+from .catalog_sizes import MAX_SAFE_INT, transfer_bytes
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
@@ -292,7 +292,7 @@ def analysis_transfer_size(
             if type(size) is not int or size <= 0:
                 return None
             total += size
-        return total or None
+        return total if 0 < total <= MAX_SAFE_INT else None
     if params.COMMAND == "lineage y":
         known: dict[str, int] = {
             asset.url: asset.size
@@ -305,7 +305,7 @@ def analysis_transfer_size(
             if type(value) is not int or value <= 0:
                 return None
             total += value
-        return total or None
+        return total if 0 < total <= MAX_SAFE_INT else None
     candidates: dict[Path, set[str]] = {}
     for source, target in files:
         candidates.setdefault(target, set()).add(source)
@@ -316,14 +316,17 @@ def analysis_transfer_size(
         if size is None:
             return None
         total += size
-    return total or None
+    return total if 0 < total <= MAX_SAFE_INT else None
 
 
 def _pinned_sizes() -> dict[str, int]:
     """Sizes the code pins for analysis downloads the mirror manifest lacks."""
-    from wgsextract_cli.core import ancestry_reference
+    from wgsextract_cli.core import ancestry_reference, pgs_reference
 
-    return dict(ancestry_reference.APPROX_DOWNLOAD_SIZES)
+    return {
+        **ancestry_reference.APPROX_DOWNLOAD_SIZES,
+        pgs_reference.URL: pgs_reference.SIZE,
+    }
 
 
 def analysis_licences(params: Params) -> list[str]:

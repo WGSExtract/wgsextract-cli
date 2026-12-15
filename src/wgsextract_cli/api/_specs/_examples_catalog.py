@@ -1,6 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.paths import PathInput
@@ -35,6 +36,7 @@ class ExampleFile:
     url_path: str
     role: str
     transfer_method: str | None = None
+    size_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -61,10 +63,12 @@ EXAMPLES = (
             ExampleFile(
                 "phase3/data/NA12878/sequence_read/ERR001268_1.filt.fastq.gz",
                 "fastq_r1",
+                size_bytes=584_669_156,
             ),
             ExampleFile(
                 "phase3/data/NA12878/sequence_read/ERR001268_2.filt.fastq.gz",
                 "fastq_r2",
+                size_bytes=599_216_762,
             ),
         ),
     ),
@@ -79,10 +83,12 @@ EXAMPLES = (
             ExampleFile(
                 "phase3/data/NA12878/alignment/NA12878.chrom20.ILLUMINA.bwa.CEU.low_coverage.20121211.bam",
                 "alignment",
+                size_bytes=311_550_121,
             ),
             ExampleFile(
                 "phase3/data/NA12878/alignment/NA12878.chrom20.ILLUMINA.bwa.CEU.low_coverage.20121211.bam.bai",
                 "alignment_index",
+                size_bytes=179_968,
             ),
         ),
     ),
@@ -97,10 +103,12 @@ EXAMPLES = (
             ExampleFile(
                 "phase3/data/NA12878/exome_alignment/NA12878.chrom20.ILLUMINA.bwa.CEU.exome.20121211.bam",
                 "alignment",
+                size_bytes=373_641_238,
             ),
             ExampleFile(
                 "phase3/data/NA12878/exome_alignment/NA12878.chrom20.ILLUMINA.bwa.CEU.exome.20121211.bam.bai",
                 "alignment_index",
+                size_bytes=175_056,
             ),
         ),
     ),
@@ -115,10 +123,12 @@ EXAMPLES = (
             ExampleFile(
                 "phase3/data/NA12878/high_coverage_alignment/NA12878.mapped.ILLUMINA.bwa.CEU.high_coverage_pcr_free.20130906.bam.cram",
                 "alignment",
+                size_bytes=120_121_270_069,
             ),
             ExampleFile(
                 "phase3/data/NA12878/high_coverage_alignment/NA12878.mapped.ILLUMINA.bwa.CEU.high_coverage_pcr_free.20130906.bam.cram.crai",
                 "alignment_index",
+                size_bytes=1_387_607,
             ),
         ),
     ),
@@ -133,10 +143,12 @@ EXAMPLES = (
             ExampleFile(
                 "release/20130502/ALL.chrMT.phase3_callmom-v0_4.20130502.genotypes.vcf.gz",
                 "vcf",
+                size_bytes=206_142,
             ),
             ExampleFile(
                 "release/20130502/ALL.chrMT.phase3_callmom-v0_4.20130502.genotypes.vcf.gz.tbi",
                 "vcf_index",
+                size_bytes=119,
             ),
         ),
     ),
@@ -151,10 +163,12 @@ EXAMPLES = (
             ExampleFile(
                 "release/20130502/ALL.chr20.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz",
                 "vcf",
+                size_bytes=327_135_853,
             ),
             ExampleFile(
                 "release/20130502/ALL.chr20.phase3_shapeit2_mvncall_integrated_v5b.20130502.genotypes.vcf.gz.tbi",
                 "vcf_index",
+                size_bytes=56_472,
             ),
         ),
     ),
@@ -276,6 +290,28 @@ EXAMPLES = (
 )
 
 
+def _pinned_example_file_sizes() -> dict[str, int]:
+    host, path = ASPERA_ROOT.split(":", 1)
+    fasp_root = f"fasp://{host.split('@', 1)[1]}{path}"
+    sizes: dict[str, int] = {}
+    for example in EXAMPLES:
+        for file in example.files:
+            if file.size_bytes is None:
+                continue
+            if file.url_path.startswith(("https://", "http://", "ftp://")):
+                sizes[file.url_path] = file.size_bytes
+            else:
+                sizes[f"{HTTPS_ROOT}/{file.url_path}"] = file.size_bytes
+                if file.transfer_method != "https":
+                    sizes[f"{fasp_root}/{file.url_path}"] = file.size_bytes
+    return sizes
+
+
+PINNED_EXAMPLE_FILE_SIZES: Mapping[str, int] = MappingProxyType(
+    _pinned_example_file_sizes()
+)
+
+
 EXAMPLES_BY_ID = {example.example_id: example for example in EXAMPLES}
 
 
@@ -327,12 +363,14 @@ def _select_examples(
         ]
 
     selected = []
+    seen: set[str] = set()
     unknown = []
     for example_id in example_ids:
         example = EXAMPLES_BY_ID.get(example_id)
         if example is None:
             unknown.append(example_id)
-        else:
+        elif example_id not in seen:
+            seen.add(example_id)
             selected.append(example)
     if unknown:
         valid = ", ".join(sorted(EXAMPLES_BY_ID))

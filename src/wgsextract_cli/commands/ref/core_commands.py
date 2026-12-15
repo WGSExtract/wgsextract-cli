@@ -42,6 +42,7 @@ from wgsextract_cli.core.ref_library.assets import (
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.catalog import (
+    PINNED_GENOME_SIZES,
     get_available_genomes,
     get_genome_status,
 )
@@ -412,7 +413,10 @@ def run_library_list(params: RefLibraryListParams) -> None:
                 )
                 if reflib_dir and status != "missing"
                 else None,
-                "remote_bytes": remote.get(g.get("url") or ""),
+                "remote_bytes": (
+                    remote.get(g.get("url") or "")
+                    or PINNED_GENOME_SIZES.get(g.get("url") or "")
+                ),
                 # Bootstrap ships every catalog genome's N-counts; they matter
                 # once it's here.
                 "n_counts": bool(reflib_dir)
