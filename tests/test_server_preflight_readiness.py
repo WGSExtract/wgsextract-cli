@@ -5,18 +5,22 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     write_fasta,
 )
 from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
+from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index as bgzip_index
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
@@ -30,6 +34,37 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server import library_catalog
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_readiness_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+    install_fast_htslib_queries(monkeypatch)
+
+
+def _bgzip_file(source: Path, dest: Path, *, keep: bool = True) -> None:
+    if _pysam is not None:
+        with _pysam.BGZFile(str(dest), "wb") as sink:
+            sink.write(source.read_bytes())
+        if not keep:
+            source.unlink()
+        return
+    if keep:
+        with dest.open("wb") as stream:
+            run_command(["bgzip", "-c", source], stdout=stream)
+    else:
+        run_command(["bgzip", source])
+
 
 _SIMPLE_VCF = (
     "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
@@ -110,7 +145,7 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
         "alt00000\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
         encoding="utf-8",
     )
-    run_command(["bgzip", source])
+    _bgzip_file(source, Path(f"{source}.gz"), keep=False)
     with _serve(tmp_path, [folder]) as client:
         _, library = client.request("GET", "/library?include_unlisted=1")
         files = {
@@ -273,7 +308,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
     tmp_path: Path,
 ) -> None:
     reads = distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         assets = make_data(tmp_path / "assets")
         params = {
             "input": reads,
@@ -305,7 +340,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
 @needs_tools("samtools")
 def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -> None:
     reads = low_pass_alignment(tmp_path / "female.bam", x_spacing=4000, y_spacing=0)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         assets = make_data(tmp_path / "assets")
         params = {
             "input": reads,
@@ -338,6 +373,28 @@ def _readiness_bam(
     length: int = 1000,
     checksum: str = "",
 ) -> None:
+    if _pysam is not None:
+        sq: list[dict[str, Any]] = [
+            {"SN": "1", "LN": length, **({"M5": checksum} if checksum else {})}
+        ]
+        if decoy:
+            sq.append({"SN": "decoy", "LN": 2000})
+        header = {"HD": {"VN": "1.6", "SO": sort}, "SQ": sq}
+        seq = "A" * 150
+        qual = _pysam.qualitystring_to_array("I" * 150)
+        with _pysam.AlignmentFile(str(path), "wb", header=header) as out:
+            for i in range(copies):
+                seg = _pysam.AlignedSegment(out.header)
+                seg.query_name = f"read{i}"
+                seg.flag = 0
+                seg.reference_id = 0
+                seg.reference_start = 19
+                seg.mapping_quality = 60
+                seg.cigar = ((0, 150),)
+                seg.query_sequence = seq
+                seg.query_qualities = qual
+                out.write(seg)
+        return
     sam = path.with_suffix(".sam")
     sam.write_text(
         f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:{length}"
@@ -365,7 +422,7 @@ def test_1993_relatedness_preflight_counts_samples_in_a_joint_vcf(
     )
     joint.write_text(header + "\tone\ttwo\n", encoding="utf-8")
     single.write_text(header + "\tone\n", encoding="utf-8")
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for paths, required, ready in (
             ([joint], True, True),
             ([single], True, False),
@@ -397,7 +454,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
     reads = tmp_path / "sample.bam"
     _readiness_bam(reads)
     index = Path(f"{reads}.bai")
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, missing = client.request(
             "POST",
             "/estimate",
@@ -468,7 +525,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
     _readiness_bam(reads, sort="queryname")
     truncated = tmp_path / "truncated.bam"
     truncated.write_bytes(reads.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for path, code, repair in (
             (reads, "alignment_not_coordinate_sorted", "reads/sort"),
             (truncated, "alignment_quickcheck_failed", None),
@@ -515,7 +572,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
     _readiness_bam(bam)
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", source, "-o", cram, bam])
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
 
         def result(ref: Path | None) -> dict[str, object]:
             params = {"input": str(cram)}
@@ -615,7 +672,7 @@ def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
         else Path(f"{reference}{sidecar}")
     )
     missing.unlink()
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, result = client.request(
             "POST",
             "/estimate",
@@ -652,7 +709,7 @@ def test_2003_preflight_offers_reference_lookup_for_a_different_build(
     ref = tmp_path / "other-build.fa"
     ref.touch()
     Path(f"{ref}.fai").write_text("chr1\t249250621\t6\t60\t61\n", encoding="ascii")
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, result = client.request(
             "POST",
             "/estimate",
@@ -761,7 +818,7 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     damaged.write_bytes(bcf.read_bytes()[:-28])
     zipped = tmp_path / "ordinary.vcf.gz"
     zipped.write_bytes(gzip.compress(variants.read_bytes()))
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for path, code, repair in (
             (variants, "variant_not_indexable", "vcf/compress"),
             (zipped, "variant_not_indexable", "vcf/compress"),
@@ -834,11 +891,11 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\tTWO\n" + tail,
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "synthetic.vcf.gz")
     compressed = tmp_path / "synthetic.vcf.gz"
     original = compressed.read_bytes()[:-28]
     compressed.write_bytes(original)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -878,10 +935,10 @@ def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
         f"chrX\t{pos}\t.\tA\t<NON_REF>\t.\tPASS\t{info}\n",
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "calls.vcf.gz")
     compressed = tmp_path / "calls.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -941,7 +998,7 @@ def test_2104_trailing_grch38_contigs_must_be_substantial_to_suggest_a_cut_off(
         ),
         encoding="utf-8",
     )
-    run_command(["bgzip", "-k", source])
+    _bgzip_file(source, tmp_path / "synthetic.vcf.gz")
     compressed = tmp_path / "synthetic.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
     # Simulate a verdict persisted by the previous rule for the same file.
@@ -956,7 +1013,7 @@ def test_2104_trailing_grch38_contigs_must_be_substantial_to_suggest_a_cut_off(
         json.dumps({legacy_key: ["variant_truncated", "Old cut-off verdict"]}),
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -1095,7 +1152,7 @@ def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) ->
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for params, code in (
             ({}, "missing_input"),
             ({"vcf_input": str(missing)}, "input_unavailable"),
@@ -1126,7 +1183,7 @@ def test_2003_preflight_accepts_structural_callers_reference_subset(
     _readiness_bam(bam, decoy=True)
     fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
     params = {"input": str(bam), "ref": str(fasta)}
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for operation, ready in (("call/cnv", True), ("call/small", False)):
             status, body = client.request(
                 "POST", "/estimate", {"op": operation, "params": params}
@@ -1145,7 +1202,7 @@ def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
     )
     first.write_text(header.format(1000), encoding="utf-8")
     second.write_text(header.format(1001), encoding="utf-8")
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         _, plain = client.request(
             "POST",
             "/estimate",
@@ -1183,7 +1240,7 @@ def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None
         "op": "vcf/trio",
         "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
     }
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, result = client.request("POST", "/estimate", request)
         assert status == 200 and result["ready"]
         child.unlink()
@@ -1196,7 +1253,7 @@ def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None
 def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
     reads = tmp_path / "sample.bam"
     _readiness_bam(reads, copies=100)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         base = {"input": str(reads)}
         status, bam = client.request(
             "POST", "/estimate", {"op": "reads/realign", "params": base}

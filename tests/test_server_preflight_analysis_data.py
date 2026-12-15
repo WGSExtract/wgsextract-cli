@@ -5,11 +5,13 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
@@ -18,6 +20,8 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import _serve
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import (
     ancestry_reference,
     haplogrep_trees,
@@ -30,22 +34,63 @@ from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, save_record
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_analysis_data_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+    install_fast_htslib_queries(monkeypatch)
+
+
+def _indexed_bam(
+    path: Path, contigs: list[tuple[str, int]], read_contig_idx: int
+) -> None:
+    if _pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": name, "LN": length} for name, length in contigs],
+        }
+        with _pysam.AlignmentFile(str(path), "wb", header=header) as out:
+            seg = _pysam.AlignedSegment(out.header)
+            seg.query_name = "read"
+            seg.flag = 0
+            seg.reference_id = read_contig_idx
+            seg.reference_start = 19
+            seg.mapping_quality = 60
+            seg.cigar = ((0, 4),)
+            seg.query_sequence = "AAAA"
+            seg.query_qualities = _pysam.qualitystring_to_array("IIII")
+            out.write(seg)
+        _pysam.index(str(path))
+        return
+    contig_name = contigs[read_contig_idx][0]
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs),
+            f"read\t0\t{contig_name}\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        path,
+    )
+    run_command(["samtools", "index", path])
+
 
 @needs_tools("samtools")
 def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
     tmp_path: Path,
 ) -> None:
     bam = tmp_path / "reads.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "read\t0\t1\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    run_command(["samtools", "index", bam])
-    with _serve(tmp_path, [tmp_path]) as client:
+    _indexed_bam(bam, [("1", 1000)], 0)
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         for op, requires_fasta in (
             ("info/coverage-sample", False),
             ("lineage/y", False),
@@ -79,7 +124,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         "1\t2\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for op, name in (
             ("lineage/mt", "Haplogrep tree"),
             ("lineage/y", "Yleaf"),
@@ -137,18 +182,9 @@ def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
     tmp_path: Path,
 ) -> None:
     bam = tmp_path / "whole.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "@SQ\tSN:MT\tLN:16569",
-            "read\t0\tMT\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    run_command(["samtools", "index", bam])
+    _indexed_bam(bam, [("1", 1000), ("MT", 16569)], 1)
     mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 16569})
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, body = client.request(
             "POST",
             "/estimate",
@@ -181,7 +217,7 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
         )
     reload_settings()
     mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
 
         def diagnostics() -> set[str]:
             status, body = client.request(
@@ -358,7 +394,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
     )
     save_record(jobs_dir, failed_y.record())
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Lineage and ancestry (including RAW kit) report analysis download
         # targets; microarray chains ship with the reference bootstrap (#2609).
         for op, req_params, expected_id in (
@@ -662,7 +698,7 @@ def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]
     with get_config_path().open("a", encoding="utf-8") as settings_file:
         settings_file.write(f"\nreference_library = {json.dumps(str(library))}\n")
     reload_settings()
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, body = client.request(
             "POST",
             "/estimate",

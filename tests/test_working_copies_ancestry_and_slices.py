@@ -19,9 +19,12 @@ import pytest
 
 from tests.ancestry_helpers import build, reads_bam
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_ybrowse import mini_snapshot
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import admixture
 from wgsextract_cli.commands.health.common import Alignment
@@ -36,14 +39,58 @@ from wgsextract_cli.core import (
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
 from wgsextract_cli.core.run_log import run_logging
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.ydna.yleaf_native import trees
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
+
+
+@pytest.fixture(autouse=True)
+def _fast_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _cached_chry_ref(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """Build the 57 MB chrY FASTA + .fai once per pytest run across xdist workers."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "working_copies_chry_ref")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    ref = cache_dir / "ref.fa"
+    fai = cache_dir / "ref.fa.fai"
+    ready = cache_dir / "ready"
+    if not (ready.is_file() and ref.is_file() and fai.is_file()):
+        with build_lock(cache_dir / "ref.lock"):
+            if not (ready.is_file() and ref.is_file() and fai.is_file()):
+                chunk = b"A" * 100_000 + b"\n"
+                full_chunks, remainder = divmod(ybrowse.Y_LENGTH, 100_000)
+                tmp_ref = cache_dir / "ref.fa.tmp"
+                with tmp_ref.open("wb") as stream:
+                    stream.write(b">chrY\n")
+                    for _ in range(full_chunks):
+                        stream.write(chunk)
+                    if remainder:
+                        stream.write(b"A" * remainder + b"\n")
+                tmp_ref.replace(ref)
+                if _pysam is not None:
+                    _pysam.faidx(str(ref))
+                else:
+                    run_command(["samtools", "faidx", str(ref)])
+                ready.write_bytes(b"ok\n")
+    return ref, fai
 
 
 @pytest.fixture
@@ -79,27 +126,17 @@ def _write_multi_contig_cram(
     """Create a small indexed multi-contig CRAM (chr1, chr2, chrY) with reads on each."""
     lengths = {"chr1": 49_000, "chr2": 49_000, "chrY": 2_000}
     ref = folder / f"{name}.ref.fa"
-    ref.write_text(
+    ref.write_bytes(
         "".join(
             f">{contig}\n{'ACGT' * (length // 4)}\n"
             for contig, length in lengths.items()
-        ),
-        encoding="utf-8",
-        newline="\n",
+        ).encode("ascii")
     )
-    run_command(["samtools", "faidx", str(ref)])
-    sam = folder / f"{name}.sam"
     seq = "ACGT" * 25
     qual = "I" * len(seq)
-    lines = [
-        "@HD\tVN:1.6\tSO:coordinate",
-        *(f"@SQ\tSN:{contig}\tLN:{length}" for contig, length in lengths.items()),
-        "@RG\tID:rg1\tSM:SAMPLE1",
-        f"r_chr1_1\t0\tchr1\t1000\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{qual}\tRG:Z:rg1",
-        f"r_chr2_1\t0\tchr2\t2000\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{qual}\tRG:Z:rg1",
-    ]
     bases = "ACGT"
     rng = random.Random(42)
+    chry_records: list[tuple[int, int, str, str]] = []
     for i in range(chry_reads):
         pos = 200 + (i % 1500)
         if chry_reads > 10:
@@ -108,13 +145,59 @@ def _write_multi_contig_cram(
             varied_qual = "".join(chr(rng.randint(33, 73)) for _ in range(len(seq)))
         else:
             varied_seq, varied_qual = seq, qual
-        lines.append(
-            f"r_chry_{i}\t0\tchrY\t{pos}\t60\t{len(seq)}M\t*\t0\t0\t{varied_seq}\t{varied_qual}\tRG:Z:rg1"
-        )
+        chry_records.append((pos, i, varied_seq, varied_qual))
+
+    cram = folder / f"{name}.cram"
+    if _pysam is not None:
+        _pysam.faidx(str(ref))
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": contig, "LN": length} for contig, length in lengths.items()],
+            "RG": [{"ID": "rg1", "SM": "SAMPLE1"}],
+        }
+        chry_records.sort(key=lambda item: (item[0], item[1]))
+        records: list[tuple[int, int, str, str, str]] = [
+            (0, 1000, "r_chr1_1", seq, qual),
+            (1, 2000, "r_chr2_1", seq, qual),
+            *(
+                (2, pos, f"r_chry_{i}", read_seq, read_qual)
+                for pos, i, read_seq, read_qual in chry_records
+            ),
+        ]
+        with _pysam.AlignmentFile(
+            str(cram), "wc", header=header, reference_filename=str(ref)
+        ) as out:
+            for ref_id, pos, qname, read_seq, read_qual in records:
+                seg = _pysam.AlignedSegment(out.header)
+                seg.query_name = qname
+                seg.flag = 0
+                seg.reference_id = ref_id
+                seg.reference_start = pos - 1
+                seg.mapping_quality = 60
+                seg.cigar = ((0, len(read_seq)),)
+                seg.query_sequence = read_seq
+                seg.query_qualities = _pysam.qualitystring_to_array(read_qual)
+                seg.set_tag("RG", "rg1")
+                out.write(seg)
+        _pysam.index(str(cram))
+        return cram, ref, lengths
+
+    run_command(["samtools", "faidx", str(ref)])
+    sam = folder / f"{name}.sam"
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        *(f"@SQ\tSN:{contig}\tLN:{length}" for contig, length in lengths.items()),
+        "@RG\tID:rg1\tSM:SAMPLE1",
+        f"r_chr1_1\t0\tchr1\t1000\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{qual}\tRG:Z:rg1",
+        f"r_chr2_1\t0\tchr2\t2000\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{qual}\tRG:Z:rg1",
+        *(
+            f"r_chry_{i}\t0\tchrY\t{pos}\t60\t{len(seq)}M\t*\t0\t0\t{read_seq}\t{read_qual}\tRG:Z:rg1"
+            for pos, i, read_seq, read_qual in chry_records
+        ),
+    ]
     sam.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     bam = folder / f"{name}.unsorted.bam"
     sorted_bam = folder / f"{name}.sorted.bam"
-    cram = folder / f"{name}.cram"
     run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
     run_command(["samtools", "sort", "-o", str(sorted_bam), str(bam)])
     run_command(
@@ -991,14 +1074,33 @@ def test_ancestry_admixture_stages_slow_cram_normalizes_provenance_and_caps_slow
     disks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive, ssd, *_ = disks
-    sample = build(archive / "ancestry-fixture", TRUTH, sites_per_contig=1100)
+    sample = build(
+        archive / "ancestry-fixture",
+        TRUTH,
+        contigs=("chr1", "chr2"),
+        length=250_000,
+        sites_per_contig=1005,
+    )
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
 
-    bam = reads_bam(sample, tmp_path / "source.bam", depth=6)
+    bam = reads_bam(sample, tmp_path / "source.bam", depth=1)
     ref = Path(sample["fasta"])
     cram = archive / "person.cram"
-    run_command(["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)])
-    run_command(["samtools", "index", str(cram)])
+    if _pysam is not None:
+        with (
+            _pysam.AlignmentFile(str(bam), "rb") as src,
+            _pysam.AlignmentFile(
+                str(cram), "wc", template=src, reference_filename=str(ref)
+            ) as dst,
+        ):
+            for read in src:
+                dst.write(read)
+        _pysam.index(str(cram))
+    else:
+        run_command(
+            ["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)]
+        )
+        run_command(["samtools", "index", str(cram)])
 
     seen_pileups: list[tuple[str, str]] = []
     seen_workers: list[int] = []
@@ -1128,7 +1230,11 @@ def test_ancestry_admixture_stages_slow_cram_normalizes_provenance_and_caps_slow
 @needs_htslib
 @pytest.mark.parametrize("with_sm", [True, False])
 def test_lineage_y_private_published_vcf_header_restores_archive_identity(
-    disks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_sm: bool
+    disks,
+    _cached_chry_ref: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    with_sm: bool,
 ) -> None:
     archive, ssd, *_ = disks
     library = tmp_path / "library"
@@ -1143,14 +1249,12 @@ def test_lineage_y_private_published_vcf_header_restores_archive_identity(
     )
     _install_yfull(library, monkeypatch, f"Y\tYF1\tR-YF1\t{novel + 900}\tA->G\tA\tG\n")
 
+    cached_ref, cached_fai = _cached_chry_ref
     ref = archive / "ref.fa"
     # Give chr1 a full GRCh38-like length in header via FASTA so chrY is <=15% of genome.
     chr1_len = 500_000_000
-    with ref.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(">chrY\n")
-        for start in range(0, ybrowse.Y_LENGTH, 100_000):
-            stream.write("A" * min(100_000, ybrowse.Y_LENGTH - start) + "\n")
-    run_command(["samtools", "faidx", str(ref)])
+    shutil.copy2(cached_ref, ref)
+    shutil.copy2(cached_fai, Path(f"{ref}.fai"))
 
     seq = "A" * 10 + "T" + "A" * 9
     sam_lines = [
@@ -1306,19 +1410,38 @@ def test_lineage_mt_restores_archive_sample_identity_for_staged_alignment_withou
     ref = archive / "mt_ref.fa"
     seq = "ACGT" * 250
     ref.write_bytes(f">chrM\n{seq}\n".encode())
-    subprocess.run(["samtools", "faidx", str(ref)], check=True)
     archive_bam = archive / "byron_no_sm.bam"
-    sam = (
-        "@HD\tVN:1.6\tSO:coordinate\n"
-        f"@SQ\tSN:chrM\tLN:{len(seq)}\n"
-        f"r1\t0\tchrM\t1\t60\t40M\t*\t0\t0\t{seq[:40]}\t{'I' * 40}\n"
-    )
-    subprocess.run(
-        ["samtools", "view", "-b", "-o", str(archive_bam), "-"],
-        input=sam.encode(),
-        check=True,
-    )
-    subprocess.run(["samtools", "index", str(archive_bam)], check=True)
+    if _pysam is not None:
+        _pysam.faidx(str(ref))
+        mt_header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chrM", "LN": len(seq)}],
+        }
+        with _pysam.AlignmentFile(str(archive_bam), "wb", header=mt_header) as out:
+            seg = _pysam.AlignedSegment(out.header)
+            seg.query_name = "r1"
+            seg.flag = 0
+            seg.reference_id = 0
+            seg.reference_start = 0
+            seg.mapping_quality = 60
+            seg.cigar = ((0, 40),)
+            seg.query_sequence = seq[:40]
+            seg.query_qualities = _pysam.qualitystring_to_array("I" * 40)
+            out.write(seg)
+        _pysam.index(str(archive_bam))
+    else:
+        subprocess.run(["samtools", "faidx", str(ref)], check=True)
+        sam = (
+            "@HD\tVN:1.6\tSO:coordinate\n"
+            f"@SQ\tSN:chrM\tLN:{len(seq)}\n"
+            f"r1\t0\tchrM\t1\t60\t40M\t*\t0\t0\t{seq[:40]}\t{'I' * 40}\n"
+        )
+        subprocess.run(
+            ["samtools", "view", "-b", "-o", str(archive_bam), "-"],
+            input=sam.encode(),
+            check=True,
+        )
+        subprocess.run(["samtools", "index", str(archive_bam)], check=True)
 
     work = tmp_path / "mt_work"
     work.mkdir()
