@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { exploreSchedules } from "../../app/tests/support/schedule.mjs";
 import {
@@ -28,23 +28,6 @@ import {
 } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
-let sharedWarmedDir = null;
-
-after(() => {
-  if (sharedWarmedDir) {
-    rmSync(sharedWarmedDir, { recursive: true, force: true });
-    sharedWarmedDir = null;
-  }
-});
-
-async function ensureWarmedTemplate(signal) {
-  if (sharedWarmedDir && hasSeedArtifacts(sharedWarmedDir)) return sharedWarmedDir;
-  const canonicalSeed = cacheSeedPath(nextRoot);
-  if (isSeedReady(canonicalSeed)) return canonicalSeed;
-  const clone = await preparePreviewCache(nextRoot, signal);
-  clone.cleanup();
-  return canonicalSeed;
-}
 
 function waitForExit(child) {
   return child.exitCode !== null || child.signalCode !== null
@@ -91,7 +74,9 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const warmDir = path.join(nextRoot, "node_modules", `.vite-test-warm-noport-${process.pid}-${Date.now()}`);
-    sharedWarmedDir = warmDir;
+    t.after(() => {
+      rmSync(warmDir, { recursive: true, force: true });
+    });
     const noBindGuard = `data:text/javascript,${encodeURIComponent(`
       import net from "node:net";
       import dgram from "node:dgram";
@@ -420,12 +405,10 @@ test(
     const realSeed = path.join(nodeModules, realName);
     t.after(() => cleanupMatchingEntries(nodeModules, realName));
 
-    const templateDir = await ensureWarmedTemplate(t.signal);
-
     const previewWorkerScript = `
-      import { copyFileSync, cpSync, statSync } from "node:fs";
+      import { statSync } from "node:fs";
       import path from "node:path";
-      import { preparePreviewCache } from ${JSON.stringify(cacheHelper)};
+      import { isSeedReady, preparePreviewCache } from ${JSON.stringify(cacheHelper)};
       import { startPreview } from ${JSON.stringify(previewHelper)};
 
       const root = ${JSON.stringify(nextRoot)};
@@ -434,16 +417,8 @@ test(
         const hooks = [];
         let clone = null;
         try {
-          clone = await preparePreviewCache(root, controller.signal, {
-            seedDir: msg.seedDir,
-            async warmSeed(stagingDir) {
-              cpSync(path.join(msg.templateDir, "deps"), path.join(stagingDir, "deps"), { recursive: true });
-              copyFileSync(
-                path.join(msg.templateDir, "_svelte_metadata.json"),
-                path.join(stagingDir, "_svelte_metadata.json")
-              );
-            },
-          });
+          const enteredCold = !isSeedReady(msg.seedDir);
+          clone = await preparePreviewCache(root, controller.signal, { seedDir: msg.seedDir });
           const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
           const preStartMetaIno = statSync(runMetaPath).ino;
           const url = await startPreview(
@@ -456,6 +431,7 @@ test(
           process.send({
             type: "done",
             pid: process.pid,
+            enteredCold,
             status: res.status,
             runDir: clone.dir,
             usedCopyFallback: clone.usedCopyFallback,
@@ -498,10 +474,16 @@ test(
 
     const previewRepliesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
     for (const worker of previewWorkers) {
-      worker.send({ type: "run", seedDir: realSeed, templateDir });
+      worker.send({ type: "run", seedDir: realSeed });
     }
     const previewReplies = await previewRepliesPromise;
     await Promise.all(previewExits);
+
+    const coldEntries = previewReplies.filter((reply) => reply.enteredCold).length;
+    assert.ok(
+      coldEntries >= 2,
+      `Expected at least two workers to enter cold seed preparation before publication, got ${coldEntries}`
+    );
 
     const realSeedIno = statSync(path.join(realSeed, "deps", "_metadata.json")).ino;
     for (const reply of previewReplies) {

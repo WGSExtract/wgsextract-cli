@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installCatalogues } from "../src/locale.ts";
@@ -8,39 +8,50 @@ import { installSharedTsResolver } from "./resolve-shared-ts.mjs";
 const LOCALES = ["en", "de", "fr", "pt-BR"];
 const CACHE_PREFIX = ".next-test-catalogues-";
 
-function catalogueStamp() {
+const DEFAULT_CACHE_DIR = fileURLToPath(new URL("../node_modules", import.meta.url));
+const DEFAULT_SCRIPT_PATH = fileURLToPath(new URL("../scripts/locale-catalogues.mjs", import.meta.url));
+const DEFAULT_LOCALE_PATHS = LOCALES.map((locale) => [
+  locale,
+  fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url)),
+]);
+
+export function catalogueStamp({ scriptPath = DEFAULT_SCRIPT_PATH, localePaths = DEFAULT_LOCALE_PATHS } = {}) {
   const hash = createHash("sha256");
-  const scriptPath = fileURLToPath(new URL("../scripts/locale-catalogues.mjs", import.meta.url));
-  const scriptStat = statSync(scriptPath);
-  hash.update(`script:${scriptStat.size}:${scriptStat.mtimeMs}\0`);
-  for (const locale of LOCALES) {
-    const filePath = fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url));
-    const stats = statSync(filePath);
-    hash.update(`${locale}:${stats.size}:${stats.mtimeMs}\0`);
+  hash.update("script\0");
+  hash.update(readFileSync(scriptPath));
+  hash.update("\0");
+  for (const [locale, filePath] of localePaths) {
+    hash.update(`${locale}\0`);
+    hash.update(readFileSync(filePath));
+    hash.update("\0");
   }
   return hash.digest("hex").slice(0, 16);
 }
 
-async function loadCachedCatalogues() {
-  const nodeModules = fileURLToPath(new URL("../node_modules", import.meta.url));
+export async function loadCachedCatalogues({
+  cacheDir = DEFAULT_CACHE_DIR,
+  scriptPath = DEFAULT_SCRIPT_PATH,
+  localePaths = DEFAULT_LOCALE_PATHS,
+  load,
+} = {}) {
   let cacheFile;
   try {
-    cacheFile = path.join(nodeModules, `${CACHE_PREFIX}${catalogueStamp()}.json`);
+    cacheFile = path.join(cacheDir, `${CACHE_PREFIX}${catalogueStamp({ scriptPath, localePaths })}.json`);
     return JSON.parse(readFileSync(cacheFile, "utf8"));
   } catch {
     // Cache miss or unavailable; fall back to parsing TOML sources.
   }
-  const { loadCatalogues } = await import("../scripts/locale-catalogues.mjs");
-  const catalogues = await loadCatalogues();
+  const loadFn = load ?? (await import("../scripts/locale-catalogues.mjs")).loadCatalogues;
+  const catalogues = await loadFn();
   if (cacheFile) {
-    const tmpFile = `${cacheFile}.${process.pid}.tmp`;
+    const tmpFile = `${cacheFile}.${process.pid}.${randomUUID()}.tmp`;
     try {
       writeFileSync(tmpFile, JSON.stringify(catalogues), "utf8");
       renameSync(tmpFile, cacheFile);
       const keepName = path.basename(cacheFile);
-      for (const name of readdirSync(nodeModules)) {
+      for (const name of readdirSync(cacheDir)) {
         if (name.startsWith(CACHE_PREFIX) && name.endsWith(".json") && name !== keepName) {
-          rmSync(path.join(nodeModules, name), { force: true });
+          rmSync(path.join(cacheDir, name), { force: true });
         }
       }
     } catch {
