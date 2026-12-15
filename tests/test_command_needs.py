@@ -1,13 +1,11 @@
 """The per-command tools and runtime classes that help publishes stay true to the code."""
 
 import json
-import os
 import re
 
 import pytest
 
 from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import checks_alignment_input
@@ -28,46 +26,10 @@ def entries() -> list[cli_help.CommandEntry]:
 
 
 @pytest.fixture(scope="module")
-def scans(
-    entries: list[cli_help.CommandEntry], tmp_path_factory: pytest.TempPathFactory
-) -> dict[str, Scan]:
-    cache_file = shared_basetemp_cache(tmp_path_factory, "command-needs") / "scans.json"
-    if cache_file.is_file():
-        try:
-            payload = json.loads(cache_file.read_text(encoding="utf-8"))
-            return {
-                path: Scan(
-                    set(row["checked"]),
-                    set(row["optional"]),
-                    set(row["mentioned"]),
-                    set(row["warning_keys"]),
-                )
-                for path, row in payload.items()
-            }
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    computed = scan_handlers(
+def scans(entries: list[cli_help.CommandEntry]) -> dict[str, Scan]:
+    return scan_handlers(
         {entry.path: entry.parser._defaults["func"] for entry in entries}
     )
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
-    tmp.write_text(
-        json.dumps(
-            {
-                path: {
-                    "checked": sorted(s.checked),
-                    "optional": sorted(s.optional),
-                    "mentioned": sorted(s.mentioned),
-                    "warning_keys": sorted(s.warning_keys),
-                }
-                for path, s in computed.items()
-            },
-            separators=(",", ":"),
-        ),
-        encoding="utf-8",
-    )
-    os.replace(tmp, cache_file)
-    return computed
 
 
 def test_every_runnable_command_declares_its_needs(entries):
