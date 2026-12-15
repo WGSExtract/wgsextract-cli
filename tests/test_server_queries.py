@@ -16,7 +16,7 @@ from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove_genome
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
-from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import RequestError, params_from_json
 
 

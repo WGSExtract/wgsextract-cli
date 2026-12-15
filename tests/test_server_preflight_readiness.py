@@ -14,9 +14,9 @@ from tests.htslib_helpers import (
     needs_tools,
     write_fasta,
 )
+from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
-from tests.test_server_contracts import validate
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams

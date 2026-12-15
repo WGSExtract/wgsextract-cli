@@ -45,7 +45,7 @@ def register(
     )
     add("ready", "cmd_deps-ready", DepsReadyParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._deps_status", "run_ready", DepsReadyParams
+            "wgsextract_cli.commands._readiness", "run_ready", DepsReadyParams
         )
     )
     add("install", "cmd_deps-install", DepsInstallParams).set_defaults(
