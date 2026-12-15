@@ -21,6 +21,7 @@ import (
 // policy is published to NativeLibrary so BOTH delete routes and remove-person refuse
 // with 403 destructive.
 func TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate(t *testing.T) {
+	t.Parallel()
 	base := realServerTempDir(t)
 	libRoot := filepath.Join(base, "genomes")
 	extraRoot := filepath.Join(base, "extra")

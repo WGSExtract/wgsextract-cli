@@ -108,6 +108,7 @@ func (p *lookupCapturePreflight) RemoveWorkingCopy(_ context.Context, id string,
 // Finding 1 (P0): Remote library file downloads must fail closed when a person's catalog
 // or the library registry becomes unreadable after the file ID was previously visible.
 func TestRemoteLibraryDownloadFailsClosedWhenCatalogOrRegistryUnreadable(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	allowedDir := filepath.Join(base, "genomes")
 	personDir := filepath.Join(allowedDir, "Alice")
@@ -213,6 +214,7 @@ func TestRemoteLibraryDownloadFailsClosedWhenCatalogOrRegistryUnreadable(t *test
 // malformed-artifact errors, refuse online-only files before calling lookup, and pass pinned
 // artifact identity to Python.
 func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	allowedDir := filepath.Join(base, "secret-host-folder")
 	jobsDir := filepath.Join(base, "jobs")
@@ -454,6 +456,7 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 // Finding 4 (P1): Working-copy inventory and deletion must drop revoked roots immediately
 // after a folder removal is applied without restarting the daemon.
 func TestWorkingCopiesReflectRevokedRootsWithoutRestart(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	rootA := filepath.Join(base, "root-a")
 	rootB := filepath.Join(base, "root-b")
@@ -539,6 +542,7 @@ func TestWorkingCopiesReflectRevokedRootsWithoutRestart(t *testing.T) {
 // Finding 5 (P1): In mixed mode (native manager + upstream), an active or unavailable
 // upstream job server must still defer a restart even when the native manager is idle.
 func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	cfgPath := filepath.Join(base, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
@@ -634,6 +638,7 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 // Finding 6 (P1): A saved-artifact lookup paused across a NativeJobManager swap must not
 // return the retired workspace's report (and links cancellation to ws.ctx).
 func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	allowedDir := filepath.Join(base, "genomes")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
@@ -819,6 +824,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 // parameters, single-sample complete BAM/CRAM alignment evidence for report operations, and
 // selects the latest-finished job when creation and completion orders differ.
 func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	allowedDir := filepath.Join(base, "genomes")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
@@ -1126,6 +1132,7 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 // Finding 10 (P2): Native log download shares ETag / Accept-Ranges / If-Range resume parity
 // with /v1/jobs/{id}/log?raw=1.
 func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
+	t.Parallel()
 	base := evalTestDir(t)
 	spawner := &staticResultSpawner{
 		buildResult: func(jobs.WorkerLaunchSpec) map[string]any {

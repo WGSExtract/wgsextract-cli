@@ -7,6 +7,7 @@ import (
 )
 
 func TestSetupProblemReportRedactsHomeUsernameAndCapsURL(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 	spec := SetupProblemReportSpec{
 		URL:   "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&labels=bug",
@@ -77,6 +78,7 @@ func TestSetupProblemReportRedactsHomeUsernameAndCapsURL(t *testing.T) {
 }
 
 func TestSetupProblemReportShortUsernameNotRedactedAndDefaultBodyField(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 	shortHome := strings.Join([]string{"", "srv", "users", "al"}, "/")
 	env := SetupProblemReportEnvironment{
@@ -101,6 +103,7 @@ func TestSetupProblemReportShortUsernameNotRedactedAndDefaultBodyField(t *testin
 }
 
 func TestSetupProblemReportStrictGitHubURLAllowlist(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 	invalidURLs := []string{
 		"",
@@ -130,6 +133,7 @@ func TestSetupProblemReportStrictGitHubURLAllowlist(t *testing.T) {
 }
 
 func TestAuthorizeAndBuildSetupProblemReportEnforcesExternalNetworkConsent(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 	spec := SetupProblemReportSpec{
 		URL:   "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml",

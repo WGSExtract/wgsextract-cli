@@ -103,6 +103,7 @@ func TestHelperJobServerProcess(t *testing.T) {
 }
 
 func TestScrubTokenAndAddressString(t *testing.T) {
+	t.Parallel()
 	secret := "superSecretBearerTokenValue98765"
 	raw := fmt.Sprintf("Token: %s\nAuthorization: Bearer %s\n{\"token\":\"%s\"}\nraw=%s", secret, secret, secret, secret)
 	scrubbed := ScrubToken(raw, secret)
@@ -116,6 +117,7 @@ func TestScrubTokenAndAddressString(t *testing.T) {
 }
 
 func TestCLIRemovalAndNetworkArgumentsAndConfigReader(t *testing.T) {
+	t.Parallel()
 	args := []string{"serve", "--port", "0", "--", "extra"}
 	netArgs := CLINetworkArguments(args, "full")
 	if strings.Join(netArgs, " ") != "serve --port 0 --network full -- extra" {
@@ -151,6 +153,7 @@ func TestCLIRemovalAndNetworkArgumentsAndConfigReader(t *testing.T) {
 }
 
 func TestParseReadyAddressValidation(t *testing.T) {
+	t.Parallel()
 	addr := parseReadyAddress(`{"url":"http://127.0.0.1:43210/v1","token":"tok123","destructive_allowed":true}`, "")
 	if addr == nil || addr.BaseURL.String() != "http://127.0.0.1:43210" || !addr.DestructiveAllowed {
 		t.Fatalf("expected valid loopback /v1 address, got %+v", addr)
@@ -181,6 +184,7 @@ func helperJobServerCommand(t *testing.T) runner.CommandSpec {
 }
 
 func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		handoff TokenHandoffMode
@@ -191,6 +195,7 @@ func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
 		{name: "env-handoff", handoff: TokenHandoffEnv, mode: "env"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
 			mgr := NewManager(Options{
 				Spec: Spec{
@@ -252,6 +257,7 @@ func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
 }
 
 func TestManagedJobServerRefusalAndTimeout(t *testing.T) {
+	t.Parallel()
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
 
 	refuseMgr := NewManager(Options{

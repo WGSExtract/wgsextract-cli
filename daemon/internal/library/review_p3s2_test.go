@@ -16,6 +16,7 @@ import (
 // an index sidecar (.bai) explicitly catalogued as role="other", origin="lab" is excluded
 // from PreviewRemovableOutputs and preserved by both DeleteOutputs and RemovePerson.
 func TestP3S2CatalogProtectedLabIndexPreservedInPreviewAndDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, allowedRoot, _, _ := newMutationTestFixture(t, true, true)
 
@@ -120,6 +121,7 @@ func TestP3S2CatalogProtectedLabIndexPreservedInPreviewAndDeletion(t *testing.T)
 // unlisting a registry-assigned file located inside a catalog folder (absent from [[files]])
 // retains an authoritative hidden visibility record so subsequent REMOTE snapshots hide it.
 func TestP3S2UnlistRegistryAssignedFileInCatalogFolderHidesRemotely(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, allowedRoot, stateDir, _ := newMutationTestFixture(t, true, false)
 
@@ -239,6 +241,7 @@ func TestP3S2UnlistRegistryAssignedFileInCatalogFolderHidesRemotely(t *testing.T
 // SetAllowedRoots blocks while an in-flight destructive mutation holds policyMu.RLock(),
 // and any mutation admitted after SetAllowedRoots sees the revoked root set.
 func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := realTempDir(t)
 	allowedRoot := filepath.Join(base, "genomes")
@@ -351,6 +354,7 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 // 1. A separate MyGenomesRoot participates in inventory and lab provenance without becoming browsable.
 // 2. With empty RegistryPath and no MyGenomesRoot, registry-only edits fail with 403 library_read_only.
 func TestP3S2SeparateMyGenomesRootScansWithoutBrowseAndEmptyRegistryRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := realTempDir(t)
 	allowedRoot := filepath.Join(base, "allowed")
@@ -460,6 +464,7 @@ func TestP3S2SeparateMyGenomesRootScansWithoutBrowseAndEmptyRegistryRefuses(t *t
 // catalog, registry, and workspace writers compare loaded stamp/revision (including expected
 // absence) under lock and return 409 library_changed instead of silently overwriting concurrent edits.
 func TestP3S2WritersDetectConcurrentChangesUnderLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := realTempDir(t)
 	folder := filepath.Join(base, "Alice")
@@ -568,6 +573,7 @@ func TestP3S2WritersDetectConcurrentChangesUnderLock(t *testing.T) {
 // 1. Replacing or creating a sidecar between PreviewRemovableOutputs and DeleteOutputs returns 409 library_changed.
 // 2. Calling DeleteOutputs with ordinary library.Version (no plan token) leaves unreviewed sidecars untouched.
 func TestP3S2DirectDeleteBindsSidecarsToReviewedPlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, allowedRoot, _, _ := newMutationTestFixture(t, true, true)
 
@@ -640,6 +646,7 @@ func TestP3S2DirectDeleteBindsSidecarsToReviewedPlan(t *testing.T) {
 // a local genome file inside a folder with an online-only genome-config.toml causes every
 // mutation handler to return 409 online_only without panicking or writing other catalogs.
 func TestP3S2OnlineOnlyCatalogRefusesMutationsWithoutPanicOrPartialWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := realTempDir(t)
 	allowedRoot := filepath.Join(base, "genomes")
@@ -731,6 +738,7 @@ func TestP3S2OnlineOnlyCatalogRefusesMutationsWithoutPanicOrPartialWrite(t *test
 // 2. Replacing a file and editing platform discards stale sex override from the old fingerprint.
 // 3. Editing sex in a plain inferred person folder (not a catalog or MyGenomes folder) takes effect on read.
 func TestP3S2FactOverridesRevisionStaleDiscardAndInferredFolder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, allowedRoot, _, _ := newMutationTestFixture(t, false, false)
 
@@ -820,6 +828,7 @@ func TestP3S2FactOverridesRevisionStaleDiscardAndInferredFolder(t *testing.T) {
 // near-1-MiB catalog and workspace edits that would exceed MaxCatalogBytes / MaxWorkspaceBytes
 // are rejected before replacement and preserve the original file intact.
 func TestP3S2WritersRejectOversizedTOMLAndPreserveOriginal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := realTempDir(t)
 	folder := filepath.Join(base, "Big")
@@ -887,6 +896,7 @@ func TestP3S2WritersRejectOversizedTOMLAndPreserveOriginal(t *testing.T) {
 
 // TestP3S2P2UnlinkDerivesFromPathAndRegistrationReplayCleared verifies P2-1, P2-3, and P2-4.
 func TestP3S2P2UnlinkDerivesFromPathAndRegistrationReplayCleared(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, allowedRoot, _, _ := newMutationTestFixture(t, false, true)
 

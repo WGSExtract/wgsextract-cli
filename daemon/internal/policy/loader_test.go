@@ -8,31 +8,45 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
+var (
+	embeddedJSONOnce  sync.Once
+	embeddedJSONFiles map[string][]byte
+	embeddedJSONErr   error
+)
+
 func cloneEmbeddedMapFS(t *testing.T) fstest.MapFS {
 	t.Helper()
-	memFS := fstest.MapFS{}
-	err := fs.WalkDir(policy.EmbeddedFS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+	embeddedJSONOnce.Do(func() {
+		files := map[string][]byte{}
+		embeddedJSONErr = fs.WalkDir(policy.EmbeddedFS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+				return nil
+			}
+			data, err := fs.ReadFile(policy.EmbeddedFS(), p)
+			if err != nil {
+				return err
+			}
+			files[p] = data
 			return nil
-		}
-		data, err := fs.ReadFile(policy.EmbeddedFS(), p)
-		if err != nil {
-			return err
-		}
-		memFS[p] = &fstest.MapFile{Data: data}
-		return nil
+		})
+		embeddedJSONFiles = files
 	})
-	if err != nil {
-		t.Fatalf("cloneEmbeddedMapFS: %v", err)
+	if embeddedJSONErr != nil {
+		t.Fatalf("cloneEmbeddedMapFS: %v", embeddedJSONErr)
+	}
+	memFS := make(fstest.MapFS, len(embeddedJSONFiles))
+	for p, data := range embeddedJSONFiles {
+		memFS[p] = &fstest.MapFile{Data: data}
 	}
 	return memFS
 }
@@ -68,6 +82,7 @@ func writeConflictingPolicyTree(t *testing.T, targetDir string) {
 }
 
 func TestLoadDefaultAndCanonicalValues(t *testing.T) {
+	t.Parallel()
 	resolved, err := policy.LoadDefault(policy.Options{
 		PolicyRegion: "default",
 		Locale:       "en",
@@ -182,6 +197,7 @@ func TestLoadDefaultIgnoresConflictingWorkingDirectoryPolicy(t *testing.T) {
 }
 
 func TestBuiltBinaryOutsideCheckoutIgnoresConflictingWorkingDirectoryPolicy(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("WGSE_POLICY_SUBPROCESS_CHECK") == "1" {
 		resolved, err := policy.LoadDefault(policy.Options{PolicyRegion: "default", Locale: "en"})
 		if err != nil {
@@ -197,10 +213,7 @@ func TestBuiltBinaryOutsideCheckoutIgnoresConflictingWorkingDirectoryPolicy(t *t
 		return
 	}
 
-	canonical, err := policy.LoadDefault(policy.Options{PolicyRegion: "default", Locale: "en"})
-	if err != nil {
-		t.Fatalf("canonical LoadDefault failed: %v", err)
-	}
+	canonical := cachedDefaultPolicy(t)
 
 	outsideDir := t.TempDir()
 	writeConflictingPolicyTree(t, filepath.Join(outsideDir, "policy"))
@@ -224,28 +237,51 @@ func TestBuiltBinaryOutsideCheckoutIgnoresConflictingWorkingDirectoryPolicy(t *t
 }
 
 func TestRegionAndLocaleCascade(t *testing.T) {
-	cases := []struct {
+	t.Parallel()
+	type cascadeCase struct {
 		region       string
 		locale       string
 		wantRegion   policy.RegionCode
 		wantLocale   policy.LocaleCode
 		wantContains string
-	}{
+	}
+	cases := []cascadeCase{
 		{"default", "en", policy.RegionDefault, policy.LocaleEN, "accredited clinical laboratory before"},
 		{"US", "en", policy.RegionUS, policy.LocaleEN, "CLIA/CAP-certified"},
 		{"EU", "de", policy.RegionEU, policy.LocaleDE, "ISO 15189-accredited"},
 		{"GB", "en", policy.RegionGB, policy.LocaleEN, "UKAS / ISO 15189-accredited"},
 	}
 
+	type caseResult struct {
+		p, p2     *policy.ResolvedPolicy
+		err, err2 error
+	}
+	results := make([]caseResult, len(cases))
+	var wg sync.WaitGroup
+	for i, tc := range cases {
+		wg.Add(1)
+		go func(idx int, c cascadeCase) {
+			defer wg.Done()
+			p, err := policy.LoadDefault(policy.Options{
+				PolicyRegion: c.region,
+				Locale:       c.locale,
+			})
+			p2, err2 := policy.LoadDefault(policy.Options{
+				PolicyRegion: c.region,
+				Locale:       c.locale,
+			})
+			results[idx] = caseResult{p: p, p2: p2, err: err, err2: err2}
+		}(i, tc)
+	}
+	wg.Wait()
+
 	seenDigests := make(map[string]struct{}, len(cases))
-	for _, tc := range cases {
-		p, err := policy.LoadDefault(policy.Options{
-			PolicyRegion: tc.region,
-			Locale:       tc.locale,
-		})
-		if err != nil {
-			t.Fatalf("LoadDefault(%s, %s) failed: %v", tc.region, tc.locale, err)
+	for i, tc := range cases {
+		res := results[i]
+		if res.err != nil {
+			t.Fatalf("LoadDefault(%s, %s) failed: %v", tc.region, tc.locale, res.err)
 		}
+		p := res.p
 		if p.Region.RegionCode != tc.wantRegion {
 			t.Errorf("(%s, %s) region = %q, want %q", tc.region, tc.locale, p.Region.RegionCode, tc.wantRegion)
 		}
@@ -262,17 +298,17 @@ func TestRegionAndLocaleCascade(t *testing.T) {
 		seenDigests[p.Digest] = struct{}{}
 
 		// Determinism check.
-		p2, err := policy.LoadDefault(policy.Options{PolicyRegion: tc.region, Locale: tc.locale})
-		if err != nil {
-			t.Fatalf("second LoadDefault(%s, %s) failed: %v", tc.region, tc.locale, err)
+		if res.err2 != nil {
+			t.Fatalf("second LoadDefault(%s, %s) failed: %v", tc.region, tc.locale, res.err2)
 		}
-		if p.Digest != p2.Digest {
-			t.Errorf("non-deterministic digest for (%s, %s): %s != %s", tc.region, tc.locale, p.Digest, p2.Digest)
+		if p.Digest != res.p2.Digest {
+			t.Errorf("non-deterministic digest for (%s, %s): %s != %s", tc.region, tc.locale, p.Digest, res.p2.Digest)
 		}
 	}
 }
 
 func TestOfflineRegionDetectionAndLocaleValidation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		localeTag string
 		override  string
@@ -379,7 +415,9 @@ func TestImplicitOSLocaleFromEnv(t *testing.T) {
 }
 
 func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
+	t.Parallel()
 	t.Run("omitted redact_username", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		raw := string(memFS["defaults/privacy_redaction.json"].Data)
 		mutated := strings.Replace(raw, `"redact_username": true,`, "", 1)
@@ -393,6 +431,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("unknown nested field", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		raw := string(memFS["defaults/privacy_redaction.json"].Data)
 		mutated := strings.Replace(raw, `"redact_username": true,`, `"redact_username": true, "unexpected_nested_flag": true,`, 1)
@@ -403,6 +442,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("wrong schema_version", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		raw := string(memFS["defaults/clinical.json"].Data)
 		mutated := strings.Replace(raw, `"schema_version": 1`, `"schema_version": 2`, 1)
@@ -413,6 +453,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("out-of-range floor min_samples", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		memFS["regions/EU.json"] = &fstest.MapFile{
 			Data: []byte(`{
@@ -430,6 +471,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("out-of-range floor min_relatedness", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		memFS["regions/EU.json"] = &fstest.MapFile{
 			Data: []byte(`{
@@ -447,6 +489,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("omitted required cohort_disclosure_floor key", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		memFS["regions/EU.json"] = &fstest.MapFile{
 			Data: []byte(`{
@@ -463,6 +506,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("document identity mismatches", func(t *testing.T) {
+		t.Parallel()
 		memFS := cloneEmbeddedMapFS(t)
 		memFS["regions/EU.json"] = memFS["regions/US.json"]
 		if _, err := policy.LoadFromFS(memFS, policy.Options{PolicyRegion: "EU", Locale: "en"}); err == nil {
@@ -483,6 +527,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 	})
 
 	t.Run("missing non-disclaimer policy text reference", func(t *testing.T) {
+		t.Parallel()
 		for _, removedKey := range []string{
 			"clinical.health_gate_body",
 			"protection.lab_file_protected",
@@ -514,6 +559,7 @@ func TestStrictSchemaValidationNegativeFixtures(t *testing.T) {
 }
 
 func TestLoadFromEmbeddedFSWithRegionalCohortFloor(t *testing.T) {
+	t.Parallel()
 	memFS := cloneEmbeddedMapFS(t)
 
 	// Inject a sparse EU regional cohort floor (only min_samples + small fraction) into the in-memory FS.
@@ -565,6 +611,7 @@ type paritySnapshot struct {
 // TestCrossLayerParityDump emits deterministic snapshots for Python/TS parity tests when
 // WGSE_POLICY_PARITY_DUMP=1 is set. When WGSE_POLICY_DIR is set, loads from that directory.
 func TestCrossLayerParityDump(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("WGSE_POLICY_PARITY_DUMP") != "1" {
 		return
 	}

@@ -94,6 +94,7 @@ func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server,
 }
 
 func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
+	t.Parallel()
 	_, client, desktopBase, remoteBase, remoteCookie, libRoot, _ := setupNativeLibraryHTTPServer(t, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 	remoteHdr := map[string]string{"Cookie": remoteCookie}
@@ -380,6 +381,7 @@ func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
 }
 
 func TestNativeLibraryRemovePersonWithDeleteOutputsAndSymlinkRefusalHTTP(t *testing.T) {
+	t.Parallel()
 	_, client, desktopBase, _, _, libRoot, _ := setupNativeLibraryHTTPServer(t, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 

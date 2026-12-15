@@ -159,6 +159,7 @@ func findTestLibraryFile(lib testLibraryResp, name string) *testLibraryFileResp 
 }
 
 func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -454,6 +455,7 @@ func submitTypedCoverageJob(t *testing.T, mgr *jobs.Manager, op, inputPath strin
 }
 
 func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -602,6 +604,7 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 }
 
 func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX symlink test")
 	}
@@ -698,6 +701,7 @@ func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
 }
 
 func TestLibraryCoverageCancellationDoesNotPoisonSnapshotCache(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	if realAllowed, err := filepath.EvalSymlinks(allowedDir); err == nil {
 		allowedDir = realAllowed

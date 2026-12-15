@@ -79,6 +79,7 @@ func TestHelperJobServerP1S3Process(t *testing.T) {
 }
 
 func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +115,11 @@ func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
 	if strings.Contains(mgr.LastError(), rawSecret) {
 		t.Fatalf("LastError leaked unlabelled ready token: %s", mgr.LastError())
 	}
-	// Give exit goroutine a moment to settle stderr diagnostics.
-	time.Sleep(50 * time.Millisecond)
+	// Wait for exit goroutine to settle stderr diagnostics.
+	stderrDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(stderrDeadline) && !strings.Contains(mgr.RedactedStderr(), redactedToken) {
+		time.Sleep(2 * time.Millisecond)
+	}
 	stderr := mgr.RedactedStderr()
 	if strings.Contains(stderr, rawSecret) {
 		t.Fatalf("RedactedStderr leaked unlabelled ready token: %s", stderr)
@@ -126,6 +130,7 @@ func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
 }
 
 func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -151,10 +156,16 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 	})
 	defer mgr.Close(context.Background())
 
+	const callers = 3
+	joined := make(chan struct{}, callers-1)
+	mgr.onJoinInFlightStart = func() {
+		joined <- struct{}{}
+	}
+
 	var wg sync.WaitGroup
-	errs := make([]error, 3)
-	addrs := make([]*Address, 3)
-	for i := 0; i < 3; i++ {
+	errs := make([]error, callers)
+	addrs := make([]*Address, callers)
+	for i := 0; i < callers; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -162,14 +173,34 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 		}(i)
 	}
 
-	// Wait briefly until startup is in-flight, then Stop().
-	time.Sleep(80 * time.Millisecond)
+	// Wait until both non-starter waiters have joined the in-flight startAttempt
+	// AND the startup child is actually active, then Stop().
+	startDeadline := time.Now().Add(3 * time.Second)
+	for i := 0; i < callers-1; i++ {
+		remaining := time.Until(startDeadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for waiter %d to join in-flight start", i+1)
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-joined:
+			timer.Stop()
+		case <-timer.C:
+			t.Fatalf("timed out waiting for waiter %d to join in-flight start", i+1)
+		}
+	}
+	for time.Now().Before(startDeadline) && pm.ActiveCount() == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if pm.ActiveCount() == 0 {
+		t.Fatal("timed out waiting for in-flight startup child to spawn")
+	}
 	if err := mgr.Stop(context.Background(), nil); err != nil {
 		t.Fatalf("Stop during in-flight start returned error: %v", err)
 	}
 
 	wg.Wait()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < callers; i++ {
 		if addrs[i] != nil || errs[i] == nil {
 			t.Fatalf("waiter %d expected error after Stop during start, got addr=%v err=%v", i, addrs[i], errs[i])
 		}
@@ -183,6 +214,7 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 }
 
 func TestOnExitCallbackFiresOnCrash(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

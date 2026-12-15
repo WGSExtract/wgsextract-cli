@@ -19,6 +19,7 @@ func decodeJobRecordFromJSON(t *testing.T, raw string) *JobRecord {
 }
 
 func TestExtractCoverageReceiptParity(t *testing.T) {
+	t.Parallel()
 	const fp = "wgse-fp1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// 1. Exact whole-file job with legacy rounded-zero Map ARD, ~% breadth, and metrics override.
@@ -137,6 +138,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 }
 
 func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) {
+	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 	store, err := NewHistoryStore(jobsDir, HistoryPolicy{MinJobs: 500, MaxBytes: 64 << 20, Explicit: true}, nil)
 	if err != nil {
@@ -244,6 +246,7 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 }
 
 func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *testing.T) {
+	t.Parallel()
 	mgr, err := NewManager(ManagerOptions{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
