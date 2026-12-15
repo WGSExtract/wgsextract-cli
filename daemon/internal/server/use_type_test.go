@@ -15,6 +15,7 @@ import (
 )
 
 func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(""), 0o600); err != nil {
@@ -154,6 +155,7 @@ func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
 }
 
 func TestUseTypeFailClosedOnMalformedOrInvalidConfig(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.toml")
 	appSettingsFile := filepath.Join(tmp, "settings.json")
@@ -216,6 +218,7 @@ func TestUseTypeFailClosedOnMalformedOrInvalidConfig(t *testing.T) {
 }
 
 func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")
@@ -290,6 +293,7 @@ func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
 }
 
 func TestUseTypeDiscoversMachineInstallFromActiveCLIRoot(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	guiResources := filepath.Join(tmp, "gui-app", "gui", "resources")
 	if err := os.MkdirAll(guiResources, 0o755); err != nil {
@@ -358,6 +362,7 @@ func TestUseTypeDiscoversMachineInstallFromActiveCLIRoot(t *testing.T) {
 }
 
 func TestSettingsSavePreservesMachineDefaultsAndChecksMergedExpected(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")
@@ -697,6 +702,7 @@ func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
 }
 
 func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")

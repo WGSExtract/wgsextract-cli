@@ -53,6 +53,7 @@ func findRepoPythonForServerTest(t *testing.T) string {
 // P0-2 + P1-7: Verify server.New rejects identical MCPToken/APIToken, never embeds MCPToken in HTML,
 // enforces mutual credential rejection, and lexically rejects network/device PreflightAllowed roots.
 func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T) {
+	t.Parallel()
 	// Identical MCPToken and APIToken must be rejected by server.New.
 	if _, err := New(Config{
 		APIToken:   testDesktopToken,
@@ -145,6 +146,7 @@ func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T)
 // P1-1: MCP submissions MUST inherit the desktop's actual effective network-consent ceiling ("off"
 // when consent is pending) with NO injected EffectiveNetworkMode callback.
 func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	outDir := filepath.Join(allowedDir, "out")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -282,6 +284,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 // P1-3: MCP MUST use a separate ephemeral JobManager/history isolated from persistent desktop jobs,
 // never expose or cancel desktop jobs, force Card=false in read-only mode, and remove its temp dir on Close.
 func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
@@ -493,6 +496,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 
 // P1-5: Workspace move MUST be refused while native job-manager or MCP mode is active.
 func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	destDir := filepath.Join(t.TempDir(), "new-workspace")
 	if err := os.WriteFile(filepath.Join(wsDir, "config.toml"), []byte("# test\n"), 0o600); err != nil {
@@ -600,6 +604,7 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 
 // P1-6: Shared preflight semaphore bounds BOTH HTTP /v1/estimate and MCP tools/list.
 func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
 		StateDir:       t.TempDir(),

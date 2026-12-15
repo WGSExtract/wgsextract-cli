@@ -14,10 +14,8 @@ func intPtr(v int) *int             { return &v }
 func float64Ptr(v float64) *float64 { return &v }
 
 func TestDestructiveAndLabOriginalProtection(t *testing.T) {
-	resolved, err := policy.ResolveFor("default", "en")
-	if err != nil {
-		t.Fatalf("ResolveFor(default, en): %v", err)
-	}
+	t.Parallel()
+	resolved := cachedDefaultPolicy(t)
 
 	dest := resolved.DestructivePolicy()
 	if dest.DefaultAllowDestructive || dest.DefaultAllowReferenceRemoval || dest.DefaultAllowRemovals {
@@ -129,6 +127,7 @@ func TestDestructiveAndLabOriginalProtection(t *testing.T) {
 }
 
 func TestYDnaSexGateAsymmetryOwnerApproved7(t *testing.T) {
+	t.Parallel()
 	resolved := policy.Default()
 	gate := resolved.YDnaSexGatePolicy()
 
@@ -181,6 +180,7 @@ func TestYDnaSexGateAsymmetryOwnerApproved7(t *testing.T) {
 }
 
 func TestCohortDisclosureDefaultsAndRegionalFloorOwnerApproved8(t *testing.T) {
+	t.Parallel()
 	resolved := policy.Default()
 	cd := resolved.CohortDisclosurePolicy()
 	if cd.MinSamples != 21 || cd.MinAlleleCount != 10 || cd.MinCarriers != 10 || cd.MinRelatedness != 0.09 {
@@ -279,6 +279,7 @@ func TestCohortDisclosureDefaultsAndRegionalFloorOwnerApproved8(t *testing.T) {
 }
 
 func TestProtectionNilReceiverSafety(t *testing.T) {
+	t.Parallel()
 	var nilPolicy *policy.ResolvedPolicy
 	if nilPolicy.IsDeletableOrigin("generated") {
 		t.Fatalf("nil receiver must fail closed on IsDeletableOrigin")

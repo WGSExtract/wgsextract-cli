@@ -79,6 +79,7 @@ func TestHelperJobServerP1S3Process(t *testing.T) {
 }
 
 func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +115,11 @@ func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
 	if strings.Contains(mgr.LastError(), rawSecret) {
 		t.Fatalf("LastError leaked unlabelled ready token: %s", mgr.LastError())
 	}
-	// Give exit goroutine a moment to settle stderr diagnostics.
-	time.Sleep(50 * time.Millisecond)
+	// Wait for exit goroutine to settle stderr diagnostics.
+	stderrDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(stderrDeadline) && !strings.Contains(mgr.RedactedStderr(), redactedToken) {
+		time.Sleep(2 * time.Millisecond)
+	}
 	stderr := mgr.RedactedStderr()
 	if strings.Contains(stderr, rawSecret) {
 		t.Fatalf("RedactedStderr leaked unlabelled ready token: %s", stderr)
@@ -126,6 +130,7 @@ func TestFastExitAfterReadyLineScrubsUnlabelledToken(t *testing.T) {
 }
 
 func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -162,8 +167,14 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 		}(i)
 	}
 
-	// Wait briefly until startup is in-flight, then Stop().
-	time.Sleep(80 * time.Millisecond)
+	// Wait until startup child is actually in-flight, then Stop().
+	startDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(startDeadline) && pm.ActiveCount() == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if pm.ActiveCount() == 0 {
+		t.Fatal("timed out waiting for in-flight startup child to spawn")
+	}
 	if err := mgr.Stop(context.Background(), nil); err != nil {
 		t.Fatalf("Stop during in-flight start returned error: %v", err)
 	}
@@ -183,6 +194,7 @@ func TestStopCancelsInFlightStartAndWaitersGetAttemptResult(t *testing.T) {
 }
 
 func TestOnExitCallbackFiresOnCrash(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

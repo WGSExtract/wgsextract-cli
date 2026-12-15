@@ -19,6 +19,7 @@ import (
 )
 
 func TestProcessManagerStreamingBoundedAndTimeout(t *testing.T) {
+	t.Parallel()
 	pm := NewProcessManager(ProcessManagerOptions{
 		MaxOutputBytes:   16,
 		MaxErrorBytes:    16,
@@ -65,6 +66,7 @@ func TestProcessManagerStreamingBoundedAndTimeout(t *testing.T) {
 }
 
 func TestProcessManagerTreeKillLeavesDetachedOpenerAlive(t *testing.T) {
+	t.Parallel()
 	pm := NewProcessManager(ProcessManagerOptions{
 		TerminationGrace: 200 * time.Millisecond,
 	})
@@ -116,7 +118,7 @@ func TestProcessManagerTreeKillLeavesDetachedOpenerAlive(t *testing.T) {
 		if err := syscall.Kill(grandchildPID, 0); errors.Is(err, syscall.ESRCH) {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	if err := syscall.Kill(grandchildPID, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("expected grandchild PID %d to be dead after TerminateAll, kill(0) err=%v", grandchildPID, err)
@@ -129,6 +131,7 @@ func TestProcessManagerTreeKillLeavesDetachedOpenerAlive(t *testing.T) {
 }
 
 func TestActionRunnerResultDocumentAndClassicDataSourceTransform(t *testing.T) {
+	t.Parallel()
 	pm := NewProcessManager(ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
 	bundleRoot := t.TempDir()
 	scriptsDir := filepath.Join(bundleRoot, "scripts")
@@ -255,6 +258,7 @@ EOF
 }
 
 func TestSetupRunnerStepsOptionalWarningAndLock(t *testing.T) {
+	t.Parallel()
 	pm := NewProcessManager(ProcessManagerOptions{})
 	bundleRoot := t.TempDir()
 	scriptsDir := filepath.Join(bundleRoot, "scripts")
@@ -315,7 +319,7 @@ func waitForPIDFile(t *testing.T, p string) int {
 				return pid
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for PID file %s", p)
 	return 0

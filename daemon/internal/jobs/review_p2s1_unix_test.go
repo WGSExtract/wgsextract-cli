@@ -62,6 +62,7 @@ func TestHelperSetsidWorkerProcess(t *testing.T) {
 
 // P1 #6: Forced worker termination kills real descendants running in separate sessions/process groups.
 func TestExecWorkerKillStopsSeparateSessionDescendant(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -143,13 +144,14 @@ ready:
 		if err := syscall.Kill(childPID, 0); errors.Is(err, syscall.ESRCH) {
 			return
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("separate-session descendant PID %d survived worker termination!", childPID)
 }
 
 // P0 #3: Go owner.guard lock interoperates bidirectionally with Python's fcntl.flock on owner.guard.
 func TestOwnerGuardInteroperatesWithPythonFlock(t *testing.T) {
+	t.Parallel()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not found in PATH")
@@ -224,6 +226,7 @@ sys.stdin.read()
 
 // P1 #9: Symlinked jobs directory and symlinked record/log entries are refused without following.
 func TestJobsDirSymlinkAndEntrySymlinksRefused(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	realTarget := filepath.Join(base, "real_target")
 	if err := os.MkdirAll(realTarget, 0o755); err != nil {

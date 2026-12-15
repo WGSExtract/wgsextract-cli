@@ -36,6 +36,7 @@ func portOf(t *testing.T, rawURL string) int {
 }
 
 func TestConsentFailClosedForSetupBootstrapToolInstallAndUnknownCost(t *testing.T) {
+	t.Parallel()
 	bundleDir := writeTestClassicBundle(t)
 	appSettings := filepath.Join(t.TempDir(), "app-settings.json")
 	apiToken := strings.Repeat("c", 32)
@@ -169,6 +170,7 @@ func TestConsentFailClosedForSetupBootstrapToolInstallAndUnknownCost(t *testing.
 }
 
 func TestManifestBootstrapContractWithShippedWGSExtractBundle(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Clean(filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract"))
 	resourcesDir := filepath.Clean(filepath.Join("..", "..", "..", "gui", "resources"))
 	if _, err := os.Stat(filepath.Join(bundleDir, "manifest.json")); err != nil {
@@ -281,6 +283,7 @@ func TestManifestBootstrapContractWithShippedWGSExtractBundle(t *testing.T) {
 }
 
 func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
+	t.Parallel()
 	bundleDir := t.TempDir()
 	wsDir := t.TempDir()
 	outDir := filepath.Join(wsDir, "out")
@@ -484,6 +487,7 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 }
 
 func TestProductionWorkspaceMoveUpdatesActiveWorkspaceAndRechecksRevision(t *testing.T) {
+	t.Parallel()
 	bundleDir := writeTestClassicBundle(t)
 	oldWS := t.TempDir()
 	newWS := filepath.Join(t.TempDir(), "moved-workspace")

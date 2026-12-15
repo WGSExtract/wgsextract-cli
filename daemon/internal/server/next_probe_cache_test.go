@@ -53,6 +53,7 @@ func postTypedJSON(t *testing.T, client *http.Client, targetURL string, payload 
 }
 
 func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "workspace")
 	refLib := filepath.Join(workspace, "reference")

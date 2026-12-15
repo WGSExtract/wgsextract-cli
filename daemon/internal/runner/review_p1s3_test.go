@@ -12,6 +12,7 @@ import (
 )
 
 func TestManifestRejectsClientExecutablePlaceholder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	badManifest := `{
 		"id": "bad",
@@ -50,6 +51,7 @@ func TestManifestRejectsClientExecutablePlaceholder(t *testing.T) {
 }
 
 func TestOptionInjectionRejectedAndManifestOptionsAllowed(t *testing.T) {
+	t.Parallel()
 	manifest := &BundleManifest{
 		ID: "test",
 		Pages: []BundlePage{
@@ -136,6 +138,7 @@ func TestOptionInjectionRejectedAndManifestOptionsAllowed(t *testing.T) {
 }
 
 func TestOnlineOnlyChecksAllListPathsSelectedPathsAndFailsClosed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	local1 := filepath.Join(dir, "local1.txt")
 	cloud2 := filepath.Join(dir, "cloud2.txt")
@@ -213,6 +216,7 @@ func TestOnlineOnlyChecksAllListPathsSelectedPathsAndFailsClosed(t *testing.T) {
 }
 
 func TestFindExistingOutputAndActionWithForce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	inputFile := filepath.Join(dir, "sample.bam")
 	outDir := filepath.Join(dir, "out")
