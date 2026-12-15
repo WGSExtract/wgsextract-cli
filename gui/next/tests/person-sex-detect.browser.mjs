@@ -592,7 +592,33 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.equal(await page.getByText("Sample sex could not be determined from this file.").count(), 0);
   });
 
-  // 9. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
+  // 9. Layout edge-case checks: action buttons stay grouped on one row at desktop widths
+  // and never overflow horizontally on narrow 360px viewports, without nested ((...)) parens.
+  await withSexDetectApp(browser, { initialPeople }, async (page) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    const detBtn = page.getByRole("button", { name: "Determine sample sex" });
+    const corLink = page.getByRole("link", { name: "Correct sample sex" });
+    await detBtn.waitFor({ state: "visible" });
+    await corLink.waitFor({ state: "visible" });
+    const detBox = await detBtn.boundingBox();
+    const corBox = await corLink.boundingBox();
+    assert.ok(detBox && corBox, "Both sex action controls should have bounding boxes");
+    assert.ok(
+      Math.abs(detBox.y - corBox.y) < 4,
+      `Determine and Correct buttons must stay paired on one row (got y=${detBox.y} vs ${corBox.y})`
+    );
+    const headerText = await page.locator("header.person-heading").textContent();
+    assert.ok(headerText && !headerText.includes("))"), "Sex source must not render double parentheses");
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    assert.ok(overflow <= 1, `Person header must not overflow horizontally at 360px (overflow=${overflow}px)`);
+  });
+
+  // 10. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
     await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });

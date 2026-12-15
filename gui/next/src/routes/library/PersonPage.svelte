@@ -514,7 +514,7 @@
         {#if person.avatar?.removable}
           <button
             type="button"
-            class="ui-button person-photo-trigger"
+            class="ui-button person-photo-trigger person-photo-remove"
             data-kind="quiet"
             data-size="small"
             disabled={photoBusy !== null}
@@ -528,7 +528,7 @@
   </div>
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    <p class="person-meta-line">{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
     {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex
@@ -745,26 +745,37 @@
 
 <style>
   .person-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 14px 18px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px 20px;
   }
   .person-avatar-block {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    flex: none;
+    gap: 6px;
+    inline-size: max-content;
+    max-inline-size: 9.5rem;
   }
   .person-summary {
-    flex: 1 1 16rem;
     min-inline-size: 0;
+    overflow-wrap: break-word;
+  }
+  .person-summary h1 {
+    margin: 0;
+    line-height: 1.2;
     overflow-wrap: anywhere;
   }
-  @container main (max-width: 520px) {
+  .person-meta-line {
+    margin: 4px 0 0;
+    color: var(--c-text-2);
+    line-height: 1.45;
+    text-wrap: pretty;
+    max-width: 72ch;
+  }
+  @container main (max-width: 560px) {
     .person-heading {
-      display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
       gap: 10px 12px;
@@ -773,12 +784,15 @@
       flex-direction: row;
       align-items: center;
       gap: 10px;
+      inline-size: auto;
+      max-inline-size: none;
     }
     .person-photo-actions {
       flex-direction: row;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      justify-content: flex-start;
+      gap: 2px 4px;
     }
     .person-summary {
       grid-column: 1 / -1;
@@ -786,22 +800,42 @@
     }
   }
   .person-avatar-block :global(.person-avatar) {
-    inline-size: 56px;
-    block-size: 56px;
-    font-size: 18px;
+    inline-size: 64px;
+    block-size: 64px;
+    font-size: 20px;
     margin-block-start: 2px;
+  }
+  @container main (max-width: 560px) {
+    .person-avatar-block :global(.person-avatar) {
+      inline-size: 56px;
+      block-size: 56px;
+      font-size: 18px;
+      margin-block-start: 0;
+    }
   }
   .person-photo-actions {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
+  }
+  .person-photo-trigger {
+    color: var(--c-text-2);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .person-photo-trigger:hover:not(:disabled) {
+    color: var(--c-text);
+  }
+  .person-photo-remove:hover:not(:disabled) {
+    color: var(--c-danger);
   }
   @media (min-width: 801px) and (pointer: fine) {
     .person-photo-trigger {
-      min-height: 24px;
-      padding: 2px 8px;
-      font-size: var(--fs-xs);
+      min-height: 22px;
+      padding: 1px 6px;
+      font-size: var(--fs-xs, 12px);
+      line-height: 1.3;
     }
   }
   .person-photo-note {
@@ -812,9 +846,9 @@
     color: var(--c-danger);
     font-size: var(--fs-sm, 13px);
   }
-  .person-summary p {
-    margin: 3px 0 0;
-    max-width: 62ch;
+  .person-summary > p {
+    margin: 4px 0 0;
+    max-width: 72ch;
   }
   .person-summary .person-warning {
     color: var(--c-warn);

@@ -187,78 +187,125 @@
   });
 </script>
 
-<p class="person-sex-line">
-  <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
-  {fact?.value ?? "Unknown"} ({sexSource(fact)}).
-  {#if busy}
-    <span class="person-sex-status" role="status">
-      {message("next.ui.routes.personSex.determining-sample-sex")}
-    </span>
+<div class="person-sex">
+  <div class="person-sex-row">
+    <p class="person-sex-fact">
+      <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
+      <span class="person-sex-value">{fact?.value ?? "Unknown"}</span>
+      <span class="person-sex-source">({sexSource(fact)}).</span>
+      {#if busy}
+        <span class="person-sex-status" role="status">
+          {message("next.ui.routes.personSex.determining-sample-sex")}
+        </span>
+      {/if}
+    </p>
+    {#if candidate || (editable && choices.length)}
+      <div class="person-sex-actions">
+        {#if candidate}
+          <button
+            type="button"
+            class="ui-button"
+            data-size="small"
+            disabled={busy}
+            onclick={() => void runDetect(true)}
+          >
+            {message("next.ui.routes.personSex.determine-sample-sex")}
+          </button>
+        {/if}
+        {#if editable && choices.length}
+          <a class="ui-button" data-size="small" href={correctionHref}>
+            {message("next.ui.routes.personSex.correct-sample-sex")}
+          </a>
+        {/if}
+      </div>
+    {/if}
+  </div>
+  {#if statusMessage}
+    <p class="person-sex-note" role="status">{statusMessage}</p>
   {/if}
-  {#if candidate}
-    <button type="button" class="ui-button" data-size="small" disabled={busy} onclick={() => void runDetect(true)}>
-      {message("next.ui.routes.personSex.determine-sample-sex")}
-    </button>
+  {#if errorMessage}
+    <p class="person-sex-error" role="alert">{errorMessage}</p>
   {/if}
-  {#if editable && choices.length}<a class="ui-button" data-size="small" href={correctionHref}>
-      {message("next.ui.routes.personSex.correct-sample-sex")}
-    </a>{/if}
-</p>
-{#if statusMessage}
-  <p class="person-sex-note" role="status">{statusMessage}</p>
-{/if}
-{#if errorMessage}
-  <p class="person-sex-error" role="alert">{errorMessage}</p>
-{/if}
-{#if reported.length}
-  <details>
-    <summary>{message("next.ui.routes.personSex.sex-evidence-by-file")}</summary>
-    <ul>
-      {#each reported as file (file.id)}
-        <li>
-          <bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
-          {#if file.observed_sex && file.observed_sex.value !== "Unknown"}; {`${file.observed_sex.confidence} ${message(
-              "next.ui.routes.personSex.confidence"
-            )}`}{/if}).
-          {#if file.sex_evidence?.declared}
-            {message("next.ui.routes.personSex.declared")} {file.sex_evidence.value}.{/if}
-        </li>
-      {/each}
-    </ul>
-  </details>
-{/if}
+  {#if reported.length}
+    <details class="person-sex-details">
+      <summary>{message("next.ui.routes.personSex.sex-evidence-by-file")}</summary>
+      <ul>
+        {#each reported as file (file.id)}
+          <li>
+            <bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
+            {#if file.observed_sex && file.observed_sex.value !== "Unknown"}; {`${file.observed_sex.confidence} ${message(
+                "next.ui.routes.personSex.confidence"
+              )}`}{/if}).
+            {#if file.sex_evidence?.declared}
+              {message("next.ui.routes.personSex.declared")} {file.sex_evidence.value}.{/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+</div>
 
 <style>
-  p,
-  details {
-    margin: 4px 0 0;
+  .person-sex {
+    margin-block-start: var(--sp-2, 8px);
     font-size: var(--fs-sm, 13px);
   }
-  .person-sex-line {
+  .person-sex-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 6px 10px;
+  }
+  .person-sex-fact {
+    margin: 0;
+    line-height: 1.45;
+    max-width: none;
+    text-wrap: pretty;
+  }
+  .person-sex-source {
+    color: var(--c-text-2, var(--muted, #5c6370));
+  }
+  .person-sex-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
+    flex: 0 1 auto;
+    max-inline-size: 100%;
+  }
+  .person-sex-actions > :global(.ui-button) {
+    white-space: nowrap;
   }
   .person-sex-status,
   .person-sex-note {
-    color: var(--muted, #5c6370);
+    color: var(--c-text-2, var(--muted, #5c6370));
+  }
+  .person-sex-note,
+  .person-sex-error {
+    margin: 4px 0 0;
   }
   .person-sex-error {
-    color: var(--danger, #b42318);
+    color: var(--c-danger, var(--danger, #b42318));
+  }
+  .person-sex-details {
+    margin: 6px 0 0;
+  }
+  .person-sex-details > summary {
+    cursor: pointer;
+    color: var(--c-text-2, var(--muted, #5c6370));
+    inline-size: fit-content;
   }
   ul {
+    margin: 4px 0 0;
     padding-inline-start: 1.35em;
   }
   li {
     overflow-wrap: anywhere;
   }
-  @media (max-width: 600px) {
-    .person-sex-line > a,
-    .person-sex-line > button {
-      display: flex;
-      inline-size: fit-content;
-      margin-block-start: var(--sp-1);
+  @media (max-width: 420px) {
+    .person-sex-actions > :global(.ui-button) {
+      white-space: normal;
+      text-align: center;
     }
   }
 </style>
