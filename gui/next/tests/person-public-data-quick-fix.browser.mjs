@@ -826,17 +826,18 @@ test(
           mtAttempts += 1;
           mtRequests.push(request.url());
           if (mtAttempts === 1) {
+            // Real daemon wire shape (daemon/internal/jobs/record.go): online_only sits at top-level beside error.
             return {
               status: 409,
               json: {
                 error: {
                   code: "file_online_only",
                   message: "Make ken.cram available on this device first.",
-                  online_only: {
-                    files: ["ken.cram", "ken.cram.crai"],
-                    references: ["/cloud/refs/hs38.fa"],
-                    digest: serverDigest,
-                  },
+                },
+                online_only: {
+                  files: ["ken.cram", "ken.cram.crai"],
+                  references: ["/cloud/refs/hs38.fa"],
+                  digest: serverDigest,
                 },
               },
             };
@@ -922,7 +923,7 @@ test(
 );
 
 test(
-  "Person coverage file switch mid-repair isolates state, and copy-producing reads/sort does not auto-retry the old input",
+  "Person coverage file switch mid-POST recovers without duplicate launch, and copy-producing reads/sort retires active state without auto-retrying",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -936,10 +937,12 @@ test(
     const fileBPath = "/fixture/ken/fileB.cram";
 
     let jobs = [];
+    let fileAIndexed = false;
     let releaseRepairStart;
     const repairStartGate = new Promise((resolve) => {
       releaseRepairStart = resolve;
     });
+    const indexStarts = [];
     const coverageStarts = [];
     const sortStarts = [];
 
@@ -973,7 +976,7 @@ test(
       getJobs: () => jobs,
       getSaved: () => [],
       onEstimate: (body) => {
-        if (body.op === "info/calculate-coverage" && body.params.input === fileAPath) {
+        if (body.op === "info/calculate-coverage" && body.params.input === fileAPath && !fileAIndexed) {
           return {
             ready: false,
             diagnostics: [
@@ -1027,7 +1030,9 @@ test(
       onStart: async (op, body, request) => {
         const id = request.headers()["x-wgse-job-id"] || `${op}-job`;
         if (op === "reads/index") {
+          indexStarts.push(body);
           await repairStartGate;
+          fileAIndexed = true;
           jobs = [
             ...jobs,
             { id, op, status: "succeeded", created: "2026-12-15T10:00:00Z", finished: "2026-12-15T10:00:01Z" },
@@ -1059,29 +1064,27 @@ test(
     await page.getByRole("heading", { level: 1, name: "Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
 
     const coverageRegion = page.getByRole("region", { name: "Coverage", exact: true });
-    // Trigger stale index on fileA and click Rebuild index (held by repairStartGate).
+    // 1. Trigger stale index on fileA and click Rebuild index; wait until POST is in flight (held by repairStartGate).
     await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
     const rebuildBtn = coverageRegion.getByRole("button", { name: "Rebuild index", exact: true });
     await rebuildBtn.waitFor();
-    await rebuildBtn.click();
+    await Promise.all([
+      page.waitForRequest((request) => request.url().endsWith("/v1/ops/reads/index") && request.method() === "POST"),
+      rebuildBtn.click(),
+    ]);
 
-    // Switch dropdown to fileB mid-flight while fileA's repair is still pending.
+    // 2. Switch dropdown to fileB mid-POST: fileB must have no leaked error or launch from fileA.
     await coverageRegion.getByRole("combobox").selectOption(fileBId);
-    releaseRepairStart();
-    await page.waitForTimeout(200);
-
-    // fileB must NOT be auto-launched by fileA's finished repair and must still show its own clean Calculate coverage button.
     assert.equal(coverageStarts.length, 0);
     await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
 
-    // fileB hits alignment_not_coordinate_sorted -> copy-producing reads/sort must keep View job link and NEVER auto-retry fileB!
+    // 3. fileB hits alignment_not_coordinate_sorted -> copy-producing reads/sort finishes with Done + View job
+    //    and NEVER auto-retries coverage against the old unsorted input.
     const sortBtn = coverageRegion.getByRole("button", { name: "Coordinate-sort and index", exact: true });
     await sortBtn.waitFor();
     await sortBtn.click();
-    await coverageRegion.getByText("Repair job queued.").waitFor();
+    await coverageRegion.getByText("Done", { exact: true }).waitFor();
     await coverageRegion.getByRole("link", { name: "View job", exact: true }).waitFor();
-    await page.waitForTimeout(200);
-
     assert.equal(sortStarts.length, 1);
     assert.deepEqual(sortStarts[0], { input: fileBPath });
     assert.equal(
@@ -1089,5 +1092,155 @@ test(
       0,
       "Copy-producing reads/sort must never auto-retry coverage on the old unsorted input"
     );
+
+    // 4. Switch dropdown BACK to fileA while fileA's reads/index POST is still in flight:
+    //    must re-attach to the reserved submission (disabled Checking file…) with ZERO duplicate POST,
+    //    then complete and auto-relaunch coverage on fileA only!
+    await coverageRegion.getByRole("combobox").selectOption(fileAId);
+    assert.equal(await coverageRegion.getByRole("button", { name: "Rebuild index", exact: true }).count(), 0);
+    await coverageRegion.getByRole("button", { name: "Checking file…", exact: true }).waitFor();
+    releaseRepairStart();
+
+    await coverageRegion.getByText("Calculating…", { exact: true }).waitFor();
+    assert.equal(indexStarts.length, 1, "Switching back mid-POST must never submit a duplicate reads/index job");
+    assert.equal(coverageStarts.length, 1);
+    assert.deepEqual(coverageStarts[0], { input: fileAPath });
+  }
+);
+
+test(
+  "Switching a person's primary file while Find Y-DNA estimate is outstanding never leaks file A's error onto file B",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    const fileAId = "3".repeat(64);
+    const fileBId = "4".repeat(64);
+    const fileAPath = "/fixture/ken/primaryA.cram";
+    const fileBPath = "/fixture/ken/primaryB.cram";
+
+    let primaryIsB = false;
+    let jobs = [];
+    let releaseEstimateA;
+    const estimateAGate = new Promise((resolve) => {
+      releaseEstimateA = resolve;
+    });
+    const started = [];
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: kenId,
+          name: "Ken McDonald",
+          files: [
+            {
+              id: fileAId,
+              name: "primaryA.cram",
+              location: fileAPath,
+              kind: "CRAM",
+              size_bytes: 8_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+              primary: !primaryIsB,
+              sex_evidence: { value: "Male", method: "read depth", confidence: "high", declared: true },
+            },
+            {
+              id: fileBId,
+              name: "primaryB.cram",
+              location: fileBPath,
+              kind: "CRAM",
+              size_bytes: 8_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+              primary: primaryIsB,
+              sex_evidence: { value: "Male", method: "read depth", confidence: "high", declared: true },
+            },
+          ],
+        },
+      ],
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: async (body) => {
+        if (body.op === "lineage/y" && body.params.input === fileAPath) {
+          await estimateAGate;
+          return {
+            ready: false,
+            diagnostics: [
+              {
+                code: "analysis_data_missing",
+                severity: "error",
+                message: "Missing local analysis data for primaryA.cram.",
+                download: { kind: "analysis", id: "lineage/y", label: "Yleaf tree and marker tables" },
+              },
+            ],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        return {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        };
+      },
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || "y-job-b";
+        started.push({ op, body, id });
+        jobs = [
+          ...jobs,
+          { id, op, status: "running", created: "2026-12-15T10:00:00Z", inputs: { paths: [body.input] } },
+        ];
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.route("**/v1/library/people/*/primary", (route) => {
+      primaryIsB = true;
+      return route.fulfill({ json: { version: "v2" } });
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(kenId)}`);
+    await page.getByRole("heading", { level: 1, name: "Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    const ancestryRegion = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+    // Start Find Y-DNA on primaryA.cram (estimate held open).
+    await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).click();
+    await ancestryRegion.getByText("Starting…", { exact: true }).waitFor();
+
+    // Switch primary file to primaryB.cram via the real UI action while primaryA's estimate is still outstanding.
+    const primaryBRow = page.locator(".source-files > li").filter({ hasText: "primaryB.cram" });
+    await primaryBRow.getByLabel("Actions for primaryB.cram").click(); // locator-guard: dynamic — fixture filename
+    await Promise.all([
+      page.waitForResponse((response) => response.url().includes("/v1/library") && response.status() === 200),
+      primaryBRow.getByRole("button", { name: "Set as default", exact: true }).click(),
+    ]);
+    // Resolve primaryA's estimate with an error after primaryB is now the active source.
+    releaseEstimateA();
+    await page.waitForTimeout(100);
+
+    // primaryB.cram must NOT display primaryA's error and must launch cleanly for primaryB.cram!
+    await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).waitFor();
+    assert.equal(await ancestryRegion.getByRole("alert").count(), 0);
+    await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().endsWith("/v1/ops/lineage/y") && response.request().method() === "POST"
+      ),
+      ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).click(),
+    ]);
+    assert.equal(started.length, 1);
+    assert.equal(started[0].body.input, fileBPath);
   }
 );

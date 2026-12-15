@@ -245,7 +245,7 @@ def usable_module_root(
     if verified(root, files):
         return root
     legacy = legacy_module_root(tree_id, module, library)
-    if legacy is not None and verified(legacy, files):
+    if legacy is not None and _verified_legacy_root(legacy, files):
         return legacy
     return None
 
@@ -269,13 +269,18 @@ def _files_present(root: Path, files: dict[str, Any], *, verify_hash: bool) -> b
     return True
 
 
+def _verified_legacy_root(legacy: Path, files: dict[str, Any]) -> bool:
+    """Single source of truth for legacy version-keyed module verification."""
+    return _files_present(legacy, files, verify_hash=True)
+
+
 def asset_cached(asset: TreeDownloadAsset) -> bool:
     """True when ``asset`` is present in its content-addressed root (cheap size check)
-    or in a pre-#2676 legacy version folder (SHA-256 content-verified)."""
+    or in a pre-#2676 legacy version folder matching ``usable_module_root`` verification."""
     if _files_present(asset.extract_root, asset.files, verify_hash=False):
         return True
-    return asset.legacy_extract_root is not None and _files_present(
-        asset.legacy_extract_root, asset.files, verify_hash=True
+    return asset.legacy_extract_root is not None and _verified_legacy_root(
+        asset.legacy_extract_root, asset.files
     )
 
 

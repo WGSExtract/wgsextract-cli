@@ -107,8 +107,8 @@ export function bestAdmixtureSource(sources: readonly GenomeFile[], preferred?: 
   );
 }
 
-export function calcLaunchKey(op: PersonCalcOp, scopeKey: string): string {
-  return `${op}:${scopeKey}`;
+export function calcLaunchKey(op: PersonCalcOp, scopeKey: string, inputPath?: string): string {
+  return inputPath ? `${op}:${scopeKey}:${pathKey(inputPath)}` : `${op}:${scopeKey}`;
 }
 
 function jobMatchesPath(job: Job, targetPath: string): boolean {

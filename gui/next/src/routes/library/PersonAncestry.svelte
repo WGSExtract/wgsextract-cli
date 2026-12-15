@@ -69,7 +69,7 @@
     const launchPersonName = person.name;
     const launchSource = sourcePath;
     return {
-      onStarted: (id: string) => calc?.trackSubmitted(op, launchPersonId, id),
+      onStarted: (id: string) => calc?.trackSubmitted(op, launchPersonId, id, launchSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
         if (!launchSource) return;
         void calc?.launch(op, launchPersonId, launchSource, {

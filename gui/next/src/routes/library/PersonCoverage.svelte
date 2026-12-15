@@ -56,7 +56,7 @@
     const launchPersonId = person.id;
     const launchPersonName = person.name;
     return {
-      onStarted: (id: string) => calc?.trackSubmitted("info/calculate-coverage", boundScopeKey, id),
+      onStarted: (id: string) => calc?.trackSubmitted("info/calculate-coverage", boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
         if (!boundSource) return;
         void calc?.launch("info/calculate-coverage", boundScopeKey, boundSource, {

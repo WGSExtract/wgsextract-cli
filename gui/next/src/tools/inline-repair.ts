@@ -1,7 +1,8 @@
 import type { JobsApi } from "../jobs/api.ts";
+import type { SubmissionOrigin } from "../jobs/origin.ts";
 import { message } from "../locale.ts";
 import type { RepairHint } from "../repair.ts";
-import { lookupJob } from "./api.ts";
+import { ApiError, lookupJob, start } from "./api.ts";
 import { isTerminalDownloadStatus } from "./public-data.ts";
 
 const INLINE_REPAIR_OPS = new Set<RepairHint["op"]>([
@@ -33,25 +34,79 @@ export function repairKey(repair: RepairHint): string {
   return JSON.stringify({ op: repair.op, path: repair.path, params: sortedParams });
 }
 
+export type ActiveRepairState = "submitting" | "running" | "uncertain";
+
 export interface ActiveRepairRecord {
   id: string;
-  uncertain: boolean;
+  state: ActiveRepairState;
 }
 
-// Active repair jobs keyed by canonical op + params so a focus-driven preflight
-// remount re-attaches to the running job instead of submitting a duplicate.
+export type RepairStartOutcome =
+  { kind: "started"; id: string } | { kind: "uncertain"; id: string } | { kind: "refused"; error: unknown };
+
+// Active repair jobs keyed by canonical op + params so a focus-driven remount
+// or file/person switch re-attaches to the reserved job instead of submitting a duplicate.
 const activeRepairs = new Map<string, ActiveRepairRecord>();
+const inflightRepairs = new Map<string, Promise<RepairStartOutcome>>();
 
 export function activeRepair(key: string): ActiveRepairRecord | undefined {
   return activeRepairs.get(key);
 }
 
+export function inflightRepair(key: string): Promise<RepairStartOutcome> | undefined {
+  return inflightRepairs.get(key);
+}
+
+export function reserveActiveRepair(key: string, id: string): void {
+  activeRepairs.set(key, { id, state: "submitting" });
+}
+
 export function rememberActiveRepair(key: string, id: string, uncertain = false): void {
-  activeRepairs.set(key, { id, uncertain });
+  activeRepairs.set(key, { id, state: uncertain ? "uncertain" : "running" });
 }
 
 export function forgetActiveRepair(key: string, id: string): void {
   if (activeRepairs.get(key)?.id === id) activeRepairs.delete(key);
+}
+
+/** Reserve the repair job ID before POST and reconcile its receipt independently
+ *  of component unmount so switching away and back never starts a duplicate job. */
+export function submitRepairOnce(
+  key: string,
+  repair: RepairHint,
+  id: string,
+  origin: SubmissionOrigin
+): Promise<RepairStartOutcome> {
+  const existing = inflightRepairs.get(key);
+  if (existing) return existing;
+
+  reserveActiveRepair(key, id);
+  const promise: Promise<RepairStartOutcome> = (async () => {
+    try {
+      const receipt = await start(repair.op, repair.params, id, AbortSignal.timeout(30_000), origin);
+      const startedId = receipt?.id || id;
+      rememberActiveRepair(key, startedId, false);
+      return { kind: "started" as const, id: startedId };
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+        forgetActiveRepair(key, id);
+        return { kind: "refused" as const, error };
+      }
+      // Fresh timeout independent of estimate and component lifecycle.
+      const found = await lookupJob(id, AbortSignal.timeout(10_000)).catch(() => undefined);
+      if (found?.op === repair.op) {
+        rememberActiveRepair(key, id, false);
+        return { kind: "started" as const, id };
+      }
+      rememberActiveRepair(key, id, true);
+      return { kind: "uncertain" as const, id };
+    }
+  })().finally(() => {
+    if (inflightRepairs.get(key) === promise) inflightRepairs.delete(key);
+  });
+
+  inflightRepairs.set(key, promise);
+  return promise;
 }
 
 export function inlineRepairLabel(repair: RepairHint, code?: string): string {

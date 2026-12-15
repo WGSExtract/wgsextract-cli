@@ -7,15 +7,17 @@
   import { message } from "../locale.ts";
   import type { RepairHint } from "../repair.ts";
   import { text } from "../strings.ts";
-  import { ApiError, estimate, lookupJob, newJobId, start } from "./api.ts";
+  import { ApiError, estimate, newJobId } from "./api.ts";
   import {
     activeRepair,
     forgetActiveRepair,
+    inflightRepair,
     inlineRepairLabel,
     isInPlaceRepair,
-    rememberActiveRepair,
     repairKey,
+    submitRepairOnce,
     waitForRepairJob,
+    type RepairStartOutcome,
   } from "./inline-repair.ts";
 
   let {
@@ -46,25 +48,27 @@
   const key = $derived(repairKey(repair));
   const inPlace = $derived(isInPlaceRepair(repair));
   const restored = untrack(() => activeRepair(key));
-  let busy = $state(false);
-  let jobId = $state(restored?.id ?? "");
+  let busy = $state(restored?.state === "submitting");
+  let activeJobId = $state(restored && restored.state !== "submitting" ? restored.id : "");
+  let completedJobId = $state("");
   let activeKey = restored ? untrack(() => key) : "";
-  let uncertain = $state(restored?.uncertain ?? false);
   let watching = $state(false);
   let notice = $state(
-    restored?.uncertain
+    restored?.state === "uncertain"
       ? untrack(() => repair.op === "reads/index" || repair.op === "vcf/index")
         ? text.indexUncertain
         : message("next.library.repair.runUncertain")
       : ""
   );
-  let noticeKind = $state<"status" | "alert">(restored?.uncertain ? "alert" : "status");
+  let noticeKind = $state<"status" | "alert">(restored?.state === "uncertain" ? "alert" : "status");
 
   const label = $derived(inlineRepairLabel(repair, code));
   const isIndex = $derived(repair.op === "reads/index" || repair.op === "vcf/index");
+  const displayedJobId = $derived(activeJobId || completedJobId);
+  const isActive = $derived(busy || watching || Boolean(activeJobId));
 
   $effect(() => {
-    if (!onInteractionChange || !(busy || watching || Boolean(jobId))) return;
+    if (!onInteractionChange || !isActive) return;
     const reportInteraction = onInteractionChange;
     reportInteraction(true);
     return () => reportInteraction(false);
@@ -76,19 +80,39 @@
     onPendingChange?.(next);
   }
 
-  async function watchInPlaceRepair(id: string, forKey: string) {
-    if (!inPlace || !onRepaired) return;
+  function showRefusedError(error: unknown) {
+    noticeKind = "alert";
+    notice =
+      error instanceof ApiError && (error.code === "workspace_busy" || error.message === "workspaceMoveInProgress")
+        ? text.indexWorkspaceBusy
+        : error instanceof ApiError
+          ? plainFailure(error, undefined, message("next.library.repair.runFailed"))
+          : message("next.library.repair.runFailed");
+  }
+
+  async function watchRepair(id: string, forKey: string) {
     setWatching(true);
     try {
       const outcome = await waitForRepairJob(id, scope.signal, api);
       if (scope.signal.aborted) return;
+      // Retire shared active state and release focus-refresh suppression on every terminal outcome.
       forgetActiveRepair(forKey, id);
       setWatching(false);
+      activeJobId = "";
+      activeKey = "";
       if (outcome === "succeeded") {
-        jobId = "";
-        activeKey = "";
-        onRepaired();
+        // Only in-place repairs can safely re-run or recheck the original input path.
+        // Copy-producing repairs (reads/sort, vcf/sort, vcf/compress) retain their completed link.
+        if (inPlace && onRepaired) {
+          completedJobId = "";
+          onRepaired();
+        } else {
+          completedJobId = id;
+          noticeKind = "status";
+          notice = message("next.ui.tools.toolRunStrip.done");
+        }
       } else {
+        completedJobId = id;
         noticeKind = "alert";
         notice = message("next.library.repair.runFinishedFailed");
       }
@@ -100,9 +124,47 @@
     }
   }
 
+  async function attachToSubmission(promise: Promise<RepairStartOutcome>, requestKey: string) {
+    const outcome = await promise;
+    if (scope.signal.aborted) return;
+    if (outcome.kind === "refused") {
+      activeJobId = "";
+      activeKey = "";
+      showRefusedError(outcome.error);
+      return;
+    }
+    activeJobId = outcome.id;
+    activeKey = requestKey;
+    if (outcome.kind === "uncertain") {
+      noticeKind = "alert";
+      notice = isIndex ? text.indexUncertain : message("next.library.repair.runUncertain");
+      return;
+    }
+    onSubmitted?.(outcome.id);
+    await watchRepair(outcome.id, requestKey);
+  }
+
   onMount(() => {
-    if (jobId && !uncertain && inPlace && onRepaired) {
-      void watchInPlaceRepair(jobId, activeKey);
+    const current = activeRepair(activeKey || key);
+    if (!current) {
+      busy = false;
+      activeJobId = "";
+      return;
+    }
+    const forKey = activeKey || key;
+    if (current.state === "submitting") {
+      const inflight = inflightRepair(forKey);
+      if (inflight) {
+        busy = true;
+        void attachToSubmission(inflight, forKey).finally(() => {
+          busy = false;
+        });
+      } else {
+        busy = false;
+      }
+    } else if (current.state === "running") {
+      activeJobId = current.id;
+      void watchRepair(current.id, forKey);
     }
   });
 
@@ -112,24 +174,33 @@
   });
 
   async function runRepair() {
-    if (disabled || busy || jobId) return;
+    if (disabled || busy || activeJobId) return;
     const requestKey = key;
+    const inflight = inflightRepair(requestKey);
+    if (inflight) {
+      busy = true;
+      try {
+        await attachToSubmission(inflight, requestKey);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     const existing = activeRepair(requestKey);
     if (existing) {
-      jobId = existing.id;
+      activeJobId = existing.id;
       activeKey = requestKey;
-      uncertain = existing.uncertain;
-      if (existing.uncertain) {
+      if (existing.state === "uncertain") {
         noticeKind = "alert";
         notice = isIndex ? text.indexUncertain : message("next.library.repair.runUncertain");
-      } else if (inPlace && onRepaired) {
-        void watchInPlaceRepair(existing.id, requestKey);
+      } else if (existing.state === "running") {
+        void watchRepair(existing.id, requestKey);
       }
       return;
     }
     busy = true;
+    completedJobId = "";
     notice = "";
-    uncertain = false;
     const id = newJobId();
     const estimateSignal = AbortSignal.any([scope.signal, AbortSignal.timeout(15_000)]);
     try {
@@ -145,63 +216,24 @@
       } catch (error) {
         if (scope.signal.aborted) return;
         if (!(error instanceof ApiError && error.status === 404)) {
-          noticeKind = "alert";
-          notice =
-            error instanceof ApiError
-              ? plainFailure(error, undefined, message("next.library.repair.runFailed"))
-              : message("next.library.repair.runFailed");
+          showRefusedError(error);
           return;
         }
       }
 
-      let startedId = id;
-      try {
-        const receipt = await start(repair.op, repair.params, id, AbortSignal.timeout(30_000), origin);
-        startedId = receipt?.id || id;
-      } catch (error) {
-        if (scope.signal.aborted) return;
-        if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
-          noticeKind = "alert";
-          notice =
-            error.code === "workspace_busy" || error.message === "workspaceMoveInProgress"
-              ? text.indexWorkspaceBusy
-              : plainFailure(error, undefined, message("next.library.repair.runFailed"));
-          return;
-        }
-        // Use a fresh timeout for receipt lookup, independent of the earlier estimate signal.
-        const lookupSignal = AbortSignal.any([scope.signal, AbortSignal.timeout(10_000)]);
-        const found = await lookupJob(id, lookupSignal).catch(() => undefined);
-        if (scope.signal.aborted) return;
-        uncertain = found?.op !== repair.op;
-        startedId = id;
-      }
-
-      if (scope.signal.aborted) return;
-      rememberActiveRepair(requestKey, startedId, uncertain);
-      jobId = startedId;
-      activeKey = requestKey;
-      if (uncertain) {
-        noticeKind = "alert";
-        notice = isIndex ? text.indexUncertain : message("next.library.repair.runUncertain");
-        return;
-      }
-      onSubmitted?.(startedId);
-      // Only in-place repairs can safely re-run or recheck the original input path.
-      // Copy-producing repairs (reads/sort, vcf/sort, vcf/compress) retain the job link.
-      if (inPlace && onRepaired) {
-        await watchInPlaceRepair(startedId, requestKey);
-      }
+      const submission = submitRepairOnce(requestKey, repair, id, origin);
+      await attachToSubmission(submission, requestKey);
     } finally {
       busy = false;
     }
   }
 </script>
 
-{#if jobId}
+{#if displayedJobId}
   <span class="inline-repair-status" role={noticeKind}>
     {notice || (isIndex ? text.indexSubmitted : message("next.library.repair.runQueued"))}
   </span>
-  <a class="ui-button" data-size="small" href={jobHref(jobId)}>
+  <a class="ui-button" data-size="small" href={jobHref(displayedJobId)}>
     {message("next.context.viewJob")}
   </a>
 {:else}

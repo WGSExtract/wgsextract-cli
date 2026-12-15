@@ -68,7 +68,7 @@ export function createPersonCalcRunner(options: {
 
   function stateFor(op: PersonCalcOp, scopeKey: string, filePath?: string): PersonCalcState {
     const store = options.jobs();
-    const key = calcLaunchKey(op, scopeKey);
+    const key = calcLaunchKey(op, scopeKey, filePath);
     return derivePersonCalcState(entries.get(key), op, store.jobs.values(), {
       filePath,
       person: options.person(),
@@ -76,8 +76,8 @@ export function createPersonCalcRunner(options: {
     });
   }
 
-  function trackSubmitted(op: PersonCalcOp, scopeKey: string, jobId: string): void {
-    const key = calcLaunchKey(op, scopeKey);
+  function trackSubmitted(op: PersonCalcOp, scopeKey: string, jobId: string, inputPath?: string): void {
+    const key = calcLaunchKey(op, scopeKey, inputPath);
     entries.set(key, { state: "submitted", op, jobId, seenInStore: false });
     options.onSubmitted?.(jobId);
     void options.jobs().refresh();
@@ -90,7 +90,7 @@ export function createPersonCalcRunner(options: {
     launchOptions?: { onlineOnly?: OnlineOnlyApproval; expectedPersonId?: string; origin?: SubmissionOrigin }
   ): Promise<void> {
     if (launchOptions?.expectedPersonId && options.person().id !== launchOptions.expectedPersonId) return;
-    const key = calcLaunchKey(op, scopeKey);
+    const key = calcLaunchKey(op, scopeKey, inputPath);
     const current = stateFor(op, scopeKey, inputPath);
     if (current.busy) return;
 

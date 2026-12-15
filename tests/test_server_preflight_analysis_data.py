@@ -752,15 +752,39 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
 
     sample = tmp_path / "sample.vcf"
     sample.write_text("", encoding="utf-8")
+    need_args = argparse.Namespace(
+        input=str(sample),
+        ref=str(library),
+        build="hg38",
+        tree="yfull",
+        download=False,
+        tree_file=None,
+        pos_file=None,
+    )
 
-    # 1. Equal-size wrong bytes in legacy yfull-tree must still be flagged as missing!
+    # 1. Equal-size wrong bytes in legacy yfull-tree must still be flagged as missing
+    #    by preflight, ref status, and ref needs (even when yfull positions is present).
     corrupt_missing = _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
     assert [asset.label for asset in corrupt_missing] == [
         "yfull tree",
         "yfull positions",
     ]
+    pos_root = trees.module_root("yfull", "positions", library)
+    for name, meta in pos_files.items():
+        path = pos_root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"p" * int(meta["size"]))
 
-    # 2. Once legacy yfull-tree content matches SHA-256, only yfull positions is missing.
+    assert [
+        asset.label
+        for asset in _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
+    ] == ["yfull tree"]
+    assert "yfull" not in _yleaf_status(str(library))["installedTrees"]
+    assert [item.id for item in yleaf_need("lineage y", need_args)] == ["yleaf-tables"]
+
+    # 2. Once legacy yfull-tree content matches SHA-256:
+    #    - with positions removed, only yfull positions is reported missing;
+    #    - with positions installed, preflight, ensure_module, ref status, and ref needs all agree.
     expected_by_path = {
         (legacy_tree / name).resolve(): meta["sha256"]
         for name, meta in tree_files.items()
@@ -768,15 +792,10 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     monkeypatch.setattr(
         data, "file_sha256", lambda p: expected_by_path.get(p.resolve(), "")
     )
-    missing = _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
-    assert [asset.label for asset in missing] == ["yfull positions"]
-    assert missing[0].download_target() == {
-        "kind": "analysis",
-        "id": "lineage/y",
-        "label": "Yleaf tree and marker tables",
-    }
+    assert _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38") == []
+    assert "yfull" in _yleaf_status(str(library))["installedTrees"]
+    assert yleaf_need("lineage y", need_args) == []
 
-    # 3. ensure_module reuses verified legacy tree without attempting a download.
     monkeypatch.setattr(
         trees,
         "download_file",
@@ -784,27 +803,13 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     )
     assert trees.ensure_module("yfull", "tree", library) == legacy_tree
 
-    # 4. Once yfull positions is installed in its SHA-256 root, ref status and ref needs
-    #    both recognize the legacy-backed yfull install as ready.
-    pos_root = trees.module_root("yfull", "positions", library)
-    for name, meta in pos_files.items():
-        path = pos_root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"p" * int(meta["size"]))
-
-    assert _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38") == []
-    status = _yleaf_status(str(library))
-    assert "yfull" in status["installedTrees"]
-    needs = yleaf_need(
-        "lineage y",
-        argparse.Namespace(
-            input=str(sample),
-            ref=str(library),
-            build="hg38",
-            tree="yfull",
-            download=False,
-            tree_file=None,
-            pos_file=None,
-        ),
-    )
-    assert needs == []
+    # Remove SHA-256 positions root so only legacy mismatched positions remains.
+    for name in pos_files:
+        (pos_root / name).unlink()
+    missing = _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
+    assert [asset.label for asset in missing] == ["yfull positions"]
+    assert missing[0].download_target() == {
+        "kind": "analysis",
+        "id": "lineage/y",
+        "label": "Yleaf tree and marker tables",
+    }

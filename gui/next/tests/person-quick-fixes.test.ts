@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { analyses, analysisPeople } from "../src/batch/analyses.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
-import { classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
+import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
 import { indexRepair } from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
 import type { Estimate } from "../src/tools/api.ts";
@@ -14,6 +14,7 @@ import {
   isInPlaceRepair,
   rememberActiveRepair,
   repairKey,
+  reserveActiveRepair,
 } from "../src/tools/inline-repair.ts";
 import { downloadTarget } from "../src/tools/public-data.ts";
 
@@ -153,12 +154,19 @@ test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate ex
     params: { new_copy: true, input: "/fixture/a.vcf.gz" },
   });
   assert.equal(keyA, keyB);
+  reserveActiveRepair(keyA, "repair-job-42");
+  assert.deepEqual(activeRepair(keyB), { id: "repair-job-42", state: "submitting" });
   rememberActiveRepair(keyA, "repair-job-42", false);
-  assert.deepEqual(activeRepair(keyB), { id: "repair-job-42", uncertain: false });
+  assert.deepEqual(activeRepair(keyB), { id: "repair-job-42", state: "running" });
   forgetActiveRepair(keyB, "wrong-id");
   assert.ok(activeRepair(keyA));
   forgetActiveRepair(keyB, "repair-job-42");
   assert.equal(activeRepair(keyA), undefined);
+
+  assert.notEqual(
+    calcLaunchKey("lineage/y", "person-1", "/fixture/fileA.cram"),
+    calcLaunchKey("lineage/y", "person-1", "/fixture/fileB.cram")
+  );
 
   assert.equal(inlineRepairLabel(indexHint, "index_stale"), "Rebuild index");
   assert.equal(inlineRepairLabel(indexHint, "index_mismatch"), "Rebuild index");
