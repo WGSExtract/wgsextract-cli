@@ -42,6 +42,7 @@ import { bindTerminalEvents } from "./terminal-events.js";
 import { bindUpdateEvents } from "./update-events.js";
 import { bindWorkspaceLocationControls } from "./workspace-location.js";
 import { bindResultEvents } from "./result-events.js";
+import { mountBuildBanner } from "./build-banner.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -89,6 +90,7 @@ const initialDevReloadId = document.querySelector<HTMLMetaElement>('meta[name="g
 if (initialDevReloadId) {
     installDevReload(initialDevReloadId);
 }
+mountBuildBanner();
 await bootstrap();
 async function bootstrap(locale?: string): Promise<boolean> {
     const serial = ++bootstrapSerial;

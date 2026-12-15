@@ -31,7 +31,7 @@
 
 .loading-screen {
   grid-column: 1 / -1;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--dev-build-bar-height, 0px));
   display: grid;
   place-content: center;
   text-align: center;
