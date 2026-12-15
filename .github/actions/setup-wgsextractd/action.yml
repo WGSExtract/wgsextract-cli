@@ -1,5 +1,5 @@
 name: Cached wgsextractd binary
-description: Restore the static wgsextractd binary from a main-owned cache keyed by daemon/**, building from source on a miss.
+description: Restore the static wgsextractd binary from a main-owned cache keyed by the exact daemon Git tree, building from source on a miss.
 inputs:
   writer:
     description: Whether this job may seed the main-branch binary cache on a miss.
@@ -10,6 +10,22 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Plan wgsextractd cache key and main writer
+      id: plan
+      shell: bash
+      env:
+        ACTION_HASH: ${{ hashFiles('.github/actions/setup-wgsextractd/action.yml') }}
+        WRITER_REQUESTED: ${{ inputs.writer }}
+      run: |
+        set -euo pipefail
+        daemon_tree=$(git rev-parse HEAD:daemon)
+        echo "key=wgsextractd-v2-${RUNNER_OS}-${RUNNER_ARCH}-${daemon_tree}-${ACTION_HASH}" >> "$GITHUB_OUTPUT"
+        # Actions expression comparisons ignore case; require exact refs/heads/main.
+        if [ "$WRITER_REQUESTED" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_EVENT_NAME" != "pull_request_target" ]; then
+          echo "trusted_writer=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "trusted_writer=false" >> "$GITHUB_OUTPUT"
+        fi
     - name: Restore cached wgsextractd binary
       id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -17,7 +33,7 @@ runs:
         path: |
           out/wgsextractd
           out/wgsextractd.exe
-        key: wgsextractd-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('daemon/**') }}
+        key: ${{ steps.plan.outputs.key }}
     - name: Set up Go for wgsextractd
       if: steps.restore.outputs.cache-hit != 'true' || inputs.require-go == 'true'
       uses: ./.github/actions/setup-gui
@@ -54,15 +70,10 @@ runs:
         echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
         echo "wgsextractd cache hit=${HIT}" >> "$GITHUB_STEP_SUMMARY"
     - name: Save wgsextractd binary from main
-      if: >-
-        inputs.writer == 'true' &&
-        github.ref == 'refs/heads/main' &&
-        github.event_name != 'pull_request' &&
-        github.event_name != 'pull_request_target' &&
-        steps.restore.outputs.cache-hit != 'true'
+      if: steps.plan.outputs.trusted_writer == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           out/wgsextractd
           out/wgsextractd.exe
-        key: wgsextractd-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('daemon/**') }}
+        key: ${{ steps.plan.outputs.key }}

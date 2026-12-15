@@ -45,6 +45,7 @@ on:
       - "daemon/go.sum"
       - ".github/workflows/gui-dev-setup.yml"
       - ".github/actions/setup-gui/**"
+      - ".github/actions/rust-cache/**"
       - ".github/actions/apt-install/**"
       - "!**/*.md"
   schedule:
@@ -181,10 +182,21 @@ jobs:
         run: |
           $cargoBin = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".cargo\bin"
           Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+      - name: Verify exact main ref for Rust cache writer
+        id: rust-cache-writer
+        shell: bash
+        run: |
+          # Actions expression comparisons ignore case; require exact refs/heads/main
+          # and do not allow non-main measurement dispatches to write from setup runs.
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_EVENT_NAME" != "pull_request_target" ]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore trusted Rust cache for desktop shell compile
         uses: ./.github/actions/rust-cache
         with:
-          writer: "true"
+          writer: ${{ steps.rust-cache-writer.outputs.trusted }}
       - name: Compile the real desktop shell (Linux/macOS)
         if: runner.os != 'Windows'
         run: |

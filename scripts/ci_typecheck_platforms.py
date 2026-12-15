@@ -26,6 +26,19 @@ PLATFORM_ARGS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+_FORBIDDEN_OVERRIDES = ("--platform", "--cache-dir")
+
+
+def validate_extra_args(extra_args: tuple[str, ...]) -> None:
+    """Reject caller flags that would collapse isolated platform or cache settings."""
+    for arg in extra_args:
+        for flag in _FORBIDDEN_OVERRIDES:
+            if arg == flag or arg.startswith(f"{flag}="):
+                raise ValueError(
+                    f"Cannot override {flag!r} when running all platform checks in parallel"
+                )
+
+
 def _run_platform(
     platform: str, args: tuple[str, ...], extra_args: tuple[str, ...]
 ) -> tuple[str, int, str, str]:
@@ -41,6 +54,11 @@ def _run_platform(
 
 def main(argv: list[str] | None = None) -> int:
     extra_args = tuple(sys.argv[1:] if argv is None else argv)
+    try:
+        validate_extra_args(extra_args)
+    except ValueError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
     with ThreadPoolExecutor(max_workers=len(PLATFORM_ARGS)) as pool:
         futures = [
             pool.submit(_run_platform, platform, args, extra_args)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shlex
@@ -84,14 +85,36 @@ def require_executed(report: Path) -> None:
     print(f"{report}: {len(cases)} tests ran, zero skipped")
 
 
+def _pytest_prefix() -> list[str]:
+    """Use the active Python when it has pytest; otherwise resolve the dev env.
+
+    scripts/ci_certify.py runs this helper inside Pixi's default environment,
+    which omits pytest. Prefer the sibling dev interpreter directly to avoid
+    spawning nested `pixi run` wrappers when dev is already installed.
+    """
+    if importlib.util.find_spec("pytest") is not None:
+        return [sys.executable, "-m", "pytest"]
+    relative = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+    candidates: list[Path] = [ROOT / ".pixi" / "envs" / "dev" / relative]
+    for exe_path in (Path(sys.executable).resolve(), Path(sys.executable)):
+        for parent in exe_path.parents:
+            if parent.name == "envs":
+                candidate = parent / "dev" / relative
+                if candidate not in candidates:
+                    candidates.insert(0, candidate)
+                break
+    for candidate in candidates:
+        if candidate.is_file():
+            return [str(candidate), "-m", "pytest"]
+    return ["pixi", "run", "--no-install", "-e", "dev", "python", "-m", "pytest"]
+
+
 def _run_suite(
-    test: str, expression: str, out: Path
+    test: str, expression: str, out: Path, pytest_prefix: list[str]
 ) -> tuple[str, Path, subprocess.CompletedProcess[str]]:
     report = out / f"{Path(test).stem}.xml"
     invocation = [
-        sys.executable,
-        "-m",
-        "pytest",
+        *pytest_prefix,
         test,
         "-p",
         "no:randomly",
@@ -138,10 +161,12 @@ def main() -> None:
         plans.append((test, expression))
     if not plans:
         return
+    pytest_prefix = _pytest_prefix()
     workers = min(len(plans), max(1, os.cpu_count() or 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [
-            pool.submit(_run_suite, test, expression, out) for test, expression in plans
+            pool.submit(_run_suite, test, expression, out, pytest_prefix)
+            for test, expression in plans
         ]
         results = [future.result() for future in futures]
     first_failure: subprocess.CompletedProcess[str] | None = None

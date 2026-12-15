@@ -83,12 +83,7 @@ def changed_urls(
 NON_CHIP_REMOTE_PATHS = frozenset(
     {
         "src/wgsextract_cli/assets/report/gene_lists.json",
-        "src/wgsextract_cli/core/annotation_resources.py",
-        "src/wgsextract_cli/core/bigwig_resources.py",
         "src/wgsextract_cli/core/gene_lists.py",
-        "src/wgsextract_cli/core/gene_map.py",
-        "src/wgsextract_cli/core/gnomad_af.py",
-        "src/wgsextract_cli/core/pharmgkb.py",
         "tests/test_remote_downloads.py",
         "tests/test_remote_resources.py",
     }
