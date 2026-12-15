@@ -14,22 +14,38 @@ or a hard limit.
 import ctypes
 import logging
 import math
-import re
 import sys
 from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, NamedTuple
 
-import psutil
+import psutil as psutil
 
-from wgsextract_cli.core.alignment.samtools_commands import (
-    DECODED_BYTES_PER_INPUT_BYTE,
-    parse_memory,
+from wgsextract_cli.core.alignment._host_memory import (
+    DECODED_BYTES_PER_INPUT_BYTE as DECODED_BYTES_PER_INPUT_BYTE,
 )
+from wgsextract_cli.core.alignment._host_memory import (
+    _cgroup_available_memory as _cgroup_available_memory,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    _cgroup_limits as _cgroup_limits,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    _cgroup_mount_root as _cgroup_mount_root,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    available_memory as available_memory,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    parse_memory as parse_memory,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    total_memory as total_memory,
+)
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
 from wgsextract_cli.core.result_context import warn
-from wgsextract_cli.core.utils import WGSExtractError
 
 _GIB = 1024**3
 _HUMAN_REFERENCE_BASES = 3_217_346_917
@@ -125,13 +141,6 @@ class MappingMemory(NamedTuple):
         return self.index_resident + self.working + _PIPELINE_OVERHEAD_BYTES
 
 
-def available_memory() -> int:
-    """Reclaimable physical memory, using psutil's native API on Windows too."""
-    available = max(0, int(psutil.virtual_memory().available))
-    capped = _cgroup_available_memory()
-    return min(available, capped) if capped is not None else available
-
-
 class _WindowsMemoryStatus(ctypes.Structure):
     _fields_ = [
         ("length", ctypes.c_uint32),
@@ -158,108 +167,6 @@ def windows_available_commit() -> int | None:
     query.argtypes = (ctypes.POINTER(_WindowsMemoryStatus),)
     query.restype = wintypes.BOOL
     return int(status.available_commit) if query(ctypes.byref(status)) else None
-
-
-def total_memory() -> int:
-    """All the memory a run here could ever have: the computer's RAM, or a
-    Linux cgroup's lower limit, and never less than is available now."""
-    total = int(psutil.virtual_memory().total)
-    limits = [limit for _, limit in _cgroup_limits()]
-    # A cgroup's limit binds whatever is free; without one, free memory
-    # measured elsewhere (a container's) can exceed the host's total.
-    return min([total, *limits]) if limits else max(total, available_memory())
-
-
-def _cgroup_limits(
-    membership: Path = Path("/proc/self/cgroup"),
-    root: Path = Path("/sys/fs/cgroup"),
-    mountinfo: Path = Path("/proc/self/mountinfo"),
-) -> list[tuple[Path, int]]:
-    """This process's cgroup-v2 group and its ancestors that cap memory, with
-    their memory.max."""
-    try:
-        relative = next(
-            line[3:]
-            for line in membership.read_text(encoding="utf-8").splitlines()
-            if line.startswith("0::")
-        )
-    except (OSError, StopIteration):
-        return []
-    path = PurePosixPath(relative)
-    if ".." in path.parts:
-        group = root
-    else:
-        mounted = _cgroup_mount_root(root, mountinfo)
-        try:
-            path = path.relative_to(mounted)
-        except ValueError:
-            # Membership may already be relative to a cgroup namespace.
-            path = PurePosixPath(relative.lstrip("/"))
-        group = root / str(path)
-    # A container can expose only the namespace root rather than the
-    # host-relative membership path.
-    if not group.is_dir():
-        group = root
-    limits = []
-    while True:
-        try:
-            limit = (group / "memory.max").read_text(encoding="utf-8").strip()
-            if limit != "max":
-                limits.append((group, int(limit)))
-        except (OSError, ValueError):
-            pass
-        if group == root:
-            return limits
-        group = group.parent
-
-
-def _cgroup_available_memory(
-    membership: Path = Path("/proc/self/cgroup"),
-    root: Path = Path("/sys/fs/cgroup"),
-    mountinfo: Path = Path("/proc/self/mountinfo"),
-) -> int | None:
-    """Honor Linux cgroup-v2 ancestor caps, not just the host's free RAM."""
-    budgets = []
-    for group, limit in _cgroup_limits(membership, root, mountinfo):
-        try:
-            current = int((group / "memory.current").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        reclaimable = 0
-        try:
-            for line in (
-                (group / "memory.stat").read_text(encoding="utf-8").splitlines()
-            ):
-                name, value = line.split()
-                if name == "inactive_file":
-                    reclaimable = int(value)
-        except (OSError, ValueError):
-            pass
-        budgets.append(min(limit, max(0, limit - current + reclaimable)))
-    return min(budgets) if budgets else None
-
-
-def _cgroup_mount_root(root: Path, mountinfo: Path) -> PurePosixPath:
-    """Translate the visible cgroup2 mount's filesystem-root offset."""
-
-    def decoded(value: str) -> str:
-        return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
-
-    try:
-        for line in mountinfo.read_text(encoding="utf-8").splitlines():
-            fields = line.split()
-            try:
-                separator = fields.index("-")
-                if (
-                    fields[separator + 1] == "cgroup2"
-                    and Path(decoded(fields[4])) == root
-                ):
-                    return PurePosixPath(decoded(fields[3]))
-            except (ValueError, IndexError):
-                continue
-    except OSError:
-        pass
-    return PurePosixPath("/")
 
 
 def _working_memory(

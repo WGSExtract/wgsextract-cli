@@ -36,6 +36,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     _use_sambamba,
     alignment_index,
+    get_sam_sort_cmd,
     indexed_output,
     regular_files_bytes,
     sort_memory,
@@ -70,7 +71,6 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_sort_cmd,
     popen,
     run_command,
     run_pipeline,

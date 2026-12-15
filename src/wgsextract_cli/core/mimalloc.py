@@ -26,12 +26,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from wgsextract_cli.core.dependencies import get_tool_path, pixi_env_prefix
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.native_aligners import apple_silicon
 from wgsextract_cli.core.pixi_tools import is_pixi_tool_command
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result
 from wgsextract_cli.core.tool_catalog import PIXI_TOOL_ENVS
-from wgsextract_cli.core.utils import UsageError
 
 SETTINGS = ("auto", "off")
 INJECT = "DYLD_INSERT_LIBRARIES"

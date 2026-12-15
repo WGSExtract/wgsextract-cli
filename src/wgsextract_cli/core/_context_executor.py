@@ -1,6 +1,7 @@
 """Thread pools that carry the submitting operation's context into workers."""
 
 import contextvars
+import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor  # noqa: TID251
@@ -79,14 +80,30 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
                 self._cancel_and_join(scope)
 
     def _cancel_and_join(self, scope: object | None) -> None:
-        from wgsextract_cli.core.process_registry import proc_registry
-
         # Reject launches racing against cancellation before joining workers.
+        # Read process_registry dynamically from sys.modules so this executor
+        # does not pull the process registry into the execution_context cycle;
+        # polling worker join also catches a worker that lazily imports it.
+        cancelled_registries: list[Any] = []
+
+        def _cancel_loaded() -> None:
+            mod = sys.modules.get(f"{__package__}.process_registry")
+            registry = getattr(mod, "proc_registry", None)
+            if registry is not None and registry not in cancelled_registries:
+                cancelled_registries.append(registry)
+                registry.cancel(scope)
+
         try:
-            proc_registry.cancel(scope)
+            _cancel_loaded()
+            super().shutdown(wait=False, cancel_futures=True)
+            for worker in self._threads:
+                while worker.is_alive():
+                    _cancel_loaded()
+                    worker.join(timeout=0.1)
             super().shutdown(wait=True, cancel_futures=True)
         finally:
-            proc_registry.accept_new(scope)
+            for registry in cancelled_registries:
+                registry.accept_new(scope)
 
     def finish_launch(self) -> None:
         """Join a launch worker before its caller handles interruption."""

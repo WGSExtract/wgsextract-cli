@@ -12,14 +12,30 @@ import os
 import platform
 import re
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from wgsextract_cli import __version__
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core._run_log_state import (
+    active_log_path as active_log_path,
+)
+from wgsextract_cli.core._run_log_state import (
+    active_run_log as active_run_log,
+)
+from wgsextract_cli.core._run_log_state import (
+    is_run_log_path as is_run_log_path,
+)
+from wgsextract_cli.core._run_log_state import (
+    record_command as record_command,
+)
+from wgsextract_cli.core._run_log_state import set_active_run_log
+from wgsextract_cli.core._run_log_state import (
+    tool_hook as tool_hook,
+)
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.result_context import redact_argv
 from wgsextract_cli.policy import load_default_policy
 
@@ -38,41 +54,6 @@ _active: "RunLog | None" = None
 
 class RunLogError(OSError):
     """A failure creating or finalizing an explicitly requested run log."""
-
-
-def active_run_log() -> bool:
-    return _active is not None
-
-
-def active_log_path() -> Path | None:
-    """The persistent run log being written, if any."""
-    return _active.path if _active else None
-
-
-def is_run_log_path(path: Path) -> bool:
-    return bool(
-        _active
-        and path.resolve() in {_active.path.resolve(), _active.provenance.resolve()}
-    )
-
-
-@contextmanager
-def tool_hook(hook: Callable[[Sequence[str]], None]) -> Iterator[None]:
-    """Call ``hook`` with each external command just before it starts; the
-    hook may raise to stop it starting."""
-    with execution_context.bound(tool_hook=hook):
-        yield
-
-
-def record_command(command: Sequence[str]) -> None:
-    from wgsextract_cli.core.result_context import record_tool_command
-
-    hook = execution_context.current().tool_hook
-    if hook is not None:
-        hook(command)
-    record_tool_command(command)
-    if _active:
-        _active.record(command)
 
 
 class RunLog:
@@ -101,8 +82,6 @@ class RunLog:
         )
 
     def record(self, command: Sequence[str]) -> None:
-        from wgsextract_cli.core.utils import WGSExtractError
-
         reserved = {self.path.resolve(), self.provenance.resolve()}
         for arg in command[1:]:
             if arg == "-":
@@ -240,6 +219,7 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
     logger.addHandler(session.handler)
     logger.setLevel(logging.DEBUG)
     _active = session
+    set_active_run_log(session)
     status = "failed"
     try:
         try:
@@ -260,6 +240,7 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
         status = "success"
     finally:
         _active = None
+        set_active_run_log(None)
         try:
             data = session.metadata(args, argv, status)
             session.write_metadata(data)

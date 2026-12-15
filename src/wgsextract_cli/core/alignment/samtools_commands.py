@@ -6,6 +6,15 @@ from collections.abc import Iterable
 from os import fspath
 from pathlib import Path
 
+from wgsextract_cli.core.alignment._host_memory import (
+    DECODED_BYTES_PER_INPUT_BYTE as DECODED_BYTES_PER_INPUT_BYTE,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    current_total_memory,
+)
+from wgsextract_cli.core.alignment._host_memory import (
+    parse_memory as parse_memory,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
@@ -45,22 +54,11 @@ def indexed_output(path: PathInput) -> str:
     return f"{fspath(path)}##idx##{written_index(path)}"
 
 
-def parse_memory(memory: str) -> tuple[float, str]:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([GgMm])(?:[Bb])?\s*", memory)
-    if not match:
-        raise ValueError(f"Invalid memory value: {memory}")
-    return float(match.group(1)), match.group(2).upper()
-
-
 def _format_memory(amount: float, unit: str) -> str:
     return f"{amount:g}{unit}"
 
 
 _MIB = 1024**2
-# A read file decodes to at most this many bytes of records: even
-# reference-compressed CRAM with binned qualities holds fewer than 16 bases per
-# byte, and a record takes about 5.4 bytes per base.
-DECODED_BYTES_PER_INPUT_BYTE = 96
 # samtools sort mallocs all of -@ × -m when it starts, and the kernel refuses
 # an allocation beyond RAM plus swap, however few reads arrive (#781).
 SORT_RAM_FRACTION = 0.5
@@ -232,12 +230,10 @@ def sort_memory(
     (but at least 16M), and with -@ × -m at most SORT_RAM_FRACTION of
     effective RAM, leaving room for other pipeline allocations. ``memory``
     itself is returned when it is no larger; ``log`` says when it is lowered."""
-    from wgsextract_cli.core.alignment.memory import total_memory
-
     count = max(1, int(threads))
     amount, unit = parse_memory(memory)
     requested = amount * (1024 if unit == "G" else 1)
-    total = total_memory()
+    total = current_total_memory()
     chosen = int(total * SORT_RAM_FRACTION) // count // _MIB
     reason = f"-@ × -m stays within half of the effective {total / 1024**3:.1f} GiB RAM"
     if chosen < 1 or requested < 1:

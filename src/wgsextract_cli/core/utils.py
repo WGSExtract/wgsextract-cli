@@ -25,16 +25,12 @@ from typing import (
 
 from wgsextract_cli.core import execution_context, live_status, stop
 from wgsextract_cli.core._managed_popen import ManagedPopen
-from wgsextract_cli.core.alignment.samtools_commands import (
-    get_sam_index_cmd as get_sam_index_cmd,
-)
-from wgsextract_cli.core.alignment.samtools_commands import (
-    get_sam_sort_cmd as get_sam_sort_cmd,
-)
-from wgsextract_cli.core.alignment.samtools_commands import (
-    get_sam_view_cmd as get_sam_view_cmd,
-)
+from wgsextract_cli.core._run_log_state import active_run_log, record_command
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
+from wgsextract_cli.core.errors import (
+    MissingDependencyError as MissingDependencyError,
+)
+from wgsextract_cli.core.errors import UsageError as UsageError
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
 from wgsextract_cli.core.pipeline_status import check_pipeline, wait_for_pipeline
@@ -58,7 +54,6 @@ from wgsextract_cli.core.resource_policy import (
 from wgsextract_cli.core.resource_policy import (
     get_resource_threads as get_resource_threads,
 )
-from wgsextract_cli.core.run_log import active_run_log, record_command
 from wgsextract_cli.core.runtime import (
     default_thread_tuning_profile as default_thread_tuning_profile,
 )
@@ -96,14 +91,6 @@ def _child_stdout(stdout: ProcessStream) -> ProcessStream:
         return 2
     except OSError:
         return subprocess.DEVNULL
-
-
-class UsageError(WGSExtractError):
-    """The command was invoked wrongly, e.g. a required option is missing (exit code 2)."""
-
-
-class MissingDependencyError(WGSExtractError):
-    """A required tool, JAR or environment is missing or doesn't run (exit code 3)."""
 
 
 class ToolExecutionError(WGSExtractError, subprocess.CalledProcessError):

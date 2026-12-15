@@ -31,8 +31,8 @@ from urllib.request import (
 )
 
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
+from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.execution_context import context_thread, current
-from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.runtime import is_windows_host
 
 _POLL = 0.1

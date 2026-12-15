@@ -24,6 +24,7 @@ from glob import escape
 from pathlib import Path
 from shlex import quote
 
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.native_aligners import (
     DENSE_SA_OPTION_VERSION,
     DENSE_SA_VERSION,
@@ -35,7 +36,6 @@ from wgsextract_cli.core.native_aligners import (
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result, warn
-from wgsextract_cli.core.utils import UsageError
 
 DEFAULT_INTERVAL = 16
 # Powers of two below BWA's default sample interval (32).
