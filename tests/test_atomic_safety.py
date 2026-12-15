@@ -18,6 +18,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
@@ -25,6 +26,8 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.mark.skipif(
@@ -60,6 +63,76 @@ def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
     assert "#effective:---" in nobody, acl
 
 
+_RUN_1993_CLI_BATCH = """\
+import stat
+import sys
+from pathlib import Path
+from wgsextract_cli.main import main
+
+plain, copy, tabix, large, bam, cram, fasta, reference = (
+    Path(p) for p in sys.argv[1:9]
+)
+expected = int(sys.argv[9])
+
+main(["vcf", "compress", "--input", str(plain), "--new-copy"])
+actual_tabix = stat.S_IMODE(tabix.stat().st_mode)
+assert actual_tabix == expected, f"tabix mode {oct(actual_tabix)} != {oct(expected)}"
+tabix.unlink()
+for argv in (
+    ["vcf", "index", "--input", str(copy)],
+    ["vcf", "index", "--input", str(large)],
+    ["reads", "index", "--input", str(bam)],
+    ["reads", "index", "--input", str(cram)],
+):
+    main(argv)
+fasta.unlink()
+main(["ref", "verify", "--ref", str(reference)])
+"""
+
+
+def _permission_vcf_text(length: int, pos: int) -> str:
+    return (
+        f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n"
+    )
+
+
+@pytest.fixture(scope="module")
+def _permission_source_templates(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("perm-1993-templates")
+    plain_large = root / "large-position.vcf"
+    plain_large.write_text(
+        _permission_vcf_text(600_000_000, 550_000_000), encoding="utf-8"
+    )
+    run_command(["bgzip", plain_large])
+    bam = root / "reads.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:1\tLN:1000",
+            "read\t0\t1\t10\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    fasta = root / "ref.fa"
+    fasta.write_bytes(b">1\n" + b"A" * 1000 + b"\n")
+    fasta_for_gz = root / "ref-gz.fa"
+    shutil.copy2(fasta, fasta_for_gz)
+    run_command(["bgzip", fasta_for_gz])
+    ref_gz = root / "ref.fa.gz"
+    Path(f"{fasta_for_gz}.gz").rename(ref_gz)
+    return {
+        "large_vcf_gz": root / "large-position.vcf.gz",
+        "bam": bam,
+        "bai": Path(f"{bam}.bai"),
+        "fasta": fasta,
+        "ref_gz": ref_gz,
+    }
+
+
 @needs_htslib
 @pytest.mark.skipif(os.name == "nt", reason="POSIX read permissions and umask")
 @pytest.mark.parametrize(
@@ -72,59 +145,59 @@ def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
     ],
 )
 def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
-    tmp_path: Path, source_mode: int, mask: int, expected: int
+    tmp_path: Path,
+    _permission_source_templates: dict[str, Path],
+    source_mode: int,
+    mask: int,
+    expected: int,
 ) -> None:
-    def vcf(length: int, pos: int) -> str:
-        return (
-            f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length}>\n"
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n"
-        )
-
     plain = tmp_path / "calls.vcf"
-    plain.write_text(vcf(1_000, 2), encoding="utf-8")
+    plain.write_text(_permission_vcf_text(1_000, 2), encoding="utf-8")
     plain.chmod(source_mode)
-    cli = [sys.executable, "-m", "wgsextract_cli.main"]
-
-    def run(*args: str | Path) -> None:
-        subprocess.run([*cli, *args], check=True, umask=mask)
-
-    run("vcf", "compress", "--input", plain, "--new-copy")
     copy = tmp_path / "calls.vcf.gz"
     tabix = tmp_path / "calls.vcf.gz.tbi"
-    assert stat.S_IMODE(tabix.stat().st_mode) == expected
-    tabix.unlink()
-    run("vcf", "index", "--input", copy)
 
     large = tmp_path / "large-position.vcf.gz"
-    plain_large = tmp_path / "large-position.vcf"
-    plain_large.write_text(vcf(600_000_000, 550_000_000), encoding="utf-8")
-    run_command(["bgzip", plain_large])
+    shutil.copy2(_permission_source_templates["large_vcf_gz"], large)
     large.chmod(source_mode)
-    run("vcf", "index", "--input", large)
 
     bam = tmp_path / "reads.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "read\t0\t1\t10\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    Path(f"{bam}.bai").unlink()
+    shutil.copy2(_permission_source_templates["bam"], bam)
+    bam_bai = Path(f"{bam}.bai")
+    shutil.copy2(_permission_source_templates["bai"], bam_bai)
+    bam_bai.unlink()
     bam.chmod(source_mode)
-    run("reads", "index", "--input", bam)
+
     fasta = tmp_path / "ref.fa"
-    fasta.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
+    shutil.copy2(_permission_source_templates["fasta"], fasta)
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, bam])
     cram.chmod(source_mode)
-    run("reads", "index", "--input", cram)
-    run_command(["bgzip", fasta])
+
     reference = tmp_path / "ref.fa.gz"
+    shutil.copy2(_permission_source_templates["ref_gz"], reference)
     reference.chmod(source_mode)
-    run("ref", "verify", "--ref", reference)
+
+    # Run all six CLI invocations in one child process under the requested umask
+    # so the POSIX umask boundary is exercised without paying 6x interpreter startup.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _RUN_1993_CLI_BATCH,
+            str(plain),
+            str(copy),
+            str(tabix),
+            str(large),
+            str(bam),
+            str(cram),
+            str(fasta),
+            str(reference),
+            str(expected),
+        ],
+        check=True,
+        umask=mask,
+    )
     for artifact in (
         copy,
         tabix,
