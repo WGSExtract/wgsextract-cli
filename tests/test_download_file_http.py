@@ -29,8 +29,10 @@ from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 
-# More than one copy_response_to_file chunk (256 KiB), so a cancel can land mid-file.
-DATA = os.urandom(600_000)
+# Default payload (divisible by 8 for repeated-drop tests and >= 10 KiB for segmented_server).
+DATA = os.urandom(16_384)
+# More than one copy_response_to_file chunk (256 KiB), for mid-stream cancel tests.
+LARGE_DATA = os.urandom(300_000)
 
 
 @pytest.fixture
@@ -172,7 +174,7 @@ def transport(request, server, monkeypatch):
         monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
-        monkeypatch.setattr(segmented, "SEGMENT_SIZE", 100_000)
+        monkeypatch.setattr(segmented, "SEGMENT_SIZE", 6_000)
     return server, request.param
 
 
@@ -283,13 +285,14 @@ def test_a_dropped_connection_resumes_where_it_stopped(server, tmp_path):
 def test_changed_url_discards_partial_even_when_filename_and_size_match(
     server, tmp_path
 ):
+    server.data = LARGE_DATA
     destination = tmp_path / "hs38.fa.gz"
     cancel = threading.Event()
     assert not downloads.download_file(
         server.url, str(destination), lambda *_a: cancel.set(), cancel
     )
     source = Path(str(destination) + ".partial.source")
-    replacement = b"z" * len(DATA)
+    replacement = b"z" * len(LARGE_DATA)
     server.data = replacement
     assert downloads.download_file(server.url + "?revision=2", str(destination))
     assert destination.read_bytes() == replacement
@@ -515,6 +518,7 @@ def test_actual_urlopen_errors_do_not_expose_relative_query_or_credentials(
 
 
 def test_a_cancelled_download_keeps_its_partial_for_the_next_run(server, tmp_path):
+    server.data = LARGE_DATA
     dest = tmp_path / "hs38.fa.gz"
     partial = tmp_path / "hs38.fa.gz.partial"
     cancel = threading.Event()
@@ -525,21 +529,22 @@ def test_a_cancelled_download_keeps_its_partial_for_the_next_run(server, tmp_pat
 
     assert not dest.exists()
     kept = partial.read_bytes()
-    assert 0 < len(kept) < len(DATA) and DATA.startswith(kept)
+    assert 0 < len(kept) < len(LARGE_DATA) and LARGE_DATA.startswith(kept)
 
     assert downloads.download_file(server.url, str(dest), lambda d, t, s: None)
-    assert dest.read_bytes() == DATA
+    assert dest.read_bytes() == LARGE_DATA
     assert server.gets()[-1] == f"bytes={len(kept)}-"
 
 
 def test_a_server_that_ignores_ranges_restarts_the_file(server, tmp_path):
+    server.data = LARGE_DATA
     server.ignore_ranges = True
     dest = tmp_path / "hs38.fa.gz"
     server.leave_partial(server.url, dest, b"stale bytes from elsewhere")
 
     assert downloads.download_file(server.url, str(dest))
 
-    assert dest.read_bytes() == DATA
+    assert dest.read_bytes() == LARGE_DATA
     assert server.gets() == ["bytes=26-"]
 
 
@@ -554,19 +559,20 @@ def test_an_existing_complete_file_is_fetched_from_byte_zero(server, tmp_path):
 
 
 def test_a_bare_416_is_checked_against_the_size_from_head(server, tmp_path):
+    server.data = LARGE_DATA
     server.bare_416 = True
     dest = tmp_path / "hs38.fa.gz"
-    server.leave_partial(server.url, dest, DATA)
+    server.leave_partial(server.url, dest, LARGE_DATA)
 
     assert downloads.download_file(server.url, str(dest))
-    assert server.requests == [("GET", f"bytes={len(DATA)}-"), ("HEAD", None)]
+    assert server.requests == [("GET", f"bytes={len(LARGE_DATA)}-"), ("HEAD", None)]
 
     # Without a size to compare, the file can't be trusted: fetch it again.
     server.head_status = 405
-    server.leave_partial(server.url, dest, DATA)
+    server.leave_partial(server.url, dest, LARGE_DATA)
     assert downloads.download_file(server.url, str(dest))
-    assert dest.read_bytes() == DATA
-    assert server.gets() == [f"bytes={len(DATA)}-", None]
+    assert dest.read_bytes() == LARGE_DATA
+    assert server.gets() == [f"bytes={len(LARGE_DATA)}-", None]
 
 
 def test_an_empty_partial_starts_from_the_first_byte(server, tmp_path):
@@ -724,6 +730,7 @@ def segmented_server(server, monkeypatch):
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
     monkeypatch.setattr(segmented, "ATTEMPTS", 1)
+    monkeypatch.setattr(segmented, "PROGRESS_POLL_SECONDS", 0.02)
     monkeypatch.setattr(segmented.time, "sleep", lambda s: None)
     return server
 

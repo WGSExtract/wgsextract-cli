@@ -236,7 +236,7 @@ def test_serve_read_only_mcp_skips_migration_while_allow_jobs_migrates(
     )
 
     def _run_mcp(*, allow_jobs: bool) -> None:
-        parser, base = cli_parser.build_parser()
+        parser, base = cli_parser.build_parser(lazy=True)
         argv = ["serve", "--mcp", "--port", "0", "--allow", str(allowed)]
         if allow_jobs:
             argv.append("--allow-jobs")
@@ -246,7 +246,7 @@ def test_serve_read_only_mcp_skips_migration_while_allow_jobs_migrates(
         def _stop_when_ready() -> None:
             deadline = time.monotonic() + 15.0
             while not discovery.is_file() and time.monotonic() < deadline:
-                time.sleep(0.05)
+                time.sleep(0.005)
             stop.signum = signal.SIGTERM
 
         stop.reset()

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -13,8 +17,86 @@ import pytest
 import yaml
 
 from scripts import ci_capacity, ci_capacity_macos
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_CHECKOUT_KEY = hashlib.sha256(str(Path(__file__).resolve()).encode()).hexdigest()[:12]
+_KNOWN_SELECT_PATHS: tuple[tuple[str, ...], ...] = (
+    (".github/workflows/ubuntu_ci.yml",),
+    ("tests/test_table_writer.py",),
+    ("packaging/fastvep/recipe.yaml",),
+    ("packaging/vep-rs/recipe.yaml",),
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _share_select_tests_across_workers(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """Run real select_tests once per pytest run and share exact results across workers."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(
+        tmp_path_factory, f"ci-capacity-select-{_CHECKOUT_KEY}"
+    )
+    cache_root.mkdir(parents=True, exist_ok=True)
+    ready = cache_root / ".ready"
+    real_select_tests = ci_capacity_macos.select_tests
+    real_workflow_inventory = ci_capacity_macos.workflow_inventory
+    default_workflow_dir = ci_capacity_macos.WORKFLOW_DIR
+    cached_default_inventory: list[ci_capacity_macos.WorkflowInventory] = []
+    mem: dict[str, list[str] | str] = {}
+
+    def _cached_workflow_inventory(
+        directory: Path = default_workflow_dir,
+    ) -> ci_capacity_macos.WorkflowInventory:
+        if directory != default_workflow_dir:
+            return real_workflow_inventory(directory)
+        if not cached_default_inventory:
+            cached_default_inventory.append(real_workflow_inventory(directory))
+        return cached_default_inventory[0]
+
+    def _key(paths: list[str]) -> str:
+        return json.dumps(paths, separators=(",", ":"))
+
+    def _copy_result(value: list[str] | str) -> list[str] | str:
+        return list(value) if isinstance(value, list) else value
+
+    def _cached_select_tests(paths: list[str], **kwargs: Any) -> list[str] | str:
+        if kwargs:
+            return real_select_tests(paths, **kwargs)
+        req_paths = list(paths)
+        req_key = _key(req_paths)
+        if req_key in mem:
+            return _copy_result(mem[req_key])
+        if ready.is_file():
+            mem.update(json.loads(ready.read_text(encoding="utf-8")))
+            if req_key in mem:
+                return _copy_result(mem[req_key])
+        with build_lock(str(cache_root / ".build.lock")):
+            if ready.is_file():
+                mem.update(json.loads(ready.read_text(encoding="utf-8")))
+            if req_key not in mem:
+                targets = [*_KNOWN_SELECT_PATHS, tuple(req_paths)]
+                for item in targets:
+                    item_list = list(item)
+                    item_key = _key(item_list)
+                    if item_key not in mem:
+                        mem[item_key] = real_select_tests(item_list)
+                tmp_ready = cache_root / f".ready.{os.getpid()}.tmp"
+                tmp_ready.write_bytes(json.dumps(mem).encode("utf-8"))
+                tmp_ready.replace(ready)
+        return _copy_result(mem[req_key])
+
+    with ExitStack() as stack:
+        mp = pytest.MonkeyPatch()
+        stack.callback(mp.undo)
+        mp.setattr(ci_capacity_macos, "select_tests", _cached_select_tests)
+        mp.setattr(ci_capacity_macos, "workflow_inventory", _cached_workflow_inventory)
+        yield
+
 
 REPO = "WGSExtract/wgsextract-cli"
 PR_HEAD = "a" * 40
@@ -223,7 +305,10 @@ def test_1373_priority_pr_only_blocks_while_a_job_waits_for_a_runner(
     assert report["priority_waiting"] == ([1] if expected == ci_capacity.HOLD else [])
 
 
-def test_agent_yields_to_priority_fork_run_without_pr_metadata(capsys: Any) -> None:
+def test_agent_yields_to_priority_fork_run_without_pr_metadata(
+    capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
     fork = "collaborator/wgsextract-cli"
     pull = priority_pr(1, head_repository=fork)
     run_without_pr = {
@@ -323,7 +408,10 @@ def test_agent_yields_to_priority_draft_ci_without_counting_a_ready_matrix(
     assert report["ready_matrices"] == []
 
 
-def test_1373_wait_admits_once_the_merge_queue_starts(capsys: Any) -> None:
+def test_1373_wait_admits_once_the_merge_queue_starts(
+    capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
     busy = snapshot((run(1, "merge_group", "queue"), "queued", jobs("queued")))
     free = snapshot(
         (run(1, "merge_group", "queue"), "in_progress", jobs("in_progress"))
@@ -436,7 +524,10 @@ def test_1929_mac_budget_uses_existing_and_unexpanded_jobs(
             assert "2 pending fan-out" in report["reasons"][0]
 
 
-def test_1929_manual_macos_dispatch_waits_for_routed_work(capsys: Any) -> None:
+def test_1929_manual_macos_dispatch_waits_for_routed_work(
+    capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_capacity.time, "sleep", lambda _s: None)
     fake = FakeActions(
         snapshot((area(4), "queued", [])),
         snapshot((area(4), "in_progress", mac_jobs("completed"))),
@@ -577,7 +668,7 @@ def test_1929_release_reserves_mac_between_child_dispatches(capsys: Any) -> None
 def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> None:
     for workflow, (_, includes, excludes) in ci_capacity_macos.READY_MAC.items():
         path = Path(".github/workflows") / workflow
-        events = yaml.safe_load(path.read_text(encoding="utf-8"))[True]
+        events = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)[True]
         pr = events["pull_request"]
         assert "ready_for_review" in pr["types"], workflow
         assert set(pr["paths"]) == {
@@ -620,7 +711,7 @@ def test_1929_every_macos_workflow_has_a_pending_fan_out_rule() -> None:
     mac_workflows: set[str] = set()
     prefix = "./.github/workflows/"
     for path in (*directory.glob("*.yml"), *directory.glob("*.yaml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
         calls[path.name] = set()
         triggers = workflow.get(True, workflow.get("on"))
         dispatch = (
