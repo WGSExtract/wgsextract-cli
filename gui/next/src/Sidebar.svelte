@@ -56,6 +56,7 @@
     showAbout,
     compact = false,
     remote = false,
+    disconnected = false,
     remoteSignOut,
   }: {
     people: Person[];
@@ -79,6 +80,7 @@
     showAbout: () => void;
     compact?: boolean;
     remote?: boolean;
+    disconnected?: boolean;
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
@@ -160,7 +162,7 @@
       <strong>{batchProgress.label}</strong>
       <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
     </a>
-  {:else if running}<JobProgress {...running} side />{/if}
+  {:else if running}<JobProgress {...running} side {disconnected} />{/if}
 {/snippet}
 
 <nav class="sidebar" aria-label={text.title}>

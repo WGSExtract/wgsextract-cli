@@ -71,6 +71,7 @@ export async function desktopProblem(response: Response) {
   return {
     code: typeof error?.code === "string" ? error.code : undefined,
     message: typeof error?.message === "string" ? error.message : undefined,
+    onlineOnly: isRecord(body) ? (body.online_only ?? error?.online_only) : undefined,
   };
 }
 

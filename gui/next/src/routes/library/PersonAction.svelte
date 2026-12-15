@@ -20,6 +20,7 @@
     showWork = true,
     showWorkProgress = true,
     showDna = true,
+    disconnected,
     quickFix,
   }: {
     person: Person;
@@ -31,6 +32,7 @@
     showWork?: boolean;
     showWorkProgress?: boolean;
     showDna?: boolean;
+    disconnected?: boolean;
     quickFix?: QuickFix;
   } = $props();
   const fixes = $derived(person.files.filter(fileIssue));
@@ -42,7 +44,7 @@
 </script>
 
 {#if showWork && work}
-  <JobProgress job={work} person={person.name} showProgress={showWorkProgress} />
+  <JobProgress job={work} person={person.name} showProgress={showWorkProgress} {disconnected} />
 {/if}
 {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
   <button

@@ -110,11 +110,6 @@ def restricted_hts_env(
         and any(executable_name(arg) in _HTS_TOOLS for arg in command[1:])
     ):
         return env
-    from wgsextract_cli.core.execution_context import current
-    from wgsextract_cli.core.network_policy import network_mode
-
-    mode = network_mode()
-    context = current()
     # A URL passed by the caller is explicit; a URL hidden in a local CRAM
     # header or a reference search path must not enable network access.
     explicit_remote = any(
@@ -127,10 +122,16 @@ def restricted_hts_env(
     child[REF_PATH] = local_ref_path(child.get(REF_PATH))
     if _REMOTE.match(child.get("REF_CACHE", "")):
         child.pop("REF_CACHE")
-    if explicit_remote and (
-        mode == "full" or (mode == "low" and context.allow_large_download)
-    ):
-        return child
+    if explicit_remote:
+        from wgsextract_cli.core._network_mode import effective_network_mode
+        from wgsextract_cli.core.execution_context import current
+
+        mode = effective_network_mode()
+        context = current()
+        if isinstance(mode, str) and (
+            mode == "full" or (mode == "low" and context.allow_large_download)
+        ):
+            return child
     # A syntactically invalid libcurl proxy fails without DNS or a socket.
     # Clear NO_PROXY too: even a loopback UR must not bypass this guard.
     child = {

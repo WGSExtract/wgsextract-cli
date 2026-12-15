@@ -1,5 +1,6 @@
 """Regression tests for #766: Pixi drift and indexed benchmark folders."""
 
+import json
 import os
 import re
 import shutil
@@ -190,42 +191,133 @@ def test_766_setup_excludes_macos_heavy_folders_idempotently(
             )
 
 
-def _run_windows_setup(
-    tmp_path: Path, version: str, path: str | None = None
-) -> subprocess.CompletedProcess[str]:
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
+def _stage_windows_setup_case(
+    case_dir: Path, version: str, path: str | None = None
+) -> dict[str, str]:
+    scripts = case_dir / "scripts"
+    scripts.mkdir(parents=True)
     shutil.copy(ROOT / "scripts/dev_setup.ps1", scripts)
-    shutil.copy(ROOT / "pixi.toml", tmp_path)
+    shutil.copy(ROOT / "pixi.toml", case_dir)
     (scripts / "bootstrap_windows_prereqs.ps1").write_text(
         "# Installer boundary: already present.\n", encoding="utf-8"
     )
-    runner = tmp_path / "run.ps1"
+    return {
+        "root": str(case_dir),
+        "version": version,
+        "path": path or os.environ["PATH"],
+    }
+
+
+@pytest.fixture(scope="module")
+def _windows_setup_runs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, subprocess.CompletedProcess[str]]:
+    if shutil.which("pwsh") is None:
+        return {}
+    root = tmp_path_factory.mktemp("dev-setup-windows")
+    cases: dict[str, dict[str, str]] = {}
+    for version in ("0.70.2", "0.82.0", "0.100.0"):
+        cases[f"version:{version}"] = _stage_windows_setup_case(
+            root / f"v-{version}", version
+        )
+    long_dir = root / "long-path"
+    just_dir = long_dir / "just-bin"
+    just_dir.mkdir(parents=True)
+    (just_dir / "just.exe").write_text("", encoding="utf-8")
+    padding = [str(long_dir / f"missing-{i:03d}-{'x' * 20}") for i in range(60)]
+    long_path = os.pathsep.join([*padding, str(just_dir), os.environ["PATH"]])
+    cases["long_path"] = _stage_windows_setup_case(
+        long_dir / "case", "0.82.0", long_path
+    )
+    cases_file = root / "cases.json"
+    results_file = root / "results.json"
+    cases_file.write_text(
+        json.dumps([{"key": key, **spec} for key, spec in cases.items()]),
+        encoding="utf-8",
+    )
+    runner = root / "run-batch.ps1"
     runner.write_text(
-        f"""
-function global:pixi {{
+        """
+param([string]$CasesFile, [string]$ResultsFile)
+$ErrorActionPreference = "Stop"
+$global:MockPixiVersion = ""
+function global:pixi {
     $global:LASTEXITCODE = 0
-    if ($args[0] -eq "--version") {{ "pixi {version}" }}
-    elseif ($args[0] -eq "install") {{ "Environment installation reached" }}
-}}
-function global:git {{ $global:LASTEXITCODE = 0; "test identity" }}
-function global:just {{ $global:LASTEXITCODE = 0; "just 1.0.0" }}
-function global:gh {{ $global:LASTEXITCODE = 0 }}
-function global:copilot {{ $global:LASTEXITCODE = 0 }}
-$env:USERPROFILE = $PSScriptRoot
-& (Join-Path $PSScriptRoot "scripts/dev_setup.ps1") -SkipTests
+    if ($args[0] -eq "--version") { "pixi $($global:MockPixiVersion)" }
+    elseif ($args[0] -eq "install") { "Environment installation reached" }
+}
+function global:git { $global:LASTEXITCODE = 0; "test identity" }
+function global:just { $global:LASTEXITCODE = 0; "just 1.0.0" }
+function global:gh { $global:LASTEXITCODE = 0 }
+function global:copilot { $global:LASTEXITCODE = 0 }
+
+$cases = Get-Content -LiteralPath $CasesFile -Raw | ConvertFrom-Json
+$results = @{}
+$origCwd = (Get-Location).Path
+$origPath = $env:PATH
+$origUserProfile = $env:USERPROFILE
+foreach ($case in $cases) {
+    $global:MockPixiVersion = $case.version
+    $env:USERPROFILE = $case.root
+    $env:PATH = $case.path
+    $global:LASTEXITCODE = 0
+    $rc = 0
+    $stdoutList = [System.Collections.Generic.List[string]]::new()
+    $stderrText = ""
+    try {
+        & (Join-Path $case.root "scripts/dev_setup.ps1") -SkipTests 6>&1 | ForEach-Object { $stdoutList.Add("$_") }
+        if ($global:LASTEXITCODE -and $global:LASTEXITCODE -ne 0) {
+            $rc = [int]$global:LASTEXITCODE
+        }
+    } catch {
+        $rc = 1
+        $stderrText = ($_ | Out-String)
+    } finally {
+        Set-Location -LiteralPath $origCwd
+        $env:PATH = $origPath
+        $env:USERPROFILE = $origUserProfile
+    }
+    $results[$case.key] = @{
+        returncode = $rc
+        stdout = ($stdoutList -join "`n")
+        stderr = $stderrText
+    }
+}
+[System.IO.File]::WriteAllText(
+    $ResultsFile,
+    ($results | ConvertTo-Json -Depth 4),
+    [System.Text.UTF8Encoding]::new($false)
+)
 """,
         encoding="utf-8",
     )
-    return subprocess.run(
-        ["pwsh", "-NoProfile", "-File", str(runner)],
-        env={**os.environ, "PATH": path or os.environ["PATH"]},
+    batch = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-File",
+            str(runner),
+            str(cases_file),
+            str(results_file),
+        ],
+        env=os.environ.copy(),
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=30,
+        timeout=60,
     )
+    assert batch.returncode == 0, batch.stderr
+    raw = json.loads(results_file.read_text(encoding="utf-8"))
+    return {
+        key: subprocess.CompletedProcess(
+            args=["pwsh", "-NoProfile", "-File", str(runner)],
+            returncode=int(entry["returncode"]),
+            stdout=str(entry["stdout"]),
+            stderr=str(entry["stderr"]),
+        )
+        for key, entry in raw.items()
+    }
 
 
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
@@ -233,9 +325,11 @@ $env:USERPROFILE = $PSScriptRoot
     ("version", "accepted"), [("0.70.2", False), ("0.82.0", True), ("0.100.0", True)]
 )
 def test_766_windows_setup_checks_pixi_before_installing(
-    tmp_path: Path, version: str, accepted: bool
+    _windows_setup_runs: dict[str, subprocess.CompletedProcess[str]],
+    version: str,
+    accepted: bool,
 ) -> None:
-    result = _run_windows_setup(tmp_path, version)
+    result = _windows_setup_runs[f"version:{version}"]
     assert (result.returncode == 0) is accepted, result.stderr
     if accepted:
         assert "Setup complete" in result.stdout
@@ -246,14 +340,11 @@ def test_766_windows_setup_checks_pixi_before_installing(
 
 
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
-def test_windows_setup_reads_path_with_platform_separator(tmp_path: Path) -> None:
+def test_windows_setup_reads_path_with_platform_separator(
+    _windows_setup_runs: dict[str, subprocess.CompletedProcess[str]],
+) -> None:
     """A long POSIX PATH was tested as one directory and failed as too long."""
-    just_dir = tmp_path / "just-bin"
-    just_dir.mkdir()
-    (just_dir / "just.exe").write_text("", encoding="utf-8")
-    padding = [str(tmp_path / f"missing-{i:03d}-{'x' * 20}") for i in range(60)]
-    path = os.pathsep.join([*padding, str(just_dir), os.environ["PATH"]])
-    result = _run_windows_setup(tmp_path, "0.82.0", path)
+    result = _windows_setup_runs["long_path"]
     assert result.returncode == 0, result.stderr
     assert "Setup complete" in result.stdout
     assert "Open a new terminal" not in result.stdout

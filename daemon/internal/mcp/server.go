@@ -1148,9 +1148,20 @@ func (h *Handler) runTool(
 				}
 			}()
 
+			var jobID string
+			if jobs.IsAlwaysIsolatedRunOp(matched.Op) {
+				genID, gerr := jobs.GenerateUUIDv4()
+				if gerr != nil {
+					return nil, true, gerr
+				}
+				jobID = genID
+			}
+			origin := &jobs.JobOrigin{Surface: "api"}
 			sub, err := h.cfg.Preflight.PrepareSubmission(ctx, jobs.PrepareRequest{
 				Op:       matched.Op,
 				Params:   args,
+				JobID:    jobID,
+				Origin:   origin,
 				ReadOnly: !h.cfg.AllowJobs,
 				Context:  pctx,
 			})
@@ -1174,15 +1185,17 @@ func (h *Handler) runTool(
 			}
 			leaseTransferred = true
 			snap, err := mgr.Submit(jobs.SubmitRequest{
+				ID:                   jobID,
 				Op:                   sub.Op,
 				Kind:                 sub.Kind,
 				Params:               sub.Params,
 				WriteFolders:         sub.WriteFolders,
+				IsolatedOutdir:       sub.IsolatedOutdir,
 				Card:                 card,
 				ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 				ApprovedOnlineOnly:   approvedKeys,
 				ConversionEvidence:   sub.ConversionEvidence,
-				Origin:               &jobs.JobOrigin{Surface: "api"},
+				Origin:               origin,
 				HeldWorkspaceLease:   wsLease,
 			})
 			if err != nil {

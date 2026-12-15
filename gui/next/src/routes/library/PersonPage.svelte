@@ -388,6 +388,8 @@
         unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")}
         retry={() => history.retry()}
         {calc}
+        {api}
+        {onSubmitted}
       />
     {/if}
     {#if coverageFile}
@@ -398,6 +400,8 @@
         select={selectCoverage}
         {installed}
         {calc}
+        {api}
+        {onSubmitted}
         bind:heading={coverageHeading}
       />
     {/if}

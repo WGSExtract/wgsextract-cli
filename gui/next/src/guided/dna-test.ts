@@ -97,7 +97,7 @@ export type DnaAttempt = { id: string; params: Parameters; options: DnaExportOpt
 export type DnaSubmission = { options: DnaExportOptions } & (
   | ({ state: "pending" | "uncertain" | "checking" | "resend" } & DnaAttempt)
   | { state: "submitted"; id: string; terminal?: TerminalJobStatus }
-  | { state: "rejected"; pathNotAllowed: boolean }
+  | { state: "rejected"; pathNotAllowed: boolean; field?: string; path?: string }
 );
 
 export const isVcf = (path: string) => /\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(path.trim());

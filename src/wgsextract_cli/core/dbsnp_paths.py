@@ -21,6 +21,12 @@ DBSNP_SOURCES: dict[str, tuple[str, str]] = {
         "29b5ddb6f4da121de8fcfd061dc9000c",
     ),
 }
+DBSNP_SIZES: dict[str, int] = {
+    DBSNP_SOURCES["hg38"][0]: 1_592_589_437,
+    f"{DBSNP_SOURCES['hg38'][0]}.tbi": 2_253_549,
+    DBSNP_SOURCES["hg19"][0]: 1_609_584_294,
+    f"{DBSNP_SOURCES['hg19'][0]}.tbi": 2_251_071,
+}
 
 
 def _require_build(build: str) -> str:

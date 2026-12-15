@@ -51,6 +51,7 @@
     lineage,
     quickFix,
     openViewer,
+    disconnected,
   }: {
     people: Person[];
     unassigned?: GenomeFile[];
@@ -66,6 +67,7 @@
     lineage?: (person: Person, line: "y" | "mt") => LineageSummary | undefined;
     quickFix?: QuickFix;
     openViewer?: OpenViewer;
+    disconnected?: boolean;
   } = $props();
 
   const filterId = $props.id();
@@ -450,12 +452,13 @@
                       job={row.work}
                       person={person.name}
                       showProgress={progressOwners.people.get(row.work.id) === person.id}
+                      {disconnected}
                     />
                   {/if}
                   {#if row.attentionJob}
                     <div class="person-failed-job">
                       <Status tone="failed">{message("next.library.summary.jobAttention")}</Status>
-                      <JobProgress job={row.attentionJob} person={person.name} />
+                      <JobProgress job={row.attentionJob} person={person.name} {disconnected} />
                     </div>
                   {/if}
                   {#if row.fixes.length > 0}
@@ -474,6 +477,7 @@
                       canEdit={!!unlist}
                       showWork={false}
                       showDna={false}
+                      {disconnected}
                     />
                   </div>
                 </div>
@@ -511,7 +515,7 @@
                   {@render lineageBadges(person)}
                   <div class="person-action">
                     {#if summary.work && summary.attentionJob}
-                      <JobProgress job={summary.attentionJob} person={person.name} />
+                      <JobProgress job={summary.attentionJob} person={person.name} {disconnected} />
                     {/if}
                     <PersonAction
                       {person}
@@ -522,6 +526,7 @@
                       {review}
                       {quickFix}
                       canEdit={!!unlist}
+                      {disconnected}
                     />
                   </div>
                 </div>

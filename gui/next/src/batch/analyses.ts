@@ -118,7 +118,12 @@ function sourceProblem(analysis: Analysis, file: GenomeFile, path: string) {
   const yBlocked = yDnaEligibility(analysis.op, file).blocked;
   if (yBlocked) return yBlocked;
   if (file.readiness?.variant_problem) return file.readiness.variant_problem;
-  if (analysis.needsIndex && isAlignment(path) && file.readiness?.index === "missing") return t.needsIndex;
+  if (
+    analysis.needsIndex &&
+    isAlignment(path) &&
+    (file.readiness?.index === "missing" || file.readiness?.index === "stale")
+  )
+    return t.needsIndex;
 }
 
 export function currentAnalysisSource(analysis: Analysis, person: Person, item: BatchItem) {
@@ -182,7 +187,7 @@ export function analysisItem(analysis: Analysis, { person, source, warning }: An
     id: `${analysis.op}:${person.id}:${source.file.id}`,
     sourceKey: repairKey(source.file),
     label: source.name,
-    person: { id: person.id, name: person.name },
+    person: { id: person.id, name: person.name, ...(person.avatar ? { avatar: person.avatar } : {}) },
     warning,
     resultHref: analysis.resultHref,
     eligibility: { kind: "eligible", op: analysis.op, params, creates: analysis.title },

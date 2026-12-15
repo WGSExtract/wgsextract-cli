@@ -7,7 +7,7 @@
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
   import { numberReported, stageLabel, type Step } from "./details.ts";
-  import { bytes, duration, jobHref, percent, time } from "./format.ts";
+  import { bytes, duration, jobHref, percent, time, transferRate } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
@@ -30,6 +30,7 @@
     locked,
     rerunLocked,
     stale,
+    showTime = true,
     demo,
     stop,
     rerun,
@@ -47,6 +48,7 @@
     locked: boolean;
     rerunLocked: boolean;
     stale: boolean;
+    showTime?: boolean;
     demo: boolean;
     stop: () => void;
     rerun: (resume: boolean, review?: boolean) => void;
@@ -116,7 +118,13 @@
         parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
       />
     </div>
-    <span class="job-muted">
+    <span class="job-row job-muted">
+      {#if !running && showTime}
+        {@const cardTimestamp = [job.finished, job.started, job.created].find((entry) =>
+          Boolean(entry && Number.isFinite(Date.parse(entry)))
+        )}
+        {#if cardTimestamp}<time datetime={cardTimestamp}>{time(cardTimestamp, true)}</time>{/if}
+      {/if}
       <Status
         tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}
       >
@@ -160,6 +168,9 @@
           </span>
         {:else if progressMessage}
           <span>{progressMessage}</span>
+        {/if}
+        {#if running && !stale && numberReported(progress?.bytes_per_second) && progress.bytes_per_second > 0}
+          <span>{transferRate(progress.bytes_per_second)}</span>
         {/if}
         {#if measuredStep === undefined && value !== undefined && progress?.fraction_scope !== "job"}
           <span>{text.stepPercent(percent(value))}</span>

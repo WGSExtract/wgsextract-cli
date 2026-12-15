@@ -8,6 +8,8 @@ import {
   formatBuildAge,
   formatBuildDatetime,
   formatDevBuildLabel,
+  formatDevBuildLeft,
+  formatDevBuildRight,
   formatDevBuildTooltip,
   type DevBuildInfo,
 } from "../src/dev-build-bar.ts";
@@ -57,7 +59,7 @@ test("formatBuildAge covers seconds, minutes, hours, days, future clock skew, an
   assert.equal(formatBuildAge(builtAt, Number.NaN), "unknown");
 });
 
-test("formatDevBuildLabel and formatDevBuildTooltip follow the branch - sha - datetime - age contract", () => {
+test("formatDevBuildLeft, formatDevBuildRight, formatDevBuildLabel, and formatDevBuildTooltip follow the split left/right contract", () => {
   const info: DevBuildInfo = {
     branch: "topic/gui-dev-build-bar",
     sha: "5de7ef49f0123456789abcdef0123456789abcde",
@@ -66,13 +68,16 @@ test("formatDevBuildLabel and formatDevBuildTooltip follow the branch - sha - da
   };
   const nowMs = Date.parse("2026-12-15T07:10:00.000Z");
 
+  assert.equal(formatDevBuildLeft(info), "topic/gui-dev-build-bar - 5de7ef49f");
+  assert.equal(formatDevBuildRight(info, nowMs, "UTC"), "2h 15m ago - 2026-12-15 04:55 UTC");
+  assert.equal(formatDevBuildRight(info, nowMs, "America/Los_Angeles"), "2h 15m ago - 2026-12-14 20:55 PST");
   assert.equal(
     formatDevBuildLabel(info, nowMs, "UTC"),
-    "topic/gui-dev-build-bar - 5de7ef49f - 2026-12-15 04:55 UTC - 2h 15m ago"
+    "topic/gui-dev-build-bar - 5de7ef49f - 2h 15m ago - 2026-12-15 04:55 UTC"
   );
   assert.equal(
     formatDevBuildLabel(info, nowMs, "America/Los_Angeles"),
-    "topic/gui-dev-build-bar - 5de7ef49f - 2026-12-14 20:55 PST - 2h 15m ago"
+    "topic/gui-dev-build-bar - 5de7ef49f - 2h 15m ago - 2026-12-14 20:55 PST"
   );
   assert.equal(
     formatDevBuildTooltip(info),

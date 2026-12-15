@@ -1,11 +1,17 @@
 <script lang="ts">
+  import Avatar from "../components/Avatar.svelte";
+  import type { Person } from "../library.ts";
   import { formatNumber, message } from "../locale.ts";
   import type { RelatednessSample } from "./relatedness.ts";
 
   let {
     checks,
   }: {
-    checks: (RelatednessSample & { name?: string; recorded?: RelatednessSample["recordedSex"] })[];
+    checks: (RelatednessSample & {
+      name?: string;
+      person?: Pick<Person, "id" | "name" | "avatar">;
+      recorded?: RelatednessSample["recordedSex"];
+    })[];
   } = $props();
   const hasAncestry = $derived(checks.some(({ population }) => population));
   const title = $derived(message("next.relatedness.sampleChecks"));
@@ -52,8 +58,13 @@
       {#each checks as sample (sample.id)}
         <tr>
           <th scope="row">
-            {sample.name ?? sample.id}
-            {#if sample.name && sample.name !== sample.id}<small>{sample.id}</small>{/if}
+            <span class="sample-cell">
+              {#if sample.person}<Avatar person={sample.person} size={64} class="sample-avatar" />{/if}
+              <span>
+                {sample.name ?? sample.id}
+                {#if sample.name && sample.name !== sample.id}<small>{sample.id}</small>{/if}
+              </span>
+            </span>
           </th>
           <td>{sexLabel(sample.sex)}</td>
           <td>
@@ -97,6 +108,17 @@
     color: var(--c-text);
     min-inline-size: 10rem;
     overflow-wrap: break-word;
+  }
+  .sample-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sample-cell :global(.sample-avatar) {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: 650;
   }
   .data-table {
     min-inline-size: 36rem;

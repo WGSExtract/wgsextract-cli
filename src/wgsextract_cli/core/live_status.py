@@ -220,9 +220,21 @@ def detail(text: str) -> None:
 
 
 def show_progress(event: "ProgressEvent") -> None:
-    """Render an API progress event: a heartbeat's count becomes the step's
-    detail; the last finished contig stays on the line until the next."""
+    """Render an API progress event: a heartbeat's count or download
+    progress becomes the step's detail; the last finished contig stays on the
+    line until the next."""
     if event.stage == "heartbeat":
         detail(event.message)
+    elif event.stage == "download":
+        from wgsextract_cli.core.download_progress import format_download_progress
+
+        detail(
+            format_download_progress(
+                event.bytes_done,
+                event.bytes_total,
+                event.bytes_per_second,
+                label=event.message,
+            )
+        )
     elif event.stage == "contig" and _active is not None:
         _active.overall = event.message

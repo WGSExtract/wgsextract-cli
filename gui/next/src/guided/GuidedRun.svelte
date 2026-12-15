@@ -141,7 +141,12 @@
         requestKey,
         !(cause instanceof RequestError) || cause.status >= 500
           ? { state: "uncertain" }
-          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed" }
+          : {
+              state: "rejected",
+              pathNotAllowed: cause.code === "path_not_allowed",
+              ...(cause.field ? { field: cause.field } : {}),
+              ...(cause.path ? { path: cause.path } : {}),
+            }
       );
     }
   }
@@ -200,12 +205,18 @@
   {:else if run?.state === "rejected"}
     <FailureNotice
       diagnostic={run.pathNotAllowed
-        ? { code: "path_not_allowed", message: message("next.ui.guided.guidedRun.the-input-or-output-is-outside") }
+        ? {
+            code: "path_not_allowed",
+            message: message("next.ui.guided.guidedRun.the-input-or-output-is-outside"),
+            ...(run.field ? { field: run.field } : {}),
+            ...(run.path ? { path: run.path } : {}),
+          }
         : undefined}
       fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
       {op}
       inline
       announce="alert"
+      onFolderAllowed={() => preflight.recheck()}
     />
   {/if}
 {/snippet}

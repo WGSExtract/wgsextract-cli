@@ -11,10 +11,11 @@
   import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
+  import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { text } from "../../strings.ts";
   import { taskHref } from "../../tasks/routes.ts";
   import { lineageEvidence } from "./model.ts";
-  import { bestAdmixtureSource, bestLineageSource } from "./person-calc.ts";
+  import { bestAdmixtureSource, bestLineageSource, type PersonCalcOp } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
 
@@ -27,6 +28,8 @@
     unavailable,
     retry,
     calc,
+    api,
+    onSubmitted,
   }: {
     person: Person;
     sources: GenomeFile[];
@@ -36,6 +39,8 @@
     unavailable: boolean;
     retry: () => void;
     calc?: PersonCalcRunner;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
   } = $props();
   const { remote } = desktopLocation();
   const proportions = $derived(results.find(({ job }) => job.op === "ancestry/admixture"));
@@ -56,6 +61,25 @@
     calc ? calc.stateFor("ancestry/admixture", person.id, admixtureSource?.path) : undefined
   );
   const canRunAdmixture = $derived(Boolean(calc && !remote() && admixtureSource?.path));
+
+  /** Bind callbacks to an immutable snapshot of person + op + source so switching
+   *  people or files mid-flight never attributes a receipt or retry to the wrong context. */
+  function boundCalcCallbacks(op: PersonCalcOp, sourcePath: string | undefined) {
+    const launchPersonId = person.id;
+    const launchPersonName = person.name;
+    const launchSource = sourcePath;
+    return {
+      onStarted: (id: string) => calc?.trackSubmitted(op, launchPersonId, id, launchSource),
+      onRetry: (onlineOnly?: OnlineOnlyApproval) => {
+        if (!launchSource) return;
+        void calc?.launch(op, launchPersonId, launchSource, {
+          onlineOnly,
+          expectedPersonId: launchPersonId,
+          origin: { surface: "person", people: [launchPersonName] },
+        });
+      },
+    };
+  }
 </script>
 
 <section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
@@ -126,16 +150,23 @@
               {#if evidence}<small>{evidence}</small>{/if}
               <LineageExternalLinks op={line.op} {metrics} />
               {#if lineState && (lineState.starting || lineState.jobId || lineState.error)}
-                <PersonCalcStatus
-                  op={line.op}
-                  starting={lineState.starting}
-                  job={lineState.job}
-                  jobId={lineState.jobId}
-                  progress={lineState.progress}
-                  error={lineState.error}
-                  optionsHref={lineOptionsHref}
-                  compact
-                />
+                {@const handlers = boundCalcCallbacks(line.op, lineSource?.path)}
+                {#key `${person.id}:${line.op}:${lineSource?.path ?? ""}`}
+                  <PersonCalcStatus
+                    op={line.op}
+                    starting={lineState.starting}
+                    job={lineState.job}
+                    jobId={lineState.jobId}
+                    progress={lineState.progress}
+                    error={lineState.error}
+                    optionsHref={lineOptionsHref}
+                    {api}
+                    onStarted={handlers.onStarted}
+                    onRetry={handlers.onRetry}
+                    onRepairSubmitted={onSubmitted}
+                    compact
+                  />
+                {/key}
               {/if}
             </dd>
           {:else if line.key === "y" && yBlocked}
@@ -169,7 +200,19 @@
                 </div>
               {/if}
               {#if lineState?.error}
-                <PersonCalcStatus op={line.op} error={lineState.error} optionsHref={lineOptionsHref} compact />
+                {@const handlers = boundCalcCallbacks(line.op, lineSource.path)}
+                {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
+                  <PersonCalcStatus
+                    op={line.op}
+                    error={lineState.error}
+                    optionsHref={lineOptionsHref}
+                    {api}
+                    onStarted={handlers.onStarted}
+                    onRetry={handlers.onRetry}
+                    onRepairSubmitted={onSubmitted}
+                    compact
+                  />
+                {/key}
               {/if}
             </dd>
           {:else}
@@ -248,15 +291,22 @@
       </p>
     {/if}
     {#if admixtureState && (admixtureState.starting || admixtureState.jobId || admixtureState.error)}
-      <PersonCalcStatus
-        op="ancestry/admixture"
-        starting={admixtureState.starting}
-        job={admixtureState.job}
-        jobId={admixtureState.jobId}
-        progress={admixtureState.progress}
-        error={admixtureState.error}
-        optionsHref={admixtureOptionsHref}
-      />
+      {@const handlers = boundCalcCallbacks("ancestry/admixture", admixtureSource?.path)}
+      {#key `${person.id}:ancestry/admixture:${admixtureSource?.path ?? ""}`}
+        <PersonCalcStatus
+          op="ancestry/admixture"
+          starting={admixtureState.starting}
+          job={admixtureState.job}
+          jobId={admixtureState.jobId}
+          progress={admixtureState.progress}
+          error={admixtureState.error}
+          optionsHref={admixtureOptionsHref}
+          {api}
+          onStarted={handlers.onStarted}
+          onRetry={handlers.onRetry}
+          onRepairSubmitted={onSubmitted}
+        />
+      {/key}
     {/if}
     {#if unavailable}<button type="button" class="quiet" onclick={retry}>
         {message("next.ui.routes.personAncestry.check-saved-results-again")}

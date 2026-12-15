@@ -8,8 +8,7 @@
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
-
-  type Action = "view" | "download" | "open" | "reveal" | "viewer" | "save";
+  import { extractFileActionError, resolveArtifactActions, type ArtifactAction as Action } from "./artifact-actions.ts";
   let {
     name,
     target,
@@ -39,19 +38,24 @@
     menuLabel?: string;
     extraMenu?: Snippet<[close: () => void]>;
   } = $props();
-  const { remote, installed } = desktopLocation();
+  const { remote, localDesktop, installed } = desktopLocation();
   const local = $derived(!remote());
-  const nativeSave = $derived(local && desktopWebview());
-  const actions = $derived<Action[]>([
-    ...(local && nativeOpen && (openFirst || nativeSave) ? (["open"] as const) : []),
-    ...(nativeSave && !nativeOpen && reveal ? (["reveal"] as const) : []),
-    ...(read || (viewable && !nativeSave) ? (["view"] as const) : []),
-    "download",
-    ...(installed && local && !nativeSave ? (["save"] as const) : []),
-    ...(local && nativeOpen && !openFirst && !nativeSave ? (["open"] as const) : []),
-    ...(local && reveal && (!nativeSave || nativeOpen) ? (["reveal"] as const) : []),
-    ...(local && viewer ? (["viewer"] as const) : []),
-  ]);
+  const canHostShell = $derived(localDesktop());
+  const nativeSave = $derived(canHostShell && desktopWebview());
+  const actions = $derived<Action[]>(
+    resolveArtifactActions({
+      local,
+      localDesktop: canHostShell,
+      installed,
+      nativeSave,
+      nativeOpen,
+      openFirst,
+      reveal,
+      viewable,
+      hasRead: Boolean(read),
+      hasViewer: Boolean(viewer),
+    })
+  );
   const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye, save: Download };
   const labels = {
     view: "next.files.view",
@@ -66,6 +70,7 @@
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
   let error = $state(false);
+  let errorText = $state<string>();
   let conflict = $state<"save_destination_not_file" | "save_destination_exists">();
   let savePicker = $state<{ open: (filename?: string) => void }>();
   let saveFile = $state<{ name: string; target: string }>();
@@ -73,13 +78,16 @@
   async function saveToFolder(output: { folder: Location; filename: string }) {
     if (!saveFile || !local || working) return;
     working = true;
+    error = false;
+    errorText = undefined;
+    conflict = undefined;
     try {
       const response = await desktopFetch(`/api/next/files/${saveFile.target}/save`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(output),
       });
-      if (!response.ok) await saveProblem(response);
+      if (!response.ok) await readFailure(response, true);
       await response.body?.cancel();
     } catch {
       error = true;
@@ -88,12 +96,18 @@
     }
   }
 
-  async function saveProblem(response: Response) {
+  async function readFailure(response: Response, checkConflict: boolean) {
     const body: unknown = await response.json().catch(() => undefined);
-    if (isRecord(body) && (body.code === "save_destination_not_file" || body.code === "save_destination_exists")) {
+    if (
+      checkConflict &&
+      isRecord(body) &&
+      (body.code === "save_destination_not_file" || body.code === "save_destination_exists")
+    ) {
       conflict = body.code;
+    } else {
+      errorText = extractFileActionError(body);
     }
-    throw new Error("File save failed");
+    throw new Error("File action failed");
   }
 
   function closeMenu() {
@@ -111,13 +125,18 @@
   }
 
   async function act(action: Action, opener: HTMLButtonElement, file = { name, target }) {
-    if (working || (!local && (action === "open" || action === "reveal" || action === "viewer" || action === "save")))
+    if (
+      working ||
+      (!local && (action === "viewer" || action === "save")) ||
+      (!canHostShell && (action === "open" || action === "reveal"))
+    )
       return;
     if (details?.open) {
       details.open = false;
       details.querySelector("summary")?.focus();
     }
     error = false;
+    errorText = undefined;
     conflict = undefined;
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
@@ -134,8 +153,7 @@
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) {
-        if (save && response.status === 409) await saveProblem(response);
-        throw new Error("File action failed");
+        await readFailure(response, save && response.status === 409);
       }
       if (save) {
         const body: unknown = await response.json();
@@ -209,13 +227,11 @@
     </details>
   {/if}
   {#if error}<small role="alert">
-      {message(
-        conflict === "save_destination_exists"
-          ? "next.files.saveExists"
-          : conflict
-            ? "next.files.saveNotAFile"
-            : "next.files.actionFailed"
-      )}
+      {conflict === "save_destination_exists"
+        ? message("next.files.saveExists")
+        : conflict
+          ? message("next.files.saveNotAFile")
+          : (errorText ?? message("next.files.actionFailed"))}
     </small>{/if}
 </span>
 

@@ -1,6 +1,7 @@
 """Guard the lazy API-to-runner boundary and independent parameter specs."""
 
 import ast
+import functools
 import inspect
 import pickle
 import subprocess
@@ -22,19 +23,29 @@ FACADES = {
 EXPORTS = {f"{API_PACKAGE}._public", f"{API_PACKAGE}._exports"}
 
 
-def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
-    pending: list[ast.AST] = [
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    ]
+@functools.cache
+def _parsed_imports(
+    path: Path,
+) -> tuple[tuple[tuple[int, str, bool], ...], tuple[tuple[int, str, bool], ...]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = ".".join(path.parent.relative_to(SOURCE).parts)
+    eager: list[tuple[int, str, bool]] = []
+    all_imports: list[tuple[int, str, bool]] = []
+    pending: list[tuple[ast.AST, bool]] = [(tree, False)]
     while pending:
-        node = pending.pop()
-        if eager_only and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        node, in_function = pending.pop()
+        node_type = type(node)
+        if node_type is ast.FunctionDef or node_type is ast.AsyncFunctionDef:
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, True))
             continue
-        if isinstance(node, ast.Import):
+        if node_type is ast.Import:
             for alias in node.names:
-                yield node.lineno, alias.name, alias.name == API_PACKAGE
-        elif isinstance(node, ast.ImportFrom):
+                entry = (node.lineno, alias.name, alias.name == API_PACKAGE)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
+        elif node_type is ast.ImportFrom:
             module = resolve_name("." * node.level + (node.module or ""), package)
             for alias in node.names:
                 target = f"{module}.{alias.name}"
@@ -42,9 +53,19 @@ def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]
                     module == API_PACKAGE
                     and (not alias.name.startswith("_") or alias.name == "__all__")
                 )
-                yield node.lineno, target, flat_api
+                entry = (node.lineno, target, flat_api)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
         else:
-            pending.extend(ast.iter_child_nodes(node))
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, in_function))
+    return tuple(eager), tuple(all_imports)
+
+
+def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
+    eager, all_imports = _parsed_imports(path)
+    return iter(eager if eager_only else all_imports)
 
 
 def _forbidden(

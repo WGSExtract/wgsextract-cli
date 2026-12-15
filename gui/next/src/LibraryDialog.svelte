@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import Avatar from "./components/Avatar.svelte";
   import {
     changeVisibility,
     createPerson,
@@ -176,7 +177,8 @@
   }}
 >
   <form onsubmit={submit} aria-busy={saving}>
-    <header>
+    <header class="dialog-header">
+      {#if action.kind === "person"}<Avatar person={action.person} size={64} class="dialog-avatar" />{/if}
       <h2 tabindex="-1" bind:this={confirmTitle} id="library-dialog-title">{title}</h2>
     </header>
     <div class="library-dialog-body">
@@ -276,3 +278,17 @@
     </footer>
   </form>
 </dialog>
+
+<style>
+  .dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .dialog-header :global(.dialog-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
+</style>

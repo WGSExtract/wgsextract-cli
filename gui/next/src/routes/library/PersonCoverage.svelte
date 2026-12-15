@@ -3,6 +3,7 @@
   import CoverageFacts from "../../coverage/CoverageFacts.svelte";
   import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
   import { desktopLocation } from "../../desktop-location.ts";
+  import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref, bytes } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
@@ -19,6 +20,8 @@
     select,
     installed = false,
     calc,
+    api,
+    onSubmitted,
     heading = $bindable(),
   }: {
     files: GenomeFile[];
@@ -27,6 +30,8 @@
     select: (id: string) => void;
     installed?: boolean;
     calc?: PersonCalcRunner;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
     heading?: HTMLHeadingElement;
   } = $props();
   const { remote } = desktopLocation();
@@ -46,6 +51,22 @@
     const names = measuredChromosomes(coverage?.chromosomes ?? []).map(({ name }) => name.replace(/^chr/i, ""));
     return names.includes("X") && names.includes("Y") && names.some((name) => /^\d+$/.test(name));
   });
+
+  function boundCoverageCallbacks(boundScopeKey: string, boundSource: string | undefined) {
+    const launchPersonId = person.id;
+    const launchPersonName = person.name;
+    return {
+      onStarted: (id: string) => calc?.trackSubmitted("info/calculate-coverage", boundScopeKey, id, boundSource),
+      onRetry: (onlineOnly?: OnlineOnlyApproval) => {
+        if (!boundSource) return;
+        void calc?.launch("info/calculate-coverage", boundScopeKey, boundSource, {
+          onlineOnly,
+          expectedPersonId: launchPersonId,
+          origin: { surface: "person", people: [launchPersonName] },
+        });
+      },
+    };
+  }
 </script>
 
 <section class="person-section" id="person-coverage" aria-labelledby="person-coverage-heading">
@@ -97,15 +118,22 @@
       {/if}
     </div>
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
-      <PersonCalcStatus
-        op="info/calculate-coverage"
-        starting={calcState.starting}
-        job={calcState.job}
-        jobId={calcState.jobId}
-        progress={calcState.progress}
-        error={calcState.error}
-        {optionsHref}
-      />
+      {@const handlers = boundCoverageCallbacks(scopeKey, file.path)}
+      {#key `${person.id}:info/calculate-coverage:${file.id}:${file.path ?? ""}`}
+        <PersonCalcStatus
+          op="info/calculate-coverage"
+          starting={calcState.starting}
+          job={calcState.job}
+          jobId={calcState.jobId}
+          progress={calcState.progress}
+          error={calcState.error}
+          {optionsHref}
+          {api}
+          onStarted={handlers.onStarted}
+          onRetry={handlers.onRetry}
+          onRepairSubmitted={onSubmitted}
+        />
+      {/key}
     {/if}
     <CoverageFacts
       summary={coverage}

@@ -120,9 +120,9 @@
   .update-popover {
     inset-inline-start: 16px;
     inset-inline-end: 16px;
-    bottom: 16px;
+    bottom: calc(16px + var(--dev-build-bar-height, 0px));
     width: auto;
-    max-height: calc(100vh - 32px);
+    max-height: calc(100vh - 32px - var(--dev-build-bar-height, 0px));
   }
 
   .update-popover::before {
@@ -131,7 +131,7 @@
 
   .detail-shell {
     height: auto;
-    min-height: 100vh;
+    min-height: calc(100vh - var(--dev-build-bar-height, 0px));
     grid-template-rows: auto minmax(320px, auto) minmax(220px, 32vh);
   }
 

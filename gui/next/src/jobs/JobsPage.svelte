@@ -26,7 +26,7 @@
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
   import HistoryRemoveDialog from "./HistoryRemoveDialog.svelte";
-  import { jobHref, time } from "./format.ts";
+  import { jobHref, jobTimestamp, time } from "./format.ts";
   import { plainFailure } from "./failure-advice.ts";
   import JobCard from "./JobCard.svelte";
   import JobIdentity from "./JobIdentity.svelte";
@@ -356,7 +356,7 @@
   {/if}
 {/snippet}
 
-{#snippet workCard(job: Job, inAttention = false)}
+{#snippet workCard(job: Job, inAttention = false, showTime = true)}
   {@const subject = subjectFor(job)}
   <JobCard
     {job}
@@ -369,6 +369,7 @@
     {demo}
     {store}
     stale={store.disconnected}
+    {showTime}
     locked={busy || store.disconnected || remote()}
     rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}
@@ -535,6 +536,7 @@
                 {@const subject = subjectFor(job)}
                 {@const inputs = inputLabel(subject.paths, job.batch_member, nameFor)}
                 {@const attentionJob = job.status === "failed" || job.status === "interrupted"}
+                {@const timestamp = jobTimestamp(job)}
                 <li class="sheet-row">
                   {#if canRemoveHistory}
                     <input
@@ -573,8 +575,8 @@
                   {#if retry}<a class="job-button" href={jobHref(retry)}>
                       {uiText("next.ui.jobs.jobsPage.view-new-job")}
                     </a>{/if}
-                  {#if job.finished}<time class="job-muted" datetime={job.finished}>
-                      {time(job.finished, true)}
+                  {#if timestamp}<time class="job-muted" datetime={timestamp}>
+                      {time(timestamp, true)}
                     </time>{/if}
                   {#if canRemoveHistory}
                     <button
@@ -605,7 +607,7 @@
                       }}
                     >
                       <summary>{uiText("next.ui.jobs.jobsPage.recovery-options")}</summary>
-                      {#if openedRecovery.has(job.id)}{@render workCard(job)}{/if}
+                      {#if openedRecovery.has(job.id)}{@render workCard(job, false, false)}{/if}
                     </details>
                   {/if}
                 </li>
@@ -647,15 +649,16 @@
                 {#each probes as job (job.id)}
                   {@const subject = subjectFor(job)}
                   {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
+                  {@const timestamp = jobTimestamp(job)}
                   <li class="sheet-row">
                     <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
                     <div class="sheet-row-main">
                       <strong>{titleFor(job)}</strong>
                       <div class="job-muted">{statusLabel[job.status]}</div>
                     </div>
-                    {#if job.finished || job.created}
-                      <time class="job-muted" datetime={job.finished ?? job.created}>
-                        {time(job.finished ?? job.created, true)}
+                    {#if timestamp}
+                      <time class="job-muted" datetime={timestamp}>
+                        {time(timestamp, true)}
                       </time>
                     {/if}
                     <a

@@ -3,6 +3,7 @@ contigs (GRCh38 chrY_KI270740v1_random), as WGS Extract v4's Y and Y+MT BAMs
 did; the default primary scope keeps chrY (and chrM) only."""
 
 import json
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -10,10 +11,39 @@ import pytest
 
 from tests.cli_helpers import run_cli
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_BAM_CACHE_DIR: Path | None = None
+_BAM_TEMPLATES: dict[tuple[str, ...], Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _bam_template_store(tmp_path_factory: pytest.TempPathFactory):
+    global _BAM_CACHE_DIR
+    _BAM_CACHE_DIR = tmp_path_factory.mktemp("y-contigs-bam-cache")
+    _BAM_TEMPLATES.clear()
+    yield
+    _BAM_TEMPLATES.clear()
+    _BAM_CACHE_DIR = None
+
+
+def _cached_sam_to_bam(lines: list[str], dest: Path) -> str:
+    if _BAM_CACHE_DIR is None:
+        return sam_to_bam(lines, dest)
+    key = tuple(lines)
+    template = _BAM_TEMPLATES.get(key)
+    if template is None:
+        template = _BAM_CACHE_DIR / f"template_{len(_BAM_TEMPLATES)}.bam"
+        sam_to_bam(lines, template)
+        _BAM_TEMPLATES[key] = template
+    shutil.copy2(template, dest)
+    shutil.copy2(Path(f"{template}.bai"), Path(f"{dest}.bai"))
+    return str(dest)
+
 
 KI_MD5 = "69e42252aead509bf56f1ea6fda91405"
 # Names per dictionary: UCSC hg38, Ensembl/GATK GRCh38, RefSeq GRCh38.
@@ -72,7 +102,7 @@ def _bam(tmp_path, names, **header):
     lines = _header(names, **header) + _reads(
         names, header.get("unplaced", "chrUn_KI270302v1")
     )
-    return sam_to_bam(lines, tmp_path / "sample.bam")
+    return _cached_sam_to_bam(lines, tmp_path / "sample.bam")
 
 
 def _records(bam) -> Counter:
@@ -132,12 +162,18 @@ def test_1184_scopes_keep_exact_records_once_in_header_order(tmp_path, command, 
     assert [Path(o.path) for o in result.outputs] == [out]
     # Every record on the chosen contigs (secondary, supplementary and
     # placed-unmapped included) exactly once; none from elsewhere.
-    assert _records(out) == _expected(bam, contigs)
+    out_lines = run_command(
+        ["samtools", "view", str(out)], capture_output=True
+    ).stdout.splitlines()
+    out_records = Counter(
+        (row[0], int(row[1]), row[2])
+        for row in (line.split("\t") for line in out_lines)
+    )
+    assert out_records == _expected(bam, contigs)
     if scope == "primary":
-        assert not {r for r in _records(out) if r[2] == "chrY_KI270740v1_random"}
+        assert not {r for r in out_records if r[2] == "chrY_KI270740v1_random"}
     # Coordinate-sorted by the header's order, so the index takes it.
-    order = run_command(["samtools", "view", str(out)], capture_output=True).stdout
-    seen = list(dict.fromkeys(line.split("\t")[2] for line in order.splitlines()))
+    seen = list(dict.fromkeys(line.split("\t")[2] for line in out_lines))
     assert seen == contigs
     assert Path(f"{out}.bai").exists()
     assert result.outputs[0].metrics["contigs"] == ",".join(contigs)
@@ -233,19 +269,33 @@ def test_1184_scope_conflicts_are_usage_errors(tmp_path, fields, error):
 @pytest.fixture(scope="module")
 def chromosome_scale_ref(tmp_path_factory):
     """A GRCh38-length reference of A's for chrY and the Y random contig
-    (written in chunks, once per module), and one without the random contig."""
+    (written in binary LF chunks, once per module), and one without the random contig."""
     tmp_path = tmp_path_factory.mktemp("refs")
+    line_len = 100_000
+    line_block = b"A" * line_len + b"\n"
 
-    def write(path, contigs):
-        with open(path, "w", encoding="utf-8") as fasta:
+    def write(path: Path, contigs: list[tuple[str, int]]) -> str:
+        offset = 0
+        fai_lines: list[bytes] = []
+        with path.open("wb") as fasta:
             for name, length in contigs:
-                fasta.write(f">{name}\n")
-                chunk = "A" * 60 + "\n"
-                for _ in range(length // 60):
-                    fasta.write(chunk)
-                if length % 60:
-                    fasta.write("A" * (length % 60) + "\n")
-        run_command(["samtools", "faidx", str(path)])
+                header = f">{name}\n".encode("ascii")
+                fasta.write(header)
+                offset += len(header)
+                line_bases = min(length, line_len)
+                fai_lines.append(
+                    f"{name}\t{length}\t{offset}\t{line_bases}\t{line_bases + 1}\n".encode(
+                        "ascii"
+                    )
+                )
+                full_lines, tail = divmod(length, line_len)
+                for _ in range(full_lines):
+                    fasta.write(line_block)
+                offset += full_lines * (line_len + 1)
+                if tail:
+                    fasta.write(b"A" * tail + b"\n")
+                    offset += tail + 1
+        Path(f"{path}.fai").write_bytes(b"".join(fai_lines))
         return str(path)
 
     full = [
@@ -278,7 +328,7 @@ def _snp_bam(tmp_path: Path, sample: str | None = None) -> str:
         for c in ("chrY", "chrY_KI270740v1_random")
         for s in range(251, 300, 4)
     ]
-    return sam_to_bam(header + reads, tmp_path / "snp.bam")
+    return _cached_sam_to_bam(header + reads, tmp_path / "snp.bam")
 
 
 def test_1184_associated_region_calls_on_the_y_random_contig(

@@ -7,7 +7,7 @@ const files = [
   "base", "viewer-shell", "theme-and-focus", "sidebar", "update", "detail-shell",
   "setup-banner", "pane-resizers", "page-and-cards", "setup-status", "sections-and-controls",
   "tables", "actions", "icons-and-feedback", "jobs-and-terminal", "results", "sidebar-toggle",
-  "dialogs", "utilities", "responsive", "workspace-dialog", "gene-page", "library-list",
+  "dialogs", "utilities", "responsive", "workspace-dialog", "gene-page", "library-list", "dev-build-bar",
 ].map((name) => `${name}.css`);
 
 export function buildStyles() {

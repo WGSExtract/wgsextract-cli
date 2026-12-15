@@ -61,7 +61,7 @@ from .transport import Diagnostic, JobInputs
 
 DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
 
-# Guided jobs use private run directories even when Settings chooses the root.
+# Guided and person-page jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
     "bam/to-cram": "convert",
     "bam/to-bam": "convert",
@@ -70,12 +70,56 @@ _GUIDED_RUN_PREFIXES = {
     "bam/to-ubam": "convert",
     "reads/subset": "convert",
     "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/dfasta": "dfasta",
 }
+
+# Operations that write fixed (non-sample-stemmed) report filenames inside outdir
+# (such as haplogrep_results.txt, yleaf/hg_prediction.hg, ystr/run.json, relate.html)
+# or produce per-person saved report artifacts whose disk fingerprints are verified by
+# /v1/jobs?source=... . Isolate each server run under <prefix>-<job_id> whenever the
+# caller omits an explicit outdir, regardless of submission surface.
+ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
+    "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
+    "lineage/y": "ancestry",
+    "lineage/mt": "ancestry",
+    "lineage/y-str": "ancestry",
+}
+
+
+def isolated_outdir_parent_and_prefix(
+    op_name: str, outdir: str
+) -> tuple[Path, str] | None:
+    """Given an ``outdir`` already recorded as server-isolated (``isolated_outdir=True``),
+    return ``(root, prefix)`` so a fresh rerun can allocate ``root / f"{prefix}-{new_id}"``
+    even when the job being rerun was itself a step-resume of an earlier job ID."""
+    if not outdir:
+        return None
+    prefixes = {
+        "batch",
+        *(
+            p
+            for p in (
+                _GUIDED_RUN_PREFIXES.get(op_name),
+                ALWAYS_ISOLATED_RUN_PREFIXES.get(op_name),
+            )
+            if p
+        ),
+    }
+    path = Path(outdir)
+    name = path.name
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        if name.startswith(f"{prefix}-") and path.parent != path:
+            return path.parent, prefix
+    return None
+
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
@@ -131,6 +175,7 @@ class Submission:
     # disclosed by name: approving runs it anyway.
     unconfirmed_references: tuple[Path, ...] = ()
     unconfirmed_annotations: tuple[Path, ...] = ()
+    isolated_outdir: bool = False
 
     @property
     def online_only_digest(self) -> str | None:
@@ -209,6 +254,7 @@ def prepare_submission(
     allow_online_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
+    isolated_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -227,8 +273,17 @@ def prepare_submission(
     filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
-    job_id = batch_job_id or guided_job_id
-    prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
+    job_id = batch_job_id or guided_job_id or isolated_job_id
+    prefix: str | None
+    if batch_job_id:
+        prefix = "batch"
+    elif guided_job_id:
+        prefix = _GUIDED_RUN_PREFIXES.get(op.name)
+    elif isolated_job_id:
+        prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
+    else:
+        prefix = None
+    isolated_outdir = False
     if (
         job_id
         and prefix
@@ -237,6 +292,7 @@ def prepare_submission(
     ):
         require_uuid4(job_id)
         values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
+        isolated_outdir = True
     output_issue: Diagnostic | None = None
     if (
         inferred_lab_default
@@ -399,6 +455,7 @@ def prepare_submission(
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
+        isolated_outdir=isolated_outdir,
     )
 
 

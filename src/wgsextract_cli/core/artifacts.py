@@ -97,7 +97,8 @@ from wgsextract_cli.core.artifact_records import (
 )
 
 if TYPE_CHECKING:
-    from wgsextract_cli.core.results import CommandResult, FileRecord
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import CommandResult
 
 _FULL_DIGEST_LIMIT = 3 << 20  # results.fingerprint hashes whole files this small
 
@@ -130,7 +131,7 @@ def recorded_producer(record: FileRecord) -> _Recorded | None:
     call``'s indels in ``snps.vcf.manifest.json``) and a workflow names its
     own (``analyze.manifest.json``)."""
     from wgsextract_cli.core import read_scope
-    from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
+    from wgsextract_cli.core.result_files import MANIFEST_SUFFIX, manifest_path_for
 
     if record.fingerprint is None:
         return None
@@ -164,7 +165,7 @@ def recorded_producer(record: FileRecord) -> _Recorded | None:
 
 
 def _producer_in(manifest: Path, record: FileRecord) -> _Recorded | None:
-    from wgsextract_cli.core.results import SCHEMA_ID
+    from wgsextract_cli.core.result_files import SCHEMA_ID
 
     try:
         document = json.loads(manifest.read_text(encoding="utf-8"))
@@ -239,7 +240,7 @@ def unrecorded_output(path: str | os.PathLike[str], role: str) -> ArtifactRecord
     (a journal from before run lineage): described as an input is, from a
     manifest beside it naming this exact file, else with its history unknown;
     never credited to the run reusing it. None for a non-genomic file."""
-    from wgsextract_cli.core.results import FileRecord, file_kind
+    from wgsextract_cli.core.result_files import FileRecord, file_kind
 
     if file_kind(str(path)) not in GENOMIC_KINDS:
         return None

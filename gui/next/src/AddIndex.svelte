@@ -18,6 +18,7 @@
   const repair = $derived(indexRepair(file));
   const sortCopy = $derived(repair.kind === "eligible" && repair.op === "vcf/sort");
   const copy = $derived(repair.kind === "eligible" && (repair.op === "vcf/compress" || repair.op === "vcf/sort"));
+  const staleIndex = $derived(!copy && file.readiness?.index === "stale");
 
   async function confirm() {
     if (repair.kind !== "eligible") return;
@@ -86,14 +87,16 @@
           : text.indexSubmitted}
     <a href={jobHref(job)}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
-{:else if file.readiness?.index === "missing" || copy}
+{:else if file.readiness?.index === "missing" || file.readiness?.index === "stale" || copy}
   {#if repair.kind === "eligible"}
     <button class="ui-button" data-size="small" type="button" onclick={confirm}>
       {sortCopy
         ? message("next.library.repair.reviewSort")
         : copy
           ? message("next.library.repair.reviewCopy")
-          : text.reviewIndex}
+          : staleIndex
+            ? message("next.library.repair.reviewRebuild")
+            : text.reviewIndex}
     </button>
     <dialog
       bind:this={dialog}
@@ -102,7 +105,9 @@
         ? message("next.library.repair.confirmSort")
         : copy
           ? message("next.library.repair.confirmCopy")
-          : text.indexConfirm}
+          : staleIndex
+            ? message("next.library.repair.confirmRebuild")
+            : text.indexConfirm}
       oncancel={(event) => {
         if (busy) event.preventDefault();
       }}
@@ -113,12 +118,20 @@
             ? message("next.library.repair.confirmSort")
             : copy
               ? message("next.library.repair.confirmCopy")
-              : text.indexConfirm}
+              : staleIndex
+                ? message("next.library.repair.confirmRebuild")
+                : text.indexConfirm}
         </h2>
       </header>
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
-        <p>{copy ? message("next.library.repair.copyResult", { result: repair.creates }) : text.indexHelp}</p>
+        <p>
+          {copy
+            ? message("next.library.repair.copyResult", { result: repair.creates })
+            : staleIndex
+              ? message("next.library.repair.rebuildHelp")
+              : text.indexHelp}
+        </p>
         {#if copy && typeof report?.output_bytes === "number" && report.output_bytes > 0}
           <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
         {/if}
@@ -129,6 +142,7 @@
             op={repair.op}
             inline
             kind={diagnostic.severity === "warning" ? "info" : "failed"}
+            onFolderAllowed={() => void confirm()}
           />
         {/each}
       </div>
@@ -141,7 +155,9 @@
               ? message("next.library.repair.queueSort")
               : copy
                 ? message("next.library.repair.queueCopy")
-                : text.indexRun}
+                : staleIndex
+                  ? message("next.library.repair.rebuildRun")
+                  : text.indexRun}
         </button>
       </footer>
     </dialog>

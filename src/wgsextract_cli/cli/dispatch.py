@@ -35,7 +35,12 @@ from wgsextract_cli.api._runtime import (
     reports_status as reports_status,
 )
 from wgsextract_cli.commands._certification import record_certification
-from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, HOURS, MINUTES
+from wgsextract_cli.commands._command_needs import (
+    COMMAND_NEEDS,
+    DOWNLOAD,
+    HOURS,
+    MINUTES,
+)
 from wgsextract_cli.commands._registry_metadata import DEPRECATED
 from wgsextract_cli.core import execution_context, live_status, read_scope, stop
 from wgsextract_cli.core.genome_library import apply_genome_selection
@@ -195,9 +200,9 @@ def _card_path(args: argparse.Namespace, result: CommandResult) -> Path | None:
 def _progress_line(
     args: argparse.Namespace, command: str
 ) -> contextlib.AbstractContextManager[object]:
-    """The terminal's progress line, for a command that takes minutes or more."""
+    """The terminal's progress line, for long-running or download commands."""
     needs = COMMAND_NEEDS.get(command)
-    if needs is None or needs.runtime not in (MINUTES, HOURS):
+    if needs is None or needs.runtime not in (MINUTES, HOURS, DOWNLOAD):
         return contextlib.nullcontext()
     stream = sys.stderr
     as_json = bool(getattr(args, "json", False))
