@@ -717,15 +717,20 @@ test("manifest-fixture TOML cache reloads a same-size, same-timestamp edit", asy
     summary: "Fixture",
     pages: [],
   }));
+  const fixed = new Date("2025-01-01T00:00:00Z");
   const stringsFile = path.join(stringsDir, "strings.en.toml");
   await writeFile(stringsFile, '"bundle.title" = "Old"\n', "utf8");
-  const initialStat = await stat(stringsFile);
+  await utimes(stringsFile, fixed, fixed);
+  const beforeStat = await stat(stringsFile);
 
   const first = await loadLocalizedBundle("en", repoRoot, bundleRoot);
   assert.equal(first.manifest.displayName, "Old");
 
   await writeFile(stringsFile, '"bundle.title" = "New"\n', "utf8");
-  await utimes(stringsFile, initialStat.atime, initialStat.mtime);
+  await utimes(stringsFile, fixed, fixed);
+  const afterStat = await stat(stringsFile);
+  assert.equal(afterStat.size, beforeStat.size);
+  assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs);
 
   const second = await loadLocalizedBundle("en", repoRoot, bundleRoot);
   assert.equal(second.manifest.displayName, "New");

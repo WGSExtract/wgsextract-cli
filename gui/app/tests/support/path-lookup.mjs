@@ -55,8 +55,8 @@ export function findExecutableOnPath(
     return null;
   }
 
-  const pathValue = env.PATH ?? env.Path ?? "";
-  if (!pathValue) return null;
+  const pathValue = env.PATH ?? env.Path;
+  if (pathValue === undefined) return null;
   const delimiter = platform === "win32" ? ";" : ":";
   for (const rawDir of pathValue.split(delimiter)) {
     if (!rawDir && platform === "win32") continue;

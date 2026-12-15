@@ -164,6 +164,16 @@ describe("quick uninstall", { concurrency: true }, () => {
       const resolved = findExecutableOnPath("local-tool", { env: { PATH: `:${binDir}` }, cwd: root, platform: "linux" });
       assert.equal(resolved, path.resolve(root, "local-tool"));
       assert.equal(path.isAbsolute(resolved), true);
+      assert.equal(
+        findExecutableOnPath("local-tool", { env: { PATH: "" }, cwd: root, platform: "linux" }),
+        path.resolve(root, "local-tool"),
+        "explicitly empty POSIX PATH searches cwd",
+      );
+      assert.equal(
+        findExecutableOnPath("local-tool", { env: {}, cwd: root, platform: "linux" }),
+        null,
+        "unset PATH does not search cwd",
+      );
     }
   });
 });
