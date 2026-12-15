@@ -1,15 +1,22 @@
 """scripts/test_smells.py flags change detectors only in newly added test lines."""
 
+import contextlib
+import io
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from scripts import test_smells as test_smells_script
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+
 CI_POLICY = True
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "test_smells.py"
+_TEMPLATE_REPO: Path | None = None
 
 OLD = """from unittest.mock import patch
 
@@ -44,6 +51,34 @@ def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
+def _build_base_repo(root: Path) -> None:
+    tests = root / "tests"
+    tests.mkdir()
+    (tests / "test_x.py").write_text(OLD, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "config", "diff.mnemonicPrefix", "true")
+    _git(root, "config", "user.name", "t")
+    _git(root, "config", "user.email", "t@t")
+    _commit(root, "base")
+
+
+@pytest.fixture(scope="module")
+def _cached_base_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "test-smells-base-repo"),
+        OLD.encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=("git",),
+        names=(".git", "tests/test_x.py"),
+        build=_build_base_repo,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _bind_base_repo(monkeypatch: pytest.MonkeyPatch, _cached_base_repo: Path) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_TEMPLATE_REPO", _cached_base_repo)
+
+
 def _smells(
     root: Path,
     encoding: str = "utf-8",
@@ -51,24 +86,37 @@ def _smells(
     base: str = "HEAD",
     flags: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, SCRIPT, "--base", base, "--root", root, *flags],
-        capture_output=True,
-        encoding=encoding,
-        env={**os.environ, "PYTHONIOENCODING": encoding},
+    argv = ["--base", base, "--root", str(root), *flags]
+    out_raw = io.BytesIO()
+    err_raw = io.BytesIO()
+    out_stream = io.TextIOWrapper(out_raw, encoding=encoding, errors="strict")
+    err_stream = io.TextIOWrapper(err_raw, encoding=encoding, errors="strict")
+    try:
+        with (
+            contextlib.redirect_stdout(out_stream),
+            contextlib.redirect_stderr(err_stream),
+        ):
+            rc = test_smells_script.main(argv)
+        out_stream.flush()
+        err_stream.flush()
+    finally:
+        out_stream.detach()
+        err_stream.detach()
+    return subprocess.CompletedProcess(
+        [sys.executable, str(SCRIPT), *argv],
+        rc,
+        stdout=out_raw.getvalue().decode(encoding),
+        stderr=err_raw.getvalue().decode(encoding),
     )
 
 
 def _repo(tmp_path: Path) -> Path:
-    tests = tmp_path / "tests"
-    tests.mkdir()
-    (tests / "test_x.py").write_text(OLD, encoding="utf-8")
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "diff.mnemonicPrefix", "true")
-    _git(tmp_path, "config", "user.name", "t")
-    _git(tmp_path, "config", "user.email", "t@t")
-    _commit(tmp_path, "base")
-    return tests
+    if _TEMPLATE_REPO is not None:
+        shutil.copytree(_TEMPLATE_REPO / ".git", tmp_path / ".git")
+        shutil.copytree(_TEMPLATE_REPO / "tests", tmp_path / "tests")
+        return tmp_path / "tests"
+    _build_base_repo(tmp_path)
+    return tmp_path / "tests"
 
 
 def _commit(root: Path, message: str) -> None:
