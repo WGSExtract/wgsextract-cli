@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -241,13 +242,17 @@ def _fast_extract_y_female_runtime(
                                     and out_path.parent.is_dir()
                                     and not out_path.is_dir()
                                 ):
-                                    staged_out = out_path.parent / (
-                                        f".{out_path.name}.{os.getpid()}"
-                                        f".{threading.get_ident()}.tmp"
-                                    )
+                                    staged_out: Path | None = None
                                     with _PYSAM_LOCK:
                                         prev = pysam.set_verbosity(0)
                                         try:
+                                            fd, tmp_name = tempfile.mkstemp(
+                                                prefix=f".{out_path.name}.",
+                                                suffix=".tmp",
+                                                dir=str(out_path.parent),
+                                            )
+                                            os.close(fd)
+                                            staged_out = Path(tmp_name)
                                             with pysam.AlignmentFile(
                                                 in_bam, "rb"
                                             ) as src:
@@ -259,6 +264,7 @@ def _fast_extract_y_female_runtime(
                                                     for rec in src.fetch(region):
                                                         dst.write(rec)
                                             os.replace(staged_out, out_path)
+                                            staged_out = None
                                             out_text = ""
                                         except (
                                             OSError,
@@ -266,7 +272,8 @@ def _fast_extract_y_female_runtime(
                                             KeyError,
                                             pysam.SamtoolsError,
                                         ):
-                                            staged_out.unlink(missing_ok=True)
+                                            if staged_out is not None:
+                                                staged_out.unlink(missing_ok=True)
                                             out_text = None
                                         finally:
                                             pysam.set_verbosity(prev)
