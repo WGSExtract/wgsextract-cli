@@ -114,6 +114,36 @@ def _check_online_only(
     )
 
 
+# Known HTTPS origins that an approved download host redirects to (or queries
+# for release checksums). Keyed by canonical HTTPS hostname on port 443.
+_APPROVED_REDIRECT_ORIGINS: dict[str, tuple[str, ...]] = {
+    # GitHub Releases queries the API for release digests and redirects asset
+    # downloads to GitHub's release-asset CDNs.
+    "github.com": (
+        "https://api.github.com",
+        "https://release-assets.githubusercontent.com",
+        "https://objects.githubusercontent.com",
+    ),
+    # Harvard Dataverse redirects datafile downloads (HTTP 303) to its IQSS S3
+    # buckets.
+    "dataverse.harvard.edu": (
+        "https://dvn-cloud-iqss.s3.amazonaws.com",
+        "https://dvn-cloud.s3.amazonaws.com",
+    ),
+    # ClinPGx (PharmGKB) redirects archive downloads (HTTP 303) to its S3 bucket.
+    "api.clinpgx.org": ("https://s3.pgkb.org",),
+}
+
+
+def _expand_redirect_origins(origins: set[str]) -> set[str]:
+    expanded = set(origins)
+    for origin in origins:
+        url = urlsplit(origin)
+        if url.scheme == "https" and url.hostname and url.port in {None, 443}:
+            expanded.update(_APPROVED_REDIRECT_ORIGINS.get(url.hostname.lower(), ()))
+    return expanded
+
+
 @local_reads_only()
 def public_download_plan(
     params: Params,
@@ -144,20 +174,11 @@ def public_download_plan(
             }
         )
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
-        origins = {_origin(source) for group in sources for source in group}
-        github = any(
-            url.scheme == "https"
-            and url.hostname == "github.com"
-            and url.port in {None, 443}
-            for url in map(urlsplit, origins)
+        origins = _expand_redirect_origins(
+            {_origin(source) for group in sources for source in group}
         )
     except (WGSExtractError, ValueError):
         raise on_unavailable() from None
-    if github:
-        # The release downloader verifies metadata and follows the release CDN.
-        origins.update(
-            ["https://api.github.com", "https://release-assets.githubusercontent.com"]
-        )
     # Use only offline metadata. A reference can fall back to another mirror.
     if analysis:
         ref_root = getattr(params, "ref", None)

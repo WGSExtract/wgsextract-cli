@@ -226,7 +226,7 @@ def test_only_long_commands_at_a_terminal_without_json_or_quiet_get_it(
     assert not shown(_namespace(json=True), "microarray")
     assert not shown(_namespace(quiet=True), "microarray")
     assert not shown(_namespace(), "info")  # seconds
-    assert not shown(_namespace(), "ref download")  # curl draws its own bar
+    assert shown(_namespace(), "ref download")  # Python HTTP download shows live speed
     monkeypatch.setenv("TERM", "dumb")
     assert not shown(_namespace(), "microarray")
     monkeypatch.delenv("TERM")
@@ -262,4 +262,20 @@ def test_heartbeat_counts_reach_the_line_through_progress_events():
                 heartbeat.advance(2)
                 heartbeat.report()
                 _wait_for(lambda: re.search(r"align, \d+s, 2/4 reads", tty.getvalue()))
+    assert _screen(tty.getvalue()) == []
+
+
+def test_download_progress_and_speed_reach_the_line_through_progress_events():
+    from wgsextract_cli.core.download_progress import report_transfer
+
+    with _terminal() as tty:
+        line = live_status.LiveStatus("ref download", tty, delay=0, interval=0.01)
+        with line, dispatch._rendering_progress(line):
+            report_transfer(
+                "hs38.fa.gz",
+                128 * 1024 * 1024,
+                1024 * 1024 * 1024,
+                42_300_000.0,
+            )
+            _wait_for(lambda: "128.0 MiB / 1.0 GiB · 42.3 MB/s" in tty.getvalue())
     assert _screen(tty.getvalue()) == []

@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal, TextIO
+from typing import Annotated, Any, Literal, TextIO
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import execution_context
@@ -82,7 +82,19 @@ from wgsextract_cli.core.result_context import (
     warn as warn,
 )
 from wgsextract_cli.core.result_files import (
+    _COMPRESSION_SUFFIXES as _COMPRESSION_SUFFIXES,
+)
+from wgsextract_cli.core.result_files import (
     FINGERPRINT_PREFIX as FINGERPRINT_PREFIX,
+)
+from wgsextract_cli.core.result_files import (
+    MANIFEST_SUFFIX as MANIFEST_SUFFIX,
+)
+from wgsextract_cli.core.result_files import (
+    MANIFESTS_DIR as MANIFESTS_DIR,
+)
+from wgsextract_cli.core.result_files import (
+    SCHEMA_ID as SCHEMA_ID,
 )
 from wgsextract_cli.core.result_files import (
     FileRecord as FileRecord,
@@ -96,15 +108,21 @@ from wgsextract_cli.core.result_files import (
 from wgsextract_cli.core.result_files import (
     fingerprint as fingerprint,
 )
+from wgsextract_cli.core.result_files import (
+    manifest_base_dir as manifest_base_dir,
+)
+from wgsextract_cli.core.result_files import (
+    manifest_dir_for as manifest_dir_for,
+)
+from wgsextract_cli.core.result_files import (
+    manifest_path_for as manifest_path_for,
+)
 from wgsextract_cli.core.result_warnings import ResultWarning as ResultWarning
 from wgsextract_cli.core.result_warnings import Scalar as Scalar
 from wgsextract_cli.core.result_warnings import add_warning
 from wgsextract_cli.core.tool_versions import tool_version, tools_in_command
 
-SCHEMA_ID: Final = "wgsextract.result/1"
 SCHEMA_RESOURCE = "assets/schemas/wgsextract.result.1.schema.json"
-MANIFEST_SUFFIX = ".manifest.json"
-MANIFESTS_DIR: Final = "manifests"
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -113,37 +131,6 @@ EXIT_MISSING_DEPENDENCY = 3
 
 Status = Literal["ok", "failed", "cancelled"]
 ErrorKind = Literal["failure", "usage", "missing_dependency", "cancelled"]
-_COMPRESSION_SUFFIXES = (".gz", ".bgz", ".zst", ".bz2", ".xz")
-
-
-def manifest_dir_for(folder: str | os.PathLike[str]) -> Path:
-    """The ``manifests/`` folder inside the output folder ``folder``. It nests
-    even when ``folder`` is itself named ``manifests``: that is then a folder
-    the user chose for outputs, and its manifests go in its own subfolder."""
-    return Path(folder) / MANIFESTS_DIR
-
-
-def manifest_base_dir(manifest: str | os.PathLike[str]) -> Path:
-    """The output folder a manifest describes: its parent's parent when it
-    lives in a ``manifests/`` subfolder, otherwise its parent."""
-    parent = Path(manifest).parent
-    return parent.parent if parent.name == MANIFESTS_DIR else parent
-
-
-def manifest_path_for(
-    output: str | os.PathLike[str],
-    outdir: str | os.PathLike[str] | None = None,
-) -> Path:
-    """``<outdir>/manifests/<output>.manifest.json`` minus a compression suffix:
-    ``out/s_MT.vcf.gz`` -> ``out/manifests/s_MT.vcf.manifest.json``. The type
-    extension stays, so outputs differing only in type (``s_MT.fasta``) get
-    their own manifest."""
-    path = Path(output)
-    name = path.name
-    if path.suffix.lower() in _COMPRESSION_SUFFIXES:
-        name = name[: -len(path.suffix)]
-    base = Path(outdir) if outdir is not None else path.parent
-    return manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
 
 
 @dataclass

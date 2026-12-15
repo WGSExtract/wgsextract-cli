@@ -38,6 +38,7 @@ from wgsextract_cli.core.download_progress import (
     DownloadIncomplete,
     PercentProgressLogger,
     ProgressCallback,
+    TransferRateTracker,
     redact_url,
     redact_urls,
     report_transfer,
@@ -55,6 +56,7 @@ SEGMENT_SIZE = 256 * 1024**2
 PARTIAL_LABEL = "download partial file"
 ATTEMPTS = 5
 TIMEOUT_SECONDS = 60
+PROGRESS_POLL_SECONDS = 2.0
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
@@ -428,7 +430,8 @@ def download_segmented(
     logging.info(f"Downloading {label} over {CONNECTIONS} connections...")
     start_time = time.monotonic()
     already = sum(received.values())
-    report_transfer(label, already, size, 0)
+    rate_tracker = TransferRateTracker(initial_bytes=already, started_at=start_time)
+    report_transfer(label, already, size, None)
     with ContextThreadPoolExecutor(CONNECTIONS) as pool:
         futures: set[Future[None]] = {
             pool.submit(fetch, start)
@@ -439,7 +442,7 @@ def download_segmented(
             pending = futures
             while pending:
                 done, pending = wait_for_futures(
-                    pending, timeout=2, return_when=FIRST_EXCEPTION
+                    pending, timeout=PROGRESS_POLL_SECONDS, return_when=FIRST_EXCEPTION
                 )
                 for future in done:
                     future.result()  # raises the piece's error
@@ -447,10 +450,10 @@ def download_segmented(
                     raise DownloadCancelled("Download cancelled by user.")
                 with lock:
                     total = sum(received.values())
-                elapsed = time.monotonic() - start_time
-                speed = (total - already) / elapsed if elapsed else 0.0
+                rate = rate_tracker.update(total)
+                speed = rate or 0.0
                 report(total, size, speed)
-                report_transfer(label, total, size, speed)
+                report_transfer(label, total, size, rate)
                 if pending:
                     save_state()
         except BaseException:

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ScanLine, Smartphone } from "@lucide/svelte";
+  import Avatar from "../../components/Avatar.svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
@@ -33,7 +34,7 @@
   const launchDisabled = $derived(remoteOpening && !remote());
   const tracks = $derived(
     [
-      ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
+      ...people.flatMap((person) => person.files.map((file) => ({ file, person }))),
       ...unassigned.map((file) => ({ file, person: undefined })),
     ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
   );
@@ -76,13 +77,18 @@
                   class="track-choice"
                   disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
-                  onclick={(event) => chooseTrack(file, person, event.currentTarget)}
+                  onclick={(event) => chooseTrack(file, person?.name, event.currentTarget)}
                 >
                   <ScanLine size={16} aria-hidden="true" />
                   <span class="filename">{file.name}</span>
                   {#if person || file.status === "online_only"}
-                    <small>
-                      {[person, file.status === "online_only" ? text.onlineOnly : ""].filter(Boolean).join(" · ")}
+                    <small class="track-owner">
+                      {#if person}<Avatar {person} size={64} class="track-avatar" />{/if}
+                      <span>
+                        {[person?.name, file.status === "online_only" ? text.onlineOnly : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
                     </small>
                   {/if}
                 </button>
@@ -204,7 +210,16 @@
     outline-offset: -2px;
   }
   .track-choice small {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     margin-inline-start: auto;
     color: var(--c-text-2);
+  }
+  .track-owner :global(.track-avatar) {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: 650;
   }
 </style>

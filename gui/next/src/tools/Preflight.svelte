@@ -8,6 +8,8 @@
   import type { SubmissionOrigin } from "../jobs/origin.ts";
   import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
   import { bytes, duration, positiveBytes } from "./estimates.ts";
+  import InlineRepairAction from "./InlineRepairAction.svelte";
+  import { canInlineRepair } from "./inline-repair.ts";
   import PublicDataPrompt from "./PublicDataPrompt.svelte";
   import { downloadTarget } from "./public-data.ts";
   import type { Params } from "./schema.ts";
@@ -161,15 +163,16 @@
     {#each plan.diagnostics as diagnostic, index (index)}
       {#if diagnostic !== blocking}
         {@const target = downloadTarget(diagnostic)}
+        {@const inlineRepair = canInlineRepair(diagnostic.repair, operation.op) ? diagnostic.repair : undefined}
         <div class="diagnostic">
           <FailureNotice
             {diagnostic}
             op={operation.op}
             kind={diagnostic.severity === "error" ? "failed" : "info"}
-            actions={target ? downloadAction : undefined}
+            actions={target || inlineRepair ? diagnosticActions : undefined}
             onFolderAllowed={onDownloaded}
           />
-          {#snippet downloadAction()}
+          {#snippet diagnosticActions()}
             {#if target}
               <PublicDataPrompt
                 {target}
@@ -181,6 +184,18 @@
                 {onStarted}
                 {onDownloaded}
                 {onPendingChange}
+              />
+            {/if}
+            {#if inlineRepair}
+              <InlineRepairAction
+                repair={inlineRepair}
+                code={diagnostic.code}
+                {api}
+                {origin}
+                {disabled}
+                primary={diagnostic.severity === "error" && !target}
+                {onPendingChange}
+                onRepaired={onDownloaded}
               />
             {/if}
           {/snippet}
@@ -265,6 +280,12 @@
     margin: 8px 0;
   }
   pre {
+    margin: 8px 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-text);
     font-size: 12px;
     overflow: auto;
   }

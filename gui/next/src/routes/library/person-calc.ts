@@ -1,17 +1,31 @@
 import { ancestrySource, supportsLineage } from "../../guided/ancestry.ts";
 import { localPath } from "../../guided/operations.ts";
 import { active, type Job, type Progress } from "../../jobs/api.ts";
+import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, Person } from "../../library.ts";
-import { ApiError, type Diagnostic, type Estimate } from "../../tools/api.ts";
+import { formatList } from "../../locale.ts";
+import { ApiError, type Diagnostic, type Estimate, type PublicDownloadTarget } from "../../tools/api.ts";
 import { downloadTarget } from "../../tools/public-data.ts";
 import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment } from "./model.ts";
 
 export type PersonCalcOp = "info/calculate-coverage" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
 
+export interface PersonCalcOnlineOnly {
+  name: string;
+  references: string[];
+  digest?: string;
+  changed?: boolean;
+}
+
 export interface PersonCalcLaunchError {
   diagnostic?: Partial<Diagnostic>;
+  diagnostics?: Diagnostic[];
+  download?: PublicDownloadTarget;
+  params?: Params;
+  origin?: SubmissionOrigin;
+  onlineOnly?: PersonCalcOnlineOnly;
   fallback: string;
   needsReferenceData: boolean;
   uncertain?: boolean;
@@ -22,6 +36,32 @@ const REFERENCE_DATA_ERROR_CODES = new Set([
   "public_data_missing",
   "download_network_blocked",
 ]);
+
+function listedInReferenceData(target: PublicDownloadTarget | undefined, code: string | undefined): boolean {
+  if (target) return target.kind === "resource" || (target.kind === "analysis" && target.id === "ancestry/admixture");
+  return Boolean(code && REFERENCE_DATA_ERROR_CODES.has(code));
+}
+
+export function onlineOnlyFromPlan(
+  plan: Pick<Estimate, "diagnostics" | "online_only_digest" | "online_only_references">,
+  fallbackName: string,
+  changed = false
+): PersonCalcOnlineOnly | undefined {
+  const issues = plan.diagnostics.filter((item) => item.code === "input_online_only");
+  const references = plan.online_only_references ?? [];
+  if (!issues.length && !(plan.online_only_digest && references.length)) return undefined;
+  const names = [
+    ...new Set(
+      issues.map((issue) => (issue.path ? issue.path.split(/[/\\]/).at(-1) || issue.path : "")).filter(Boolean)
+    ),
+  ];
+  return {
+    name: names.length ? formatList(names) : fallbackName,
+    references: [...references],
+    digest: plan.online_only_digest,
+    ...(changed ? { changed: true } : {}),
+  };
+}
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
@@ -67,8 +107,8 @@ export function bestAdmixtureSource(sources: readonly GenomeFile[], preferred?: 
   );
 }
 
-export function calcLaunchKey(op: PersonCalcOp, scopeKey: string): string {
-  return `${op}:${scopeKey}`;
+export function calcLaunchKey(op: PersonCalcOp, scopeKey: string, inputPath?: string): string {
+  return inputPath ? `${op}:${scopeKey}:${pathKey(inputPath)}` : `${op}:${scopeKey}`;
 }
 
 function jobMatchesPath(job: Job, targetPath: string): boolean {
@@ -117,12 +157,26 @@ export function findActiveCalcJob(
   return undefined;
 }
 
-export function classifyCalcPreflight(plan: Estimate, fallback: string): PersonCalcLaunchError {
+export function classifyCalcPreflight(
+  plan: Estimate,
+  fallback: string,
+  context?: { params?: Params; origin?: SubmissionOrigin; inputName?: string }
+): PersonCalcLaunchError {
   const diagnostic = plan.diagnostics.find((item) => item.severity === "error") ?? plan.diagnostics[0];
-  const needsReferenceData = Boolean(
-    diagnostic && (REFERENCE_DATA_ERROR_CODES.has(diagnostic.code) || downloadTarget(diagnostic))
-  );
-  return { diagnostic, fallback, needsReferenceData };
+  const download = downloadTarget(diagnostic);
+  const needsReferenceData = listedInReferenceData(download, diagnostic?.code);
+  const onlineOnly =
+    diagnostic?.code === "input_online_only" ? onlineOnlyFromPlan(plan, context?.inputName ?? "", false) : undefined;
+  return {
+    diagnostic,
+    diagnostics: plan.diagnostics,
+    ...(download ? { download } : {}),
+    ...(context?.params ? { params: context.params } : {}),
+    ...(context?.origin ? { origin: context.origin } : {}),
+    ...(onlineOnly ? { onlineOnly } : {}),
+    fallback,
+    needsReferenceData,
+  };
 }
 
 export function classifyCalcStartError(

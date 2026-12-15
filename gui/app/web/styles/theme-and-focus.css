@@ -68,6 +68,7 @@
 
 body {
   margin: 0;
+  padding-bottom: var(--dev-build-bar-height, 0px);
   min-width: 760px;
   background: var(--background);
   color: var(--text);

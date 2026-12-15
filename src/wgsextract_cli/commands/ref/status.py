@@ -305,7 +305,7 @@ def _yleaf_status(reflib: str) -> dict[str, Any]:
             build
             for build in trees.BUILDS
             if all(
-                _cached_files(asset.extract_root, asset.files)
+                trees.asset_cached(asset)
                 for asset in trees.tree_download_assets(tree_id, build, base)
             )
         ]

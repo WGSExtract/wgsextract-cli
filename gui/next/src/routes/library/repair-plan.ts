@@ -9,6 +9,7 @@ const indexRecipes = {
   CRAM: { op: "reads/index", creates: "next.library.repair.cram", coordinate: true },
   VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
   gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
+  BCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
 
 function sortedCopyName(name: string) {
@@ -71,7 +72,7 @@ function repairItems(file: GenomeFile, failure?: string, person?: Person): Batch
     id: file.id,
     sourceKey: repairKey(file),
     label: file.name,
-    person: person && { id: person.id, name: person.name },
+    person: person && { id: person.id, name: person.name, ...(person.avatar ? { avatar: person.avatar } : {}) },
   };
   const sources = possibleSources(file, person?.name);
   if (sources)

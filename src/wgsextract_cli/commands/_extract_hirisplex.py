@@ -7,6 +7,7 @@ import io
 import re
 import tempfile
 from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import NamedTuple
 
@@ -58,6 +59,7 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.variant_sample import subset_vcf_sample
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+from wgsextract_cli.core.working_copies import working_alignment_slice
 from wgsextract_cli.policy import load_default_policy
 
 from ._microarray.vcf import targeted_genotype_pipeline
@@ -546,6 +548,16 @@ def _alignment_calls(
     targets = work / "targets.tsv"
     if not _write_targets(targets, build, lengths):
         return build, {}
+    slice_regions: list[str] = []
+    for marker in PANEL:
+        chrom = match_chromosome_name(marker.chrom, lengths)
+        if not chrom:
+            continue
+        pos = marker.position(build)
+        ref_seq = marker.reference(build)
+        start = max(1, pos - 500)
+        end = min(lengths[chrom], pos + len(ref_seq) + 500)
+        slice_regions.append(f"{chrom}:{start}-{end}")
     vcf = work / "calls.vcf"
     mpileup_args = [
         *ultima.bcftools_options(str(path))[0],
@@ -563,33 +575,54 @@ def _alignment_calls(
         "-a",
         "FORMAT/DP",
     ]
-    run_pipeline(
-        targeted_genotype_pipeline(
-            str(path),
-            fasta,
-            ["-R", str(targets)],
-            mpileup_args,
-            ["--ploidy", "2"],
-            ["--keep-alts", "--keep-unseen-allele", "-a", "GQ", "-Ov", "-o", str(vcf)],
-            include_indels=True,
-        ),
-        description="Call HIrisPlex-S genotypes at target sites",
-        stderr_dir=work,
-        fail_fast=True,
-    )
-    calls = _read_calls(vcf, build, params.min_dp, alignment=True)
-    for marker in PANEL:
-        if marker.is_insertion and calls[marker.rsid] == Call(0):
-            chrom = match_chromosome_name(marker.chrom, lengths)
-            if not chrom or not _has_spanning_reference_reads(
-                path,
+    with ExitStack() as copies:
+        reads = Path(
+            working_alignment_slice(
+                copies,
+                str(path),
+                slice_regions,
+                reference=fasta,
+                access="sampled",
+                lengths=lengths,
+                disk=[(str(work), 16 * 1024 * 1024)],
+                indexed=True,
+            )
+        )
+        run_pipeline(
+            targeted_genotype_pipeline(
+                str(reads),
                 fasta,
-                chrom,
-                marker.position(build),
-                marker.reference(build),
-                params.min_dp,
-            ):
-                calls[marker.rsid] = _MISSING
+                ["-R", str(targets)],
+                mpileup_args,
+                ["--ploidy", "2"],
+                [
+                    "--keep-alts",
+                    "--keep-unseen-allele",
+                    "-a",
+                    "GQ",
+                    "-Ov",
+                    "-o",
+                    str(vcf),
+                ],
+                include_indels=True,
+            ),
+            description="Call HIrisPlex-S genotypes at target sites",
+            stderr_dir=work,
+            fail_fast=True,
+        )
+        calls = _read_calls(vcf, build, params.min_dp, alignment=True)
+        for marker in PANEL:
+            if marker.is_insertion and calls[marker.rsid] == Call(0):
+                chrom = match_chromosome_name(marker.chrom, lengths)
+                if not chrom or not _has_spanning_reference_reads(
+                    reads,
+                    fasta,
+                    chrom,
+                    marker.position(build),
+                    marker.reference(build),
+                    params.min_dp,
+                ):
+                    calls[marker.rsid] = _MISSING
     return build, calls
 
 

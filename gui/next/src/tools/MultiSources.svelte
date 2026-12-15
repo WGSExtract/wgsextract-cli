@@ -1,6 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { ArrowDown, ArrowUp } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
   import type { Library } from "../library.ts";
   import PathPicker from "./PathPicker.svelte";
   import {
@@ -144,7 +145,8 @@
                 else if (first) update(addSources(rule, selected, [first]));
               }}
             />
-            <span>
+            <Avatar {person} size={64} class="source-avatar" />
+            <span class="person-copy">
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
                 {#if !first}{reason}
@@ -297,6 +299,7 @@
           ? message("next.ui.tools.multiSources.file-or-folder")
           : message("next.ui.tools.multiSources.input-file")}
         buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+        allowLibrary={false}
         mode={rule.folders ? "file-or-folder" : "file"}
         formats={rule.formats}
         matchesPath={(path: string) => acceptsPath(rule, path)}
@@ -377,12 +380,19 @@
   .person,
   details label {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     min-width: 0;
   }
-  .person > span {
+  .person :global(.source-avatar) {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .person > .person-copy {
     display: grid;
+    min-width: 0;
   }
   input {
     margin-inline: 0;

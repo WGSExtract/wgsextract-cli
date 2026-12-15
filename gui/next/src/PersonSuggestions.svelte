@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatNumber } from "./locale.ts";
   import { onDestroy } from "svelte";
+  import Avatar from "./components/Avatar.svelte";
   import { cancelSuggestion, suggest, type BrowseEntry, type LibrarySuggestion } from "./library-edit.ts";
   import type { Person } from "./library.ts";
   import { text } from "./strings.ts";
@@ -89,13 +90,15 @@
           <li>
             <button
               type="button"
+              class="suggestion-choice"
               disabled={saving}
               onclick={() => {
                 choosePerson(person.id);
                 notice = text.choseSuggestedPerson(person.name);
               }}
             >
-              {text.chooseSuggestedPerson(person.name)}
+              <Avatar {person} size={64} class="suggestion-avatar" />
+              <span>{text.chooseSuggestedPerson(person.name)}</span>
             </button>
             <p>
               {text.comparisonEvidence(
@@ -160,6 +163,17 @@
   }
   .comparison button:not(:disabled):hover {
     background: var(--c-surface-2);
+  }
+  .suggestion-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .suggestion-choice :global(.suggestion-avatar) {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    font-weight: 650;
   }
   .comparison [role="status"]:not(:empty) {
     margin-block-start: 0.5rem;

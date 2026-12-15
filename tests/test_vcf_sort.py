@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
+import itertools
+import shutil
+import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.api.vcf_specs.files import VcfSortParams
@@ -19,6 +27,79 @@ from wgsextract_cli.core.vcf_repair import vcf_sort_memory, vcf_sort_memory_byte
 from wgsextract_cli.main import main
 from wgsextract_cli.server.disk_reservations import estimate_job_disk
 from wgsextract_cli.server.operation_specs import find_spec as find_operation
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_FOLDER_SEQ = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_sort_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _shared_vcf_sort_server(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path]]:
+    root = tmp_path_factory.mktemp("vcf_sort_server")
+    work = root / "work"
+    work.mkdir()
+    with _serve(root, [work]) as client:
+        yield client, work
+
+
+def _drain_active_jobs(client: Client) -> None:
+    """Cancel and await any queued or running daemon jobs before folder cleanup."""
+    status, body = client.request("GET", "/jobs")
+    if status != 200 or not isinstance(body, dict):
+        raise AssertionError(
+            f"Could not verify daemon job status before cleanup (HTTP {status})"
+        )
+    active = [
+        job["id"]
+        for job in body.get("jobs", [])
+        if isinstance(job, dict)
+        and isinstance(job.get("id"), str)
+        and job.get("status") in {"queued", "running"}
+    ]
+    for job_id in active:
+        client.request("DELETE", f"/jobs/{job_id}")
+    deadline = time.monotonic() + 15.0
+    for job_id in active:
+        settled = False
+        while time.monotonic() < deadline:
+            remaining = max(1, int(deadline - time.monotonic()))
+            st, rec = client.request("GET", f"/jobs/{job_id}?wait={remaining}")
+            if st != 200 or not isinstance(rec, dict):
+                raise AssertionError(
+                    f"Could not verify daemon job {job_id} status before cleanup (HTTP {st})"
+                )
+            if rec.get("status") not in {"queued", "running"}:
+                settled = True
+                break
+        if not settled:
+            raise AssertionError(
+                f"Daemon job {job_id} did not reach a terminal state before folder cleanup"
+            )
+
+
+@contextlib.contextmanager
+def _per_test_folder(client: Client, work: Path) -> Iterator[Path]:
+    folder = work / f"Ada{next(_FOLDER_SEQ)}"
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        _drain_active_jobs(client)
+        if folder.exists():
+            shutil.rmtree(folder)
+
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -62,19 +143,26 @@ def _write_vcf(path: Path, text: str, kind: str) -> Path:
     elif kind == "gzip":
         path.write_bytes(gzip.compress(text.encode("utf-8")))
     elif kind == "bgzf":
-        plain = path.with_name(path.name + ".plain.tmp")
-        plain.write_text(text, encoding="utf-8", newline="\n")
-        try:
-            with path.open("wb") as stream:
-                run_command(["bgzip", "-c", plain], stdout=stream)
-        finally:
-            plain.unlink(missing_ok=True)
+        if _pysam is not None:
+            with _pysam.BGZFile(str(path), "w") as stream:
+                stream.write(text.encode("utf-8"))
+        else:
+            plain = path.with_name(path.name + ".plain.tmp")
+            plain.write_text(text, encoding="utf-8", newline="\n")
+            try:
+                with path.open("wb") as stream:
+                    run_command(["bgzip", "-c", plain], stdout=stream)
+            finally:
+                plain.unlink(missing_ok=True)
     else:
         raise ValueError(f"Unsupported fixture kind: {kind}")
     return path
 
 
 def _read_records(vcf_path: Path) -> list[tuple[str, int]]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf_path)) as vf:
+            return [(rec.chrom, rec.pos) for rec in vf]
     out = run_command(
         ["bcftools", "view", "-H", str(vcf_path)], capture_output=True
     ).stdout
@@ -234,14 +322,13 @@ def test_vcf_sort_never_overwrites_input_or_existing_new_copy(tmp_path: Path) ->
     ],
 )
 def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
-    tmp_path: Path, kind: str, filename: str
+    _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
-    folder = tmp_path / "Ada"
-    folder.mkdir()
-    source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
-    before = source.read_bytes()
+    client, work = _shared_vcf_sort_server
+    with _per_test_folder(client, work) as folder:
+        source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
+        before = source.read_bytes()
 
-    with _serve(tmp_path, [folder]) as client:
         # Contract: vcf/sort is registered in /ops and /openapi.json.
         status, ops_doc = client.request("GET", "/ops")
         assert status == 200
@@ -323,14 +410,14 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
 
 
 @needs_tools("bgzip")
-def test_server_library_generated_name_vcf_gets_no_sort_fix(tmp_path: Path) -> None:
+def test_server_library_generated_name_vcf_gets_no_sort_fix(
+    _shared_vcf_sort_server: tuple[Client, Path],
+) -> None:
     # A name matching a WGS Extract output pattern ("_bgzf") makes the file
     # generated, and generated files are not flagged for fixes.
-    folder = tmp_path / "Ada"
-    folder.mkdir()
-    _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
-
-    with _serve(tmp_path, [folder]) as client:
+    client, work = _shared_vcf_sort_server
+    with _per_test_folder(client, work) as folder:
+        _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
         status, library = client.request("GET", "/library?include_unlisted=1")
 
     assert status == 200
@@ -412,14 +499,15 @@ def test_vcf_sort_declares_missing_contigs_for_unsorted_inputs(
     [("plain", "no_contigs.vcf"), ("gzip", "no_contigs.vcf.gz")],
 )
 def test_server_library_quick_sort_succeeds_without_contig_lines(
-    tmp_path: Path, kind: str, filename: str
+    _shared_vcf_sort_server: tuple[Client, Path], kind: str, filename: str
 ) -> None:
-    folder = tmp_path / "Ada"
-    folder.mkdir()
-    source = _write_vcf(folder / filename, _HEADER_NO_CONTIGS + _UNSORTED_RECORDS, kind)
-    before = source.read_bytes()
+    client, work = _shared_vcf_sort_server
+    with _per_test_folder(client, work) as folder:
+        source = _write_vcf(
+            folder / filename, _HEADER_NO_CONTIGS + _UNSORTED_RECORDS, kind
+        )
+        before = source.read_bytes()
 
-    with _serve(tmp_path, [folder]) as client:
         status, library = client.request("GET", "/library?include_unlisted=1")
         assert status == 200
         [entry] = library["people"][0]["files"]

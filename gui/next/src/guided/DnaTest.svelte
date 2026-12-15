@@ -2,7 +2,7 @@
   import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
-  import { watchJob, type Person } from "../library.ts";
+  import { watchJob, type GenomeFile, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import type { Draft } from "../tools/schema.ts";
@@ -16,6 +16,7 @@
   import MicroarrayFormatMatrix from "./MicroarrayFormatMatrix.svelte";
   import { useMicroarrayResources } from "./microarray-resources.svelte.ts";
   import { usePreflight } from "./preflight.svelte.ts";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
   import {
@@ -72,7 +73,9 @@
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
   );
   const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
-  const linkedInput = $derived(fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined);
+  const linkedInput = $derived(
+    person && fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined
+  );
   const initialInput = untrack(() => linkedInput ?? sources.get(formKey) ?? "");
   let input = $state(initialInput);
   let options = $state<DnaExportOptions>(
@@ -244,7 +247,13 @@
         source,
         retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
           ? { ...attempt, state: "uncertain" }
-          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options }
+          : {
+              state: "rejected",
+              pathNotAllowed: cause.code === "path_not_allowed",
+              ...(cause.field ? { field: cause.field } : {}),
+              ...(cause.path ? { path: cause.path } : {}),
+              options: attempt.options,
+            }
       );
     }
   }
@@ -310,6 +319,10 @@
     person={sourcePerson}
     bind:input={() => input, chooseInput}
     accepts={acceptsDna}
+    acceptsFile={(file: GenomeFile) => {
+      const path = dnaSourcePath(file);
+      return Boolean(path && localPath(path) && acceptsDna(path));
+    }}
     hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
     manualHref={taskHref("microarray")}
   >
@@ -476,11 +489,21 @@
         {message("next.ui.guided.dnaTest.resend-export")}
       </button>
     {:else if submission?.state === "rejected"}
-      <p role="alert">
-        {submission.pathNotAllowed
-          ? message("next.ui.guided.dnaTest.the-input-or-output-is-outside")
-          : message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
-      </p>
+      <FailureNotice
+        diagnostic={submission.pathNotAllowed
+          ? {
+              code: "path_not_allowed",
+              message: message("next.ui.guided.dnaTest.the-input-or-output-is-outside"),
+              ...(submission.field ? { field: submission.field } : {}),
+              ...(submission.path ? { path: submission.path } : {}),
+            }
+          : undefined}
+        fallback={message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
+        op="microarray"
+        inline
+        announce="alert"
+        onFolderAllowed={() => preflight.recheck()}
+      />
     {/if}
     <Preflight
       check={preflight}

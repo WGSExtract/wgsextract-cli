@@ -149,10 +149,11 @@ func (h *EventHub) Publish(jobID, op string, ev JobEvent, errRec *JobError) JobE
 			FractionScope: stored.FractionScope,
 			Step:          stored.Step,
 			StepStatus:    stored.StepStatus,
-			BytesDone:     stored.BytesDone,
-			BytesTotal:    stored.BytesTotal,
-			EtaS:          stored.EtaS,
-			WorkingCopy:   stored.WorkingCopy.Clone(),
+			BytesDone:      stored.BytesDone,
+			BytesTotal:     stored.BytesTotal,
+			BytesPerSecond: validBytesPerSecond(stored.BytesPerSecond),
+			EtaS:           stored.EtaS,
+			WorkingCopy:    stored.WorkingCopy.Clone(),
 		}
 	}
 	if errRec != nil {
@@ -459,6 +460,7 @@ func redactRemoteJobEvent(ev JobEvent) JobEvent {
 		v := *ev.BytesTotal
 		out.BytesTotal = &v
 	}
+	out.BytesPerSecond = validBytesPerSecond(ev.BytesPerSecond)
 	if ev.EtaS != nil {
 		v := *ev.EtaS
 		out.EtaS = &v

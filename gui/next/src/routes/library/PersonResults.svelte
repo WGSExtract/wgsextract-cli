@@ -21,7 +21,7 @@
   import { parentPath } from "./read-pairs.ts";
   import { lineageEvidence } from "./model.ts";
 
-  const { remote } = desktopLocation();
+  const { localDesktop } = desktopLocation();
   let {
     person,
     outputs,
@@ -195,7 +195,7 @@
 <section class="person-section">
   <div class="person-section-head">
     <h2>{text.madeFrom}</h2>
-    {#if !remote() && api && sharedFolder?.id}
+    {#if localDesktop() && api && sharedFolder?.id}
       <button
         type="button"
         class="ui-button"

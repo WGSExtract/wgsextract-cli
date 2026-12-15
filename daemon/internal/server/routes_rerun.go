@@ -626,6 +626,17 @@ func (s *Server) dispatchNativeRerun(
 		}
 	}()
 
+	var rerunJobID string
+	if !req.Resume && (origSnap.IsolatedOutdir() || jobs.NeedsPreGeneratedJobID(origSnap.Op(), origSnap.Origin())) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, jobServerErrorShape)
+			return
+		}
+		rerunJobID = genID
+		req.JobID = rerunJobID
+	}
+
 	sub, err := wf.PrepareRerun(ctx, req)
 	if !s.isCurrentWorkspace(ws.generation) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
@@ -660,10 +671,12 @@ func (s *Server) dispatchNativeRerun(
 
 	leaseTransferred = true
 	snap, err := ws.nativeJobs.Submit(jobs.SubmitRequest{
+		ID:                   rerunJobID,
 		Op:                   sub.Op,
 		Kind:                 kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 origSnap.Card(),
 		RerunOf:              origSnap.ID(),
 		ApprovedDownloadPlan: approvedPlan,

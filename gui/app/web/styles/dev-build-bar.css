@@ -1,0 +1,37 @@
+:root:has([data-testid="dev-build-bar"]) {
+  --dev-build-bar-height: 22px;
+}
+
+.dev-build-bar {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--dev-build-bar-height, 22px);
+  padding-inline: 10px;
+  background: #facc15;
+  color: #1c1917;
+  border-top: 1px solid #ca8a04;
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.dev-build-bar-left {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dev-build-bar-right {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

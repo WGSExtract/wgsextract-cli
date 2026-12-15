@@ -13,6 +13,13 @@ export function time(value: string | number, includeDate = false) {
       );
 }
 
+export function jobTimestamp(job: { finished?: string; started?: string; created?: string }): string | undefined {
+  for (const candidate of [job.finished, job.started, job.created]) {
+    if (candidate && Number.isFinite(Date.parse(candidate))) return candidate;
+  }
+  return undefined;
+}
+
 export function duration(seconds: number) {
   const unit = seconds >= 3600 ? "hour" : seconds >= 60 ? "minute" : "second";
   return unitValue(seconds / (unit === "hour" ? 3600 : unit === "minute" ? 60 : 1), unit);
@@ -30,6 +37,35 @@ export function bytes(value: number) {
   const unit = value >= 1e9 ? "gigabyte" : value >= 1e6 ? "megabyte" : value >= 1e3 ? "kilobyte" : "byte";
   const count = value / (unit === "gigabyte" ? 1e9 : unit === "megabyte" ? 1e6 : unit === "kilobyte" ? 1e3 : 1);
   return unitValue(count, unit);
+}
+
+export function transferRate(bytesPerSecond: number): string {
+  const unit =
+    bytesPerSecond >= 1e12
+      ? "terabyte-per-second"
+      : bytesPerSecond >= 1e9
+        ? "gigabyte-per-second"
+        : bytesPerSecond >= 1e6
+          ? "megabyte-per-second"
+          : bytesPerSecond >= 1e3
+            ? "kilobyte-per-second"
+            : "byte-per-second";
+  const divisor =
+    unit === "terabyte-per-second"
+      ? 1e12
+      : unit === "gigabyte-per-second"
+        ? 1e9
+        : unit === "megabyte-per-second"
+          ? 1e6
+          : unit === "kilobyte-per-second"
+            ? 1e3
+            : 1;
+  return formatNumber(bytesPerSecond / divisor, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+    maximumFractionDigits: unit === "byte-per-second" ? 0 : 1,
+  });
 }
 
 function unitValue(value: number, unit: string) {

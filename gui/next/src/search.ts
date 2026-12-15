@@ -14,6 +14,7 @@ export interface SearchEntry {
   href: string;
   detail?: string;
   keywords?: string;
+  person?: Pick<Person, "id" | "name" | "avatar">;
 }
 
 export function searchDestinations(people: readonly Person[], canAdd: boolean): SearchEntry[] {
@@ -36,6 +37,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
       name: person.name,
       detail: person.relationship,
       href: personHref(person),
+      person,
     })),
     ...staticPages.map(([name, href, keywords]) => ({ key: href, name, href, keywords })),
   ];

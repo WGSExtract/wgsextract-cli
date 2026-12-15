@@ -110,13 +110,17 @@ test(
     const builtAtMs = Date.parse(builtAtIso);
     assert.ok(Number.isFinite(builtAtMs), `Invalid ISO timestamp in tooltip: ${builtAtIso}`);
 
-    const text = (await bar.textContent())?.trim() ?? "";
+    const left = bar.locator(".dev-build-bar-left");
+    const right = bar.locator(".dev-build-bar-right");
+    const leftText = (await left.textContent())?.trim() ?? "";
+    const rightText = (await right.textContent())?.trim() ?? "";
+    assert.match(leftText, /^topic\/test-dev-bar - [0-9a-f]{7,}$/, `Unexpected left dev build bar text: ${leftText}`);
     assert.match(
-      text,
-      /^topic\/test-dev-bar - [0-9a-f]{7,} - \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: \S+)? - .+$/,
-      `Unexpected dev build bar text: ${text}`
+      rightText,
+      /^.+ - \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: \S+)?$/,
+      `Unexpected right dev build bar text: ${rightText}`
     );
-    const shortSha = text.split(" - ")[1];
+    const shortSha = leftText.split(" - ")[1];
     assert.ok(fullSha.startsWith(shortSha), `Expected ${fullSha} to start with ${shortSha}`);
 
     const styles = await bar.evaluate((element) => {
@@ -124,6 +128,8 @@ test(
       const bodyStyle = globalThis.getComputedStyle(document.body);
       return {
         position: barStyle.position,
+        display: barStyle.display,
+        justifyContent: barStyle.justifyContent,
         height: barStyle.height,
         backgroundColor: barStyle.backgroundColor,
         color: barStyle.color,
@@ -132,6 +138,8 @@ test(
       };
     });
     assert.equal(styles.position, "fixed");
+    assert.equal(styles.display, "flex");
+    assert.equal(styles.justifyContent, "space-between");
     assert.equal(styles.height, "22px");
     assert.equal(styles.backgroundColor, "rgb(250, 204, 21)");
     assert.equal(styles.color, "rgb(28, 25, 23)");
@@ -139,10 +147,24 @@ test(
     assert.equal(styles.bodyPaddingBottom, "22px");
 
     const barBox = await bar.boundingBox();
+    const leftBox = await left.boundingBox();
+    const rightBox = await right.boundingBox();
     const appBox = await page.locator(".app").boundingBox();
-    assert.ok(barBox && appBox, "Expected bounding boxes for dev bar and .app");
+    assert.ok(
+      barBox && leftBox && rightBox && appBox,
+      "Expected bounding boxes for dev bar, left/right spans, and .app"
+    );
     assert.equal(Math.round(barBox.height), 22);
     assert.equal(Math.round(barBox.y + barBox.height), viewport.height);
+    assert.ok(
+      rightBox.x > leftBox.x + leftBox.width,
+      `Expected right span left (${rightBox.x}) to be right of left span right (${leftBox.x + leftBox.width})`
+    );
+    assert.ok(leftBox.x - barBox.x <= 20, `Expected left span near left edge, got offset ${leftBox.x - barBox.x}`);
+    assert.ok(
+      barBox.x + barBox.width - (rightBox.x + rightBox.width) <= 20,
+      `Expected right span near right edge, got offset ${barBox.x + barBox.width - (rightBox.x + rightBox.width)}`
+    );
     assert.ok(
       appBox.y + appBox.height <= barBox.y + 0.5,
       `Expected .app bottom (${appBox.y + appBox.height}) not to overlap dev bar top (${barBox.y})`
@@ -169,18 +191,19 @@ test(
     await clockPage.goto(`${url}/next/`);
     const clockBar = clockPage.getByTestId("dev-build-bar");
     await clockBar.waitFor();
-    assert.match((await clockBar.textContent())?.trim() ?? "", / - just now$/);
+    const clockRight = clockBar.locator(".dev-build-bar-right");
+    assert.match((await clockRight.textContent())?.trim() ?? "", /^just now - \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
 
     await clockPage.clock.fastForward("04:00");
     await clockPage.waitForFunction(() => {
-      const el = document.querySelector('[data-testid="dev-build-bar"]');
-      return Boolean(el?.textContent?.trim().endsWith(" - 4m ago"));
+      const el = document.querySelector('[data-testid="dev-build-bar"] .dev-build-bar-right');
+      return Boolean(el?.textContent?.trim().startsWith("4m ago - "));
     });
 
     await clockPage.clock.fastForward("02:15:00");
     await clockPage.waitForFunction(() => {
-      const el = document.querySelector('[data-testid="dev-build-bar"]');
-      return Boolean(el?.textContent?.trim().endsWith(" - 2h 19m ago"));
+      const el = document.querySelector('[data-testid="dev-build-bar"] .dev-build-bar-right');
+      return Boolean(el?.textContent?.trim().startsWith("2h 19m ago - "));
     });
 
     await clockPage.clock.resume();
@@ -229,7 +252,8 @@ test(
     const assetsDir = path.join(releaseDir, "assets");
     const jsFiles = readdirSync(assetsDir).filter((name) => name.endsWith(".js"));
     assert.ok(jsFiles.length > 0, "Expected emitted JS bundles in release build");
-    const forbidden = /dev-build-bar|Development build info|formatDevBuildLabel|formatBuildAge|formatBuildDatetime/;
+    const forbidden =
+      /dev-build-bar|Development build info|formatDevBuildLabel|formatDevBuildLeft|formatDevBuildRight|formatBuildAge|formatBuildDatetime/;
     for (const file of jsFiles) {
       const code = readFileSync(path.join(assetsDir, file), "utf8");
       assert.equal(forbidden.test(code), false, `Release JS bundle ${file} must not contain dev build bar code`);
@@ -267,7 +291,14 @@ test(
     await page.goto(`${url}/next/`);
     const bar = page.getByTestId("dev-build-bar");
     await bar.waitFor();
-    assert.match((await bar.textContent())?.trim() ?? "", /^topic\/vite-dev-bar - [0-9a-f]{7,} - /);
+    assert.match(
+      (await bar.locator(".dev-build-bar-left").textContent())?.trim() ?? "",
+      /^topic\/vite-dev-bar - [0-9a-f]{7,}$/
+    );
+    assert.match(
+      (await bar.locator(".dev-build-bar-right").textContent())?.trim() ?? "",
+      /^.+ - \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: \S+)?$/
+    );
     await page.close();
   }
 );

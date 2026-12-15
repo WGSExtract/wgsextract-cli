@@ -6,9 +6,24 @@ import { resolveUseTypeState, type UseTypeState } from "./use-type.ts";
 
 export const desktopWebview = () => isTauriRuntime();
 
+function isIPv4Loopback(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts[0] !== "127") return false;
+  return parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+}
+
+export function isLocalDesktopHost(hostname?: string): boolean {
+  const raw = hostname !== undefined ? hostname : typeof window !== "undefined" ? window.location?.hostname : undefined;
+  if (typeof raw !== "string") return false;
+  const host = raw.trim().toLowerCase();
+  if (!host) return false;
+  return host === "localhost" || host === "::1" || host === "[::1]" || isIPv4Loopback(host);
+}
+
 const locationKey = Symbol("desktop location");
 type DesktopLocation = {
   remote: () => boolean;
+  localDesktop: () => boolean;
   installed: boolean;
   useType: () => UseTypeState;
   network?: () => Network | undefined;
@@ -18,6 +33,7 @@ type DesktopLocation = {
 
 type DesktopLocationInput = {
   installed: boolean;
+  remote?: () => boolean;
   settings: () => DesktopSettings | undefined;
   settingsStatus?: () => "loading" | "ready" | "error";
   settingsError?: () => boolean;
@@ -27,15 +43,18 @@ type DesktopLocationInput = {
 
 export function setDesktopLocation({
   installed,
+  remote,
   settings,
   settingsStatus,
   settingsError,
   patchSettings,
   jobs,
 }: DesktopLocationInput) {
+  const isRemote = () => Boolean(remote?.()) || settings()?.remote === true;
   setContext<DesktopLocation>(locationKey, {
     installed,
-    remote: () => settings()?.remote === true,
+    remote: isRemote,
+    localDesktop: () => !isRemote() && (desktopWebview() || isLocalDesktopHost()),
     useType: () =>
       resolveUseTypeState({
         installed,
@@ -53,6 +72,7 @@ export function desktopLocation() {
   return (
     getContext<DesktopLocation>(locationKey) ?? {
       remote: () => false,
+      localDesktop: () => desktopWebview() || isLocalDesktopHost(),
       installed: false,
       useType: () => ({ status: "ready" as const, useType: useTypesPolicy().default_use_type }),
     }

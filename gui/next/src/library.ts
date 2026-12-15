@@ -212,6 +212,10 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
   const fraction = nonNegativeNumber(value.fraction);
   const scope = value.fraction_scope;
@@ -224,6 +228,7 @@ function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
     fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
     bytes_done: nonNegativeNumber(value.bytes_done),
     bytes_total: nonNegativeNumber(value.bytes_total),
+    bytes_per_second: positiveNumber(value.bytes_per_second),
     eta_s: nonNegativeNumber(value.eta_s),
     working_copy: readWorkingCopy(value.working_copy),
   };

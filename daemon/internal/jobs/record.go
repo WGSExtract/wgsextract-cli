@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -180,10 +181,22 @@ type JobProgress struct {
 	FractionScope string            `json:"fraction_scope,omitempty"`
 	Step          string            `json:"step,omitempty"`
 	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone     *int64            `json:"bytes_done,omitempty"`
-	BytesTotal    *int64            `json:"bytes_total,omitempty"`
-	EtaS          *float64          `json:"eta_s,omitempty"`
-	WorkingCopy   *WorkingCopyUsage `json:"working_copy,omitempty"`
+	BytesDone      *int64            `json:"bytes_done,omitempty"`
+	BytesTotal     *int64            `json:"bytes_total,omitempty"`
+	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
+	EtaS           *float64          `json:"eta_s,omitempty"`
+	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
+}
+
+func validBytesPerSecond(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	f := *v
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+		return nil
+	}
+	return &f
 }
 
 // Clone returns a deep copy of p.
@@ -204,6 +217,7 @@ func (p *JobProgress) Clone() *JobProgress {
 		v := *p.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 	if p.EtaS != nil {
 		v := *p.EtaS
 		cp.EtaS = &v
@@ -230,6 +244,7 @@ func (p *JobProgress) Equal(other *JobProgress) bool {
 	if !floatPtrEqual(p.Fraction, other.Fraction) ||
 		!int64PtrEqual(p.BytesDone, other.BytesDone) ||
 		!int64PtrEqual(p.BytesTotal, other.BytesTotal) ||
+		!floatPtrEqual(validBytesPerSecond(p.BytesPerSecond), validBytesPerSecond(other.BytesPerSecond)) ||
 		!floatPtrEqual(p.EtaS, other.EtaS) {
 		return false
 	}
@@ -429,10 +444,11 @@ type JobEvent struct {
 	FractionScope string            `json:"fraction_scope,omitempty"`
 	Step          string            `json:"step,omitempty"`
 	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone     *int64            `json:"bytes_done,omitempty"`
-	BytesTotal    *int64            `json:"bytes_total,omitempty"`
-	EtaS          *float64          `json:"eta_s,omitempty"`
-	WorkingCopy   *WorkingCopyUsage `json:"working_copy,omitempty"`
+	BytesDone      *int64            `json:"bytes_done,omitempty"`
+	BytesTotal     *int64            `json:"bytes_total,omitempty"`
+	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
+	EtaS           *float64          `json:"eta_s,omitempty"`
+	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 // Clone returns a deep copy of ev.
@@ -450,6 +466,7 @@ func (ev JobEvent) Clone() JobEvent {
 		v := *ev.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(ev.BytesPerSecond)
 	if ev.EtaS != nil {
 		v := *ev.EtaS
 		cp.EtaS = &v
@@ -475,6 +492,7 @@ func ProgressEvent(seq int64, ts string, progress *JobProgress) JobEvent {
 		ev.StepStatus = p.StepStatus
 		ev.BytesDone = p.BytesDone
 		ev.BytesTotal = p.BytesTotal
+		ev.BytesPerSecond = p.BytesPerSecond
 		ev.EtaS = p.EtaS
 		ev.WorkingCopy = p.WorkingCopy
 	}
@@ -579,6 +597,7 @@ type JobRecord struct {
 	ServerPID           int               `json:"server_pid"`
 	ConversionSignature *string           `json:"conversion_signature,omitempty"`
 	BatchMember         bool              `json:"batch_member,omitempty"`
+	IsolatedOutdir      bool              `json:"isolated_outdir,omitempty"`
 	Invocation          *JobInvocation    `json:"invocation,omitempty"`
 	Origin              *JobOrigin        `json:"origin,omitempty"`
 
@@ -799,6 +818,7 @@ func (s *JobSnapshot) Done() bool             { return s.rec.Done() }
 func (s *JobSnapshot) IsDownload() bool       { return s.rec.IsDownload() }
 func (s *JobSnapshot) Card() *bool            { return cloneBoolPtr(s.rec.Card) }
 func (s *JobSnapshot) Origin() *JobOrigin     { return s.rec.Origin.Clone() }
+func (s *JobSnapshot) IsolatedOutdir() bool   { return s.rec.IsolatedOutdir }
 func (s *JobSnapshot) Error() *JobError       { return s.rec.Error.Clone() }
 func (s *JobSnapshot) ExitCode() *int         { return cloneIntPtr(s.rec.ExitCode) }
 func (s *JobSnapshot) Params() map[string]any { return cloneMap(s.rec.Params) }
@@ -1205,13 +1225,14 @@ func redactRemoteProgress(p *JobProgress) *JobProgress {
 		v := *p.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 	if p.EtaS != nil {
 		v := *p.EtaS
 		cp.EtaS = &v
 	}
 	if cp.Stage == "" && cp.Fraction == nil && cp.FractionScope == "" && cp.Step == "" &&
 		cp.StepStatus == "" && cp.BytesDone == nil && cp.BytesTotal == nil &&
-		cp.EtaS == nil && cp.WorkingCopy == nil {
+		cp.BytesPerSecond == nil && cp.EtaS == nil && cp.WorkingCopy == nil {
 		return nil
 	}
 	return cp

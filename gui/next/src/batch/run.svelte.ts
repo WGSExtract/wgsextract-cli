@@ -1,6 +1,6 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { type Job } from "../jobs/api.ts";
-import { ApiError, estimate, lookupJob, newJobId, start, startAnalysisBatch } from "../tools/api.ts";
+import { ApiError, estimate, lookupJob, newJobId, start, startAnalysisBatch, type Diagnostic } from "../tools/api.ts";
 import type { Params } from "../tools/schema.ts";
 import type { BatchItem, BatchPlan } from "./plan.ts";
 import { eligibleItems } from "./plan.ts";
@@ -9,12 +9,13 @@ import { batchText as t } from "./strings.ts";
 type Submission =
   | { state: "checking" }
   | { state: "submitted" | "uncertain"; jobId: string; batch?: Admission }
-  | { state: "failed"; reason: string }
+  | { state: "failed"; reason: string; diagnostic?: Partial<Diagnostic> }
   | { state: "cancelled" };
 export type BatchOutcome = {
   item: BatchItem;
   state: "waiting" | "running" | "queued" | "succeeded" | "failed" | "uncertain" | "cancelled";
   reason?: string;
+  diagnostic?: Partial<Diagnostic>;
   jobId?: string;
   job?: Job;
 };
@@ -66,7 +67,9 @@ export function createBatchRun(
   function outcome(item: BatchItem): BatchOutcome {
     const submission = submissions.get(item.id);
     if (!submission || submission.state === "checking") return { item, state: "waiting" };
-    if (submission.state === "failed") return { item, state: "failed", reason: submission.reason };
+    if (submission.state === "failed") {
+      return { item, state: "failed", reason: submission.reason, diagnostic: submission.diagnostic };
+    }
     if (submission.state === "cancelled") return { item, state: "cancelled" };
     const { jobId } = submission;
     const job = jobs().get(jobId);
@@ -147,6 +150,7 @@ export function createBatchRun(
     submissions.set(item.id, {
       state: "failed",
       reason: error instanceof Error ? error.message : "Could not check or queue this job.",
+      ...(error instanceof ApiError ? { diagnostic: { code: error.code, message: error.message } } : {}),
     });
   }
 
@@ -243,9 +247,11 @@ export function createBatchRun(
             });
             signal.throwIfAborted();
             if (!check.ready) {
+              const primary = check.diagnostics.find((entry) => entry.severity === "error") ?? check.diagnostics[0];
               submissions.set(id, {
                 state: "failed",
                 reason: check.diagnostics.map(({ message }) => message).join(" ") || "This job isn't ready.",
+                ...(primary ? { diagnostic: primary } : {}),
               });
               continue;
             }

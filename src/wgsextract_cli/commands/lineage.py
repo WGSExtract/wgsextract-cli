@@ -1,9 +1,11 @@
 import csv
 import logging
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +62,10 @@ from wgsextract_cli.core.variant_files import (
     get_chr_name,
     is_vcf_path,
     verify_paths_exist,
+)
+from wgsextract_cli.core.working_copies import (
+    working_alignment_slice,
+    working_cram_reference,
 )
 from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
@@ -330,40 +336,64 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             # CHM13's chrM is mapped onto the rCRS, which needs calls at every
             # site: one matching CHM13 at 10208 carries 10208C against the rCRS.
             calls = str(Path(tmp, "chm13_sites.vcf.gz")) if mapped else temp_vcf
-            run_pipeline(
-                [
-                    ["bcftools", "mpileup", "-Ou", "-r", chr_m, "-f", lib.fasta]
-                    + [input_file],
-                    ["bcftools", "call", "--ploidy", "1", "-m"]
-                    + ([] if mapped else ["-v"])
-                    + ["-Oz", "-o", calls],
-                ],
-                stdout=subprocess.DEVNULL,
-                description="Mitochondrial variant calling",
-            )
-            if mapped:
-                bases = map_to_rcrs(calls, chr_m, temp_vcf)
-            if haplocheck_cmd:
-                contamination_vcf, mutserve_version = _call_heteroplasmies(
-                    haplocheck_cmd, params, input_file, lib.fasta, chr_m, Path(tmp)
+            slice_disk = [(tmp, 32 * 1024 * 1024), (outdir, 4 * 1024 * 1024)]
+            with ExitStack() as copies:
+                reads = working_alignment_slice(
+                    copies,
+                    input_file,
+                    [chr_m],
+                    reference=lib.fasta,
+                    access="sampled",
+                    scope_fraction=0.001,
+                    disk=slice_disk,
+                    indexed=True,
                 )
-                mutserve_calls = (
-                    contamination_vcf,
-                    chr_m,
-                    lib.fasta,
-                    origin,
-                    mutserve_version,
+                tool_ref = (
+                    working_cram_reference(
+                        copies,
+                        reads,
+                        lib.fasta,
+                        access="sampled",
+                        scope_fraction=0.001,
+                        disk=slice_disk,
+                    )
+                    or lib.fasta
                 )
+                run_pipeline(
+                    [
+                        ["bcftools", "mpileup", "-Ou", "-r", chr_m, "-f", tool_ref]
+                        + [reads],
+                        ["bcftools", "call", "--ploidy", "1", "-m"]
+                        + ([] if mapped else ["-v"])
+                        + ["-Oz", "-o", calls],
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    description="Mitochondrial variant calling",
+                )
+                _restore_staged_vcf_sample(calls, reads, input_file, Path(tmp))
                 if mapped:
-                    contamination_vcf = Path(
-                        lift_heteroplasmies(
-                            str(Path(tmp, contamination_vcf)),
-                            bases,
-                            site_depths(calls),
-                            chr_m,
-                            str(Path(tmp, "heteroplasmies.rcrs.vcf.gz")),
-                        )
-                    ).name
+                    bases = map_to_rcrs(calls, chr_m, temp_vcf)
+                if haplocheck_cmd:
+                    contamination_vcf, mutserve_version = _call_heteroplasmies(
+                        haplocheck_cmd, params, reads, tool_ref, chr_m, Path(tmp)
+                    )
+                    mutserve_calls = (
+                        contamination_vcf,
+                        chr_m,
+                        lib.fasta,
+                        origin,
+                        mutserve_version,
+                    )
+                    if mapped:
+                        contamination_vcf = Path(
+                            lift_heteroplasmies(
+                                str(Path(tmp, contamination_vcf)),
+                                bases,
+                                site_depths(calls),
+                                chr_m,
+                                str(Path(tmp, "heteroplasmies.rcrs.vcf.gz")),
+                            )
+                        ).name
             input_file = temp_vcf
         elif is_dfasta:
             input_file, mapped = dfasta_mt_vcf(
@@ -473,6 +503,29 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
 
 
 cmd_mtdna = cli_handler(LineageMtParams, run_mt_haplogroup, tree_links="tree_links")
+
+
+def _restore_staged_vcf_sample(
+    vcf_path: str, staged_reads: str, archive_input: str, work_dir: Path
+) -> None:
+    """Restore archive-backed VCF sample identity when an alignment lacks @RG SM."""
+    if staged_reads == archive_input:
+        return
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    samples = list_samples(vcf_path)
+    if len(samples) != 1 or samples[0] not in {
+        staged_reads,
+        str(absolute_path(staged_reads)),
+    }:
+        return
+    sample_file = work_dir / "archive_sample.txt"
+    sample_file.write_text(f"{archive_input}\n", encoding="utf-8", newline="\n")
+    reheadered = str(work_dir / "reheadered_mt.vcf.gz")
+    run_command(
+        ["bcftools", "reheader", "-s", str(sample_file), "-o", reheadered, vcf_path]
+    )
+    os.replace(reheadered, vcf_path)
 
 
 def _call_heteroplasmies(

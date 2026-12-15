@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import functools
+import io
 import json
 import os
+import re
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +24,58 @@ from tests.test_ci_changes import (
 )
 
 CI_POLICY = True
+
+_PY_HEREDOC_RE = re.compile(r"\Apython3 - <<'PY'\n(.*)\nPY\n?\Z", re.DOTALL)
+
+
+@functools.cache
+def _cached_workflow_shell(step_name: str) -> str:
+    return workflow_shell(step_name)
+
+
+@functools.cache
+def _compiled_python_heredoc(step_name: str) -> object | None:
+    script = _cached_workflow_shell(step_name)
+    match = _PY_HEREDOC_RE.match(script)
+    if match is None:
+        return None
+    return compile(match.group(1), f"<workflow:{step_name}>", "exec")
+
+
+def _run_required_step(
+    env_vars: dict[str, str], *, via_bash: bool = False
+) -> subprocess.CompletedProcess[str]:
+    step = "Require routing and every selected required job to pass"
+    code = None if via_bash else _compiled_python_heredoc(step)
+    if code is None:
+        return subprocess.run(
+            ["bash", "-c", _cached_workflow_shell(step)],
+            env={**os.environ, **env_vars},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    returncode = 0
+    with (
+        patch.dict(os.environ, env_vars, clear=False),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        try:
+            exec(code, {"__name__": "__main__"})
+        except SystemExit as exc:
+            if exc.code is None:
+                returncode = 0
+            elif isinstance(exc.code, int):
+                returncode = exc.code
+            else:
+                stderr.write(f"{exc.code}\n")
+                returncode = 1
+    return subprocess.CompletedProcess(
+        ["python3", "-"], returncode, stdout.getvalue(), stderr.getvalue()
+    )
 
 
 @LINUX_BASH
@@ -41,20 +98,73 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
     remaining.write_text(str(failures), encoding="utf-8")
     gh = tmp_path / "gh"
     gh.write_text(
-        "#!/usr/bin/env python3\n"
-        "from pathlib import Path\n"
-        "import sys\n"
-        "remaining = Path('remaining')\n"
-        "failures = int(remaining.read_text())\n"
-        "if failures:\n"
-        "    remaining.write_text(str(failures - 1))\n"
-        "    sys.exit(1)\n"
-        'print(\'{"number":27,"user":{"login":"theontho"},"labels":[]}\')\n',
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'if [ "${1:-}" != "api" ] || [ $# -lt 2 ]; then\n'
+        '    echo "unexpected gh args: $*" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        'if [ "$2" != "repos/example/repo/pulls/27" ]; then\n'
+        '    echo "unexpected gh endpoint: $2" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        "shift 2\n"
+        "jq_seen=0\n"
+        "while [ $# -gt 0 ]; do\n"
+        '    case "$1" in\n'
+        "        --jq)\n"
+        '            if [ "$jq_seen" -ne 0 ] || [ $# -lt 2 ]; then\n'
+        '                echo "unexpected --jq usage" >&2\n'
+        "                exit 2\n"
+        "            fi\n"
+        '            case "$2" in\n'
+        '                ""|-*)\n'
+        '                    echo "invalid value for --jq: $2" >&2\n'
+        "                    exit 2\n"
+        "                    ;;\n"
+        "            esac\n"
+        "            jq_seen=1\n"
+        "            shift 2\n"
+        "            ;;\n"
+        "        *)\n"
+        '            echo "unknown gh flag: $1" >&2\n'
+        "            exit 2\n"
+        "            ;;\n"
+        "    esac\n"
+        "done\n"
+        'if [ "$jq_seen" -ne 1 ]; then\n'
+        '    echo "missing required --jq argument" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        "remaining=$(cat remaining)\n"
+        'if [ "$remaining" -gt 0 ]; then\n'
+        '    printf "%s\\n" "$((remaining - 1))" > remaining\n'
+        "    exit 1\n"
+        "fi\n"
+        'printf \'%s\\n\' \'{"number":27,"user":{"login":"theontho"},"labels":[]}\'\n',
         encoding="utf-8",
     )
     gh.chmod(0o755)
+    sleep_bin = tmp_path / "sleep"
+    sleep_bin.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        "if [ $# -ne 1 ]; then\n"
+        '    echo "unexpected sleep args: $*" >&2\n'
+        "    exit 2\n"
+        "fi\n"
+        'case "$1" in\n'
+        '    -*|""|*[!0-9.]*)\n'
+        '        echo "unknown sleep arg: $1" >&2\n'
+        "        exit 2\n"
+        "        ;;\n"
+        "esac\n"
+        'printf "%s\\n" "$1" >> sleeps.log\n',
+        encoding="utf-8",
+    )
+    sleep_bin.chmod(0o755)
     result = subprocess.run(
-        ["bash", "-ec", workflow_shell("Read PR metadata")],
+        ["bash", "-ec", _cached_workflow_shell("Read PR metadata")],
         cwd=tmp_path,
         env=dict(
             os.environ,
@@ -70,6 +180,10 @@ def test_2068_queued_pr_metadata_retries_and_fails_closed(
         text=True,
         encoding="utf-8",
     )
+    assert (tmp_path / "sleeps.log").read_text(encoding="utf-8").splitlines() == [
+        "1",
+        "2",
+    ]
     if failures == 2:
         assert result.returncode == 0, result.stderr
         assert (
@@ -101,7 +215,9 @@ def test_802_ready_gate_fails_for_missing_routing_or_failed_selected_checks(
         [
             "bash",
             "-c",
-            workflow_shell("Require complete routing and successful selected checks"),
+            _cached_workflow_shell(
+                "Require complete routing and successful selected checks"
+            ),
         ],
         env={
             **os.environ,
@@ -141,14 +257,8 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
             for job in ("draft-fast", "docs", "python-lint", "native-smoke", "pages")
         },
     }
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            workflow_shell("Require routing and every selected required job to pass"),
-        ],
-        env={
-            **os.environ,
+    result = _run_required_step(
+        {
             "NEEDS_RESULTS": json.dumps(
                 {job: need["result"] for job, need in needs.items()}
             ),
@@ -156,9 +266,7 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": "[]",
         },
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        via_bash=ready,
     )
     assert (result.returncode == 0) is ready
 
@@ -174,24 +282,15 @@ def test_1045_queue_required_rejects_failed_or_skipped_routed_smoke(
         "queue-smoke": {"result": conclusion},
         "ready-gate": {"result": "skipped"},
     }
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            workflow_shell("Require routing and every selected required job to pass"),
-        ],
-        env={
-            **os.environ,
+    result = _run_required_step(
+        {
             "NEEDS_RESULTS": json.dumps(
                 {job: need["result"] for job, need in needs.items()}
             ),
             "ROUTED": "true",
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": '["ubuntu-latest","windows-latest"]',
-        },
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        }
     )
     assert (result.returncode == 0) is (conclusion == "success")
 
@@ -208,7 +307,9 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
         [
             "bash",
             "-c",
-            workflow_shell("Require complete routing and successful selected checks"),
+            _cached_workflow_shell(
+                "Require complete routing and successful selected checks"
+            ),
         ],
         env={
             **os.environ,
@@ -227,24 +328,15 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
         "gitleaks": {"result": "success"},
         "ready-gate": {"result": "success" if area.returncode == 0 else "failure"},
     }
-    required = subprocess.run(
-        [
-            "bash",
-            "-c",
-            workflow_shell("Require routing and every selected required job to pass"),
-        ],
-        env={
-            **os.environ,
+    required = _run_required_step(
+        {
             "NEEDS_RESULTS": json.dumps(
                 {job: need["result"] for job, need in needs.items()}
             ),
             "ROUTED": "true",
             "EVENT_NAME": "pull_request",
             "BUGFIX_RED_GREEN": "false",
-        },
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        }
     )
     assert (required.returncode == 0) is ready
     if not ready:
@@ -257,7 +349,9 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
         [
             "bash",
             "-c",
-            workflow_shell("Require routing and every selected required job to pass"),
+            _cached_workflow_shell(
+                "Require routing and every selected required job to pass"
+            ),
         ],
         env={
             **os.environ,
@@ -292,14 +386,8 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
 def test_2290_required_only_accepts_a_skip_when_bugfix_replay_is_not_routed(
     event: str, route: str, replay: str, expected: bool
 ) -> None:
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            workflow_shell("Require routing and every selected required job to pass"),
-        ],
-        env={
-            **os.environ,
+    result = _run_required_step(
+        {
             "NEEDS_RESULTS": json.dumps(
                 {
                     "changes": "success",
@@ -311,10 +399,7 @@ def test_2290_required_only_accepts_a_skip_when_bugfix_replay_is_not_routed(
             "EVENT_NAME": event,
             "QUEUE_RUNNERS": "[]",
             "BUGFIX_RED_GREEN": route,
-        },
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        }
     )
     assert (result.returncode == 0) is expected
     if not expected:

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
+  import Avatar from "./Avatar.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
@@ -79,7 +80,8 @@
       {#each results as result (result.key)}
         <li>
           <a href={result.href} onkeydown={moveResult} onclick={() => dialog.close()}>
-            {result.name}{#if result.detail}<small>{result.detail}</small>{/if}
+            {#if result.person}<Avatar person={result.person} size={64} class="search-avatar" />{/if}
+            <span>{result.name}</span>{#if result.detail}<small>{result.detail}</small>{/if}
           </a>
         </li>
       {/each}
@@ -143,12 +145,18 @@
   }
   .search-results a {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     padding: 6px 12px;
     color: var(--c-text);
     border-radius: var(--v2-r);
     text-decoration: none;
+  }
+  .search-results :global(.search-avatar) {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    font-weight: 650;
   }
   .search-results a:hover,
   .search-results a:focus-visible {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { inlineType, systemOpenable } from "../../../../app/shared/artifact-type.ts";
+  import { inlineType } from "../../../../app/shared/artifact-type.ts";
+  import { canNativeOpen } from "../../components/artifact-actions.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import Status from "../../components/Status.svelte";
@@ -276,7 +277,7 @@
           name={item.name}
           target={item.target}
           viewable={!!inlineType(item.name, item.size)}
-          nativeOpen={systemOpenable(item.name)}
+          nativeOpen={canNativeOpen(item.name)}
           extra={transfers.slice(1)}
           buttonKind="default"
           menuLabel={text.fileActions(group.name)}

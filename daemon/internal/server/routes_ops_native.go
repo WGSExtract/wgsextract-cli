@@ -546,6 +546,14 @@ func (s *Server) handleNativeV1Estimate(
 		writeJobsError(w, err, true)
 		return
 	}
+	if estJobID == "" && jobs.NeedsPreGeneratedJobID(opName, estOrigin) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, true)
+			return
+		}
+		estJobID = genID
+	}
 
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	est, err := preflight.Estimate(r.Context(), jobs.EstimateRequest{
@@ -661,8 +669,8 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}()
 
-	if jobID == "" && origin != nil && (origin.Surface == "guided" || origin.Surface == "batch") {
-		genID, gerr := mgr.GenerateJobID()
+	if jobID == "" && jobs.NeedsPreGeneratedJobID(opName, origin) {
+		genID, gerr := jobs.GenerateUUIDv4()
 		if gerr != nil {
 			writeJobsError(w, gerr, true)
 			return
@@ -768,6 +776,7 @@ func (s *Server) handleNativeV1RunOp(
 		Kind:                 sub.Kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 card,
 		ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 		ApprovedOnlineOnly:   approvedOnlineOnly,
@@ -996,6 +1005,7 @@ func (s *Server) handleNativeAnalysisBatch(
 			Params:             member.Params,
 			WriteFolders:       member.WriteFolders,
 			BatchMember:        true,
+			IsolatedOutdir:     member.IsolatedOutdir,
 			ApprovedOnlineOnly: memberApprovedOnlineOnly[i],
 			Origin: &jobs.JobOrigin{
 				Surface:  "batch",
@@ -1293,6 +1303,9 @@ func snapshotToPreflightJobMap(snap *jobs.JobSnapshot) map[string]any {
 	}
 	if view.Started != "" {
 		m["started"] = view.Started
+	}
+	if snap.IsolatedOutdir() {
+		m["isolated_outdir"] = true
 	}
 	if view.Lane != "" {
 		m["lane"] = view.Lane

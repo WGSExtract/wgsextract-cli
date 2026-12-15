@@ -44,7 +44,7 @@ async function advancePausedClockUntilRequest(page, getStarted, matchRequest, ti
       if (getStarted()) break;
     }
     if (!getStarted() && paused) {
-      return await page.waitForRequest(matchRequest, { timeout: 150 }).catch(() => null);
+      return await page.waitForRequest(matchRequest, { timeout: 2_000 }).catch(() => null);
     }
     return getStarted();
   } finally {

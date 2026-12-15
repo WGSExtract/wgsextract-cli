@@ -4,6 +4,10 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
+from wgsextract_cli.core._network_mode import (
+    DEFAULT_NETWORK_MODE as DEFAULT_NETWORK_MODE,
+)
+from wgsextract_cli.core._network_mode import resolve_network_mode
 from wgsextract_cli.core.docs_links import doc_url
 from wgsextract_cli.core.errors import (
     DownloadRequired as DownloadRequired,
@@ -18,7 +22,6 @@ from wgsextract_cli.policy import load_default_policy
 _NETWORK_MODES_POLICY = load_default_policy().network_links.network_modes
 
 ORDERED_NETWORK_MODES: tuple[str, ...] = _NETWORK_MODES_POLICY.ordered_modes
-DEFAULT_NETWORK_MODE: str = _NETWORK_MODES_POLICY.default_cli_mode
 NETWORK_MODE_RANK: Mapping[str, int] = MappingProxyType(
     {mode: rank for rank, mode in enumerate(ORDERED_NETWORK_MODES)}
 )
@@ -37,7 +40,7 @@ def more_restrictive_network_mode(first: str, second: str) -> str:
 def network_mode() -> str:
     from wgsextract_cli.core.config import settings
 
-    return current().network_mode or settings.get("network_mode", DEFAULT_NETWORK_MODE)
+    return resolve_network_mode(settings, default=DEFAULT_NETWORK_MODE)
 
 
 @contextmanager
@@ -57,15 +60,20 @@ def require_network(operation: str, *, large: bool = True) -> None:
     This check never grants an operation's separate download or disclosure opt-in.
     """
     mode = network_mode()
-    if mode == "off":
-        raise NetworkRestricted(
-            f"{operation}: network access is disabled by --network off "
-            '(network_mode = "off" in config.toml).'
-        )
-    if mode == "low" and large and not current().allow_large_download:
+    if (
+        isinstance(mode, str)
+        and mode == "low"
+        and large
+        and not current().allow_large_download
+    ):
         raise NetworkRestricted(
             f"{operation}: --network low (network_mode in config.toml) "
             "requires --allow-large-download for this transfer."
+        )
+    if not isinstance(mode, str) or mode not in {"full", "low"}:
+        raise NetworkRestricted(
+            f"{operation}: network access is disabled by --network off "
+            '(network_mode = "off" in config.toml).'
         )
 
 
