@@ -102,76 +102,77 @@ def test_native_build_uses_one_loaded_multistage_image(tmp_path, monkeypatch):
     tools = tmp_path / "tools"
     tools.mkdir()
     stub = tools / "stub"
-    stub.write_text(
-        "#!/bin/sh\n"
-        "set -eu\n"
-        "tool=${0##*/}\n"
-        f"log={shlex.quote(str(commands))}\n"
-        'case "$tool" in\n'
-        "  uname)\n"
-        '    [ "$#" -eq 1 ] || exit 2\n'
-        '    case "$1" in\n'
-        "      -s) printf 'Linux\\n' ;;\n"
-        "      -m) printf 'aarch64\\n' ;;\n"
-        "      *) exit 2 ;;\n"
-        "    esac\n"
-        "    ;;\n"
-        "  git)\n"
-        '    [ "$#" -ge 1 ] || exit 2\n'
-        '    case "$1" in\n'
-        "      clone)\n"
-        '        [ "$#" -ge 2 ] || exit 2\n'
-        '        for arg in "$@"; do dest=$arg; done\n'
-        '        mkdir -p "$dest/scripts/build"\n'
-        '        : > "$dest/scripts/build/build-prereq-arm64.sh"\n'
-        "        printf '%s' 'os.system(\"unzip -qq \" + zip_path + \" -d \" + dest_dir)' "
-        '> "$dest/scripts/build/build_release_binaries_arm64.sh"\n'
-        "        ;;\n"
-        "      rev-parse)\n"
-        '        [ "$#" -eq 2 ] || exit 2\n'
-        '        case "$2" in\n'
-        "          HEAD) printf 'ff2a2a949c8dd244908499ceb6a9fda381fcccf6\\n' ;;\n"
-        "          FETCH_HEAD) printf 'd6b15e21323d9d15b347083f1d256ad62998c4cf\\n' ;;\n"
-        "          *) exit 2 ;;\n"
-        "        esac\n"
-        "        ;;\n"
-        "      fetch|restore|diff)\n"
-        '        [ "$#" -ge 2 ] || exit 2\n'
-        "        ;;\n"
-        "      *)\n"
-        "        exit 2\n"
-        "        ;;\n"
-        "    esac\n"
-        "    ;;\n"
-        "  docker)\n"
-        '    [ "$#" -ge 1 ] || exit 2\n'
-        '    printf \'%s\\0\' "$#" "$@" >> "$log"\n'
-        '    case "$1" in\n'
-        "      info)\n"
-        '        [ "$#" -eq 3 ] && [ "$2" = "--format" ] && [ "$3" = "{{.Architecture}}" ] || exit 2\n'
-        "        printf 'aarch64\\n'\n"
-        "        ;;\n"
-        "      build)\n"
-        '        [ "$#" -ge 2 ] || exit 2\n'
-        "        ;;\n"
-        "      image)\n"
-        '        [ "$#" -eq 5 ] && [ "$2" = "inspect" ] && [ "$3" = "--format" ] || exit 2\n'
-        '        case "$4" in\n'
-        "          '{{.Id}}') printf 'sha256:local-build\\n' ;;\n"
-        "          '{{.Os}}/{{.Architecture}}') printf 'linux/arm64\\n' ;;\n"
-        "          *) exit 2 ;;\n"
-        "        esac\n"
-        "        ;;\n"
-        "      *)\n"
-        "        exit 2\n"
-        "        ;;\n"
-        "    esac\n"
-        "    ;;\n"
-        "  *)\n"
-        "    exit 2\n"
-        "    ;;\n"
-        "esac\n",
-        encoding="utf-8",
+    stub.write_bytes(
+        (
+            "#!/bin/sh\n"
+            "set -eu\n"
+            "tool=${0##*/}\n"
+            f"log={shlex.quote(str(commands))}\n"
+            'case "$tool" in\n'
+            "  uname)\n"
+            '    [ "$#" -eq 1 ] || exit 2\n'
+            '    case "$1" in\n'
+            "      -s) printf 'Linux\\n' ;;\n"
+            "      -m) printf 'aarch64\\n' ;;\n"
+            "      *) exit 2 ;;\n"
+            "    esac\n"
+            "    ;;\n"
+            "  git)\n"
+            '    [ "$#" -ge 1 ] || exit 2\n'
+            '    case "$1" in\n'
+            "      clone)\n"
+            '        [ "$#" -ge 2 ] || exit 2\n'
+            '        for arg in "$@"; do dest=$arg; done\n'
+            '        mkdir -p "$dest/scripts/build"\n'
+            '        : > "$dest/scripts/build/build-prereq-arm64.sh"\n'
+            "        printf '%s' 'os.system(\"unzip -qq \" + zip_path + \" -d \" + dest_dir)' "
+            '> "$dest/scripts/build/build_release_binaries_arm64.sh"\n'
+            "        ;;\n"
+            "      rev-parse)\n"
+            '        [ "$#" -eq 2 ] || exit 2\n'
+            '        case "$2" in\n'
+            "          HEAD) printf 'ff2a2a949c8dd244908499ceb6a9fda381fcccf6\\n' ;;\n"
+            "          FETCH_HEAD) printf 'd6b15e21323d9d15b347083f1d256ad62998c4cf\\n' ;;\n"
+            "          *) exit 2 ;;\n"
+            "        esac\n"
+            "        ;;\n"
+            "      fetch|restore|diff)\n"
+            '        [ "$#" -ge 2 ] || exit 2\n'
+            "        ;;\n"
+            "      *)\n"
+            "        exit 2\n"
+            "        ;;\n"
+            "    esac\n"
+            "    ;;\n"
+            "  docker)\n"
+            '    [ "$#" -ge 1 ] || exit 2\n'
+            '    printf \'%s\\0\' "$#" "$@" >> "$log"\n'
+            '    case "$1" in\n'
+            "      info)\n"
+            '        [ "$#" -eq 3 ] && [ "$2" = "--format" ] && [ "$3" = "{{.Architecture}}" ] || exit 2\n'
+            "        printf 'aarch64\\n'\n"
+            "        ;;\n"
+            "      build)\n"
+            '        [ "$#" -ge 2 ] || exit 2\n'
+            "        ;;\n"
+            "      image)\n"
+            '        [ "$#" -eq 5 ] && [ "$2" = "inspect" ] && [ "$3" = "--format" ] || exit 2\n'
+            '        case "$4" in\n'
+            "          '{{.Id}}') printf 'sha256:local-build\\n' ;;\n"
+            "          '{{.Os}}/{{.Architecture}}') printf 'linux/arm64\\n' ;;\n"
+            "          *) exit 2 ;;\n"
+            "        esac\n"
+            "        ;;\n"
+            "      *)\n"
+            "        exit 2\n"
+            "        ;;\n"
+            "    esac\n"
+            "    ;;\n"
+            "  *)\n"
+            "    exit 2\n"
+            "    ;;\n"
+            "esac\n"
+        ).encode()
     )
     stub.chmod(0o755)
     for tool in ("git", "uname", "docker"):

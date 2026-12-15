@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from scripts.build_docs_html import build_docs_html, github_slug
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.docs_links import (
     DOCUMENTED_WARNINGS,
     doc_url,
@@ -37,9 +38,7 @@ def _remove_tree(path: Path) -> None:
 def _rendered_docs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[Path, ...]]:
-    basetemp = tmp_path_factory.getbasetemp()
-    shared_root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    cache_dir = shared_root / ".wgse-build-docs-html-cache"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "build-docs-html")
     site_dir = cache_dir / "site"
     manifest_file = cache_dir / "written.json"
     complete_marker = cache_dir / "complete"

@@ -1,4 +1,6 @@
+import os
 import shlex
+import signal
 import sys
 import time
 from contextlib import suppress
@@ -60,10 +62,14 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
     name = "systemd-inhibit" if platform == "linux" else "caffeinate"
     if platform == "linux":
         arg_check = (
-            '[ "$#" -ge 5 ] '
+            '[ "$#" -eq 7 ] '
             '&& [ "$1" = "--what=idle:sleep" ] '
             '&& [ "$2" = "--who=wgsextract" ] '
+            '&& [ "$3" = "--why=WGS Extract command is running" ] '
             '&& [ "$4" = "--mode=block" ] '
+            f'&& [ "$5" = {shlex.quote(sys.executable)} ] '
+            '&& [ "$6" = "-c" ] '
+            '&& [ "$7" = "import sys; sys.stdin.buffer.read()" ] '
             "|| exit 2\n"
         )
     else:
@@ -73,26 +79,34 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
             '&& [ "$2" = "-w" ] '
             '&& [ "$3" -ge 2 ] 2>/dev/null '
             '&& [ "$3" -le 2147483647 ] 2>/dev/null '
+            f'&& [ "$3" -eq {os.getpid()} ] 2>/dev/null '
             "|| exit 2\n"
         )
     helper = tmp_path / name
-    helper.write_text(
-        "#!/bin/sh\n"
-        "set -eu\n"
-        f"{arg_check}"
-        "trap '' TERM\n"
-        "sleep 60 </dev/null >/dev/null 2>&1 &\n"
-        "child_pid=$!\n"
-        f"pids={shlex.quote(str(pids))}\n"
-        'printf "%s %s\\n" "$$" "$child_pid" > "${pids}.new"\n'
-        'mv "${pids}.new" "$pids"\n',
-        encoding="utf-8",
+    # Double-fork via command substitution: the intermediate `sh -c` exits and
+    # is reaped before `pids` is written, so `sleep 60` stays in `helper`'s
+    # process group with `SIGTERM = SIG_IGN` while owned by init/subreaper for
+    # immediate reaping on `SIGKILL`, and `helper` exits immediately after.
+    helper.write_bytes(
+        (
+            "#!/bin/sh\n"
+            "set -eu\n"
+            f"{arg_check}"
+            "trap '' TERM\n"
+            f"pids={shlex.quote(str(pids))}\n"
+            'child_pid=$(sh -c \'sleep 60 </dev/null >/dev/null 2>&1 & printf "%s\\n" "$!"\')\n'
+            'printf "%s %s\\n" "$$" "$child_pid" > "${pids}.new"\n'
+            'mv "${pids}.new" "$pids"\n'
+        ).encode()
     )
     helper.chmod(0o755)
 
     real_time = process_registry.time
+    real_safe_killpg = process_registry.safe_killpg
+    helper_pid: int | None = None
     grace_polls = 0
     virtual_offset = 0.0
+    events: list[tuple[str, int]] = []
 
     class _FastGraceTime:
         def monotonic(self) -> float:
@@ -107,7 +121,14 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
             if grace_polls == 2:
                 virtual_offset = 0.5
 
+    def _recording_safe_killpg(pgid: object, sig: int) -> bool:
+        result = real_safe_killpg(pgid, sig)
+        if result and helper_pid is not None and pgid == helper_pid:
+            events.append(("poll", 0) if sig == 0 else ("signal", sig))
+        return result
+
     monkeypatch.setattr(process_registry, "time", _FastGraceTime())
+    monkeypatch.setattr(process_registry, "safe_killpg", _recording_safe_killpg)
     monkeypatch.setattr(awake.sys, "platform", platform)
     monkeypatch.setattr(
         awake.shutil, "which", lambda tool: str(helper) if tool == name else None
@@ -116,21 +137,31 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
         deadline = time.monotonic() + 10
         while not pids.exists() and time.monotonic() < deadline:
             time.sleep(0.002)
-        helper_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
-        raise RuntimeError("command failed")
-    assert grace_polls >= 2
-    assert not psutil.pid_exists(helper_pid)
-    with suppress(psutil.NoSuchProcess):
-        process = psutil.Process(child_pid)
-        try:
-            terminated = {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
-            deadline = time.monotonic() + 2
-            while process.status() not in terminated and time.monotonic() < deadline:
+        helper_pid, descendant_pid = map(int, pids.read_text(encoding="utf-8").split())
+        # Let the launcher finish exiting so teardown exercises the exited-leader
+        # process-group path deterministically.
+        with suppress(psutil.NoSuchProcess):
+            launcher = psutil.Process(helper_pid)
+            exit_deadline = time.monotonic() + 2
+            while (
+                launcher.status() not in {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
+                and time.monotonic() < exit_deadline
+            ):
                 time.sleep(0.002)
-            assert process.status() in terminated
-        finally:
-            with suppress(psutil.NoSuchProcess):
-                process.kill()
+        raise RuntimeError("command failed")
+    signals = [(idx, sig) for idx, (kind, sig) in enumerate(events) if kind == "signal"]
+    assert [sig for _, sig in signals] == [signal.SIGTERM, signal.SIGKILL]
+    term_idx, kill_idx = signals[0][0], signals[1][0]
+    assert ("poll", 0) in events[term_idx + 1 : kill_idx]
+    assert not psutil.pid_exists(helper_pid)
+    try:
+        deadline = time.monotonic() + 2
+        while psutil.pid_exists(descendant_pid) and time.monotonic() < deadline:
+            time.sleep(0.002)
+        assert not psutil.pid_exists(descendant_pid)
+    finally:
+        with suppress(psutil.NoSuchProcess):
+            psutil.Process(descendant_pid).kill()
 
 
 @pytest.mark.parametrize("previous", [0, 0x80000002])
