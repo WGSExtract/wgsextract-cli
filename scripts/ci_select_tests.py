@@ -2396,13 +2396,44 @@ def _is_pytest_fixture_decorator(dec: ast.expr, pytest_aliases: set[str]) -> boo
     )
 
 
-def _is_any_fixture_decorator_call(dec: ast.expr) -> ast.Call | None:
-    """Return ``dec`` if it calls a fixture decorator (``fixture(...)`` or ``*.fixture(...)``)."""
+def _fixture_decorator_names(tree: ast.Module) -> set[str]:
+    """Collect ``fixture`` plus any imported or locally aliased ``pytest`` fixture decorator names."""
+    names = {"fixture"}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module in {"pytest", "_pytest.fixtures"}
+        ):
+            for alias in node.names:
+                if alias.name == "fixture":
+                    names.add(alias.asname or alias.name)
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                val = node.value
+                is_fx = (isinstance(val, ast.Name) and val.id in names) or (
+                    isinstance(val, ast.Attribute) and val.attr in names
+                )
+                if is_fx:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id not in names:
+                            names.add(target.id)
+                            changed = True
+    return names
+
+
+def _is_any_fixture_decorator_call(
+    dec: ast.expr, fixture_names: set[str]
+) -> ast.Call | None:
+    """Return ``dec`` if it calls ``fixture(...)``, ``*.fixture(...)``, or an imported fixture alias."""
     if not isinstance(dec, ast.Call):
         return None
     func = dec.func
-    if (isinstance(func, ast.Name) and func.id == "fixture") or (
-        isinstance(func, ast.Attribute) and func.attr == "fixture"
+    if (isinstance(func, ast.Name) and func.id in fixture_names) or (
+        isinstance(func, ast.Attribute) and func.attr in fixture_names
     ):
         return dec
     return None
@@ -2410,6 +2441,7 @@ def _is_any_fixture_decorator_call(dec: ast.expr) -> ast.Call | None:
 
 def _overrides_monkeypatch_fixture(tree: ast.Module) -> bool:
     """True when ``tree`` defines, aliases, or could dynamically shadow pytest's ``monkeypatch`` fixture."""
+    fixture_names = _fixture_decorator_names(tree)
     for stmt in tree.body:
         if isinstance(stmt, ast.ImportFrom):
             for alias in stmt.names:
@@ -2437,7 +2469,7 @@ def _overrides_monkeypatch_fixture(tree: ast.Module) -> bool:
             return True
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for dec in node.decorator_list:
-                fcall = _is_any_fixture_decorator_call(dec)
+                fcall = _is_any_fixture_decorator_call(dec, fixture_names)
                 if fcall is None:
                     continue
                 for kw in fcall.keywords:

@@ -2868,33 +2868,58 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
         "tests/test_rebound_monkeypatch.py",
     ]
 
-    # An ancestor conftest.py aliasing `monkeypatch` via @pytest.fixture(name="monkeypatch")
-    # must fail closed for tests using install_cached_build_parser(monkeypatch).
-    root_conftest, app_cf = _lazy_cli_repo(
-        tmp_path / "conftest_alias",
-        {
-            "tests/_vcf_cli_helpers.py": verified_helper,
-            "tests/conftest.py": (
+    # An ancestor conftest.py aliasing `monkeypatch` via @pytest.fixture(name="monkeypatch"),
+    # imported alias @fx(name="monkeypatch"), or @fx(**kwargs) must fail closed.
+    for cf_name, cf_src in (
+        (
+            "conftest_alias",
+            (
                 "import pytest\n"
                 '@pytest.fixture(name="monkeypatch")\n'
                 "def fake_patch():\n"
                 "    return object()\n"
             ),
-            "tests/test_reads_cached.py": (
-                "import pytest\n"
-                "from tests._vcf_cli_helpers import (\n"
-                "    fast_run_wgsextract,\n"
-                "    install_cached_build_parser,\n"
-                ")\n"
-                "def test_r(monkeypatch):\n"
-                "    install_cached_build_parser(monkeypatch)\n"
-                '    fast_run_wgsextract("reads", "align")\n'
+        ),
+        (
+            "conftest_imported_fx_name",
+            (
+                "from pytest import fixture as fx\n"
+                '@fx(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
             ),
-        },
-    )
-    assert select_tests([f"{app_cf}/commands/vcf.py"], repository=root_conftest) == [
-        "tests/test_reads_cached.py"
-    ]
+        ),
+        (
+            "conftest_imported_fx_kwargs",
+            (
+                "from _pytest.fixtures import fixture as fx\n"
+                'OPTS = {"name": "monkeypatch"}\n'
+                "@fx(**OPTS)\n"
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+    ):
+        root_conftest, app_cf = _lazy_cli_repo(
+            tmp_path / cf_name,
+            {
+                "tests/_vcf_cli_helpers.py": verified_helper,
+                "tests/conftest.py": cf_src,
+                "tests/test_reads_cached.py": (
+                    "import pytest\n"
+                    "from tests._vcf_cli_helpers import (\n"
+                    "    fast_run_wgsextract,\n"
+                    "    install_cached_build_parser,\n"
+                    ")\n"
+                    "def test_r(monkeypatch):\n"
+                    "    install_cached_build_parser(monkeypatch)\n"
+                    '    fast_run_wgsextract("reads", "align")\n'
+                ),
+            },
+        )
+        assert select_tests(
+            [f"{app_cf}/commands/vcf.py"], repository=root_conftest
+        ) == ["tests/test_reads_cached.py"], cf_name
 
     # Drifted install_cached_build_parser (forces eager) must disable lazy CLI narrowing.
     drifted_helper = verified_helper.replace(
