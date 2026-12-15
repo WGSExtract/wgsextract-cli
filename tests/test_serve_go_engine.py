@@ -195,15 +195,22 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             return dest
         staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
         gocache = cache_dir / "gocache"
+        gomodcache = cache_dir / "gomodcache"
         gocache.mkdir(parents=True, exist_ok=True)
+        gomodcache.mkdir(parents=True, exist_ok=True)
+        goproxy = "off"
+        if _READONLY_GOMODCACHE:
+            download_dir = Path(_READONLY_GOMODCACHE) / "cache" / "download"
+            if download_dir.is_dir():
+                goproxy = download_dir.resolve().as_uri()
         build_env = {
             **os.environ,
             "CGO_ENABLED": "0",
-            "GOPROXY": "off",
+            "GOPROXY": goproxy,
+            "GOSUMDB": "off",
             "GOCACHE": str(gocache),
+            "GOMODCACHE": str(gomodcache),
         }
-        if _READONLY_GOMODCACHE:
-            build_env["GOMODCACHE"] = _READONLY_GOMODCACHE
         result = subprocess.run(
             [go_bin, "build", "-o", str(staged), "./cmd/wgsextractd"],
             cwd=DAEMON_DIR,
