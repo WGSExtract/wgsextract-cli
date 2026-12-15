@@ -15,12 +15,9 @@ import gzip
 import hashlib
 import itertools
 import json
-import os
 import random
 import re
 import shlex
-import subprocess
-import sys
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -63,14 +60,16 @@ def _vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
     if _pysam is not None:
         rows: list[tuple[str, ...]] = []
         with _pysam.VariantFile(str(vcf)) as vf:
+            assert len(vf.header.samples) == 1
             for rec in vf:
                 alt = ",".join(rec.alts) if rec.alts else "."
-                sample = rec.samples[0]
-                sep = "|" if sample.phased else "/"
-                gt = sep.join(
-                    "." if a is None else str(a) for a in sample.allele_indices
+                gts = tuple(
+                    ("|" if sample.phased else "/").join(
+                        "." if a is None else str(a) for a in sample.allele_indices
+                    )
+                    for sample in rec.samples.values()
                 )
-                rows.append((rec.chrom, str(rec.pos), rec.ref, alt, gt))
+                rows.append((rec.chrom, str(rec.pos), rec.ref, alt, *gts))
         return rows
     return vcf_calls(vcf)
 
@@ -231,6 +230,7 @@ def _v44_2_combined_kit(
     rows = {}
     if _pysam is not None:
         with _pysam.VariantFile(str(annotated)) as vf:
+            assert len(vf.header.samples) == 1
             for rec in vf:
                 rsid = rec.id if rec.id is not None else "."
                 alleles = rec.samples[0].alleles
@@ -593,33 +593,6 @@ def test_synthetic_corpus_fails_when_a_completed_fix_did_not_run(
         encoding="utf-8",
     )
     monkeypatch.setattr(corpus, "CORPUS", record)
-    real_run = subprocess.run
-
-    def _fast_pytest_run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
-        if (
-            isinstance(cmd, list)
-            and len(cmd) >= 3
-            and cmd[:3] == [sys.executable, "-m", "pytest"]
-            and any(tests in str(part) for part in cmd)
-        ):
-            trimmed: list[Any] = []
-            i = 0
-            while i < len(cmd):
-                if cmd[i] == "-n" and i + 1 < len(cmd):
-                    i += 2
-                    continue
-                trimmed.append(cmd[i])
-                i += 1
-            trimmed[3:3] = ["--noconftest", "-o", "addopts="]
-            env = {
-                **os.environ,
-                **(kwargs.get("env") or {}),
-                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-            }
-            return real_run(trimmed, *args, **{**kwargs, "env": env})
-        return real_run(cmd, *args, **kwargs)
-
-    monkeypatch.setattr(corpus.subprocess, "run", _fast_pytest_run)
 
     assert corpus.synthetic(tmp_path / "out") == 1
     evidence = json.loads(

@@ -57,14 +57,16 @@ def _vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
     if _pysam is not None:
         rows: list[tuple[str, ...]] = []
         with _pysam.VariantFile(str(vcf)) as vf:
+            assert len(vf.header.samples) == 1
             for rec in vf:
                 alt = ",".join(rec.alts) if rec.alts else "."
-                sample = rec.samples[0]
-                sep = "|" if sample.phased else "/"
-                gt = sep.join(
-                    "." if a is None else str(a) for a in sample.allele_indices
+                gts = tuple(
+                    ("|" if sample.phased else "/").join(
+                        "." if a is None else str(a) for a in sample.allele_indices
+                    )
+                    for sample in rec.samples.values()
                 )
-                rows.append((rec.chrom, str(rec.pos), rec.ref, alt, gt))
+                rows.append((rec.chrom, str(rec.pos), rec.ref, alt, *gts))
         return rows
     return vcf_calls(vcf)
 

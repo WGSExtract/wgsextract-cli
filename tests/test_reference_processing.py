@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tarfile
 import threading
+import time
 import zipfile
 import zlib
 from functools import cache
@@ -27,8 +28,7 @@ from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.ref import library_commands
-from wgsextract_cli.core import bgzf as bgzf_mod
-from wgsextract_cli.core import process_registry, stop
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -45,30 +45,22 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 
-def _fast_wait_with_cancel(
-    process: subprocess.Popen[Any], cancel_event: Any = None
-) -> bool:
-    while True:
-        stop.checkpoint()
-        if cancel_event and cancel_event.is_set():
-            logging.info("Terminating process %s due to cancellation.", process.pid)
-            process_registry.terminate_trees([process])
-            return False
-        if process.poll() is not None:
-            return process.returncode == 0
-        try:
-            process.wait(timeout=0.005)
-        except subprocess.TimeoutExpired:
-            pass
+class _FastPollTime:
+    """Module-local ``time`` proxy that caps poll sleeps without touching stdlib."""
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.002))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
 
 
 @pytest.fixture(autouse=True)
 def _fast_reference_processing_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    monkeypatch.setattr(process_registry, "wait_with_cancel", _fast_wait_with_cancel)
-    monkeypatch.setattr(rp, "wait_with_cancel", _fast_wait_with_cancel)
-    monkeypatch.setattr(bgzf_mod, "wait_with_cancel", _fast_wait_with_cancel)
+    monkeypatch.setattr(process_registry, "time", _FastPollTime())
 
 
 _rng = random.Random(11)
