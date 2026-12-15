@@ -2,42 +2,18 @@
 and a non-zero exit code. Entry-point and stdin cases run as real subprocesses;
 argument and directory rejections run through the CLI entry point in-process."""
 
-import functools
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.cli import parser as cli_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core import dependencies
-from wgsextract_cli.core.config import settings
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-
-_REAL_BUILD_PARSER = cli_parser.build_parser
-
-
-@functools.lru_cache(maxsize=16)
-def _cached_parser(
-    snapshot: tuple[tuple[str, str], ...], lazy: bool
-) -> tuple[Any, Any]:
-    del snapshot
-    return _REAL_BUILD_PARSER(lazy=lazy)
-
-
-def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-    snapshot = tuple(
-        sorted(
-            (key, repr(value))
-            for key, value in settings.items()
-            if key != "state_directory"
-        )
-    )
-    return _cached_parser(snapshot, lazy)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -56,7 +32,7 @@ def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
 
 @pytest.fixture(autouse=True)
 def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 # Generous ceiling: the point is "exits instead of hanging", and a cold

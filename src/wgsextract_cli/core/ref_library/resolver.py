@@ -822,18 +822,18 @@ class ReferenceLibrary:
     @property
     def gtex_file(self) -> str | None:
         """Return the installed pinned GTEx track, if available."""
-        from wgsextract_cli.core import gtex_data
+        from wgsextract_cli.core import _gtex_track
 
-        table = gtex_data.path(self.root)
-        return str(table) if gtex_data.installed(table) else None
+        table = _gtex_track.path(self.root)
+        return str(table) if _gtex_track.installed(table) else None
 
     @property
     def regulatory_file(self) -> str | None:
         """Complete installed SCREEN track, before its content verification."""
-        from wgsextract_cli.core import regulatory_data
+        from wgsextract_cli.core import _regulatory_track
 
-        table = regulatory_data.path(self.root)
-        return str(table) if regulatory_data.provenance(table) else None
+        table = _regulatory_track.path(self.root)
+        return str(table) if _regulatory_track.provenance(table) else None
 
     @property
     def ploidy_file(self) -> str | None:

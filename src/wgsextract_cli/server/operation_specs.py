@@ -316,6 +316,12 @@ def find_spec(name: str) -> Operation:
     raise RequestError(404, "unknown_op", f"No operation {name!r}; see /v1/ops.")
 
 
+def find_tool_spec(tool_name: str) -> Operation | None:
+    return next(
+        (o for o in spec_operations().values() if o.tool_name == tool_name), None
+    )
+
+
 def job_deletes_data(op_name: str, raw_params: Mapping[str, Any]) -> bool:
     """Whether a recorded job's operation or parameters delete data it didn't
     make. Fails closed when a ``may_delete`` op's saved params can't be parsed."""

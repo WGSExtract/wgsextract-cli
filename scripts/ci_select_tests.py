@@ -1496,6 +1496,164 @@ def _is_verified_in_process_cli(tree: ast.Module) -> bool:
     )
 
 
+def _is_verified_real_build_parser(fn: ast.FunctionDef) -> bool:
+    """Verify _real_build_parser() strictly returns cli_parser.build_parser."""
+    if (
+        fn.args.posonlyargs
+        or fn.args.args
+        or fn.args.kwonlyargs
+        or fn.args.vararg
+        or fn.args.kwarg
+    ):
+        return False
+    imports, body = _strip_docstring_and_imports(fn.body)
+    if len(imports) != 1 or len(body) != 1 or not isinstance(body[0], ast.Return):
+        return False
+    imp = imports[0]
+    ret = body[0].value
+    if (
+        isinstance(imp, ast.ImportFrom)
+        and imp.level == 0
+        and imp.module == "wgsextract_cli.cli"
+        and len(imp.names) == 1
+        and imp.names[0].name == "parser"
+    ):
+        local = imp.names[0].asname or imp.names[0].name
+        return (
+            isinstance(ret, ast.Attribute)
+            and isinstance(ret.value, ast.Name)
+            and ret.value.id == local
+            and ret.attr == "build_parser"
+        )
+    if (
+        isinstance(imp, ast.ImportFrom)
+        and imp.level == 0
+        and imp.module == CLI_PARSER
+        and len(imp.names) == 1
+        and imp.names[0].name == "build_parser"
+    ):
+        local = imp.names[0].asname or imp.names[0].name
+        return isinstance(ret, ast.Name) and ret.id == local
+    return False
+
+
+def _is_verified_cached_parser_call(call: ast.Call, *, allow_real_getter: bool) -> bool:
+    """True when call is build_parser(lazy=lazy) or _real_build_parser()(lazy=lazy)."""
+    if (
+        call.args
+        or len(call.keywords) != 1
+        or call.keywords[0].arg != "lazy"
+        or not (
+            isinstance(call.keywords[0].value, ast.Name)
+            and call.keywords[0].value.id == "lazy"
+        )
+    ):
+        return False
+    if _is_build_parser_call(call):
+        return True
+    return (
+        allow_real_getter
+        and isinstance(call.func, ast.Call)
+        and isinstance(call.func.func, ast.Name)
+        and call.func.func.id == "_real_build_parser"
+        and not call.func.args
+        and not call.func.keywords
+    )
+
+
+def _is_verified_install_cached_build_parser(fn: ast.FunctionDef) -> bool:
+    """Verify install_cached_build_parser(monkeypatch) transparently preserves lazy."""
+    if (
+        fn.args.posonlyargs
+        or len(fn.args.args) != 1
+        or fn.args.kwonlyargs
+        or fn.args.vararg
+        or fn.args.kwarg
+    ):
+        return False
+    mp_name = fn.args.args[0].arg
+    imports, body = _strip_docstring_and_imports(fn.body)
+    if len(imports) != 1 or len(body) != 3:
+        return False
+    imp = imports[0]
+    if not (
+        isinstance(imp, ast.ImportFrom)
+        and imp.level == 0
+        and imp.module == "wgsextract_cli.cli"
+        and len(imp.names) == 1
+        and imp.names[0].name == "parser"
+    ):
+        return False
+    parser_local = imp.names[0].asname or imp.names[0].name
+    # Statement 0: _real_build_parser()
+    s0, s1, s2 = body
+    if not (
+        isinstance(s0, ast.Expr)
+        and isinstance(s0.value, ast.Call)
+        and isinstance(s0.value.func, ast.Name)
+        and s0.value.func.id == "_real_build_parser"
+        and not s0.value.args
+        and not s0.value.keywords
+    ):
+        return False
+    # Statement 1: def _cached(*, lazy: bool = False): return cached_lazy_parser() if lazy else cached_eager_parser()
+    if not (
+        isinstance(s1, ast.FunctionDef)
+        and not s1.decorator_list
+        and not s1.args.posonlyargs
+        and not s1.args.args
+        and len(s1.args.kwonlyargs) == 1
+        and s1.args.kwonlyargs[0].arg == "lazy"
+        and len(s1.args.kw_defaults) == 1
+        and isinstance(s1.args.kw_defaults[0], ast.Constant)
+        and s1.args.kw_defaults[0].value is False
+        and s1.args.vararg is None
+        and s1.args.kwarg is None
+    ):
+        return False
+    c_imports, c_body = _strip_docstring_and_imports(s1.body)
+    if (
+        c_imports
+        or len(c_body) != 1
+        or not isinstance(c_body[0], ast.Return)
+        or not isinstance(c_body[0].value, ast.IfExp)
+    ):
+        return False
+    ifexp = c_body[0].value
+    if not (
+        isinstance(ifexp.test, ast.Name)
+        and ifexp.test.id == "lazy"
+        and isinstance(ifexp.body, ast.Call)
+        and isinstance(ifexp.body.func, ast.Name)
+        and ifexp.body.func.id == "cached_lazy_parser"
+        and not ifexp.body.args
+        and not ifexp.body.keywords
+        and isinstance(ifexp.orelse, ast.Call)
+        and isinstance(ifexp.orelse.func, ast.Name)
+        and ifexp.orelse.func.id == "cached_eager_parser"
+        and not ifexp.orelse.args
+        and not ifexp.orelse.keywords
+    ):
+        return False
+    # Statement 2: monkeypatch.setattr(cli_parser, "build_parser", _cached)
+    return (
+        isinstance(s2, ast.Expr)
+        and isinstance(s2.value, ast.Call)
+        and isinstance(s2.value.func, ast.Attribute)
+        and isinstance(s2.value.func.value, ast.Name)
+        and s2.value.func.value.id == mp_name
+        and s2.value.func.attr == "setattr"
+        and len(s2.value.args) == 3
+        and not s2.value.keywords
+        and isinstance(s2.value.args[0], ast.Name)
+        and s2.value.args[0].id == parser_local
+        and isinstance(s2.value.args[1], ast.Constant)
+        and s2.value.args[1].value == "build_parser"
+        and isinstance(s2.value.args[2], ast.Name)
+        and s2.value.args[2].id == s1.name
+    )
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1507,19 +1665,59 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         if required not in funcs:
             return False
-    # _cached_parser_for(..., lazy) must call build_parser(lazy=lazy).
+    has_verified_real = (
+        "_real_build_parser" in funcs
+        and _is_verified_real_build_parser(funcs["_real_build_parser"])
+    )
+    if "_real_build_parser" in funcs and not has_verified_real:
+        return False
+    # _cached_parser_for(..., lazy) must call build_parser(lazy=lazy) or _real_build_parser()(lazy=lazy).
     cpf = funcs["_cached_parser_for"]
-    bp_calls = [
-        n for n in ast.walk(cpf) if isinstance(n, ast.Call) and _is_build_parser_call(n)
-    ]
+    _, cpf_body = _strip_docstring_and_imports(cpf.body)
     if (
-        len(bp_calls) != 1
-        or bp_calls[0].args
-        or len(bp_calls[0].keywords) != 1
-        or bp_calls[0].keywords[0].arg != "lazy"
-        or not (
-            isinstance(bp_calls[0].keywords[0].value, ast.Name)
-            and bp_calls[0].keywords[0].value.id == "lazy"
+        not cpf_body
+        or not all(isinstance(stmt, (ast.Delete, ast.Pass)) for stmt in cpf_body[:-1])
+        or not isinstance(cpf_body[-1], ast.Return)
+        or not isinstance(cpf_body[-1].value, ast.Call)
+    ):
+        return False
+    if not _is_verified_cached_parser_call(
+        cpf_body[-1].value, allow_real_getter=has_verified_real
+    ):
+        return False
+    # Ensure no other build_parser calls appear inside _cached_parser_for.
+    other_bp = [
+        n
+        for n in ast.walk(cpf)
+        if isinstance(n, ast.Call)
+        and n is not cpf_body[-1].value
+        and _is_build_parser_call(n)
+    ]
+    if other_bp:
+        return False
+    if "cached_eager_parser" in funcs:
+        cep_imports, cep_body = _strip_docstring_and_imports(
+            funcs["cached_eager_parser"].body
+        )
+        if (
+            cep_imports
+            or len(cep_body) != 1
+            or not isinstance(cep_body[0], ast.Return)
+            or not isinstance(cep_body[0].value, ast.Call)
+            or not (
+                isinstance(cep_body[0].value.func, ast.Name)
+                and cep_body[0].value.func.id == "_cached_parser_for"
+                and len(cep_body[0].value.args) == 3
+                and isinstance(cep_body[0].value.args[2], ast.Constant)
+                and cep_body[0].value.args[2].value is False
+            )
+        ):
+            return False
+    if "install_cached_build_parser" in funcs and not (
+        has_verified_real
+        and "cached_eager_parser" in funcs
+        and _is_verified_install_cached_build_parser(
+            funcs["install_cached_build_parser"]
         )
     ):
         return False
@@ -2246,6 +2444,9 @@ def _scan_cli_groups_inner(
                         elif alias.name == "cached_lazy_parser":
                             if not bind_func(local, "lazy_parser_factory"):
                                 return None
+                        elif alias.name == "install_cached_build_parser":
+                            if not bind_func(local, "install_cached_build_parser"):
+                                return None
                         else:
                             return None
                     elif prefix == CLI_MAIN:
@@ -2294,6 +2495,14 @@ def _scan_cli_groups_inner(
                         touched_boundary = True
                         verified_boundaries.add(VCF_CLI_HELPERS)
                         if not bind_func(local, "lazy_parser_factory"):
+                            return None
+                    elif (
+                        prefix == VCF_PIPELINE_HELPERS
+                        and alias.name == "install_cached_build_parser"
+                    ):
+                        touched_boundary = True
+                        verified_boundaries.add(VCF_CLI_HELPERS)
+                        if not bind_func(local, "install_cached_build_parser"):
                             return None
                     elif prefix == VCF_PIPELINE_HELPERS and alias.name in {
                         "cached_eager_parser",
@@ -2798,6 +3007,8 @@ def _scan_cli_groups_inner(
             return verify_lazy_parser_call(call, require_lazy_arg=True)
         if kind == "lazy_parser_factory":
             return verify_lazy_parser_call(call, require_lazy_arg=False)
+        if kind == "install_cached_build_parser":
+            return set() if len(call.args) == 1 and not call.keywords else None
         return None
 
     # Validate every occurrence of each bound function name.
@@ -2903,6 +3114,10 @@ def _scan_cli_groups_inner(
                 grps = verify_call("main", call_node)
             elif mod_kind == "vcf_cli_helpers" and attr == "cached_lazy_parser":
                 grps = verify_call("lazy_parser_factory", call_node)
+            elif (
+                mod_kind == "vcf_cli_helpers" and attr == "install_cached_build_parser"
+            ):
+                grps = verify_call("install_cached_build_parser", call_node)
             elif mod_kind == "main" and attr == "main":
                 grps = verify_call("main", call_node)
             elif mod_kind == "parser" and attr == "build_parser":

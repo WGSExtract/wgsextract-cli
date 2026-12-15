@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools
-from tests.test_vcf_annotations import _vcf
+from tests.vcf_annotation_helpers import _vcf
 from wgsextract_cli.commands.vcf import bigwig_scores
 from wgsextract_cli.core.utils import WGSExtractError
 

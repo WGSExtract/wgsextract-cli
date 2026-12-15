@@ -6,7 +6,6 @@ import json
 import shutil
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -18,32 +17,18 @@ from tests.microarray_helpers import install_all_sites, kit_text, microarray_par
 from tests.test_microarray_library import _library
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_lazy_parser,
     fast_bgzip_index_text,
+    install_cached_build_parser,
     run_cli_in_process,
 )
-from wgsextract_cli.cli import parser as cli_parser
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
-
-_PARSING_CACHE = threading.local()
 
 
 @pytest.fixture(autouse=True)
 def _fast_interop_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_htslib_queries(monkeypatch)
-    real_build = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False):
-        if lazy and not getattr(_PARSING_CACHE, "active", False):
-            _PARSING_CACHE.active = True
-            try:
-                return cached_lazy_parser()
-            finally:
-                _PARSING_CACHE.active = False
-        return real_build(lazy=lazy)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 HEADER = (

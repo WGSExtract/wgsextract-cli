@@ -19,7 +19,7 @@ import pytest
 from tests.cli_helpers import run_cli
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
-from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
+from tests.vcf_annotation_helpers import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.annotate.gtex import grch38_reference
 from wgsextract_cli.commands.ref.needs import check_command

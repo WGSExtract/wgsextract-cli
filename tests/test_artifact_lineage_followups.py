@@ -6,7 +6,6 @@ non-regular manifest candidates."""
 from __future__ import annotations
 
 import contextlib
-import functools
 import gzip
 import json
 import os
@@ -38,39 +37,17 @@ from tests.test_artifact_lineage import (
     _output,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import _command_names_snapshot
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core.config import settings
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-
-_REAL_BUILD_PARSER = cli_parser.build_parser
-
-
-@functools.lru_cache(maxsize=32)
-def _cached_lazy_parser(
-    settings_key: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
-) -> tuple[Any, Any]:
-    del settings_key, command_names
-    return _REAL_BUILD_PARSER(lazy=True)
 
 
 @pytest.fixture(autouse=True)
 def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_cli_children(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        key = tuple(
-            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-        )
-        return _cached_lazy_parser(key, _command_names_snapshot())
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")

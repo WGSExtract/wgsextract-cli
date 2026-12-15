@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.prepared_data import cacheable_tool
@@ -572,7 +572,7 @@ def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path)
             resource=True,
         )
     )
-    from tests.test_vcf_annotations import _tsv
+    from tests.vcf_annotation_helpers import _tsv
 
     _tsv(
         library / "revel_hg38.tsv.gz",

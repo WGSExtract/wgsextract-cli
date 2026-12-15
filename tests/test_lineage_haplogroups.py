@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import (
     needs_htslib,
@@ -24,7 +24,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
 )
 from tests.htslib_helpers import write_fasta as _build_fasta
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )

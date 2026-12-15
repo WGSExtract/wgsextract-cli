@@ -373,7 +373,7 @@ def _match_rsids(
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
-        from wgsextract_cli.core.dbsnp import find_dbsnp_sqlite
+        from wgsextract_cli.core.dbsnp_paths import find_dbsnp_sqlite
 
         for build in ("hg38", "hg19"):
             db_path = find_dbsnp_sqlite(ref_lib_dir, build)

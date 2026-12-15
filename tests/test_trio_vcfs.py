@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import (
     _PYSAM_LOCK,
     _pysam,

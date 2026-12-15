@@ -14,10 +14,9 @@ import time
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_records import index_paths
@@ -31,6 +30,21 @@ from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.runtime import app_data_root
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.working_copy_options import (
+    WorkingCopyOverrides as WorkingCopyOverrides,
+)
+from wgsextract_cli.core.working_copy_options import (
+    _override as _override,
+)
+from wgsextract_cli.core.working_copy_options import (
+    working_copy_args as working_copy_args,
+)
+from wgsextract_cli.core.working_copy_options import (
+    working_copy_options as working_copy_options,
+)
+from wgsextract_cli.core.working_copy_options import (
+    working_copy_overrides as working_copy_overrides,
+)
 from wgsextract_cli.core.working_copy_space import SpacePools, locked_registry
 
 Kind = Literal["bam", "cram", "fasta"]
@@ -52,59 +66,6 @@ _PIN = re.compile(
 _META = "bundle.json"
 _OWNER = ".wgse-cache"
 _OWNER_VALUE = b"WGSE working-copy cache v1\n"
-
-
-class WorkingCopyOverrides(TypedDict, total=False):
-    working_copies: str
-    working_copy_dir: str
-    working_copy_max_size: float
-    working_copy_idle_hours: float
-
-
-_override: ContextVar[WorkingCopyOverrides | None] = ContextVar(
-    "working_copy_override", default=None
-)
-
-
-@contextmanager
-def working_copy_options(
-    *,
-    working_copies: str | None = None,
-    working_copy_dir: str | Path | None = None,
-    working_copy_max_size: float | None = None,
-    working_copy_idle_hours: float | None = None,
-) -> Iterator[None]:
-    overrides: WorkingCopyOverrides = {}
-    if working_copies is not None:
-        overrides["working_copies"] = working_copies
-    if working_copy_dir is not None:
-        overrides["working_copy_dir"] = str(
-            absolute_path(expand_path(working_copy_dir))
-        )
-    if working_copy_max_size is not None:
-        overrides["working_copy_max_size"] = working_copy_max_size
-    if working_copy_idle_hours is not None:
-        overrides["working_copy_idle_hours"] = working_copy_idle_hours
-    token = _override.set(overrides)
-    try:
-        yield
-    finally:
-        _override.reset(token)
-
-
-def working_copy_overrides() -> WorkingCopyOverrides:
-    """Snapshot explicit options for a child process or a server thread."""
-    overrides = _override.get()
-    return overrides.copy() if overrides is not None else {}
-
-
-def working_copy_args() -> list[str]:
-    """Forward only run-specific overrides to a child CLI, not config defaults."""
-    return [
-        item
-        for name, value in working_copy_overrides().items()
-        for item in ("--" + name.replace("_", "-"), str(value))
-    ]
 
 
 def working_copy_policy() -> StorageSettings:

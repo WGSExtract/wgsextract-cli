@@ -239,7 +239,7 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     if settings.get("result_card", False):
         args.append("--no-card")
     from wgsextract_cli.core.temp_directory import configured_temp_directory
-    from wgsextract_cli.core.working_copies import working_copy_args
+    from wgsextract_cli.core.working_copy_options import working_copy_args
 
     temporary = configured_temp_directory()
     if temporary:

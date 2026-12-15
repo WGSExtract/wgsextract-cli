@@ -20,10 +20,12 @@ from typing import NamedTuple
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.fakes.in_process_cli import (
-    install_spawn_hooks,
-    run_cli_in_process,
-    spawn_hooks_context,
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
+from tests.fakes.spawn_hooks import (
+    tool_spawn_hooks_context as spawn_hooks_context,
 )
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving

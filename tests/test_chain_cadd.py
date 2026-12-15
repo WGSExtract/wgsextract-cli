@@ -4,7 +4,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, reference_for_vcf
-from tests.test_vcf_annotations import SAMPLE_ROWS, _query, _sample, _tsv
+from tests.vcf_annotation_helpers import SAMPLE_ROWS, _query, _sample, _tsv
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 

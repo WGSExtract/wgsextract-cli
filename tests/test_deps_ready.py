@@ -229,7 +229,7 @@ def test_1183_api_and_cli_report_the_same_readiness(offline, sample, capsys):
 
 def test_1183_the_server_does_not_offer_deps_ready():
     """The command line names host paths a server's folder checks can't vet."""
-    from wgsextract_cli.server.operations import operations
+    from wgsextract_cli.server.operation_specs import spec_operations as operations
 
     assert "deps/ready" not in operations()
     assert "deps/check" in operations()

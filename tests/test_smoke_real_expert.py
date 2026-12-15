@@ -18,9 +18,8 @@ from tests.smoke_utils import (
     verify_vcf,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -31,19 +30,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    key = tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
 
 
 def _require_tools(*tool_names: str) -> None:
@@ -70,12 +56,7 @@ def run_cli(args: list[str], env: dict[str, str] | None = None) -> tuple[int, st
 
 @pytest.fixture(autouse=True)
 def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="session", autouse=True)

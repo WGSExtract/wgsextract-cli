@@ -24,9 +24,8 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
     fast_bgzip_index_text,
+    install_cached_build_parser,
     run_cli_in_process,
 )
 
@@ -39,18 +38,7 @@ MARKERS = [("rs101", 1000, "AC"), ("rs102", 2000, "CC"), ("rs103", 3000, "AA")]
 @pytest.fixture(autouse=True)
 def _fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_htslib_queries(monkeypatch)
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False):
-        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
-        try:
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-        finally:
-            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _library(root: Path) -> tuple[Path, str]:

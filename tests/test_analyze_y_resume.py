@@ -11,16 +11,15 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.test_analyze_workflows import FakeSteps
 from tests.test_analyze_workflows import fake as fake
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.ydna.yleaf_native.trees import tree_metadata
@@ -32,27 +31,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    # FakeSteps writes per-test tmp_path entries into state_directory,
-    # reference_library, *_path, and vep_cache_directory; none affect
-    # `analyze comprehensive` parser construction.
-    key = tuple(
-        sorted(
-            (k, repr(v))
-            for k, v in settings.items()
-            if k not in ("state_directory", "reference_library", "vep_cache_directory")
-            and not k.endswith("_path")
-        )
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
 
 
 def _resolve_regular_tool(tool_name: str) -> Path | None:
@@ -162,13 +140,7 @@ def _run_pysam_samtools(
 @pytest.fixture(autouse=True)
 def _fast_y_resume_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reuse the lazy CLI parser and handle read-only samtools probes via pysam."""
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None:
         return

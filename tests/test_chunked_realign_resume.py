@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.test_chunked_realign import (
     GROUP_SORT,
@@ -279,7 +281,7 @@ def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
 ) -> None:
     """Terminating the threaded chunk splitter stops it cooperatively and joins it."""
     pysam = pytest.importorskip("pysam")
-    from tests.fakes.in_process_cli import _ChunkGroupsThreadProcess
+    from tests.fakes.spawn_hooks import _ChunkGroupsThreadProcess
 
     (tmp_path / "group-000").mkdir()
     (tmp_path / "group-001").mkdir()

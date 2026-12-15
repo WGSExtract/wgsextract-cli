@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from tests import test_microarray_simulation as sim
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import kit_text

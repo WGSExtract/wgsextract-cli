@@ -2706,3 +2706,81 @@ def test_2606_pattern_and_except_rebind_of_argv_fails_closed(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         f"tests/test_{case_name}.py"
     ]
+
+
+def test_2606_real_repo_lazy_cli_verified() -> None:
+    """Guard against silent drift breaking lazy CLI verification on the live repo."""
+    assert import_graph(ROOT).lazy_cli_verified
+
+
+def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
+    tmp_path: Path,
+) -> None:
+    """Verified _vcf_cli_helpers + install_cached_build_parser preserves narrowing."""
+    verified_helper = (
+        "import functools\n"
+        "@functools.lru_cache(maxsize=8)\n"
+        "def _cached_parser_for(snapshot, command_names, lazy):\n"
+        "    del snapshot, command_names\n"
+        "    return _real_build_parser()(lazy=lazy)\n"
+        "@functools.cache\n"
+        "def _real_build_parser():\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    return cli_parser.build_parser\n"
+        "def cached_lazy_parser():\n"
+        "    return _cached_parser_for((), (), True)\n"
+        "def cached_eager_parser():\n"
+        "    return _cached_parser_for((), (), False)\n"
+        "def install_cached_build_parser(monkeypatch):\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    _real_build_parser()\n"
+        "    def _cached(*, lazy: bool = False):\n"
+        "        return cached_lazy_parser() if lazy else cached_eager_parser()\n"
+        '    monkeypatch.setattr(cli_parser, "build_parser", _cached)\n'
+        "def fast_run_wgsextract(*argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    args.func(args)\n"
+        "def fast_parse_and_dispatch(argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    return args, explicit\n"
+    )
+    root, app = _lazy_cli_repo(
+        tmp_path / "good",
+        {
+            "tests/_vcf_cli_helpers.py": verified_helper,
+            "tests/test_reads_cached.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_r(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_escaped_installer.py": (
+                "from tests._vcf_cli_helpers import install_cached_build_parser\n"
+                "HELPER = install_cached_build_parser\n"
+            ),
+        },
+    )
+    assert import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_escaped_installer.py"
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_escaped_installer.py",
+        "tests/test_reads_cached.py",
+    ]
+
+    # Drifted install_cached_build_parser (forces eager) must disable lazy CLI narrowing.
+    drifted_helper = verified_helper.replace(
+        "return cached_lazy_parser() if lazy else cached_eager_parser()",
+        "return cached_eager_parser()",
+    )
+    root_drift, _ = _lazy_cli_repo(
+        tmp_path / "drift",
+        {"tests/_vcf_cli_helpers.py": drifted_helper},
+    )
+    assert not import_graph(root_drift).lazy_cli_verified

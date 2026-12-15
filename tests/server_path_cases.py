@@ -4,7 +4,12 @@ import ntpath
 import typing
 from typing import Any
 
-from wgsextract_cli.server.operations import find, operations
+from wgsextract_cli.server.operation_specs import (
+    find_spec as find,
+)
+from wgsextract_cli.server.operation_specs import (
+    spec_operations as operations,
+)
 
 _DATA = r"C:\data"
 _FILE = _DATA + r"\in.vcf.gz"
