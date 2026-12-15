@@ -54,6 +54,7 @@ export function ensureStorageSummary(key: string, onSettled?: () => void) {
     }
     state.storageSummaryKey = key;
     state.loadingStorageSummary = true;
+    storageSummaryGeneration += 1;
     const generation = storageSummaryGeneration;
     const current = () => isBundleTokenCurrent(bundle) && generation === storageSummaryGeneration && state.storageSummaryKey === key;
     api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: {} })
@@ -218,8 +219,10 @@ export function ensureActionPrecheck(key: string, reference: ActionReference, co
         if (!request.signal.aborted && isBundleTokenCurrent(bundle)) state.actionPrecheckErrors.set(key, errorMessage(error));
     })
         .finally(() => {
+        if (pendingPrechecks.get(key) === request) {
+            pendingPrechecks.delete(key);
+        }
         if (request.signal.aborted || !isBundleTokenCurrent(bundle)) return;
-        pendingPrechecks.delete(key);
         state.loadingActionPrechecks.delete(key);
         scheduleRender();
     });

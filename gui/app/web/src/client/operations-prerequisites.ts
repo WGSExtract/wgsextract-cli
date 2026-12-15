@@ -1,9 +1,11 @@
 import type { ActionReference, ActionSpec, CommandContext, MissingPrerequisite } from "../../../shared/types.js";
 import { api } from "./api.js";
 import { errorMessage } from "./model.js";
-import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
+
+const activePrerequisiteChecks = new WeakMap<BundleToken["saveContext"], number>();
 
 /** What the action needs that isn't installed, from the bundle's prerequisite check; nothing when the check fails. */
 export async function missingPrerequisites(context: CommandContext, reference: ActionReference): Promise<MissingPrerequisite[]> {
@@ -11,6 +13,7 @@ export async function missingPrerequisites(context: CommandContext, reference: A
     if (!isBundleTokenCurrent(bundle)) {
         return [];
     }
+    activePrerequisiteChecks.set(bundle.saveContext, (activePrerequisiteChecks.get(bundle.saveContext) ?? 0) + 1);
     state.checkingPrerequisites = true;
     scheduleRender();
     try {
@@ -25,8 +28,10 @@ export async function missingPrerequisites(context: CommandContext, reference: A
         return [];
     }
     finally {
+        const remaining = Math.max(0, (activePrerequisiteChecks.get(bundle.saveContext) ?? 1) - 1);
+        activePrerequisiteChecks.set(bundle.saveContext, remaining);
         if (isBundleTokenCurrent(bundle)) {
-            state.checkingPrerequisites = false;
+            state.checkingPrerequisites = remaining > 0;
             scheduleRender();
         }
     }

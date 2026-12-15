@@ -7,8 +7,10 @@ import { state } from "./state.js";
 import type { PrecheckResult } from "../../../shared/types.js";
 
 let backgroundPreflight: AbortController | undefined;
+let preflightGeneration = 0;
 
 export function clearSetupPreflight() {
+    preflightGeneration += 1;
     backgroundPreflight?.abort();
     backgroundPreflight = undefined;
     state.setupPreflight = null;
@@ -48,6 +50,7 @@ export function ensureSetupPreflight() {
     }
     const request = new AbortController();
     backgroundPreflight = request;
+    const generation = ++preflightGeneration;
     state.loadingSetupPreflight = true;
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
@@ -56,18 +59,20 @@ export function ensureSetupPreflight() {
         signal: request.signal,
     })
         .then((result) => {
-        if (request.signal.aborted || !isBundleTokenCurrent(bundle)) return;
+        if (request.signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundle)) return;
         state.setupPreflight = result ?? { severity: "info", message: "" };
         state.setupPreflightError = "";
     })
         .catch((error) => {
-        if (request.signal.aborted || !isBundleTokenCurrent(bundle)) return;
+        if (request.signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundle)) return;
         state.setupPreflight = null;
         state.setupPreflightError = errorMessage(error);
     })
         .finally(() => {
-        if (request.signal.aborted || !isBundleTokenCurrent(bundle)) return;
-        backgroundPreflight = undefined;
+        if (backgroundPreflight === request) {
+            backgroundPreflight = undefined;
+        }
+        if (request.signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundle)) return;
         state.loadingSetupPreflight = false;
         scheduleRender();
     });
@@ -78,6 +83,12 @@ export async function resolveSetupPreflight(signal: AbortSignal, bundleToken: Bu
     if (!precheck || !isBundleTokenCurrent(bundleToken)) {
         return null;
     }
+    const key = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
+    backgroundPreflight?.abort();
+    backgroundPreflight = undefined;
+    const generation = ++preflightGeneration;
+    state.setupPreflightKey = key;
+    state.loadingSetupPreflight = true;
     try {
         const result = await api<PrecheckResult>("/api/precheck", {
             method: "POST",
@@ -85,16 +96,21 @@ export async function resolveSetupPreflight(signal: AbortSignal, bundleToken: Bu
             body: { target: { kind: "setup" }, labels: precheckLabels() },
             signal,
         });
-        if (signal.aborted || !isBundleTokenCurrent(bundleToken)) return null;
+        if (signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundleToken)) return null;
         state.setupPreflight = result;
         state.setupPreflightError = "";
-        state.setupPreflightKey = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
+        state.setupPreflightKey = key;
         return result;
     }
     catch (error) {
-        if (signal.aborted || !isBundleTokenCurrent(bundleToken)) return null;
+        if (signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundleToken)) return null;
         state.setupPreflight = null;
         state.setupPreflightError = errorMessage(error);
         return null;
+    }
+    finally {
+        if (generation === preflightGeneration && isBundleTokenCurrent(bundleToken)) {
+            state.loadingSetupPreflight = false;
+        }
     }
 }

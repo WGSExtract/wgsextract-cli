@@ -46,7 +46,8 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
     const accept = (selection: BrowserPathSelection) => { chosen = selection; dialog.close(); };
     const cancel = () => dialog.close();
     const cancelled = button(text("desktop.picker.cancel"), cancel);
-    const request = new AbortController();
+    let activeLoad: AbortController | undefined;
+    let loadSeq = 0;
     const selected = new Map<string, BrowseLocation>();
     const useSelected = button(text("desktop.picker.useSelection"), () => accept([...selected.values()]));
     useSelected.disabled = true;
@@ -55,6 +56,10 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
     dialog.append(heading, content, actions);
 
     async function load(trail: Array<BrowseLocation & { name: string }>) {
+        activeLoad?.abort();
+        const request = new AbortController();
+        activeLoad = request;
+        const seq = ++loadSeq;
         const location = trail.at(-1);
         const up = location ? button(text("desktop.picker.up"), () => void load(trail.slice(0, -1))) : undefined;
         const loading = paragraph(text("desktop.picker.loading"));
@@ -64,7 +69,7 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
             ...(location ? { root: location.root, path: location.path } : {}) });
         try {
             const listing = await browse(`/v1/browse?${query}`, request.signal);
-            if (request.signal.aborted) return;
+            if (request.signal.aborted || seq !== loadSeq) return;
             content.replaceChildren(paragraph(location ? trail.map(({ name }) => name).join(" / ") : text("desktop.picker.allowedFolders")));
             if (up) content.append(up);
             const entries = listing.entries.filter((entry) => entry.kind === "directory" || (!directory && (!matchesFile || matchesFile(entry.name))));
@@ -97,7 +102,7 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
             content.append(list);
             (up ?? list.querySelector("button") ?? cancelled).focus();
         } catch {
-            if (request.signal.aborted) return;
+            if (request.signal.aborted || seq !== loadSeq) return;
             const error = paragraph(text("desktop.picker.browseFailed"));
             error.setAttribute("role", "alert");
             content.replaceChildren(error);
@@ -108,7 +113,9 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
 
     return new Promise<BrowserPathSelection | null>((resolve) => {
         dialog.addEventListener("close", () => {
-            request.abort();
+            loadSeq += 1;
+            activeLoad?.abort();
+            activeLoad = undefined;
             signal?.removeEventListener("abort", cancel);
             dialog.remove();
             if (opener?.isConnected && !document.querySelector("dialog[open]:modal")) opener.focus();
