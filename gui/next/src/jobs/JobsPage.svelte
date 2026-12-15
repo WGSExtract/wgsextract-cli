@@ -350,6 +350,7 @@
     {demo}
     {store}
     stale={store.disconnected}
+    showTime={!openedRecovery.has(job.id)}
     locked={busy || store.disconnected || remote()}
     rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}

@@ -85,7 +85,7 @@ test(
         created: "2026-12-09T14:30:00Z",
         started: "2026-12-09T14:31:00Z",
         inputs: { paths: ["/genomes/byron.bam"], sample_selected: false },
-        origin: { surface: "person", people: ["Old Byron"] },
+        origin: { surface: "person", people: ["Alice"] },
         error: { code: "runtime_error", message: "Admixture exited with status 1." },
         invocation: {
           shell: "posix",
@@ -93,21 +93,32 @@ test(
         },
       },
       {
-        id: "job-byron-history-moved",
+        id: "job-byron-history-resolved",
+        op: "reads/index",
+        status: "failed",
+        created: "2026-12-08T10:00:00Z",
+        started: "2026-12-08T10:02:00Z",
+        inputs: { paths: ["/genomes/byron.bam"], sample_selected: false },
+        origin: { surface: "person", people: ["Byron"] },
+        error: { code: "runtime_error", message: "Earlier index attempt failed." },
+      },
+      {
+        id: "job-byron-history-lineage",
         op: "info",
         status: "succeeded",
-        created: "2026-12-08T10:00:00Z",
-        finished: "2026-12-08T10:05:00Z",
+        rerun_of: "job-byron-history-resolved",
+        created: "2026-12-08T11:00:00Z",
+        finished: "2026-12-08T11:05:00Z",
         inputs: { paths: ["/old-archive/byron.bam"], sample_selected: false },
         origin: { surface: "person", people: ["Byron"] },
       },
       {
-        id: "job-byron-history-cancelled",
-        op: "reads/index",
-        status: "cancelled",
+        id: "job-unlinked-same-name",
+        op: "info",
+        status: "succeeded",
         created: "2026-12-07T08:15:00Z",
-        started: "2026-12-07T08:16:00Z",
-        inputs: { paths: ["/genomes/byron.bam"], sample_selected: false },
+        finished: "2026-12-07T08:16:00Z",
+        inputs: { paths: ["/removed-person/other.bam"], sample_selected: false },
         origin: { surface: "person", people: ["Byron"] },
       },
       {
@@ -153,6 +164,17 @@ test(
                   status: "ready",
                   build: "GRCh38",
                   readiness: { index: "present", coordinate_sorted: true },
+                },
+                {
+                  id: "e".repeat(64),
+                  name: "byron_info.txt",
+                  location: "/genomes/byron_info.txt",
+                  kind: "OTHER",
+                  size_bytes: 4096,
+                  status: "ready",
+                  job: "job-byron-history-lineage",
+                  source_ids: ["c".repeat(64)],
+                  person_sources_complete: true,
                 },
               ],
             },
@@ -252,19 +274,34 @@ test(
     await attentionTime.waitFor();
     assert.equal(await attentionTime.getAttribute("datetime"), "2026-12-09T14:31:00Z");
 
-    // History rows: Byron (moved path via origin.people fallback), Byron (cancelled without finished), and Grace.
+    // History rows: Byron (verified lineage after path moved), Byron (resolved failure without finished),
+    // unlinked name-reuse job (must NOT inherit Byron's avatar!), and Grace (initials fallback).
     const historyItems = historyList.locator("> li");
-    assert.equal(await historyItems.count(), 3);
-    const byronMovedRow = historyItems.nth(0);
-    const byronCancelledRow = historyItems.nth(1);
-    const graceRow = historyItems.nth(2);
-    assert.match((await byronMovedRow.textContent()) ?? "", /Byron/);
-    assert.match((await byronCancelledRow.textContent()) ?? "", /Byron/);
+    assert.equal(await historyItems.count(), 4);
+    const byronLineageRow = historyItems.nth(0);
+    const byronResolvedFailureRow = historyItems.nth(1);
+    const unlinkedSameNameRow = historyItems.nth(2);
+    const graceRow = historyItems.nth(3);
+    assert.match((await byronLineageRow.textContent()) ?? "", /Byron/);
+    assert.match((await byronResolvedFailureRow.textContent()) ?? "", /Byron/);
     assert.match((await graceRow.textContent()) ?? "", /Grace Hopper/);
 
-    await assertContainedAvatar(byronMovedRow.locator(".job-avatar"));
-    await assertContainedAvatar(byronCancelledRow.locator(".job-avatar"));
-    assert.equal(await byronCancelledRow.locator("time").getAttribute("datetime"), "2026-12-07T08:16:00Z");
+    await assertContainedAvatar(byronLineageRow.locator(".job-avatar"));
+    await assertContainedAvatar(byronResolvedFailureRow.locator(".job-avatar"));
+    assert.equal(await byronResolvedFailureRow.locator("time").getAttribute("datetime"), "2026-12-08T10:02:00Z");
+
+    // Expanding a failed history row's recovery card must NOT render a duplicate timestamp.
+    await byronResolvedFailureRow.locator("details.history-recovery summary").click();
+    await byronResolvedFailureRow.locator("details.history-recovery article.job-card").waitFor();
+    assert.equal(
+      await byronResolvedFailureRow.locator("time").count(),
+      1,
+      "expanded history recovery row must render exactly one <time> element"
+    );
+
+    // Unlinked historical job with only origin.people: ["Byron"] must NOT attach Byron's photo or avatar.
+    assert.equal(await unlinkedSameNameRow.locator(".job-avatar").count(), 0);
+    assert.equal(await unlinkedSameNameRow.locator("img.avatar-img").count(), 0);
 
     // Grace (no photo) falls back cleanly to initials "GH" with no <img>.
     assert.equal((await graceRow.locator(".job-avatar").textContent())?.trim(), "GH");
@@ -296,7 +333,7 @@ test(
       `expected >= 6px gap between log <pre> and Copy/Download buttons, got ${spacing.logToActions}px`
     );
 
-    // 2. /next/jobs/:id (JobResult): heading shows Byron's photo, fallback timestamp, and live renamed person in origin subline.
+    // 2. /next/jobs/:id (JobResult): heading shows Byron's photo, fallback timestamp, and preserves recorded launch-page origin.
     await attentionSection.getByRole("link", { name: "View job" }).click();
     await page.locator(".result-page h1").waitFor();
     await assertContainedAvatar(page.locator(".result-page header.heading .job-avatar"));
@@ -305,8 +342,11 @@ test(
       "2026-12-09T14:31:00Z"
     );
     const headingText = await page.locator(".result-page header.heading").textContent();
-    assert.ok(headingText?.includes("Byron"), "expected live person name in JobResult header");
-    assert.ok(!headingText?.includes("Old Byron"), `expected stale origin name not to appear: ${headingText}`);
+    assert.ok(headingText?.includes("Byron"), "expected input owner Byron in JobResult header");
+    assert.ok(
+      headingText?.includes("Alice"),
+      `expected recorded launch-page origin Alice to be preserved: ${headingText}`
+    );
 
     // 3. Quick Search palette (Search.svelte): shows Byron's photo and Grace's initials.
     await page.getByRole("button", { name: "Search" }).click();

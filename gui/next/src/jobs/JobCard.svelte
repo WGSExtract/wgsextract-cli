@@ -28,6 +28,7 @@
     locked,
     rerunLocked,
     stale,
+    showTime = true,
     demo,
     stop,
     rerun,
@@ -45,6 +46,7 @@
     locked: boolean;
     rerunLocked: boolean;
     stale: boolean;
+    showTime?: boolean;
     demo: boolean;
     stop: () => void;
     rerun: (resume: boolean, review?: boolean) => void;
@@ -103,7 +105,7 @@
       />
     </div>
     <span class="job-row job-muted">
-      {#if !running}
+      {#if !running && showTime}
         {@const cardTimestamp = [job.finished, job.started, job.created].find((entry) =>
           Boolean(entry && Number.isFinite(Date.parse(entry)))
         )}

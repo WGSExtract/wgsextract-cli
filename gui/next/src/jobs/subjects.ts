@@ -47,14 +47,8 @@ export function inputNames(paths: string[]) {
 export function jobSubjects(people: readonly Person[], inventory: readonly GenomeFile[]) {
   const owners = jobOwners(people, true, inventory);
   const byPath = new Map<string, Person | undefined>();
-  const byName = new Map<string, Person | undefined>();
   const files = new Map(inventory.map((file) => [file.id, file]));
   for (const person of people) {
-    const nameKey = person.name.trim().toLowerCase();
-    if (nameKey) {
-      if (!byName.has(nameKey)) byName.set(nameKey, person);
-      else if (byName.get(nameKey)?.id !== person.id) byName.set(nameKey, undefined);
-    }
     for (const file of person.files) {
       files.set(file.id, file);
       const path = file.location ?? file.path;
@@ -78,20 +72,10 @@ export function jobSubjects(people: readonly Person[], inventory: readonly Genom
       }
     }
   }
-  const matchOriginPeople = (job: Job): Person[] => {
-    if (job.lane === "download" || job.inputs?.sample_selected || !job.origin?.people?.length) return [];
-    const matched = new Map<string, Person>();
-    for (const raw of job.origin.people) {
-      const person = byName.get(raw.trim().toLowerCase());
-      if (person) matched.set(person.id, person);
-    }
-    return [...matched.values()];
-  };
   return (job: Job): JobSubject => {
     if (!job.inputs?.paths.length) {
       const owner = owners.get(job.id);
-      const subjectPeople = owner ? [owner] : matchOriginPeople(job);
-      return { people: subjectPeople, paths: [...(legacyPaths.get(job.id) ?? [])] };
+      return { people: owner ? [owner] : [], paths: [...(legacyPaths.get(job.id) ?? [])] };
     }
     const matched = new Map<string, Person>();
     if (!job.inputs.sample_selected) {
@@ -102,7 +86,6 @@ export function jobSubjects(people: readonly Person[], inventory: readonly Genom
       if (!matched.size) {
         const owner = owners.get(job.id);
         if (owner) matched.set(owner.id, owner);
-        else for (const person of matchOriginPeople(job)) matched.set(person.id, person);
       }
     }
     return { people: [...matched.values()], paths: job.inputs.paths };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { analyses, analysisItem, analysisPeople } from "../src/batch/analyses.ts";
 import { groupItems } from "../src/batch/plan.ts";
-import type { Job } from "../src/jobs/api.ts";
+import { groupJobs, type Job } from "../src/jobs/api.ts";
 import { jobTimestamp } from "../src/jobs/format.ts";
 import { originLabel } from "../src/jobs/origin.ts";
 import { jobSubjects } from "../src/jobs/subjects.ts";
@@ -42,7 +42,7 @@ const grace: Person = {
   files: [makeFile("f-grace", "grace.bam", { readiness: { index: "missing", coordinate_sorted: true } })],
 };
 
-test("jobSubjects preserves person avatar via path, location, lineage owner, and unambiguous origin fallback", () => {
+test("jobSubjects preserves person avatar via path, location, and verified Library lineage", () => {
   const locationOnly: Person = {
     id: "person-loc",
     name: "Ada",
@@ -77,7 +77,7 @@ test("jobSubjects preserves person avatar via path, location, lineage owner, and
   };
   assert.equal(subjectFor(byLocationJob).people[0]?.avatar?.etag, "ada-etag");
 
-  // Input path moved since the job ran, but Library lineage still knows the owner.
+  // Input path moved since the job ran, but verified Library lineage still knows the owner.
   const lineageFallbackJob: Job = {
     id: "job-lineage",
     op: "call/small",
@@ -87,72 +87,55 @@ test("jobSubjects preserves person avatar via path, location, lineage owner, and
   };
   assert.equal(subjectFor(lineageFallbackJob).people[0]?.id, byron.id);
   assert.equal(subjectFor(lineageFallbackJob).people[0]?.avatar?.etag, "byron-etag");
+});
 
-  // Input path moved and no derived output exists, but origin.people names Byron unambiguously.
-  const originFallbackJob: Job = {
-    id: "job-origin",
+test("jobSubjects never attaches historical jobs by display name alone after name reuse or removal", () => {
+  // Original Byron was removed; a different person named "Byron" was later added with a different photo.
+  const newByron: Person = {
+    id: "person-byron-new",
+    name: "Byron",
+    avatar: { ...avatar, path: "new-byron.png", etag: "new-byron-etag" },
+    files: [makeFile("f-new-byron", "new-byron.bam")],
+  };
+  const subjectFor = jobSubjects([newByron, grace], [...newByron.files, ...grace.files]);
+
+  const oldMovedJob: Job = {
+    id: "job-old-byron-moved",
     op: "ancestry/admixture",
     status: "failed",
     created: "2026-12-01T10:00:00Z",
-    inputs: { paths: ["/moved/byron.bam"], sample_selected: false },
-    origin: { surface: "person", people: ["byron"] },
+    inputs: { paths: ["/removed-folder/old-byron.bam"], sample_selected: false },
+    origin: { surface: "person", people: ["Byron"] },
   };
-  assert.equal(subjectFor(originFallbackJob).people[0]?.id, byron.id);
-  assert.equal(subjectFor(originFallbackJob).people[0]?.avatar?.etag, "byron-etag");
+  assert.deepEqual(subjectFor(oldMovedJob).people, []);
 
-  // Empty inputs also fall back to unambiguous origin.people.
-  const noInputOriginJob: Job = {
-    id: "job-no-input-origin",
+  const oldNoInputsJob: Job = {
+    id: "job-old-byron-empty",
     op: "lineage/y",
     status: "succeeded",
     created: "2026-12-01T10:00:00Z",
-    origin: { surface: "guided", people: ["Byron"] },
+    origin: { surface: "person", people: ["Byron"] },
   };
-  assert.equal(subjectFor(noInputOriginJob).people[0]?.avatar?.etag, "byron-etag");
-});
-
-test("jobSubjects respects sample_selected, download lane, and ambiguous origin names", () => {
-  const dupA: Person = { id: "dup-a", name: "Alex", avatar, files: [] };
-  const dupB: Person = { id: "dup-b", name: "Alex", files: [] };
-  const subjectFor = jobSubjects([byron, dupA, dupB], byron.files);
+  assert.deepEqual(subjectFor(oldNoInputsJob).people, []);
 
   const sharedSampleJob: Job = {
     id: "job-sample-selected",
     op: "ancestry/admixture",
     status: "succeeded",
     created: "2026-12-01T10:00:00Z",
-    inputs: { paths: ["/genomes/byron.bam"], sample_selected: true },
+    inputs: { paths: ["/genomes/new-byron.bam"], sample_selected: true },
     origin: { surface: "person", people: ["Byron"] },
   };
   assert.deepEqual(subjectFor(sharedSampleJob).people, []);
-
-  const downloadJob: Job = {
-    id: "job-download",
-    op: "ref/library",
-    lane: "download",
-    status: "running",
-    created: "2026-12-01T10:00:00Z",
-    origin: { surface: "person", people: ["Byron"] },
-  };
-  assert.deepEqual(subjectFor(downloadJob).people, []);
-
-  const ambiguousOriginJob: Job = {
-    id: "job-ambiguous",
-    op: "info",
-    status: "failed",
-    created: "2026-12-01T10:00:00Z",
-    origin: { surface: "person", people: ["Alex"] },
-  };
-  assert.deepEqual(subjectFor(ambiguousOriginJob).people, []);
 });
 
-test("originLabel prefers live resolved person name over stale recorded origin name", () => {
-  const renamed = originLabel({ origin: { surface: "person", people: ["Old Byron"] } }, "Byron II");
-  assert.match(renamed, /Byron II/);
-  assert.doesNotMatch(renamed, /Old Byron/);
+test("originLabel preserves the recorded launch page even when another person owns the input file", () => {
+  const crossPerson = originLabel({ origin: { surface: "person", people: ["Alice"] } }, "Bob");
+  assert.match(crossPerson, /Alice/);
+  assert.doesNotMatch(crossPerson, /Bob/);
 
-  const unlinked = originLabel({ origin: { surface: "person", people: ["Old Byron"] } });
-  assert.match(unlinked, /Old Byron/);
+  const fallback = originLabel({ origin: { surface: "person" } }, "Bob");
+  assert.match(fallback, /Bob/);
 });
 
 test("jobTimestamp falls back from finished to started to created and skips invalid values", () => {
@@ -173,6 +156,28 @@ test("jobTimestamp falls back from finished to started to created and skips inva
     "2026-12-02T10:00:00Z"
   );
   assert.equal(jobTimestamp({ finished: "", started: "", created: "" }), undefined);
+});
+
+test("groupJobs sorts history chronologically by displayed timestamp (finished ?? started ?? created)", () => {
+  const mondayCreatedWednesdayStarted: Job = {
+    id: "job-mon-wed",
+    op: "reads/index",
+    status: "cancelled",
+    created: "2026-12-07T08:00:00Z",
+    started: "2026-12-09T09:00:00Z",
+  };
+  const tuesdayJob: Job = {
+    id: "job-tue",
+    op: "info",
+    status: "succeeded",
+    created: "2026-12-08T12:00:00Z",
+    finished: "2026-12-08T12:05:00Z",
+  };
+  const { history } = groupJobs([mondayCreatedWednesdayStarted, tuesdayJob]);
+  assert.deepEqual(
+    history.map((job) => job.id),
+    ["job-mon-wed", "job-tue"]
+  );
 });
 
 test("batch plans, repair plans, groupItems, and search destinations preserve person avatar metadata", () => {
