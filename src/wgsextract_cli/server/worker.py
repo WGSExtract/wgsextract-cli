@@ -18,24 +18,48 @@ import traceback
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
-from wgsextract_cli.api._runtime import CancelToken, ProgressEvent, use_config
-from wgsextract_cli.core.operation_signals import EXIT_CANCELLED
-from wgsextract_cli.core.results import (
-    EXIT_FAILURE,
-    EXIT_USAGE,
-    CommandResult,
-    ErrorKind,
-)
-from wgsextract_cli.core.workspace_activity import workspace_use
-
-from .request_errors import RequestError
+if TYPE_CHECKING:
+    from wgsextract_cli.api._runtime import ProgressEvent
+    from wgsextract_cli.core.results import ErrorKind
 
 _VALID_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]*$")
+_EXIT_FAILURE = 1
+_EXIT_USAGE = 2
+_EXIT_CANCELLED = 130
 
 
-def _watch(stdin: TextIO, token: CancelToken) -> None:
+class _CancelLatch:
+    """Stdlib-only cancel latch active before wgsextract_cli imports run."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._delegate: Any = None
+
+    @property
+    def cancelled(self) -> bool:
+        with self._lock:
+            return self._cancelled
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            delegate = self._delegate
+        if delegate is not None:
+            delegate.cancel()
+
+    def bind(self, token: Any) -> Any:
+        with self._lock:
+            self._delegate = token
+            already = self._cancelled
+        if already:
+            token.cancel()
+        return token
+
+
+def _watch(stdin: TextIO, token: Any) -> None:
     for line in stdin:
         if line.strip() == "cancel":
             break
@@ -62,10 +86,39 @@ def _emit_json(out: TextIO, lock: threading.Lock, message: dict[str, Any]) -> No
         out.flush()
 
 
+def _build_failure_result(
+    command_name: str,
+    kind: ErrorKind,
+    message: str,
+    exit_code: int,
+    *,
+    code: str | None = None,
+) -> dict[str, Any]:
+    try:
+        from wgsextract_cli.core.results import CommandResult
+
+        result = CommandResult(command_name)
+        result.fail(kind, message, exit_code, code=code)
+        return result.to_dict()
+    except Exception:
+        status = "cancelled" if kind == "cancelled" else "failed"
+        error: dict[str, Any] = {"kind": kind, "message": message}
+        if code is not None:
+            error["code"] = code
+        return {
+            "schema": "wgsextract.result/1",
+            "command": command_name,
+            "status": status,
+            "exit_code": exit_code,
+            "error": error,
+        }
+
+
 def _emit_cancelled(out: TextIO, lock: threading.Lock, command_name: str) -> int:
-    result = CommandResult(command_name)
-    result.fail("cancelled", "Cancelled.", EXIT_CANCELLED)
-    _emit_json(out, lock, {"event": "result", "result": result.to_dict()})
+    result = _build_failure_result(
+        command_name, "cancelled", "Cancelled.", _EXIT_CANCELLED
+    )
+    _emit_json(out, lock, {"event": "result", "result": result})
     return 0
 
 
@@ -77,7 +130,7 @@ def _emit_failure(
     *,
     kind: ErrorKind = "failure",
     code: str | None = None,
-    exit_code: int = EXIT_FAILURE,
+    exit_code: int = _EXIT_FAILURE,
     log_traceback: bool = True,
 ) -> int:
     if log_traceback:
@@ -89,10 +142,20 @@ def _emit_failure(
         else ("usage" if kind == "usage" else "failure")
     )
     message = str(error).strip() or type(error).__name__
-    result = CommandResult(command_name)
-    result.fail(kind, message, exit_code, code=safe_code)
-    _emit_json(out, lock, {"event": "result", "result": result.to_dict()})
+    result = _build_failure_result(
+        command_name, kind, message, exit_code, code=safe_code
+    )
+    _emit_json(out, lock, {"event": "result", "result": result})
     return 0
+
+
+def _is_request_error(error: Exception) -> bool:
+    try:
+        from .request_errors import RequestError
+
+        return isinstance(error, RequestError)
+    except Exception:
+        return False
 
 
 def _handle_exception(
@@ -101,13 +164,15 @@ def _handle_exception(
     command_name: str,
     error: Exception,
     *,
-    token: CancelToken | None = None,
+    token: Any = None,
 ) -> int:
     if token is not None and token.cancelled:
         return _emit_cancelled(out, lock, command_name)
-    if isinstance(error, RequestError):
+    if _is_request_error(error):
+        err_code = getattr(error, "code", None)
+        err_status = getattr(error, "status", 500)
         kind: ErrorKind = (
-            "usage" if error.code == "usage" or error.status == 400 else "failure"
+            "usage" if err_code == "usage" or err_status == 400 else "failure"
         )
         return _emit_failure(
             out,
@@ -115,8 +180,8 @@ def _handle_exception(
             command_name,
             error,
             kind=kind,
-            code=error.code,
-            exit_code=EXIT_USAGE if kind == "usage" else EXIT_FAILURE,
+            code=err_code if isinstance(err_code, str) else None,
+            exit_code=_EXIT_USAGE if kind == "usage" else _EXIT_FAILURE,
         )
     if isinstance(error, ValueError):
         return _emit_failure(
@@ -126,7 +191,7 @@ def _handle_exception(
             error,
             kind="usage",
             code="usage",
-            exit_code=EXIT_USAGE,
+            exit_code=_EXIT_USAGE,
         )
     return _emit_failure(
         out,
@@ -135,7 +200,7 @@ def _handle_exception(
         error,
         kind="failure",
         code="failure",
-        exit_code=EXIT_FAILURE,
+        exit_code=_EXIT_FAILURE,
     )
 
 
@@ -143,22 +208,26 @@ def main() -> int:
     control_in, out = _private_pipes()
     lock = threading.Lock()
     command_name = "worker"
+    latch = _CancelLatch()
     try:
-        from wgsextract_cli.core.process_registry import proc_registry
-
         request = json.loads(control_in.readline())
         if not isinstance(request, dict):
             raise ValueError("The worker request must be a JSON object.")
         raw_op = request.get("op")
         if isinstance(raw_op, str) and raw_op.strip():
             command_name = raw_op.replace("/", " ")
+        threading.Thread(target=_watch, args=(control_in, latch), daemon=True).start()
+
+        from wgsextract_cli.core.process_registry import proc_registry
+        from wgsextract_cli.core.workspace_activity import workspace_use
+
         with (
             workspace_use(request.get("workspace_lease")),
             proc_registry.track_detached_tools(),
         ):
-            return _run(request, control_in, out, lock=lock)
+            return _run(request, control_in, out, lock=lock, cancel_latch=latch)
     except Exception as error:
-        return _handle_exception(out, lock, command_name, error)
+        return _handle_exception(out, lock, command_name, error, token=latch)
 
 
 def _run(
@@ -167,6 +236,7 @@ def _run(
     out: TextIO,
     *,
     lock: threading.Lock | None = None,
+    cancel_latch: _CancelLatch | None = None,
 ) -> int:
     emit_lock = lock if lock is not None else threading.Lock()
     raw_op = request.get("op")
@@ -175,12 +245,18 @@ def _run(
         if isinstance(raw_op, str) and raw_op.strip()
         else "worker"
     )
-    token = CancelToken()
+    latch = cancel_latch if cancel_latch is not None else _CancelLatch()
 
     def emit(message: dict[str, Any]) -> None:
         _emit_json(out, emit_lock, message)
 
     try:
+        if cancel_latch is None:
+            threading.Thread(
+                target=_watch, args=(control_in, latch), daemon=True
+            ).start()
+
+        from wgsextract_cli.api._runtime import CancelToken, use_config
         from wgsextract_cli.cli.bootstrap import configure_logging
         from wgsextract_cli.core import execution_context, read_scope
         from wgsextract_cli.core.config import settings
@@ -195,14 +271,15 @@ def _run(
         from .job_paths import unchanged_destination
         from .operations import (
             PathGuard,
+            RequestError,
             find,
             params_from_json,
             resolved_fastq_outputs,
         )
         from .repair_hints import failed_job_hint
 
+        token = latch.bind(CancelToken())
         configure_logging(debug=bool(request.get("debug")))
-        threading.Thread(target=_watch, args=(control_in, token), daemon=True).start()
         use_config(request.get("config"))
         if not isinstance(raw_op, str) or not raw_op.strip():
             raise RequestError(400, "usage", "Operation name is required.")
@@ -337,7 +414,7 @@ def _run(
             try:
                 check_destinations()
             except OSError as error:
-                if token.cancelled:
+                if latch.cancelled or token.cancelled:
                     return _emit_cancelled(out, emit_lock, command_name)
                 return _emit_failure(
                     out,
@@ -346,7 +423,7 @@ def _run(
                     error,
                     kind="failure",
                     code="path_not_allowed",
-                    exit_code=EXIT_FAILURE,
+                    exit_code=_EXIT_FAILURE,
                 )
             outcome = op.run(params, progress=progress, cancel=token, check=False)
             result = outcome.to_dict()
@@ -364,7 +441,7 @@ def _run(
         emit({"event": "result", "result": result})
         return 0
     except Exception as error:
-        return _handle_exception(out, emit_lock, command_name, error, token=token)
+        return _handle_exception(out, emit_lock, command_name, error, token=latch)
 
 
 if __name__ == "__main__":

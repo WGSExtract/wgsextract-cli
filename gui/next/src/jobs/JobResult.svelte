@@ -124,14 +124,13 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   const failedOrInterrupted = $derived(job?.status === "failed" || job?.status === "interrupted");
   const openLogRequested = $derived.by(() => {
-    const route = currentRoute();
-    const qIndex = route.indexOf("?");
-    const query = new URLSearchParams(qIndex >= 0 ? route.slice(qIndex + 1) : "");
-    return query.get("log") === "1" || (typeof location !== "undefined" && location.hash === "#log");
+    void currentRoute();
+    return typeof location !== "undefined" && location.hash === "#log";
   });
   const autoOpenLog = $derived(failedOrInterrupted || openLogRequested);
   const jobErrorSummary = $derived(job ? formatJobErrorSummary(job) : undefined);
   let logSection = $state<HTMLDivElement>();
+  let scrolledToLogForId = $state<string>();
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
   let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
@@ -201,7 +200,8 @@
   });
 
   $effect(() => {
-    if (!openLogRequested || !job) return;
+    if (!openLogRequested || !job || scrolledToLogForId === job.id) return;
+    scrolledToLogForId = job.id;
     void tick().then(() => {
       logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     });

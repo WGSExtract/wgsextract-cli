@@ -434,7 +434,7 @@
               <a class="job-button" href="/next/settings">{text.openSettings}</a>
             {/if}
             {#if failedNotice.jobId && !remote()}
-              <a class="job-button" href={`${jobHref(failedNotice.jobId)}?log=1`}>{text.viewLog}</a>
+              <a class="job-button" href={`${jobHref(failedNotice.jobId)}#log`}>{text.viewLog}</a>
             {/if}
           {/if}
           <button

@@ -46,6 +46,7 @@ def _run_worker_subprocess(
     request: dict[str, Any],
     *,
     env: dict[str, str] | None = None,
+    cancel_after_request: bool = False,
 ) -> tuple[int, list[dict[str, Any]], str]:
     proc = subprocess.Popen(
         [sys.executable, "-m", "wgsextract_cli.server.worker"],
@@ -59,6 +60,23 @@ def _run_worker_subprocess(
     assert proc.stdin is not None
     assert proc.stdout is not None
     assert proc.stderr is not None
+    if cancel_after_request:
+        payload = json.dumps(request) + "\ncancel\n"
+        stdout, stderr = proc.communicate(input=payload, timeout=30)
+        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+        return proc.returncode, events, stderr
+
+    # Keep stdin open until the result line arrives (matching wgsextractd) while
+    # enforcing a hard 30s deadline across both pipe reads and process exit.
+    timed_out = threading.Event()
+
+    def _kill_stalled() -> None:
+        timed_out.set()
+        if proc.poll() is None:
+            proc.kill()
+
+    watchdog = threading.Timer(30.0, _kill_stalled)
+    watchdog.start()
     try:
         proc.stdin.write(json.dumps(request) + "\n")
         proc.stdin.flush()
@@ -69,14 +87,18 @@ def _run_worker_subprocess(
             if '"event": "result"' in line or '"event":"result"' in line:
                 break
         proc.stdin.close()
-        stderr = proc.stderr.read()
-        returncode = proc.wait(timeout=30)
+        rest_out, stderr = proc.communicate(timeout=30)
+        for line in rest_out.splitlines():
+            if line.strip():
+                stdout_lines.append(line)
     finally:
+        watchdog.cancel()
         if proc.poll() is None:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.communicate(timeout=5)
+    assert not timed_out.is_set(), "worker subprocess timed out"
     events = [json.loads(line) for line in stdout_lines]
-    return returncode, events, stderr
+    return proc.returncode, events, stderr
 
 
 def test_missing_required_param_emits_structured_error_and_logs_traceback(
@@ -194,7 +216,7 @@ def test_cancelled_startup_exception_emits_cancelled_not_failed(
         cancelled_seen.wait(timeout=2.0)
         raise RuntimeError("interrupted startup")
 
-    monkeypatch.setattr(worker, "CancelToken", _TrackedCancelToken)
+    monkeypatch.setattr("wgsextract_cli.api._runtime.CancelToken", _TrackedCancelToken)
     monkeypatch.setattr("wgsextract_cli.server.operations.find", slow_find)
 
     exit_code, events, _stderr = _run_in_process(
@@ -278,3 +300,27 @@ def test_worker_subprocess_emits_structured_error_on_lost_workspace_lease(
     assert result["error"]["code"] == "failure"
     assert "workspace lease" in result["error"]["message"].lower()
     assert "Traceback (most recent call last):" in stderr
+
+
+def test_worker_subprocess_observes_queued_cancel_before_workspace_use(
+    tmp_path: Path,
+) -> None:
+    env = dict(os.environ)
+    env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
+    env["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
+    returncode, events, stderr = _run_worker_subprocess(
+        {
+            "op": "fastq/info",
+            "params": {},
+            "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
+        },
+        env=env,
+        cancel_after_request=True,
+    )
+    assert returncode == 0, stderr
+    assert len(events) == 1
+    assert events[0]["event"] == "result"
+    result = events[0]["result"]
+    assert result["status"] == "cancelled"
+    assert result["exit_code"] == 130
+    assert result["error"]["kind"] == "cancelled"

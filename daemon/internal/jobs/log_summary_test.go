@@ -77,28 +77,28 @@ func TestExtractLogErrorSummaryScrubsPrivatePathsAndSecrets(t *testing.T) {
 		forbidAll []string
 	}{
 		{
-			name:      "posix path in PermissionError",
-			line:      "PermissionError: [Errno 13] Permission denied: '/private/person/sample.bam'",
+			name:      "posix quoted path with spaces in PermissionError",
+			line:      "PermissionError: [Errno 13] Permission denied: '/data/Case Files/sample.bam'",
 			wantHas:   "PermissionError: [Errno 13] Permission denied: '[path]'",
-			forbidAll: []string{"/private", "person", "sample.bam"},
+			forbidAll: []string{"/data", "Case Files", "sample.bam"},
 		},
 		{
 			name:      "windows drive and UNC paths",
-			line:      `OSError: cannot copy C:\example\person\sample.bam to \\server\genomics\out.cram`,
-			wantHas:   "OSError: cannot copy [path] to [path]",
-			forbidAll: []string{"example", "sample.bam", "server", "out.cram"},
+			line:      `OSError: cannot copy "C:\example\Case Files\sample.bam" to \\server\genomics\out.cram`,
+			wantHas:   `OSError: cannot copy "[path]" to [path]`,
+			forbidAll: []string{"example", "Case Files", "sample.bam", "server", "out.cram"},
 		},
 		{
-			name:      "secret env token and bearer auth in exception",
-			line:      "RuntimeError: auth failed API_TOKEN=secret123 Bearer aaaaaaaa11111111 https://user:topsecret@example.test/data",
-			wantHas:   "RuntimeError: auth failed API_TOKEN=[redacted] Bearer [redacted] https://[redacted]@example.test/data",
-			forbidAll: []string{"secret123", "aaaaaaaa11111111", "topsecret"},
+			name:      "complete URL and short Authorization Bearer redacted",
+			line:      "RuntimeError: request failed Authorization: Bearer abc123 API_TOKEN=secret123 https://user:pass@host/path?token=1",
+			wantHas:   "RuntimeError: request failed [redacted] API_TOKEN=[redacted] [url]",
+			forbidAll: []string{"abc123", "secret123", "user", "pass", "host/path", "token=1"},
 		},
 		{
-			name:      "CSI and OSC ANSI escapes stripped",
-			line:      "\x1b]0;Window Title\x07\x1b[31mImportError:\x1b[0m \x1b]8;;https://example.test\x1b\\libhts.so.3\x1b]8;;\x1b\\: cannot open shared object file",
+			name:      "CSI colon-form and OSC ANSI escapes stripped",
+			line:      "\x1b]0;Window Title\x07\x1b[38:2:255:0:0mImportError:\x1b[0m \x1b]8;;https://example.test\x1b\\libhts.so.3\x1b]8;;\x1b\\: cannot open shared object file",
 			wantHas:   "ImportError: libhts.so.3: cannot open shared object file",
-			forbidAll: []string{"Window Title", "\x1b"},
+			forbidAll: []string{"Window Title", "\x1b", "38:2"},
 		},
 	}
 
@@ -195,7 +195,7 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 				case "info/silent-crash":
 					return 1, ""
 				case "info/secret-crash":
-					fmt.Fprintln(stderr, "PermissionError: /private/person/sample.bam API_TOKEN=secret123")
+					fmt.Fprintln(stderr, "PermissionError: '/data/Case Files/sample.bam' Authorization: Bearer abc123 https://user:pass@host/path?token=1")
 					return 1, ""
 				case "info/raw-env-crash":
 					fmt.Fprintln(stderr, "API_TOKEN=secret123")
@@ -236,7 +236,7 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 		t.Fatalf("enriched error = %+v, want %q", rec.Error, wantSubstr)
 	}
 
-	// 2. Private path and API_TOKEN inside an exception are scrubbed before persisting JobError.Message.
+	// 2. Quoted path with spaces, short Authorization Bearer, and full URL are scrubbed before persisting JobError.Message.
 	snapSecret, err := mgr.Submit(SubmitRequest{Op: "info/secret-crash", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit secret-crash: %v", err)
@@ -246,10 +246,12 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 		t.Fatalf("Wait secret-crash: %v", err)
 	}
 	secretMsg := secretSnap.Record().Error.Message
-	if strings.Contains(secretMsg, "/private/person/sample.bam") || strings.Contains(secretMsg, "secret123") {
-		t.Fatalf("JobError.Message leaked private path or secret: %q", secretMsg)
+	for _, forbidden := range []string{"/data", "Case Files", "sample.bam", "abc123", "user", "pass", "host/path", "token=1"} {
+		if strings.Contains(secretMsg, forbidden) {
+			t.Fatalf("JobError.Message leaked %q: %q", forbidden, secretMsg)
+		}
 	}
-	if !strings.Contains(secretMsg, "PermissionError: [path] API_TOKEN=[redacted]") {
+	if !strings.Contains(secretMsg, "PermissionError: '[path]' [redacted] [url]") {
 		t.Fatalf("expected scrubbed PermissionError summary, got %q", secretMsg)
 	}
 

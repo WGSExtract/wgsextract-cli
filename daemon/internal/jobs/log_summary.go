@@ -20,19 +20,23 @@ const (
 )
 
 var (
-	ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	// Full ECMA-48 CSI (parameter bytes 0x30-0x3F [0-?], intermediate 0x20-0x2F, final 0x40-0x7E)
+	// plus OSC sequences terminated by BEL or ST.
+	ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 	isoNotePrefix     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}) WGS Extract: `)
 	recognizedErrLine = regexp.MustCompile(
 		`^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning|Failure)\s*:|(?i:fatal|error|panic|segmentation fault|bus error|killed|out of memory|cannot execute|exec format error|no such file or directory|permission denied|abort(?:ed)?|illegal instruction|stack overflow)\b)`,
 	)
-	urlCredsPattern      = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@]+)@`)
-	authHeaderPattern    = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}\b`)
-	secretAssignPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|cookie|credential|session)[A-Za-z0-9_.-]*)\s*([=:])\s*(?:'[^']*'|"[^"]*"|[^\s,;'"\)\]]+)`)
-	fileURIPattern       = regexp.MustCompile(`(?i)file://[^\s'"\)\],;]+`)
-	windowsUNCPattern    = regexp.MustCompile(`\\\\[A-Za-z0-9._-]+\\[^\s'"\)\],;]+`)
-	windowsDrivePattern  = regexp.MustCompile(`\b[A-Za-z]:[\\/][^\s'"\)\],;]+`)
-	tildePathPattern     = regexp.MustCompile(`(^|[\s'"(\[=:])(~/[^\s'"\)\],;:]*)`)
-	posixAbsPathPattern  = regexp.MustCompile(`(^|[\s'"(\[=:])(/[^\s'"\)\],;:]*)`)
+	urlPattern               = regexp.MustCompile(`(?i)\b(?:https?|ftps?|s3|gs)://[^\s'"\)\],;]+`)
+	fileURIPattern           = regexp.MustCompile(`(?i)\bfile://[^\s'"\)\],;]+`)
+	authHeaderPattern        = regexp.MustCompile(`(?i)\b(?:authorization\s*[:=]\s*)?(?:bearer|basic|token)\s+(?:'[^']*'|"[^"]*"|\S+)`)
+	secretAssignPattern      = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|cookie|credential|session)[A-Za-z0-9_.-]*)\s*([=:])\s*(?:'[^']*'|"[^"]*"|[^\s,;'"\)\]]+)`)
+	singleQuotedPathPattern  = regexp.MustCompile(`'(?:/[^']+|[A-Za-z]:[\\/][^']+|\\\\[^']+|~/[^']*)'`)
+	doubleQuotedPathPattern  = regexp.MustCompile(`"(?:/[^"]+|[A-Za-z]:[\\/][^"]+|\\\\[^"]+|~/[^"]*)"`)
+	windowsUNCPattern        = regexp.MustCompile(`\\\\[A-Za-z0-9._-]+\\[^\s'"\)\],;]+`)
+	windowsDrivePattern      = regexp.MustCompile(`\b[A-Za-z]:[\\/][^\s'"\)\],;]+`)
+	tildePathPattern         = regexp.MustCompile(`(^|[\s'"(\[=:])(~/[^\s'"\)\],;:]*)`)
+	posixAbsPathPattern      = regexp.MustCompile(`(^|[\s'"(\[=:])(/[^\s'"\)\],;:]*)`)
 )
 
 var boilerplateLogPrefixes = []string{
@@ -147,10 +151,12 @@ func extractLogErrorSummaryFromBytes(data []byte) string {
 }
 
 func scrubLogSummaryLine(line string) string {
-	s := urlCredsPattern.ReplaceAllString(line, "${1}[redacted]@")
-	s = authHeaderPattern.ReplaceAllString(s, "${1} [redacted]")
+	s := fileURIPattern.ReplaceAllString(line, "[path]")
+	s = urlPattern.ReplaceAllString(s, "[url]")
+	s = authHeaderPattern.ReplaceAllString(s, "[redacted]")
 	s = secretAssignPattern.ReplaceAllString(s, "${1}${2}[redacted]")
-	s = fileURIPattern.ReplaceAllString(s, "[path]")
+	s = singleQuotedPathPattern.ReplaceAllString(s, "'[path]'")
+	s = doubleQuotedPathPattern.ReplaceAllString(s, `"[path]"`)
 	s = windowsUNCPattern.ReplaceAllString(s, "[path]")
 	s = windowsDrivePattern.ReplaceAllString(s, "[path]")
 	s = tildePathPattern.ReplaceAllString(s, "${1}[path]")

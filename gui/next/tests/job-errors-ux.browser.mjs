@@ -102,7 +102,7 @@ test(
     await alert.getByText("Missing required parameter(s): input.").waitFor(); // locator-guard: dynamic — mocked server validation message
     assert.equal(
       await alert.getByRole("link", { name: "View log", exact: true }).getAttribute("href"),
-      "/next/jobs/failed-1?log=1"
+      "/next/jobs/failed-1#log"
     );
     await alert.getByText("Technical details", { exact: true }).click();
     await alert.getByText("HTTP 400 · usage").waitFor(); // locator-guard: dynamic — composed HTTP status and error code
@@ -116,9 +116,9 @@ test(
     await page.getByRole("dialog").getByRole("button", { name: "Stop job", exact: true }).click();
     await alert.getByText("Job already stopped before cancel arrived.").waitFor(); // locator-guard: dynamic — mocked conflict message
     const runningLogLink = alert.getByRole("link", { name: "View log", exact: true });
-    assert.equal(await runningLogLink.getAttribute("href"), "/next/jobs/running-1?log=1");
+    assert.equal(await runningLogLink.getAttribute("href"), "/next/jobs/running-1#log");
     await runningLogLink.click();
-    await page.waitForURL(/\/next\/jobs\/running-1\?log=1$/);
+    await page.waitForURL(/\/next\/jobs\/running-1#log$/);
     await page
       .getByRole("region", { name: "Job output" })
       .getByText(/Sorting alignment chunks/)

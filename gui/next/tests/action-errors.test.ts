@@ -7,6 +7,7 @@ import {
   formatTechnicalMeta,
 } from "../src/jobs/action-errors.ts";
 import { createJobsApi, JobRequestError, type Job } from "../src/jobs/api.ts";
+import { routeHref } from "../src/router.ts";
 
 test("describeJobActionError preserves friendly translations for known job action codes", () => {
   const pathErr = describeJobActionError(
@@ -186,4 +187,6 @@ test("formatTechnicalMeta and formatJobErrorSummary format concise diagnostics",
     created: "2026-12-15T00:00:00Z",
   };
   assert.equal(formatJobErrorSummary(ok), undefined);
+  assert.equal(routeHref("/next/jobs/abc-1#log"), "/next/jobs/abc-1#log");
+  assert.equal(routeHref("/next/jobs/abc-1?view=full#log"), "/next/jobs/abc-1?view=full#log");
 });
