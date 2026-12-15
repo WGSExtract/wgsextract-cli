@@ -62,6 +62,14 @@ def test_2606_p9_core_leaf_modules_stay_decoupled() -> None:
         PKG_PREFIX + "core",
         PKG_PREFIX + "core.paths",
     }
+    assert (PKG_PREFIX + "core._atomic_write") in graph.edges[
+        PKG_PREFIX + "core.atomic_output"
+    ]
+    assert graph.edges[PKG_PREFIX + "core._network_mode"] == {
+        "wgsextract_cli",
+        PKG_PREFIX + "core",
+        PKG_PREFIX + "core.execution_context",
+    }
 
     lookup_edges = graph.edges[PKG_PREFIX + "core.ref_library.lookup"]
     for forbidden in (
@@ -108,9 +116,11 @@ def test_2606_p9_freed_modules_stay_outside_config_and_results_sccs() -> None:
     config_scc = set(next((comp for comp in sccs if config_mod in comp), ()))
 
     exited_from_scc0 = (
+        "core._atomic_write",
         "core._context_executor",
         "core._interruptible_pipe",
         "core._managed_popen",
+        "core._network_mode",
         "core.download_progress",
         "core.execution_context",
         "core.file_lock",

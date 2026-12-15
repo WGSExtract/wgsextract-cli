@@ -463,11 +463,19 @@ def reload_settings() -> None:
     """Re-load configuration from disk and drop results derived from it."""
     _load()
     # There is nothing to invalidate in a subsystem we haven't used yet.
+    # Guard against partial import of core.dependencies (clear_tool_caches is
+    # defined above _cached_host_fallback) and still invalidate an already
+    # loaded core.remote_input whenever clear_tool_caches did not run.
+    cleared_via_dependencies = False
     if (deps_mod := sys.modules.get(f"{__package__}.dependencies")) is not None:
         clear_tool_caches = getattr(deps_mod, "clear_tool_caches", None)
-        if callable(clear_tool_caches):
+        if callable(clear_tool_caches) and hasattr(deps_mod, "_cached_host_fallback"):
             clear_tool_caches()
-    elif (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None:
+            cleared_via_dependencies = True
+    if (
+        not cleared_via_dependencies
+        and (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None
+    ):
         clear_remote_input = getattr(remote_mod, "clear_remote_input_cache", None)
         if callable(clear_remote_input):
             clear_remote_input()

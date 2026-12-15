@@ -6,6 +6,8 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -40,16 +42,37 @@ def test_2606_p9_reload_settings_honors_live_and_wrapping_cache_patches(
         config.reload_settings()
     assert deps_spy.call_count == 1
 
-    # When dependencies is absent from sys.modules, reload_settings falls back
-    # to remote_input.clear_remote_input_cache without importing dependencies.
+    # Partial-import window 1: core.dependencies is in sys.modules before
+    # clear_tool_caches is bound; reload_settings must still invalidate an
+    # already-loaded core.remote_input.
     deps_key = PKG_PREFIX + "core.dependencies"
     remote_key = PKG_PREFIX + "core.remote_input"
-    monkeypatch.delitem(sys.modules, deps_key, raising=False)
     remote_spy = MagicMock(wraps=remote_input.clear_remote_input_cache)
     monkeypatch.setattr(remote_input, "clear_remote_input_cache", remote_spy)
+    monkeypatch.setitem(sys.modules, deps_key, SimpleNamespace())
     with config.scoped_config(cfg):
         config.reload_settings()
     assert remote_spy.call_count == 1
+
+    # Partial-import window 2: clear_tool_caches is bound on core.dependencies
+    # before _cached_host_fallback is defined; reload_settings must not invoke
+    # clear_tool_caches (avoiding NameError) and must still clear remote_input.
+    def _unready_clear() -> None:
+        raise NameError("name '_cached_host_fallback' is not defined")
+
+    monkeypatch.setitem(
+        sys.modules, deps_key, SimpleNamespace(clear_tool_caches=_unready_clear)
+    )
+    with config.scoped_config(cfg):
+        config.reload_settings()
+    assert remote_spy.call_count == 2
+
+    # When dependencies is absent from sys.modules, reload_settings falls back
+    # to remote_input.clear_remote_input_cache without importing dependencies.
+    monkeypatch.delitem(sys.modules, deps_key, raising=False)
+    with config.scoped_config(cfg):
+        config.reload_settings()
+    assert remote_spy.call_count == 3
     assert deps_key not in sys.modules
 
     # When neither subsystem is loaded, reload_settings imports neither.
@@ -107,6 +130,9 @@ def test_2606_p9_atomic_write_honors_live_and_wrapping_atomic_output_patches(
         users_workspace,
     )
 
+    # Single byte-writer implementation shared by atomic_output and _atomic_write.
+    assert atomic_output.atomic_write is _atomic_write._atomic_write_impl
+
     spy = MagicMock(wraps=atomic_output.atomic_write)
     monkeypatch.setattr(atomic_output, "atomic_write", spy)
 
@@ -120,6 +146,20 @@ def test_2606_p9_atomic_write_honors_live_and_wrapping_atomic_output_patches(
     assert users_workspace.write_initial_config(initial, "cpu_threads = 2\n") is True
     assert spy.call_count == 2
     assert initial.read_text(encoding="utf-8") == "cpu_threads = 2\n"
+
+    # A strict 2-arg monkeypatch replacement on atomic_output.atomic_write must
+    # receive only positional (path, data) when callers omit optional kwargs.
+    recorded: list[tuple[Path, bytes]] = []
+
+    def fake_two_arg_write(path: Path, data: bytes) -> None:
+        recorded.append((Path(path), data))
+        Path(path).write_bytes(data)
+
+    monkeypatch.setattr(atomic_output, "atomic_write", fake_two_arg_write)
+    boot = tmp_path / "two-arg-boot.toml"
+    assert users_workspace.write_initial_config(boot, "cpu_threads = 6\n") is True
+    assert recorded == [(boot.resolve(), b"cpu_threads = 6\n")]
+    assert boot.read_text(encoding="utf-8") == "cpu_threads = 6\n"
 
     # Direct leaf call with before_replace failure cleans up staged partial file.
     target = tmp_path / "guarded.toml"
@@ -170,10 +210,20 @@ assert atomic_key not in sys.modules, "save_config unexpectedly imported atomic_
     )
 
 
+def test_2606_p9_default_network_mode_matches_central_policy() -> None:
+    from wgsextract_cli.core import _network_mode, network_policy
+    from wgsextract_cli.policy import load_default_policy
+
+    central_default = load_default_policy().network_links.network_modes.default_cli_mode
+    assert _network_mode.DEFAULT_NETWORK_MODE == central_default
+    assert _network_mode.DEFAULT_NETWORK_MODE == network_policy.DEFAULT_NETWORK_MODE
+
+
 def test_2606_p9_ref_library_lookup_honors_live_network_policy_and_cold_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from wgsextract_cli.core import network_policy
+    from wgsextract_cli.core import execution_context, network_policy
+    from wgsextract_cli.core._context_state import ConfigState
     from wgsextract_cli.core.ref_library import lookup
 
     spy = MagicMock(wraps=network_policy.network_mode)
@@ -190,17 +240,38 @@ def test_2606_p9_ref_library_lookup_honors_live_network_policy_and_cold_fallback
         env_local = lookup.restricted_hts_env(["samtools", "view", "sample.cram"], {})
     assert env_local is not None and env_local.get("all_proxy") == "http://["
 
+    # Warm path: non-string values such as Path("full") must never stringify to
+    # "full" and disable the blocking proxy.
+    with execution_context.bound(
+        config=ConfigState(values={"network_mode": Path("full")}, loaded=True)
+    ):
+        env_warm_path = lookup.restricted_hts_env(
+            ["samtools", "view", "https://example.org/sample.cram"], {}
+        )
+    assert env_warm_path is not None and env_warm_path.get("all_proxy") == "http://["
+
+    fake_path_mode: Any = lambda: Path("full")  # noqa: E731
+    monkeypatch.setattr(network_policy, "network_mode", fake_path_mode)
+    env_patched_path = lookup.restricted_hts_env(
+        ["samtools", "view", "https://example.org/sample.cram"], {}
+    )
+    assert (
+        env_patched_path is not None and env_patched_path.get("all_proxy") == "http://["
+    )
+
     monkeypatch.setattr(network_policy, "network_mode", lambda: "off")
     env_off = lookup.restricted_hts_env(
         ["samtools", "view", "https://example.org/sample.cram"], {}
     )
     assert env_off is not None and env_off.get("all_proxy") == "http://["
 
-    # Cold-import check in an isolated process: no network_policy import needed.
+    # Cold-import check in an isolated process: exact network_policy.network_mode()
+    # semantics without importing core.network_policy or stringifying non-strings.
     _run_cold_script(
         f"""
 import sys
-from wgsextract_cli.core import execution_context
+from pathlib import Path
+from wgsextract_cli.core import _network_mode, execution_context
 from wgsextract_cli.core._context_state import ConfigState
 from wgsextract_cli.core.ref_library import lookup
 
@@ -209,14 +280,24 @@ assert net_key not in sys.modules
 
 cmd = ["samtools", "view", "https://example.org/sample.cram"]
 
-# Default offline mode blocks network via invalid proxy.
-env_off = lookup.restricted_hts_env(cmd, {{}})
+# Default unset mode preserves central DEFAULT_NETWORK_MODE ("full") for explicit URLs.
+assert _network_mode.DEFAULT_NETWORK_MODE == "full"
+env_default = lookup.restricted_hts_env(cmd, {{}})
+assert env_default is not None and "all_proxy" not in env_default
+
+# Local commands still keep the blocking proxy under the default mode.
+env_local = lookup.restricted_hts_env(["samtools", "view", "local.cram"], {{}})
+assert env_local is not None and env_local.get("all_proxy") == "http://["
+
+# Context network_mode="off" blocks explicit URLs.
+with execution_context.bound(network_mode="off"):
+    env_off = lookup.restricted_hts_env(cmd, {{}})
 assert env_off is not None and env_off.get("all_proxy") == "http://["
 
-# Context network_mode="full" allows explicit remote URL.
-with execution_context.bound(network_mode="full"):
-    env_full = lookup.restricted_hts_env(cmd, {{}})
-assert env_full is not None and "all_proxy" not in env_full
+# Cold non-string Path("full") in execution_context must keep the blocking proxy.
+with execution_context.bound(network_mode=Path("full")):
+    env_ctx_path = lookup.restricted_hts_env(cmd, {{}})
+assert env_ctx_path is not None and env_ctx_path.get("all_proxy") == "http://["
 
 # Context network_mode="low" requires allow_large_download=True.
 with execution_context.bound(network_mode="low", allow_large_download=False):
@@ -226,13 +307,20 @@ with execution_context.bound(network_mode="low", allow_large_download=True):
     env_low_ok = lookup.restricted_hts_env(cmd, {{}})
 assert env_low_ok is not None and "all_proxy" not in env_low_ok
 
-# ConfigState network_mode="full" works even without core.config imported.
-with execution_context.bound(config=ConfigState(values={{"network_mode": "full"}}, loaded=True)):
-    env_state = lookup.restricted_hts_env(cmd, {{}})
-assert env_state is not None and "all_proxy" not in env_state
+# ConfigState Path("full") and "off" keep the blocking proxy without core.config imported.
+with execution_context.bound(config=ConfigState(values={{"network_mode": Path("full")}}, loaded=True)):
+    env_state_path = lookup.restricted_hts_env(cmd, {{}})
+assert env_state_path is not None and env_state_path.get("all_proxy") == "http://["
+with execution_context.bound(config=ConfigState(values={{"network_mode": "off"}}, loaded=True)):
+    env_state_off = lookup.restricted_hts_env(cmd, {{}})
+assert env_state_off is not None and env_state_off.get("all_proxy") == "http://["
 
-# Loaded core.config settings["network_mode"] = "full" also works without network_policy.
+# Loaded core.config settings["network_mode"] respects Path("full"), "", None, "off", "full".
 from wgsextract_cli.core import config
+for blocked_value in (Path("full"), "", None, "off"):
+    with execution_context.bound(config=ConfigState(values={{"network_mode": blocked_value}}, loaded=True)):
+        env_blocked = lookup.restricted_hts_env(cmd, {{}})
+    assert env_blocked is not None and env_blocked.get("all_proxy") == "http://[", blocked_value
 with execution_context.bound(config=ConfigState(values={{"network_mode": "full"}}, loaded=True)):
     env_cfg = lookup.restricted_hts_env(cmd, {{}})
 assert env_cfg is not None and "all_proxy" not in env_cfg

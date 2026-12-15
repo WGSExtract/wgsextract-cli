@@ -21,7 +21,6 @@ from __future__ import annotations
 import ntpath
 import os
 import re
-import sys
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -96,34 +95,6 @@ def local_ref_path(value: str | None, sep: str | None = None) -> str:
     return sep.join(local)
 
 
-def _effective_network_mode() -> str:
-    """Resolve the active network mode without pulling ``core.network_policy``
-    into ``core.ref_library.lookup``'s import graph."""
-    core_pkg = (__package__ or "").rpartition(".")[0]
-    if core_pkg:
-        net_mod = sys.modules.get(f"{core_pkg}.network_policy")
-        if net_mod is not None:
-            network_mode_fn = getattr(net_mod, "network_mode", None)
-            if callable(network_mode_fn):
-                return str(network_mode_fn())
-    from wgsextract_cli.core.execution_context import current
-
-    context = current()
-    if context.network_mode:
-        return context.network_mode
-    if core_pkg:
-        cfg_mod = sys.modules.get(f"{core_pkg}.config")
-        if cfg_mod is not None:
-            settings_map = getattr(cfg_mod, "settings", None)
-            if settings_map is not None:
-                configured = settings_map.get("network_mode")
-                return str(configured) if configured else "off"
-    if context.config is not None:
-        configured = context.config.values.get("network_mode")
-        return str(configured) if configured else "off"
-    return "off"
-
-
 def restricted_hts_env(
     command: Sequence[str], env: Mapping[str, str] | None
 ) -> Mapping[str, str] | None:
@@ -152,11 +123,14 @@ def restricted_hts_env(
     if _REMOTE.match(child.get("REF_CACHE", "")):
         child.pop("REF_CACHE")
     if explicit_remote:
+        from wgsextract_cli.core._network_mode import effective_network_mode
         from wgsextract_cli.core.execution_context import current
 
-        mode = _effective_network_mode()
+        mode = effective_network_mode()
         context = current()
-        if mode == "full" or (mode == "low" and context.allow_large_download):
+        if isinstance(mode, str) and (
+            mode == "full" or (mode == "low" and context.allow_large_download)
+        ):
             return child
     # A syntactically invalid libcurl proxy fails without DNS or a socket.
     # Clear NO_PROXY too: even a loopback UR must not bypass this guard.
