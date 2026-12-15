@@ -100,6 +100,36 @@ func TestExtractLogErrorSummaryScrubsPrivatePathsAndSecrets(t *testing.T) {
 			wantHas:   "ImportError: libhts.so.3: cannot open shared object file",
 			forbidAll: []string{"Window Title", "\x1b", "38:2"},
 		},
+		{
+			name:      "unrecognized Authorization schemes Negotiate and Digest redacted",
+			line:      `RuntimeError: auth failed Authorization: Negotiate abc123`,
+			wantHas:   "RuntimeError: auth failed Authorization:[redacted]",
+			forbidAll: []string{"Negotiate", "abc123"},
+		},
+		{
+			name:      "multi-field Authorization Digest redacted",
+			line:      `RuntimeError: rejected Authorization: Digest username="alice", realm="api", response="deadbeef"`,
+			wantHas:   "RuntimeError: rejected Authorization:[redacted]",
+			forbidAll: []string{"Digest", "alice", "realm", "deadbeef"},
+		},
+		{
+			name:      "punctuation-bearing unquoted secrets redacted completely",
+			line:      "RuntimeError: password=,swordfish API_TOKEN=abc,def;ghi)jkl]",
+			wantHas:   "RuntimeError: password=[redacted] API_TOKEN=[redacted]",
+			forbidAll: []string{"swordfish", "abc", "def", "ghi", "jkl"},
+		},
+		{
+			name:      "unquoted posix path with spaces redacted completely",
+			line:      "RuntimeError: cannot open /data/Case Files/Alice Jones.bam",
+			wantHas:   "RuntimeError: cannot open [path]",
+			forbidAll: []string{"/data", "Case", "Files", "Alice", "Jones.bam"},
+		},
+		{
+			name:      "unquoted windows path with spaces redacted completely",
+			line:      `OSError: cannot open C:\example\Alice Jones\Case Files\sample.bam`,
+			wantHas:   "OSError: cannot open [path]",
+			forbidAll: []string{"example", "Alice", "Jones", "Case", "Files", "sample.bam"},
+		},
 	}
 
 	for _, tc := range cases {
