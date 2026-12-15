@@ -107,6 +107,13 @@ def uses_windows_processes() -> bool:
     return os.name == "nt"
 
 
+def _is_reconcilable_handle(process: subprocess.Popen[Any]) -> bool:
+    """Return True when ``process`` has a validated PID or owned job/group."""
+    if process in _owned_jobs or process in _owned_groups:
+        return True
+    return _valid_posix_pgid(getattr(process, "pid", None)) is not None
+
+
 class ProcessRegistry:
     """Tracks running subprocesses so they can be terminated on exit.
 
@@ -180,13 +187,15 @@ class ProcessRegistry:
             finally:
                 if (run := self._spawn_owner.get()) is not None:
                     run.cleanup(scope, rescan=True)
-            # Reconcile under _lock: drop confirmed-stopped processes so
-            # refused launches do not leak, while retaining any survivor even
-            # if a concurrent cleanup() popped it without confirming exit.
-            if self._reconcile_terminated([(key, process, scope)]):
-                if uses_windows_processes() and (job := _owned_jobs.get(process)):
-                    job.close()
-                _owned_groups.pop(process, None)
+                # Reconcile validated handles under _lock: drop confirmed-stopped
+                # processes so refused launches do not leak, while retaining any
+                # valid survivor even if terminate_trees() raised on a bad handle.
+                if _is_reconcilable_handle(process) and self._reconcile_terminated(
+                    [(key, process, scope)]
+                ):
+                    if uses_windows_processes() and (job := _owned_jobs.get(process)):
+                        job.close()
+                    _owned_groups.pop(process, None)
             return False
         return True
 
@@ -398,10 +407,14 @@ class ProcessRegistry:
         finally:
             if (run := self._posix_run) is not None:
                 run.cleanup(scope)
-        # Keep unconfirmed survivors and drop any confirmed-exited process
-        # (including one reinserted by a racing refusal before this kill).
-        if stopped:
-            self._reconcile_terminated(stopped)
+            # Keep unconfirmed validated survivors and drop confirmed-exited
+            # processes even when terminate_trees() raises on an invalid handle,
+            # while never re-registering invalid handles.
+            reconcilable = [
+                item for item in stopped if _is_reconcilable_handle(item[1])
+            ]
+            if reconcilable:
+                self._reconcile_terminated(reconcilable)
 
     def shutdown(self) -> None:
         """Stop admitting POSIX launches before cleaning up the whole CLI."""
