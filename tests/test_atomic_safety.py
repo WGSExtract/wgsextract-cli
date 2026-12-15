@@ -63,20 +63,32 @@ def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
     assert "#effective:---" in nobody, acl
 
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+
 _RUN_1993_CLI_BATCH = """\
 import stat
 import sys
 from pathlib import Path
-from wgsextract_cli.main import main
+
+sys.path.insert(0, sys.argv[1])
+from tests.fakes.in_process_cli import run_cli_in_process
 
 plain, copy, tabix, large, bam, cram, fasta, reference = (
-    Path(p) for p in sys.argv[1:9]
+    Path(p) for p in sys.argv[2:10]
 )
-expected = int(sys.argv[9])
+expected = int(sys.argv[10])
 
-main(["vcf", "compress", "--input", str(plain), "--new-copy"])
+
+def run_step(argv: list[str]) -> None:
+    rc, _, stderr = run_cli_in_process(argv)
+    if rc != 0:
+        raise SystemExit(f"{argv!r} failed (exit {rc}): {stderr}")
+
+
+run_step(["vcf", "compress", "--input", str(plain), "--new-copy"])
 actual_tabix = stat.S_IMODE(tabix.stat().st_mode)
-assert actual_tabix == expected, f"tabix mode {oct(actual_tabix)} != {oct(expected)}"
+if actual_tabix != expected:
+    raise SystemExit(f"tabix mode {oct(actual_tabix)} != {oct(expected)}")
 tabix.unlink()
 for argv in (
     ["vcf", "index", "--input", str(copy)],
@@ -84,9 +96,9 @@ for argv in (
     ["reads", "index", "--input", str(bam)],
     ["reads", "index", "--input", str(cram)],
 ):
-    main(argv)
+    run_step(argv)
 fasta.unlink()
-main(["ref", "verify", "--ref", str(reference)])
+run_step(["ref", "verify", "--ref", str(reference)])
 """
 
 
@@ -179,12 +191,14 @@ def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
     reference.chmod(source_mode)
 
     # Run all six CLI invocations in one child process under the requested umask
-    # so the POSIX umask boundary is exercised without paying 6x interpreter startup.
+    # via run_cli_in_process so each step has isolated CLI state under the real
+    # POSIX umask without paying 6x interpreter startup.
     subprocess.run(
         [
             sys.executable,
             "-c",
             _RUN_1993_CLI_BATCH,
+            _REPO_ROOT,
             str(plain),
             str(copy),
             str(tabix),

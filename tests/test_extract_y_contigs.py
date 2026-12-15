@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.main import main
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -43,19 +43,6 @@ def _cached_sam_to_bam(lines: list[str], dest: Path) -> str:
     shutil.copy2(template, dest)
     shutil.copy2(Path(f"{template}.bai"), Path(f"{dest}.bai"))
     return str(dest)
-
-
-def _run_cli_inprocess(
-    argv: list[str], capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str, str]:
-    capsys.readouterr()
-    try:
-        main(argv)
-        code = 0
-    except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
 
 
 KI_MD5 = "69e42252aead509bf56f1ea6fda91405"
@@ -302,9 +289,9 @@ def chromosome_scale_ref(tmp_path_factory):
                     )
                 )
                 full_lines, tail = divmod(length, line_len)
-                if full_lines:
-                    fasta.write(line_block * full_lines)
-                    offset += full_lines * (line_len + 1)
+                for _ in range(full_lines):
+                    fasta.write(line_block)
+                offset += full_lines * (line_len + 1)
                 if tail:
                     fasta.write(b"A" * tail + b"\n")
                     offset += tail + 1
@@ -371,14 +358,11 @@ def test_1184_associated_region_calls_on_the_y_random_contig(
 
 @pytest.mark.parametrize("scope", ["primary", "associated"])
 def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
-    tmp_path: Path,
-    chromosome_scale_ref: dict[str, str],
-    scope: str,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, chromosome_scale_ref: dict[str, str], scope: str
 ) -> None:
     bam = _snp_bam(tmp_path)
     out = tmp_path / "output"
-    code, stdout, stderr = _run_cli_inprocess(
+    code, stdout, stderr = run_cli(
         [
             "call",
             "y",
@@ -392,8 +376,7 @@ def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
             "2",
             "--json",
             *([] if scope == "primary" else ["--y-scope", scope]),
-        ],
-        capsys,
+        ]
     )
     assert code == 0, stderr
     result = json.loads(stdout)
@@ -429,7 +412,6 @@ def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
     chromosome_scale_ref: dict[str, str],
     sample: str | None,
     expected: str,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     bam = _snp_bam(tmp_path, sample)
     out = tmp_path / "output"
@@ -449,7 +431,7 @@ def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
     ]
     names = []
     for _ in range(2):
-        code, _, stderr = _run_cli_inprocess(argv, capsys)
+        code, _, stderr = run_cli(argv)
         assert code == 0, stderr
         result = run_command(
             ["bcftools", "query", "-l", out / "snp_Y_associated.vcf.gz"],

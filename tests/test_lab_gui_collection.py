@@ -82,14 +82,15 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
             "        Remove-Item Env:LAB_CLI_ARCHIVE_URL -ErrorAction SilentlyContinue\n"
             "    }\n"
             "    $lab = @{ LAB_CLI_ARCHIVE_URL = $env:LAB_CLI_ARCHIVE_URL }\n"
-            "    $outFile = $Case.out_file\n"
             "    function Step($name, $command, $cwd) {\n"
-            "        $out = & $command[0] $command[1..($command.Length-1)]\n"
+            "        & $command[0] $command[1..($command.Length-1)]\n"
             "        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
-            '        [System.IO.File]::WriteAllText($outFile, ($out -join "`n"), [System.Text.UTF8Encoding]::new($false))\n'
             "    }\n" + launch + "\n}\n"
             "$cases = Get-Content -LiteralPath $CasesJson -Raw | ConvertFrom-Json\n"
-            "foreach ($case in $cases) { Invoke-Lane $case }\n"
+            "foreach ($case in $cases) {\n"
+            "    $laneOut = @(Invoke-Lane $case)\n"
+            '    [System.IO.File]::WriteAllText($case.out_file, ($laneOut -join "`n"), [System.Text.UTF8Encoding]::new($false))\n'
+            "}\n"
             "exit 0\n",
             encoding="utf-8",
         )
