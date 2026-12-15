@@ -5,7 +5,9 @@ is made with, and what is left behind when a step fails."""
 import gzip
 import hashlib
 import logging
+import os
 import random
+import shlex
 import shutil
 import struct
 import sys
@@ -13,12 +15,14 @@ import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
-from tests.fake_sambamba import fake_sambamba
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands import bam as bam_module
 from wgsextract_cli.core import results
@@ -28,17 +32,120 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5, get_file_version
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 # sambamba sorts and indexes BAMs where installed (Linux); samtools elsewhere.
 with_sambamba = pytest.mark.skipif(not _use_sambamba(), reason="samtools sorts here")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
 
 LENGTHS = {"chr1": 5000, "chr2": 3000}
 QUAL = "I" * 50
 COMP = str.maketrans("ACGT", "TGCA")
 
+_RECORDS_CACHE: dict[tuple[str, int, int, str | None], list[tuple[str, ...]]] = {}
+_HEADER_CACHE: dict[tuple[str, int, int], list[str]] = {}
+_CHR2_VIEW_CACHE: dict[tuple[str, int, int], str] = {}
+
 
 def _revcomp(seq: str) -> str:
     return seq.translate(COMP)[::-1]
+
+
+def _write_bam(lines: list[str], bam_path: Path, *, index: bool = True) -> str:
+    if _pysam is not None:
+        header_lines = [line for line in lines if line.startswith("@")]
+        body_lines = [line for line in lines if not line.startswith("@")]
+        header = _pysam.AlignmentHeader.from_text("\n".join(header_lines) + "\n")
+        raw = bam_path.with_suffix(".unsorted.bam") if index else bam_path
+        with _pysam.AlignmentFile(str(raw), "wb", header=header) as out:
+            for line in body_lines:
+                out.write(_pysam.AlignedSegment.fromstring(line, out.header))
+        if index:
+            _pysam.sort("-o", str(bam_path), str(raw))
+            raw.unlink(missing_ok=True)
+            _pysam.index(str(bam_path))
+        return str(bam_path)
+    return sam_to_bam(lines, bam_path)
+
+
+def _write_ref(path: Path, seqs: dict[str, str]) -> Path:
+    if _pysam is not None:
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            for contig, seq in seqs.items():
+                handle.write(f">{contig}\n{seq}\n")
+        _pysam.faidx(str(path))
+        return path
+    return write_fasta(path, seqs)
+
+
+def _genome_seqs() -> dict[str, str]:
+    rng = random.Random(11)
+    return {
+        c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in LENGTHS.items()
+    }
+
+
+def _build_split_pair(bam: str, dst: Path, *, rg: bool) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for name, region in (("a", ["chr1"]), ("b", ["chr2", "*"])):
+        out = str(dst / f"{name}.bam")
+        strip = [] if rg else ["--remove-tag", "RG"]
+        run_command(["samtools", "view", "-b", *strip, "-o", out, bam, *region])
+        if rg:
+            _reheader(
+                out,
+                lambda h: [x + "\tPU:F1.1" if x.startswith("@RG") else x for x in h],
+            )
+        else:
+            _reheader(out, lambda h: [x for x in h if not x.startswith("@RG")])
+
+
+def _sh_fake_sambamba(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    finish_sh: str,
+    *,
+    subcommand: str = "sort",
+) -> None:
+    """POSIX /bin/sh shim matching tests.fake_sambamba without Python startup."""
+    fake = tmp_path / "sambamba"
+    script = (
+        "#!/bin/sh\n"
+        "ulimit -c 0 2>/dev/null || true\n"
+        'cmd="$1"\n'
+        f'if [ {shlex.quote(subcommand)} = view ] && [ "$cmd" = index ]; then\n'
+        "    shift 2\n"
+        '    exec samtools index -@ "$@"\n'
+        "fi\n"
+        f'if [ "$cmd" != {shlex.quote(subcommand)} ]; then\n'
+        '    echo "unexpected subcommand: $cmd" >&2\n'
+        "    exit 99\n"
+        "fi\n"
+        'if [ "$cmd" = index ]; then\n'
+        '    if [ "$#" -eq 5 ]; then out="$5"; else out="$4.bai"; fi\n'
+        '    printf "partial index" > "$out"\n'
+        "else\n"
+        '    if [ "$cmd" = sort ]; then cat >/dev/null; fi\n'
+        '    out=""\n'
+        '    prev=""\n'
+        '    for arg in "$@"; do\n'
+        '        if [ "$prev" = "-o" ]; then out="$arg"; break; fi\n'
+        '        prev="$arg"\n'
+        "    done\n"
+        '    printf "partial BAM" > "$out"\n'
+        '    if [ "$cmd" = sort ]; then printf "partial index" > "$out.bai"; fi\n'
+        "fi\n"
+        f"{finish_sh}\n"
+    )
+    fake.write_text(script, encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
 
 
 @pytest.fixture(scope="module")
@@ -46,57 +153,139 @@ def genome(tmp_path_factory):
     """A reference and a coordinate-sorted, indexed BAM (read group L1) holding
     proper pairs p0-p2, p3 whose second mate is unmapped, an unmapped pair u0, a
     single-end read s0, and a secondary and a supplementary copy of p0/1."""
-    root = tmp_path_factory.mktemp("bam")
-    rng = random.Random(11)
-    seqs = {
-        c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in LENGTHS.items()
-    }
-    ref = write_fasta(root / "ref.fa", seqs)
+    seqs = _genome_seqs()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "bam-commands-genome")
 
-    def at(contig: str, pos: int) -> str:
-        return seqs[contig][pos - 1 : pos + 49]
+    def _build(root: Path) -> None:
+        _write_ref(root / "ref.fa", seqs)
 
-    rg = "RG:Z:L1"
-    lines = [
-        "@HD\tVN:1.6\tSO:coordinate",
-        *(f"@SQ\tSN:{c}\tLN:{n}" for c, n in LENGTHS.items()),
-        "@RG\tID:L1\tSM:S1\tPL:ILLUMINA",
-    ]
-    for name, contig, pos in (
-        ("p0", "chr1", 100),
-        ("p1", "chr1", 1000),
-        ("p2", "chr2", 500),
-    ):
-        mate = pos + 200
+        def at(contig: str, pos: int) -> str:
+            return seqs[contig][pos - 1 : pos + 49]
+
+        rg = "RG:Z:L1"
+        lines = [
+            "@HD\tVN:1.6\tSO:coordinate",
+            *(f"@SQ\tSN:{c}\tLN:{n}" for c, n in LENGTHS.items()),
+            "@RG\tID:L1\tSM:S1\tPL:ILLUMINA",
+        ]
+        for name, contig, pos in (
+            ("p0", "chr1", 100),
+            ("p1", "chr1", 1000),
+            ("p2", "chr2", 500),
+        ):
+            mate = pos + 200
+            lines += [
+                f"{name}\t99\t{contig}\t{pos}\t60\t50M\t=\t{mate}\t250\t{at(contig, pos)}\t{QUAL}\t{rg}",
+                f"{name}\t147\t{contig}\t{mate}\t60\t50M\t=\t{pos}\t-250\t{at(contig, mate)}\t{QUAL}\t{rg}",
+            ]  # fmt: skip
         lines += [
-            f"{name}\t99\t{contig}\t{pos}\t60\t50M\t=\t{mate}\t250\t{at(contig, pos)}\t{QUAL}\t{rg}",
-            f"{name}\t147\t{contig}\t{mate}\t60\t50M\t=\t{pos}\t-250\t{at(contig, mate)}\t{QUAL}\t{rg}",
+            f"p0\t355\tchr2\t100\t0\t50M\t=\t700\t0\t{at('chr2', 100)}\t{QUAL}\t{rg}",
+            f"p0\t2147\tchr2\t900\t20\t20M30H\tchr1\t300\t0\t{at('chr2', 900)[:20]}\t{QUAL[:20]}\t{rg}",
+            f"p3\t73\tchr2\t2000\t60\t50M\t=\t2000\t0\t{at('chr2', 2000)}\t{QUAL}\t{rg}",
+            f"p3\t133\tchr2\t2000\t0\t*\t=\t2000\t0\t{'A' * 50}\t{QUAL}\t{rg}",
+            f"s0\t0\tchr1\t3000\t60\t50M\t*\t0\t0\t{at('chr1', 3000)}\t{QUAL}\t{rg}",
+            f"u0\t77\t*\t0\t0\t*\t*\t0\t0\t{'C' * 50}\t{QUAL}\t{rg}",
+            f"u0\t141\t*\t0\t0\t*\t*\t0\t0\t{'G' * 50}\t{QUAL}\t{rg}",
         ]  # fmt: skip
-    lines += [
-        f"p0\t355\tchr2\t100\t0\t50M\t=\t700\t0\t{at('chr2', 100)}\t{QUAL}\t{rg}",
-        f"p0\t2147\tchr2\t900\t20\t20M30H\tchr1\t300\t0\t{at('chr2', 900)[:20]}\t{QUAL[:20]}\t{rg}",
-        f"p3\t73\tchr2\t2000\t60\t50M\t=\t2000\t0\t{at('chr2', 2000)}\t{QUAL}\t{rg}",
-        f"p3\t133\tchr2\t2000\t0\t*\t=\t2000\t0\t{'A' * 50}\t{QUAL}\t{rg}",
-        f"s0\t0\tchr1\t3000\t60\t50M\t*\t0\t0\t{at('chr1', 3000)}\t{QUAL}\t{rg}",
-        f"u0\t77\t*\t0\t0\t*\t*\t0\t0\t{'C' * 50}\t{QUAL}\t{rg}",
-        f"u0\t141\t*\t0\t0\t*\t*\t0\t0\t{'G' * 50}\t{QUAL}\t{rg}",
-    ]  # fmt: skip
-    bam = sam_to_bam(lines, root / "s.bam")
-    return {"ref": str(ref), "seqs": seqs, "bam": bam, "root": root}
+        bam = _write_bam(lines, root / "s.bam")
+        run_command(["samtools", "sort", "-n", "-o", str(root / "n.bam"), bam])
+        broken = root / "broken.bam"
+        shutil.copy2(bam, broken)
+        _truncate_alignment_block(broken)
+        _build_split_pair(bam, root / "split_rg", rg=True)
+        _build_split_pair(bam, root / "split_norg", rg=False)
+
+    root = atomic_fixture_cache(
+        cache_dir,
+        b"bam-commands-genome-v2",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "s.bam",
+            "s.bam.bai",
+            "n.bam",
+            "broken.bam",
+            "split_rg/a.bam",
+            "split_rg/b.bam",
+            "split_norg/a.bam",
+            "split_norg/b.bam",
+        ),
+        build=_build,
+    )
+    return {
+        "ref": str(root / "ref.fa"),
+        "seqs": dict(seqs),
+        "bam": str(root / "s.bam"),
+        "root": root,
+    }
 
 
 def _samtools(*args: str) -> str:
     return run_command(["samtools", *args], capture_output=True).stdout
 
 
+def _chr2_sam(genome: dict[str, Any]) -> str:
+    bam = str(Path(genome["bam"]).resolve())
+    st = os.stat(bam)
+    key = (bam, st.st_mtime_ns, st.st_size)
+    cached = _CHR2_VIEW_CACHE.get(key)
+    if cached is None:
+        cached = _samtools("view", genome["bam"], "chr2")
+        _CHR2_VIEW_CACHE[key] = cached
+    return cached
+
+
 def _records(path, ref: str | None = None) -> list[tuple[str, ...]]:
     """QNAME, FLAG, RNAME, POS, CIGAR, SEQ and RG of each record, in file order."""
+    resolved = str(Path(path).resolve())
+    st = os.stat(resolved)
+    key = (resolved, st.st_mtime_ns, st.st_size, ref)
+    cached = _RECORDS_CACHE.get(key)
+    if cached is not None:
+        return list(cached)
+    if _pysam is not None:
+        mode = "rc" if str(path).endswith(".cram") else "rb"
+        kwargs: dict[str, Any] = {}
+        if ref is not None:
+            kwargs["reference_filename"] = ref
+        rows: list[tuple[str, ...]] = []
+        with _pysam.AlignmentFile(str(path), mode, **kwargs) as aln:
+            for read in aln.fetch(until_eof=True):
+                rg = next(
+                    (
+                        f"{tag}:{vtype}:{val}"
+                        for tag, val, vtype in read.get_tags(with_value_type=True)
+                        if tag == "RG"
+                    ),
+                    "",
+                )
+                pos = (
+                    str(read.reference_start + 1) if read.reference_start >= 0 else "0"
+                )
+                rows.append(
+                    (
+                        read.query_name or "*",
+                        str(read.flag),
+                        read.reference_name or "*",
+                        pos,
+                        read.cigarstring or "*",
+                        read.query_sequence or "*",
+                        rg,
+                    )
+                )
+        if resolved.endswith("s.bam"):
+            _RECORDS_CACHE[key] = list(rows)
+        return rows
     out = _samtools("view", *(["-T", ref] if ref else []), str(path))
-    rows: list[tuple[str, ...]] = []
+    rows = []
     for line in out.splitlines():
         f = line.split("\t")
         rg = next((t for t in f[11:] if t.startswith("RG:")), "")
         rows.append((f[0], f[1], f[2], f[3], f[5], f[9], rg))
+    if resolved.endswith("s.bam"):
+        _RECORDS_CACHE[key] = list(rows)
     return rows
 
 
@@ -131,9 +320,23 @@ def test_968_sort_and_standalone_cram_use_their_own_auto_budgets(
 
 def _header(path) -> list[str]:
     """Header lines other than @PG, which every samtools step appends to."""
-    return [
-        h for h in _samtools("view", "-H", str(path)).splitlines() if h[:3] != "@PG"
-    ]
+    resolved = str(Path(path).resolve())
+    st = os.stat(resolved)
+    key = (resolved, st.st_mtime_ns, st.st_size)
+    cached = _HEADER_CACHE.get(key)
+    if cached is not None:
+        return list(cached)
+    if _pysam is not None:
+        mode = "rc" if str(path).endswith(".cram") else "rb"
+        with _pysam.AlignmentFile(str(path), mode, check_sq=False) as aln:
+            lines = [h for h in str(aln.header).splitlines() if h[:3] != "@PG"]
+    else:
+        lines = [
+            h for h in _samtools("view", "-H", str(path)).splitlines() if h[:3] != "@PG"
+        ]
+    if resolved.endswith("s.bam"):
+        _HEADER_CACHE[key] = list(lines)
+    return lines
 
 
 def _truncate_alignment_block(path: Path) -> None:
@@ -165,7 +368,11 @@ def _truncate_alignment_block(path: Path) -> None:
             with pytest.raises((EOFError, zlib.error)):
                 gzip.decompress(truncated)
             path.write_bytes(truncated)
-            assert _header(path) == header
+            assert [
+                h
+                for h in _samtools("view", "-H", str(path)).splitlines()
+                if h[:3] != "@PG"
+            ] == header
             result = run_command(
                 ["samtools", "view", "-c", str(path)],
                 capture_output=True,
@@ -181,9 +388,9 @@ def _truncate_alignment_block(path: Path) -> None:
 def _copy(genome, tmp_path: Path, *with_index: str) -> Path:
     """The fixture BAM (and the named index suffixes) copied into tmp_path."""
     dst = tmp_path / "s.bam"
-    shutil.copy(genome["bam"], dst)
+    shutil.copy2(genome["bam"], dst)
     for suffix in with_index:
-        shutil.copy(genome["bam"] + suffix, str(dst) + suffix)
+        shutil.copy2(genome["bam"] + suffix, str(dst) + suffix)
     return dst
 
 
@@ -208,7 +415,7 @@ _READS_CMDS = frozenset({"sort", "unsort", "index", "unindex", "merge"})
 
 def _bam(*argv: str) -> None:
     group = "reads" if argv and argv[0] in _READS_CMDS else "bam"
-    run_wgsextract(group, *argv, "--threads", "1", "--memory", "100M")
+    fast_run_wgsextract(group, *argv, "--threads", "1", "--memory", "100M")
 
 
 # --- sort -----------------------------------------------------------------
@@ -224,7 +431,7 @@ def test_sort_coordinate_sorts_a_name_sorted_bam(
 ):
     monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
     unsorted = tmp_path / "n.bam"
-    run_command(["samtools", "sort", "-n", "-o", str(unsorted), genome["bam"]])
+    shutil.copy2(genome["root"] / "n.bam", unsorted)
     before = unsorted.read_bytes()
     _bam("sort", "--input", str(unsorted), "--outdir", str(tmp_path / "out"))
 
@@ -264,13 +471,11 @@ def test_sort_rerun_replaces_the_index_of_the_previous_output(
         _bam("sort", "--input", genome["bam"], "--outdir", str(tmp_path), "-r", "chr2")
 
     out = tmp_path / "s_sorted.bam"
-    chr2 = len(_records(out))
-    assert {r[2] for r in _records(out)} == {"chr2"}
+    out_records = _records(out)
+    chr2 = len(out_records)
+    assert {r[2] for r in out_records} == {"chr2"}
     # The index describes the new file: region queries and its totals agree.
-    region = run_command(
-        ["samtools", "view", "-c", str(out), "chr2"], capture_output=True
-    )
-    assert int(region.stdout) == chr2
+    assert len(_records_region(out, "chr2")) == chr2
     (output,) = result.outputs
     assert output.metrics["records"] == chr2
 
@@ -293,8 +498,7 @@ def test_sort_cram_writes_cram_against_the_reference(genome, tmp_path):
 def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sambamba):
     monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
     broken = tmp_path / "broken.bam"
-    shutil.copy(genome["bam"], broken)
-    _truncate_alignment_block(broken)
+    shutil.copy2(genome["root"] / "broken.bam", broken)
     out_dir = tmp_path / "out"
     with pytest.raises(WGSExtractError):
         _bam("sort", "--input", str(broken), "--outdir", str(out_dir))
@@ -306,9 +510,8 @@ def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sam
 def test_sort_retries_sambamba_crash_and_records_fallback(
     genome, tmp_path, monkeypatch, caplog, crash_signal
 ):
-    fake_sambamba(
-        tmp_path, monkeypatch, f"os.kill(os.getpid(), signal.{crash_signal})\n"
-    )
+    sig_name = crash_signal.removeprefix("SIG")
+    _sh_fake_sambamba(tmp_path, monkeypatch, f"kill -{sig_name} $$")
     out_dir = tmp_path / "out"
     result = api.reads.sort(
         api.ReadsSortParams(
@@ -328,7 +531,7 @@ def test_sort_retries_sambamba_crash_and_records_fallback(
         "signal": crash_signal,
     }
     out = out_dir / "s_sorted.bam"
-    expected = _samtools("view", genome["bam"], "chr2")
+    expected = _chr2_sam(genome)
     assert _samtools("view", str(out)) == expected
     assert _samtools("view", str(out), "chr2") == expected
     assert out.with_name("s_sorted.bam.bai").is_file()
@@ -350,19 +553,16 @@ def test_sort_retries_sambamba_crash_and_records_fallback(
 @pytest.mark.parametrize(
     ("finish", "code"),
     [
-        ("sys.exit(17)\n", 17),
-        ("os.kill(os.getpid(), signal.SIGTERM)\n", -15),
-        (
-            "signal.signal(signal.SIGINT, signal.SIG_DFL)\nos.kill(os.getpid(), signal.SIGINT)\n",
-            -2,
-        ),
+        ("exit 17", 17),
+        ("kill -TERM $$", -15),
+        ("trap - INT\nkill -INT $$", -2),
     ],
     ids=["nonzero-exit", "sigterm", "sigint"],
 )
 def test_sambamba_does_not_retry_non_crash_failure(
     genome, tmp_path, monkeypatch, caplog, subcommand, finish, code
 ):
-    fake_sambamba(tmp_path, monkeypatch, finish, subcommand=subcommand)
+    _sh_fake_sambamba(tmp_path, monkeypatch, finish, subcommand=subcommand)
     bam = _copy(genome, tmp_path)
     tool = "sambamba sort" if subcommand == "sort" else "sambamba failed"
     with pytest.raises(WGSExtractError, match=rf"{tool} \(exit {code}\)"):
@@ -378,14 +578,11 @@ def test_sambamba_does_not_retry_non_crash_failure(
 def test_sambamba_crash_retries_with_samtools_and_produces_indexed_reads(
     genome, tmp_path, monkeypatch, caplog, subcommand
 ):
-    fake_sambamba(
-        tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n",
-        subcommand=subcommand,
-    )  # fmt: skip
+    _sh_fake_sambamba(tmp_path, monkeypatch, "kill -SEGV $$", subcommand=subcommand)
     if subcommand == "view":
-        run_wgsextract(
+        fast_run_wgsextract(
             "qc", "fake-data", "--legacy-bam", "--coverage", "0.002",
-            "--type", "bam", "--outdir", str(tmp_path),
+            "--type", "bam", "--ref", genome["ref"], "--outdir", str(tmp_path),
         )  # fmt: skip
         bam = tmp_path / "fake.bam"
         region = "chrM"
@@ -397,7 +594,7 @@ def test_sambamba_crash_retries_with_samtools_and_produces_indexed_reads(
     else:
         bam = _copy(genome, tmp_path)
         region = "chr2"
-        expected = _samtools("view", genome["bam"], region).strip()
+        expected = _chr2_sam(genome).strip()
         _bam(subcommand, "--input", str(bam), "--outdir", str(tmp_path))
         if subcommand == "sort":
             bam = tmp_path / "s_sorted.bam"
@@ -418,14 +615,12 @@ def test_sambamba_api_cancel_does_not_retry_or_log_a_crash(
     genome, tmp_path, monkeypatch, caplog, subcommand
 ):
     started = tmp_path / "sambamba-started"
-    fake_sambamba(
+    _sh_fake_sambamba(
         tmp_path,
         monkeypatch,
         # Force the registry to escalate to SIGKILL, otherwise a retry would
         # also be ruled out by the child's SIGTERM exit alone.
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        f"Path({str(started)!r}).touch()\n"
-        "time.sleep(30)\n",
+        f"trap '' TERM\n: > {shlex.quote(str(started))}\nexec sleep 30",
         subcommand=subcommand,
     )
     token = api.CancelToken()
@@ -466,9 +661,9 @@ def test_sambamba_api_cancel_does_not_retry_or_log_a_crash(
 def test_sort_does_not_retry_sambamba_crash_if_input_stream_failed(
     genome, tmp_path, monkeypatch, caplog
 ):
-    broken = _copy(genome, tmp_path)
-    _truncate_alignment_block(broken)
-    fake_sambamba(tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n")
+    broken = tmp_path / "s.bam"
+    shutil.copy2(genome["root"] / "broken.bam", broken)
+    _sh_fake_sambamba(tmp_path, monkeypatch, "kill -SEGV $$")
     out_dir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="samtools view") as failure:
         _bam("sort", "--input", str(broken), "--outdir", str(out_dir))
@@ -485,17 +680,17 @@ def test_sort_failed_samtools_retry_leaves_no_partial_output(
     assert samtools is not None
     fake = tmp_path / "samtools"
     fake.write_text(
-        f"#!{sys.executable}\n"
-        "import os, subprocess, sys\n"
-        f"args = [{samtools!r}, *sys.argv[1:]]\n"
-        "if sys.argv[1] == 'sort':\n"
-        "    subprocess.run(args, check=True)\n"
-        "    sys.exit(23)\n"
-        "os.execv(args[0], args)\n",
+        "#!/bin/sh\n"
+        f'if [ "$1" = sort ]; then\n'
+        f'    {shlex.quote(samtools)} "$@" || exit $?\n'
+        "    exit 23\n"
+        "fi\n"
+        f'exec {shlex.quote(samtools)} "$@"\n',
         encoding="utf-8",
+        newline="\n",
     )
     fake.chmod(0o755)
-    fake_sambamba(tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n")
+    _sh_fake_sambamba(tmp_path, monkeypatch, "kill -SEGV $$")
     out_dir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=r"samtools sort \(exit 23\)"):
         _bam("sort", "--input", genome["bam"], "--outdir", str(out_dir), "-r", "chr2")
@@ -528,6 +723,9 @@ def test_index_writes_a_usable_bai(genome, tmp_path):
 
 
 def _records_region(path, region: str) -> list[list[str]]:
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(path), "rb") as aln:
+            return [read.to_string().split("\t") for read in aln.fetch(region=region)]
     out = _samtools("view", str(path), region)
     return [line.split("\t") for line in out.splitlines()]
 
@@ -543,7 +741,7 @@ def test_index_writes_crai_for_cram(genome, tmp_path, no_remote_refs):
 @with_sambamba
 def test_index_of_unsorted_bam_fails_without_leaving_an_index(genome, tmp_path):
     unsorted = tmp_path / "n.bam"
-    run_command(["samtools", "sort", "-n", "-o", str(unsorted), genome["bam"]])
+    shutil.copy2(genome["root"] / "n.bam", unsorted)
     with pytest.raises(WGSExtractError, match="Indexing failed"):
         _bam("index", "--input", str(unsorted))
     assert not Path(f"{unsorted}.bai").exists()
@@ -680,9 +878,16 @@ def test_to_cram_never_encodes_against_a_mismatched_library_genome(
             for c, n in LENGTHS.items()
         ),
         encoding="utf-8",
+        newline="\n",
     )
-    run_command(["bgzip", str(plain)])
-    run_command(["samtools", "faidx", f"{plain}.gz"])
+    if _pysam is not None:
+        gz = Path(f"{plain}.gz")
+        _pysam.tabix_compress(str(plain), str(gz), force=True)
+        plain.unlink()
+        _pysam.faidx(str(gz))
+    else:
+        run_command(["bgzip", str(plain)])
+        run_command(["samtools", "faidx", f"{plain}.gz"])
     monkeypatch.setitem(settings, "reference_library", str(tmp_path / "lib"))
 
     try:
@@ -755,7 +960,9 @@ def test_to_bam_of_cram_without_its_reference_leaves_no_partial_bam(
     ref = Path(genome["ref"])
     for p in ref.parent.glob("ref.fa*"):
         shutil.copy(p, hidden / p.name)
-    header = _samtools("view", "-H", str(cram)).replace(str(ref), "/nonexistent/ref.fa")
+    raw_header = _samtools("view", "-H", str(cram))
+    assert str(ref) in raw_header
+    header = raw_header.replace(str(ref), "/nonexistent/ref.fa")
     (tmp_path / "h.sam").write_text(header, encoding="utf-8")
     moved = tmp_path / "m.cram"
     with open(moved, "wb") as f:
@@ -887,11 +1094,15 @@ def test_identify_logs_the_sequence_dictionary_signature(
 
 
 def test_identify_signature_ignores_contig_name_case_and_order(tmp_path):
-    a = sam_to_bam(
-        ["@SQ\tSN:chr2\tLN:3000", "@SQ\tSN:chr1\tLN:5000"], tmp_path / "a.bam"
+    a = _write_bam(
+        ["@SQ\tSN:chr2\tLN:3000", "@SQ\tSN:chr1\tLN:5000"],
+        tmp_path / "a.bam",
+        index=False,
     )
-    b = sam_to_bam(
-        ["@SQ\tSN:CHR1\tLN:5000", "@SQ\tSN:CHR2\tLN:3000"], tmp_path / "b.bam"
+    b = _write_bam(
+        ["@SQ\tSN:CHR1\tLN:5000", "@SQ\tSN:CHR2\tLN:3000"],
+        tmp_path / "b.bam",
+        index=False,
     )
     assert calculate_bam_md5(a) == calculate_bam_md5(b) == _signature(LENGTHS)
 
@@ -912,22 +1123,12 @@ def _reheader(path: str, edit) -> None:
 def _split(genome, tmp_path: Path, rg: bool = True) -> tuple[str, str]:
     """The fixture's chr1 reads in a.bam and its other reads in b.bam: one run
     split by region, so its read group names the run (PU)."""
-    paths = []
-    for name, region in (("a", ["chr1"]), ("b", ["chr2", "*"])):
-        out = str(tmp_path / f"{name}.bam")
-        strip = [] if rg else ["--remove-tag", "RG"]
-        run_command(
-            ["samtools", "view", "-b", *strip, "-o", out, genome["bam"], *region]
-        )
-        if rg:
-            _reheader(
-                out,
-                lambda h: [x + "\tPU:F1.1" if x.startswith("@RG") else x for x in h],
-            )
-        else:
-            _reheader(out, lambda h: [x for x in h if not x.startswith("@RG")])
-        paths.append(out)
-    return paths[0], paths[1]
+    src = genome["root"] / ("split_rg" if rg else "split_norg")
+    a = tmp_path / "a.bam"
+    b = tmp_path / "b.bam"
+    shutil.copy2(src / "a.bam", a)
+    shutil.copy2(src / "b.bam", b)
+    return str(a), str(b)
 
 
 def test_merge_to_cram_uses_the_reference(genome, tmp_path, no_remote_refs):
