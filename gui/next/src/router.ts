@@ -310,6 +310,12 @@ export function canonicalizeRoute(
 /** Builds a canonical `/next/...` path URL from a route string or path and optional query parameters. */
 export function routeHref(target: string, query?: URLSearchParams | string): string {
   let clean = target.trim();
+  const hIndex = clean.indexOf("#");
+  let hash = "";
+  if (hIndex >= 0) {
+    hash = clean.slice(hIndex);
+    clean = clean.slice(0, hIndex);
+  }
   const qIndex = clean.indexOf("?");
   let existingQuery = "";
   if (qIndex >= 0) {
@@ -326,7 +332,8 @@ export function routeHref(target: string, query?: URLSearchParams | string): str
         ? query.replace(/^\?/, "")
         : existingQuery;
   const base = clean ? `${BASE_PATH}/${clean}` : `${BASE_PATH}/`;
-  return queryText ? `${base}?${queryText}` : base;
+  const withQuery = queryText ? `${base}?${queryText}` : base;
+  return hash ? `${withQuery}${hash}` : withQuery;
 }
 
 /** Converts a browser pathname + search under `/next` to the internal route string (e.g. `people/minoo-8dsaf2`). */
@@ -446,7 +453,7 @@ export function onRouteChange(listener: RouteListener): () => void {
 /** Navigates within `/next` via the History API without a full page reload. */
 export function navigate(target: string, options?: { replace?: boolean; state?: unknown }): void {
   const href = routeHref(target);
-  const same = href === currentPath();
+  const same = href === `${currentPath()}${location.hash}`;
   if (options?.replace) {
     history.replaceState(options.state ?? null, "", href);
   } else if (!same) {
@@ -460,7 +467,7 @@ export function navigate(target: string, options?: { replace?: boolean; state?: 
 /** Updates the browser address bar with replaceState without triggering a full route transition. */
 export function replaceUrl(target: string, state: unknown = history.state): void {
   const href = routeHref(target);
-  if (href === currentPath()) return;
+  if (href === `${currentPath()}${location.hash}`) return;
   history.replaceState(state, "", href);
   const next = routeFromLocation(location.pathname, location.search);
   if (next !== activeRoute) {
@@ -501,8 +508,8 @@ export function installRouter(listener: RouteListener): () => void {
     )
       return;
     event.preventDefault();
-    const dest = `${url.pathname}${url.search}`;
-    if (dest !== currentPath()) navigate(dest);
+    const dest = `${url.pathname}${url.search}${url.hash}`;
+    if (dest !== `${currentPath()}${location.hash}`) navigate(dest);
   };
   window.addEventListener("popstate", handlePopState);
   document.addEventListener("click", handleClick);

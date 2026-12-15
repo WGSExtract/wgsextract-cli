@@ -9,6 +9,7 @@
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
+  import { describeJobActionError, formatTechnicalMeta, type JobActionErrorInfo } from "./action-errors.ts";
   import {
     backgroundJobs,
     groupJobs,
@@ -75,10 +76,9 @@
   const someVisibleSelected = $derived(selectedIds.length > 0 && selectedIds.length < visibleHistoryIds.length);
   const retries = $derived(new Map(listed.flatMap((job) => (job.rerun_of ? [[job.rerun_of, job.id] as const] : []))));
   const statusOnly = $derived(!demo && listed.length > 0 && listed.every((job) => job.output_count === undefined));
-  let message = $state("");
-  let actionFailed = $state(false);
-  let actionCode = $state<string>();
-  const actionLink = $derived(recoveryLink(actionCode));
+  type ActionNotice = { kind: "info"; title: string } | ({ kind: "failed"; jobId?: string } & JobActionErrorInfo);
+  let actionNotice = $state<ActionNotice>();
+  const actionLink = $derived(actionNotice?.kind === "failed" ? recoveryLink(actionNotice.code) : undefined);
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
@@ -112,19 +112,18 @@
     run: () => Promise<unknown>,
     success = "",
     job?: Job,
-    options?: { resume: boolean; approval?: string; review: boolean; onlineOnly?: OnlineOnlyApproval }
+    options?: { resume: boolean; approval?: string; review: boolean; onlineOnly?: OnlineOnlyApproval },
+    meta?: { targetJobId?: string; actionLabel?: string }
   ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
     if (job && !demo && !reservation) return;
     busy = true;
-    actionFailed = false;
-    actionCode = undefined;
-    message = "";
+    actionNotice = undefined;
     onlineOnly = undefined;
     try {
       if (demo) {
-        message = text.actionDemo;
+        actionNotice = { kind: "info", title: text.actionDemo };
         return;
       }
       const result = await run();
@@ -140,7 +139,7 @@
           throw new Error("Missing rerun receipt");
         reservation.markAccepted(result.id);
       }
-      message = success;
+      if (success) actionNotice = { kind: "info", title: success };
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
         download = {
@@ -172,28 +171,32 @@
         onlineDialog?.showModal();
         return;
       }
-      actionFailed = true;
-      actionCode = error instanceof JobRequestError ? error.code : undefined;
       if (reservation && jobMayHaveStarted(error)) reservation.markUncertain();
-      message =
-        actionCode === "path_not_allowed"
-          ? text.pathIssue
-          : actionCode === "job_rerun_original_tool"
-            ? text.downloadResumeHelp
-            : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
-              ? text.actionUnavailable
-              : text.actionError;
+      const info = describeJobActionError(error, {
+        fallback: text.actionError,
+        actionLabel: meta?.actionLabel,
+      });
+      const targetId = job?.id ?? meta?.targetJobId;
+      actionNotice = {
+        kind: "failed",
+        ...info,
+        jobId:
+          info.status === 404 || info.code === "unknown_job" || info.code === "job_not_found" ? undefined : targetId,
+      };
     } finally {
       reservation?.release();
-      if (!demo && !download && !onlineOnly) await store.refresh();
-      busy = false;
+      try {
+        if (!demo && !download && !onlineOnly) await store.refresh();
+      } finally {
+        busy = false;
+      }
     }
   }
 
   function confirmStop() {
     const job = target;
     confirmation.close();
-    if (job) void act(() => api.cancel(job.id));
+    if (job) void act(() => api.cancel(job.id), "", undefined, undefined, { targetJobId: job.id });
   }
 
   function confirmDownload(approval: string) {
@@ -230,17 +233,19 @@
   async function dismiss(job: Job) {
     if (busy) return;
     busy = true;
-    actionFailed = false;
-    actionCode = undefined;
-    message = "";
+    actionNotice = undefined;
     try {
       await store.dismiss(job.id, demo);
-      message = uiText("next.jobs.dismissedNotice");
+      actionNotice = { kind: "info", title: uiText("next.jobs.dismissedNotice") };
       await tick();
       document.getElementById("job-attention-heading")?.focus();
-    } catch {
-      actionFailed = true;
-      message = uiText("next.jobs.dismissFailed");
+    } catch (error) {
+      const info = describeJobActionError(error, { fallback: uiText("next.jobs.dismissFailed") });
+      actionNotice = {
+        kind: "failed",
+        ...info,
+        jobId: info.status === 404 || info.code === "unknown_job" || info.code === "job_not_found" ? undefined : job.id,
+      };
     } finally {
       busy = false;
     }
@@ -296,9 +301,7 @@
     const opener = historyOpener;
     closeHistoryRemoval(false);
     busy = true;
-    actionFailed = false;
-    actionCode = undefined;
-    message = "";
+    actionNotice = undefined;
     try {
       const singleId = request.mode === "single" ? request.ids[0] : undefined;
       const result =
@@ -308,19 +311,22 @@
         openedRecovery.delete(id);
         store.dismissed.delete(id);
       }
-      message = text.historyRemoved(result.removed.length);
+      actionNotice = { kind: "info", title: text.historyRemoved(result.removed.length) };
     } catch (error) {
-      actionFailed = true;
-      actionCode = error instanceof JobRequestError ? error.code : undefined;
-      message =
-        actionCode === "job_active"
-          ? text.removeHistoryActiveError
-          : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
-            ? text.actionUnavailable
-            : text.removeHistoryFailed;
+      const info = describeJobActionError(error, { fallback: text.removeHistoryFailed });
+      const singleId = request.mode === "single" ? request.ids[0] : undefined;
+      actionNotice = {
+        kind: "failed",
+        ...info,
+        jobId:
+          info.status === 404 || info.code === "unknown_job" || info.code === "job_not_found" ? undefined : singleId,
+      };
     } finally {
-      await store.refresh();
-      busy = false;
+      try {
+        await store.refresh();
+      } finally {
+        busy = false;
+      }
       await tick();
       if (opener?.isConnected && !opener.disabled) opener.focus();
       else document.getElementById("job-history-heading")?.focus();
@@ -336,6 +342,19 @@
     }
   }
 </script>
+
+{#snippet actionNoticeDetails()}
+  {#if actionNotice?.kind === "failed"}
+    {#if actionNotice.detail}<p class="action-error-detail">{actionNotice.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(actionNotice)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{uiText("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet workCard(job: Job, inAttention = false)}
   {@const subject = subjectFor(job)}
@@ -393,11 +412,41 @@
     {:else if statusOnly}
       <p class="job-notice" role="status">{text.oldServer}</p>
     {/if}
-    {#if message}
-      <StateNotice kind={actionFailed ? "failed" : "info"} title={message} announce={actionFailed ? "alert" : "status"}>
-        {#snippet actions()}{#if actionLink}<a class="job-button" href={actionLink.href}>
-              {actionLink.label}
-            </a>{/if}{/snippet}
+    {#if actionNotice}
+      {@const failedNotice = actionNotice.kind === "failed" ? actionNotice : undefined}
+      {@const technical = failedNotice ? formatTechnicalMeta(failedNotice) : undefined}
+      <StateNotice
+        kind={actionNotice.kind}
+        title={actionNotice.title}
+        announce={failedNotice ? "alert" : "status"}
+        description={failedNotice && (failedNotice.detail || technical) ? actionNoticeDetails : undefined}
+      >
+        {#snippet actions()}
+          {#if failedNotice}
+            {#if failedNotice.recoverable === "reload"}
+              <button type="button" class="job-button" onclick={() => window.location.reload()}>
+                {text.actionReload}
+              </button>
+            {/if}
+            {#if actionLink}
+              <a class="job-button" href={actionLink.href}>{actionLink.label}</a>
+            {:else if failedNotice.recoverable === "settings"}
+              <a class="job-button" href="/next/settings">{text.openSettings}</a>
+            {/if}
+            {#if failedNotice.jobId && !remote()}
+              <a class="job-button" href={`${jobHref(failedNotice.jobId)}#log`}>{text.viewLog}</a>
+            {/if}
+          {/if}
+          <button
+            type="button"
+            class="job-button"
+            onclick={() => {
+              actionNotice = undefined;
+            }}
+          >
+            {text.actionDismiss}
+          </button>
+        {/snippet}
       </StateNotice>
     {/if}
     {#if !store.disconnected || store.updated}
@@ -733,5 +782,19 @@
   }
   .background-checks-panel {
     margin-block-start: var(--sp-3);
+  }
+  .action-error-detail {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .action-error-technical {
+    margin-top: 4px;
+  }
+  .action-error-technical summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .action-error-technical p {
+    margin: 4px 0 0;
   }
 </style>

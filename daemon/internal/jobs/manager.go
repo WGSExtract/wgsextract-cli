@@ -2207,6 +2207,11 @@ func (m *Manager) completeWorker(
 	result map[string]any,
 	launchErr error,
 ) {
+	var logSummary string
+	if result == nil && launchErr == nil {
+		logSummary = ExtractLogErrorSummaryInRoot(m.history.Root(), mj.rec.ID+".log")
+	}
+
 	var persistRec *JobRecord
 
 	m.mu.Lock()
@@ -2292,6 +2297,9 @@ func (m *Manager) completeWorker(
 				code = *exitCode
 			}
 			signalled, msg := UnexpectedExitMessage(code, signalName)
+			if !signalled && logSummary != "" {
+				msg = fmt.Sprintf("%s Last log line: %s", msg, logSummary)
+			}
 			if signalled {
 				m.finishLocked(mj, StatusInterrupted, &JobError{
 					Kind:    "cancelled",
