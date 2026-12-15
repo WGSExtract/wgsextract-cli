@@ -23,6 +23,7 @@ from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands.vcf.annotation_helpers import annotate_vcf
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
@@ -112,54 +113,6 @@ def _run_bcf_pysam_query(
                     return None
                 finally:
                     _pysam.set_verbosity(prev)
-
-        if (
-            len(str_args) == 3
-            and str_args[0] == "index"
-            and str_args[1] in ("-s", "--nrecords")
-        ):
-            target = str_args[2]
-            tbi = Path(f"{target}.tbi")
-            csi = Path(f"{target}.csi")
-            if (
-                target == "-"
-                or target.startswith("-")
-                or not Path(target).is_file()
-                or not tbi.is_file()
-                or csi.is_file()
-            ):
-                return None
-            with _PYSAM_LOCK:
-                prev = _pysam.set_verbosity(0)
-                try:
-                    if str_args[1] == "--nrecords":
-                        with _pysam.TabixFile(target) as tbx:
-                            total = sum(
-                                sum(1 for _ in tbx.fetch(chrom))
-                                for chrom in tbx.contigs
-                            )
-                        return (0, f"{total}\n", "")
-                    with (
-                        _pysam.VariantFile(target) as vf,
-                        _pysam.TabixFile(target) as tbx,
-                    ):
-                        lines: list[str] = []
-                        for chrom in tbx.contigs:
-                            count = sum(1 for _ in tbx.fetch(chrom))
-                            if count <= 0:
-                                continue
-                            contig = vf.header.contigs.get(chrom)
-                            length = (
-                                str(contig.length)
-                                if contig is not None and contig.length is not None
-                                else "."
-                            )
-                            lines.append(f"{chrom}\t{length}\t{count}\n")
-                        return (0, "".join(lines), "")
-                except (OSError, ValueError):
-                    return None
-                finally:
-                    _pysam.set_verbosity(prev)
         return None
 
     if _matches_tool(exe, tabix_expected, path_env):
@@ -173,6 +126,7 @@ def _run_bcf_pysam_query(
                 not target
                 or target.startswith("-")
                 or not Path(target).is_file()
+                or not is_bgzf(target)
                 or (not force and tbi.exists())
             ):
                 return None
@@ -282,6 +236,8 @@ def _cached_bcf_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
         run_command(["bcftools", "view", "-Ob", "-o", str(root / "sample.bcf"), sample])
         fast_bgzip_index_text(root / "resource.vcf.gz", _RESOURCE_VCF)
         reference_for_vcf(root / "ref.fa.gz", sample)
+        fai = root / "ref.fa.gz.fai"
+        fai.write_bytes(fai.read_bytes().replace(b"\r\n", b"\n"))
 
     tools = tuple(
         tool
@@ -307,11 +263,19 @@ def _cached_bcf_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _format_annotated_rows(vcf_gz: str | Path) -> list[str]:
     rows: list[str] = []
+    header_cols: list[str] | None = None
     with gzip.open(vcf_gz, "rt", encoding="utf-8") as handle:
         for line in handle:
-            if not line or line.startswith("#"):
+            if not line:
                 continue
+            if line.startswith("#CHROM\t"):
+                header_cols = line.rstrip("\r\n").split("\t")
+                continue
+            if line.startswith("#"):
+                continue
+            assert header_cols is not None and len(header_cols) == 10
             fields = line.rstrip("\r\n").split("\t")
+            assert len(fields) == 10
             alt = fields[4]
             info_map = dict(
                 item.split("=", 1) for item in fields[7].split(";") if "=" in item
@@ -322,6 +286,7 @@ def _format_annotated_rows(vcf_gz: str | Path) -> list[str]:
             rows.append(
                 f"{alt}:{mark}:{sample_vals['GT']}:{sample_vals['AD']}:{sample_vals['WGSE_AD_TOTAL']}"
             )
+    assert header_cols is not None and len(header_cols) == 10
     return rows
 
 
@@ -342,10 +307,8 @@ def test_1904_bcf_annotation_preserves_alleles_and_depths(
             if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
                 pytest.skip("Directory symlinks require Windows developer mode")
             raise
-        shutil.copy2(_cached_bcf_inputs / "sample.bcf", actual / "sample.bcf")
         bcf = link / ".." / bcf.name
-    else:
-        shutil.copy2(_cached_bcf_inputs / "sample.bcf", bcf)
+    shutil.copy2(_cached_bcf_inputs / "sample.bcf", bcf)
 
     resource_path = tmp_path / "resource.vcf.gz"
     shutil.copy2(_cached_bcf_inputs / "resource.vcf.gz", resource_path)

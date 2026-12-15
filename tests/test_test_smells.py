@@ -85,8 +85,16 @@ def _smells(
     *,
     base: str = "HEAD",
     flags: tuple[str, ...] = (),
+    in_process: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     argv = ["--base", base, "--root", str(root), *flags]
+    if not in_process:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *argv],
+            capture_output=True,
+            encoding=encoding,
+            env={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": encoding},
+        )
     out_raw = io.BytesIO()
     err_raw = io.BytesIO()
     out_stream = io.TextIOWrapper(out_raw, encoding=encoding, errors="strict")
@@ -276,8 +284,9 @@ def test_non_ascii_test_paths_keep_their_own_findings(tmp_path: Path) -> None:
     assert "tests/test_ü_new.py:7: TS001" in result.stdout
     assert "tests/test_x.py" not in result.stdout
 
-    # A console that can't show the name still gets the finding.
-    result = _smells(tmp_path, encoding="ascii")
+    # A console that can't show the name still gets the finding (also exercises
+    # the standalone script entry point under PYTHONUTF8=0 + ASCII stdio).
+    result = _smells(tmp_path, encoding="ascii", in_process=False)
     assert result.returncode == 0
     assert "tests/test_\\xe9.py:15: TS001" in result.stdout
 

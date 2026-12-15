@@ -18,15 +18,18 @@ from typing import Any
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import ConsensusDfastaParams
 from wgsextract_cli.commands.consensus.apply import is_gvcf
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.utils import run_command
 
 _pysam: Any
 try:
@@ -203,43 +206,6 @@ def _run_dfna_pysam_query(
                     return None
                 finally:
                     _pysam.set_verbosity(prev)
-
-        if len(args) == 3 and args[0] == "index" and args[1] == "-s":
-            target = args[2]
-            tbi = Path(f"{target}.tbi")
-            csi = Path(f"{target}.csi")
-            if (
-                target == "-"
-                or target.startswith("-")
-                or not Path(target).is_file()
-                or not tbi.is_file()
-                or csi.is_file()
-            ):
-                return None
-            with _PYSAM_LOCK:
-                prev = _pysam.set_verbosity(0)
-                try:
-                    with (
-                        _pysam.VariantFile(target) as vf,
-                        _pysam.TabixFile(target) as tbx,
-                    ):
-                        lines: list[str] = []
-                        for chrom in tbx.contigs:
-                            count = sum(1 for _ in tbx.fetch(chrom))
-                            if count <= 0:
-                                continue
-                            contig = vf.header.contigs.get(chrom)
-                            length = (
-                                str(contig.length)
-                                if contig is not None and contig.length is not None
-                                else "."
-                            )
-                            lines.append(f"{chrom}\t{length}\t{count}\n")
-                        return (0, "".join(lines), "")
-                except (OSError, ValueError):
-                    return None
-                finally:
-                    _pysam.set_verbosity(prev)
         return None
 
     if _matches_tool(exe, tabix_expected, path_env):
@@ -253,6 +219,7 @@ def _run_dfna_pysam_query(
                 not target
                 or target.startswith("-")
                 or not Path(target).is_file()
+                or not is_bgzf(target)
                 or (not force and tbi.exists())
             ):
                 return None
@@ -361,8 +328,7 @@ def _fast_dfna_from_alignment_tools(
     )
 
 
-def _bam_snp_sample(work: Path, *, assembly: str = "GRCh38") -> Namespace:
-    """Identical to ``snp_sample`` BAM+ref without building the unused CRAM."""
+def _snp_sample_spec() -> tuple[str, list[str], list[tuple[str, str, str, str, str]]]:
     contig = "chr1"
     rng = random.Random(7)
     ref = "".join(rng.choice("ACGT") for _ in range(3000))
@@ -370,7 +336,6 @@ def _bam_snp_sample(work: Path, *, assembly: str = "GRCh38") -> Namespace:
     for pos in (1000, 1550):
         sample[pos - 1] = {"A": "C", "C": "G", "G": "T", "T": "A"}[ref[pos - 1]]
         calls.append((contig, str(pos), ref[pos - 1], sample[pos - 1], "1/1"))
-    fasta = write_fasta(work / "ref.fa", {contig: ref}, assembly=assembly)
     lines = [
         "@HD\tVN:1.6\tSO:unsorted",
         f"@SQ\tSN:{contig}\tLN:3000",
@@ -381,13 +346,56 @@ def _bam_snp_sample(work: Path, *, assembly: str = "GRCh38") -> Namespace:
             f"r{i}\t{16 if i % 2 else 0}\t{contig}\t{start}\t60\t100M\t*\t0\t0\t"
             f"{''.join(sample[start - 1 : start + 99])}\t{'I' * 100}\tRG:Z:rg"
         )
-    bam = sam_to_bam(lines, work / "s.bam")
-    return Namespace(ref=str(fasta), bam=bam, calls=calls)
+    return ref, lines, calls
 
 
-def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
+@pytest.fixture(scope="module")
+def _cached_bam_snp_sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    ref, lines, _calls = _snp_sample_spec()
+    fasta_bytes = f">chr1\n{ref}\n".encode()
+    sam_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+
+    def _build(root: Path) -> None:
+        fasta = root / "ref.fa"
+        fasta.write_bytes(fasta_bytes)
+        run_command([samtools, "faidx", str(fasta)])
+        fai = root / "ref.fa.fai"
+        fai.write_bytes(fai.read_bytes().replace(b"\r\n", b"\n"))
+        run_command(
+            [samtools, "dict", "-a", "GRCh38", "-o", str(root / "ref.dict"), str(fasta)]
+        )
+        sam = root / "s.sam"
+        sam.write_bytes(sam_bytes)
+        bam = root / "s.bam"
+        run_command([samtools, "sort", "-o", str(bam), str(sam)])
+        run_command([samtools, "index", str(bam)])
+        sam.unlink()
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "raw-dfna-bam-sample"),
+        fasta_bytes + b"\0" + sam_bytes + b"\0GRCh38",
+        source_files=(Path(__file__),),
+        tools=(samtools,),
+        names=("ref.fa", "ref.fa.fai", "ref.dict", "s.bam", "s.bam.bai"),
+        build=_build,
+    )
+
+
+def _stage_bam_snp_sample(cached: Path, work: Path) -> Namespace:
+    """Copy cached GRCh38 BAM+FASTA+indexes into ``work`` without an unused CRAM."""
+    _, _, calls = _snp_sample_spec()
+    for name in ("ref.fa", "ref.fa.fai", "ref.dict", "s.bam", "s.bam.bai"):
+        shutil.copy2(cached / name, work / name)
+    return Namespace(ref=str(work / "ref.fa"), bam=str(work / "s.bam"), calls=calls)
+
+
+def test_to_fasta_from_a_bam_calls_its_gvcf_first(
+    tmp_path: Path, _cached_bam_snp_sample: Path
+) -> None:
     # A BAM/CRAM runs the gVCF call and the conversion in one command.
-    sample = _bam_snp_sample(tmp_path, assembly="GRCh38")
+    sample = _stage_bam_snp_sample(_cached_bam_snp_sample, tmp_path)
     result = api.consensus.dfasta(
         ConsensusDfastaParams(
             input=Path(sample.bam), ref=Path(sample.ref), outdir=tmp_path / "o"
@@ -409,10 +417,12 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
     assert sequence[100 - 1] == "N"  # no reads there: unread ('N')
 
 
-def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -> None:
+def test_to_fasta_refuses_to_write_over_its_bam_before_calling(
+    tmp_path: Path, _cached_bam_snp_sample: Path
+) -> None:
     # PR #1937 review: --output naming the BAM itself is refused up front,
     # not checked only against the gVCF it calls.
-    sample = _bam_snp_sample(tmp_path, assembly="GRCh38")
+    sample = _stage_bam_snp_sample(_cached_bam_snp_sample, tmp_path)
     before = Path(sample.bam).read_bytes()
     result = api.consensus.dfasta(
         ConsensusDfastaParams(

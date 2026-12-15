@@ -22,6 +22,7 @@ from tests.test_trio_vcfs import _ids, _run_trio, _vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -91,38 +92,11 @@ def _run_trio_gvcf_pysam_query(
                 prev = _pysam.set_verbosity(0)
                 try:
                     with _pysam.VariantFile(target) as vf:
-                        out = (
-                            str(vf.header)
-                            if header_only
-                            else "".join(str(rec) for rec in vf)
-                        )
-                        return (0, out, "")
-                except (OSError, ValueError):
-                    return None
-                finally:
-                    _pysam.set_verbosity(prev)
-
-        # bcftools index --nrecords <path>
-        if len(args) == 3 and args[0] == "index" and args[1] == "--nrecords":
-            target = args[2]
-            tbi = Path(f"{target}.tbi")
-            csi = Path(f"{target}.csi")
-            if (
-                target == "-"
-                or target.startswith("-")
-                or not Path(target).is_file()
-                or not tbi.is_file()
-                or csi.is_file()
-            ):
-                return None
-            with _PYSAM_LOCK:
-                prev = _pysam.set_verbosity(0)
-                try:
-                    with _pysam.TabixFile(target) as tbx:
-                        total = sum(
-                            sum(1 for _ in tbx.fetch(chrom)) for chrom in tbx.contigs
-                        )
-                    return (0, f"{total}\n", "")
+                        if header_only:
+                            return (0, str(vf.header), "")
+                        if len(vf.header.samples) != 1:
+                            return None
+                        return (0, "".join(str(rec) for rec in vf), "")
                 except (OSError, ValueError):
                     return None
                 finally:
@@ -152,6 +126,8 @@ def _run_trio_gvcf_pysam_query(
                 prev = _pysam.set_verbosity(0)
                 try:
                     with _pysam.VariantFile(target) as vf:
+                        if len(vf.header.samples) != 1:
+                            return None
                         if region is not None:
                             chrom = region.split(":", 1)[0]
                             if chrom not in vf.header.contigs:
@@ -187,6 +163,7 @@ def _run_trio_gvcf_pysam_query(
                 not target
                 or target.startswith("-")
                 or not Path(target).is_file()
+                or not is_bgzf(target)
                 or (not force and tbi.exists())
             ):
                 return None
