@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import pytest
 import yaml
 
 from scripts import ci_bugfix_gui
+from scripts import ci_bugfix_red_green as bugfix_red_green_mod
 from scripts.ci_bugfix_red_green import (
     DEFAULT_TIMEOUT_SECONDS,
     plan_changed_tests,
@@ -31,6 +33,7 @@ from scripts.ci_bugfix_red_green import (
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
 from tests.test_ci_required import LINUX_BASH, workflow_shell
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
 
@@ -373,10 +376,222 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 _FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
 
 
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
+    return root / f".wgse-{namespace}-cache"
+
+
+def _unique_resolved_prefixes() -> tuple[Path, ...]:
+    candidates = [Path(sys.prefix).resolve()]
+    base_prefix = Path(sys.base_prefix).resolve()
+    if base_prefix not in candidates:
+        candidates.append(base_prefix)
+    # Drop any prefix nested inside an already-selected prefix so symlinks never overlap.
+    selected: list[Path] = []
+    for candidate in sorted(candidates, key=lambda p: len(p.parts)):
+        if not any(candidate.is_relative_to(parent) for parent in selected):
+            selected.append(candidate)
+    return tuple(selected)
+
+
+def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
+    """Pre-compile stdlib/pytest/xdist bytecode once per pytest run (POSIX).
+
+    Each child ``run_pytest`` still receives its own fresh ``PYTHONPYCACHEPREFIX``
+    so fixture-repo sources under ``tmp_path`` are always compiled from scratch
+    and never touch ``tree/__pycache__``; only immutable ``sys.prefix`` bytecode
+    is symlinked into the per-run prefix directory.
+    """
+    if sys.platform == "win32":
+        return None
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    warm_dir = cache_dir / "warm-pycache"
+    marker = warm_dir / "complete"
+    if marker.is_file():
+        return warm_dir
+    with build_lock(str(warm_dir) + ".lock"):
+        if marker.is_file():
+            return warm_dir
+        staging = cache_dir / f"warm-pycache-staging.{os.getpid()}"
+        work = cache_dir / f"warm-pycache-work.{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+        staging.mkdir(parents=True)
+        work.mkdir(parents=True)
+        try:
+            dummy_files = []
+            for idx in range(4):
+                dummy = work / f"test_warm_{idx}.py"
+                dummy.write_text(
+                    f"def test_warm_{idx}():\n    assert True\n", encoding="utf-8"
+                )
+                dummy_files.append(str(dummy))
+            base_env = {
+                k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")
+            }
+            base_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+            base_env["PYTHONPYCACHEPREFIX"] = str(staging)
+            # Compile stdlib + pytest (and xdist when available) with plugin
+            # autoload disabled; fall back cleanly to unseeded execution on any
+            # timeout or failure so unit tests never abort in setup.
+            warm_cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--no-header",
+                "-p",
+                "no:cacheprovider",
+            ]
+            if bugfix_red_green_mod._python_has_xdist(sys.executable):
+                warm_cmd.extend(
+                    ["-p", "xdist", "-n", "2", "--dist", "loadgroup", *dummy_files]
+                )
+            else:
+                warm_cmd.append(dummy_files[0])
+            try:
+                completed = subprocess.run(
+                    warm_cmd,
+                    cwd=work,
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            if completed.returncode != 0:
+                return None
+            marker_staging = staging / "complete"
+            marker_staging.touch()
+            if warm_dir.exists():
+                shutil.rmtree(warm_dir)
+            staging.rename(warm_dir)
+            return warm_dir
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def _seed_pycache_prefixes(
+    pycache_dir: Path, tree: Path, warm_dir: Path, prefixes: tuple[Path, ...]
+) -> None:
+    resolved_tree = tree.resolve()
+    for prefix in prefixes:
+        if resolved_tree.is_relative_to(prefix) or prefix.is_relative_to(resolved_tree):
+            continue
+        prefix_rel = prefix.relative_to(prefix.anchor)
+        warm_prefix = warm_dir / prefix_rel
+        if not warm_prefix.is_dir():
+            continue
+        target = pycache_dir / prefix_rel
+        if target.exists() or target.is_symlink():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.symlink_to(warm_prefix, target_is_directory=True)
+        except FileExistsError:
+            pass
+
+
+def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    template_dir = cache_dir / "fixture-repo-template"
+    marker = template_dir / "complete"
+    sha_file = template_dir / "base_sha.txt"
+    repo_dir = template_dir / "fixture-repo"
+    if marker.is_file() and sha_file.is_file() and repo_dir.is_dir():
+        return repo_dir, sha_file.read_text(encoding="utf-8").strip()
+    with build_lock(str(template_dir) + ".lock"):
+        if marker.is_file() and sha_file.is_file() and repo_dir.is_dir():
+            return repo_dir, sha_file.read_text(encoding="utf-8").strip()
+        staging = cache_dir / f"fixture-repo-staging.{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        template = staging / "fixture-repo"
+        template.mkdir(parents=True)
+        try:
+            subprocess.run(["git", "init", "-q"], cwd=template, check=True)
+            # Disable background auto-maintenance so detached git processes never
+            # create/unlink transient .git/objects/maintenance.lock during copytree.
+            subprocess.run(
+                ["git", "config", "maintenance.auto", "false"],
+                cwd=template,
+                check=True,
+            )
+            subprocess.run(["git", "config", "gc.auto", "0"], cwd=template, check=True)
+            _write_files(
+                template,
+                {
+                    "src/demo/__init__.py": "",
+                    "src/demo/calc.py": (
+                        "def add(a: int, b: int) -> int:\n"
+                        "    return a - b  # intentional bug on merge-base\n"
+                    ),
+                    "tests/test_calc.py": (
+                        "from demo.calc import add\n"
+                        "\n"
+                        "def test_zero_identity():\n"
+                        "    assert add(5, 0) == 5\n"
+                    ),
+                },
+            )
+            base_sha = _commit(template, "base with bug")
+            (staging / "base_sha.txt").write_text(base_sha + "\n", encoding="utf-8")
+            (staging / "complete").touch()
+            if template_dir.exists():
+                shutil.rmtree(template_dir)
+            staging.rename(template_dir)
+            return repo_dir, base_sha
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
+def _shared_bugfix_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path | None, tuple[Path, ...]]:
+    global _FIXTURE_REPO_TEMPLATE
+    cache_dir = _shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")
+    _FIXTURE_REPO_TEMPLATE = _ensure_shared_fixture_template(cache_dir)
+    warm_dir = _ensure_warm_pycache(cache_dir)
+    return warm_dir, _unique_resolved_prefixes()
+
+
 @pytest.fixture(autouse=True)
-def _fast_child_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_child_pytest(
+    monkeypatch: pytest.MonkeyPatch,
+    _shared_bugfix_cache: tuple[Path | None, tuple[Path, ...]],
+) -> None:
     # Child pytest runs execute tiny synthetic demo repos that only need built-in plugins.
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    warm_dir, prefixes = _shared_bugfix_cache
+    if warm_dir is None:
+        return
+    real_exec_pytest = bugfix_red_green_mod._exec_pytest
+
+    def _seeded_exec_pytest(
+        command: list[str] | tuple[str, ...],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        timeout: float,
+    ) -> tuple[int, bool, str, str]:
+        pycache = env.get("PYTHONPYCACHEPREFIX")
+        if (
+            pycache
+            and len(command) >= 3
+            and command[0] == sys.executable
+            and list(command[1:3]) == ["-m", "pytest"]
+            and Path(pycache).is_dir()
+        ):
+            _seed_pycache_prefixes(Path(pycache), cwd, warm_dir, prefixes)
+        return real_exec_pytest(command, cwd=cwd, env=env, timeout=timeout)
+
+    monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", _seeded_exec_pytest)
 
 
 def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
@@ -1964,16 +2179,6 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
         },
     )
     import_head = _commit(repo, "add new symbol tested by new file")
-    import_verdict = verify_red_green(
-        repo=repo,
-        base=base,
-        head=import_head,
-        python_executable=sys.executable,
-        bug_issues=[126],
-    )
-    assert not import_verdict.passed
-    assert import_verdict.classification == "red-green-collection"
-    assert "no assertion ran" in import_verdict.summary
 
     repo2, base2 = _make_fixture_repo(tmp_path / "overlay")
     _write_files(
@@ -1991,13 +2196,28 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
         },
     )
     overlay_head = _commit(repo2, "add test helper and test")
-    overlay_verdict = verify_red_green(
-        repo=repo2,
-        base=base2,
-        head=overlay_head,
-        python_executable=sys.executable,
-        bug_issues=[127],
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        import_fut = pool.submit(
+            verify_red_green,
+            repo=repo,
+            base=base,
+            head=import_head,
+            python_executable=sys.executable,
+            bug_issues=[126],
+        )
+        overlay_fut = pool.submit(
+            verify_red_green,
+            repo=repo2,
+            base=base2,
+            head=overlay_head,
+            python_executable=sys.executable,
+            bug_issues=[127],
+        )
+        import_verdict = import_fut.result()
+        overlay_verdict = overlay_fut.result()
+    assert not import_verdict.passed
+    assert import_verdict.classification == "red-green-collection"
+    assert "no assertion ran" in import_verdict.summary
     assert overlay_verdict.passed is True, overlay_verdict.summary
     assert overlay_verdict.classification == "red-green", overlay_verdict.summary
 
@@ -2161,18 +2381,18 @@ def test_2290_fixture_repo_skipped_tests_on_runner_fail(
         },
     )
     head = _commit(repo, "add skipped-only test")
-    verdict = verify_red_green(
-        repo=repo,
-        base=base,
-        head=head,
-        python_executable=sys.executable,
-        bug_issues=[128],
-    )
-    assert (verdict.outcome, verdict.classification) == ("fail", "no-head-passes")
-
+    repo_partly, base_partly = _make_fixture_repo(tmp_path / "partly")
     _write_files(
-        repo,
+        repo_partly,
         {
+            "src/demo/calc.py": ("def add(a: int, b: int) -> int:\n    return a + b\n"),
+            "tests/test_skipped.py": (
+                "import pytest\n"
+                "\n"
+                "@pytest.mark.skip(reason='wrong platform')\n"
+                "def test_only_skipped():\n"
+                "    assert True\n"
+            ),
             "tests/test_calc.py": (
                 "from demo.calc import add\n"
                 "\n"
@@ -2184,13 +2404,27 @@ def test_2290_fixture_repo_skipped_tests_on_runner_fail(
             ),
         },
     )
-    partly = verify_red_green(
-        repo=repo,
-        base=base,
-        head=_commit(repo, "add a test that runs here"),
-        python_executable=sys.executable,
-        bug_issues=[128],
-    )
+    partly_head = _commit(repo_partly, "add a test that runs here")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verdict_fut = pool.submit(
+            verify_red_green,
+            repo=repo,
+            base=base,
+            head=head,
+            python_executable=sys.executable,
+            bug_issues=[128],
+        )
+        partly_fut = pool.submit(
+            verify_red_green,
+            repo=repo_partly,
+            base=base_partly,
+            head=partly_head,
+            python_executable=sys.executable,
+            bug_issues=[128],
+        )
+        verdict = verdict_fut.result()
+        partly = partly_fut.result()
+    assert (verdict.outcome, verdict.classification) == ("fail", "no-head-passes")
     assert (partly.outcome, partly.classification) == (
         "fail",
         "green-green-skipped",
@@ -2246,17 +2480,6 @@ def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
         )
     _write_files(repo, files_mixed)
     head_mixed = _commit(repo, "fix add, add mul, and add 5 test files")
-    mixed_verdict = verify_red_green(
-        repo=repo,
-        base=base,
-        head=head_mixed,
-        python_executable=sys.executable,
-        bug_issues=[2290],
-    )
-    assert mixed_verdict.passed is True, mixed_verdict.summary
-    assert mixed_verdict.classification == "red-green", mixed_verdict.summary
-    assert mixed_verdict.red_tests == ("tests.test_m1_red::test_positive_sum_parallel",)
-    assert _worktree_count(repo) == 1
 
     # Subcase B: 4 distinct files where only collection/import errors fail on parent -> red-green-collection.
     repo_col, base_col = _make_fixture_repo(tmp_path / "collection")
@@ -2288,13 +2511,29 @@ def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
         )
     _write_files(repo_col, files_col)
     head_col = _commit(repo_col, "add mul with 4 test files and no assertion red")
-    col_verdict = verify_red_green(
-        repo=repo_col,
-        base=base_col,
-        head=head_col,
-        python_executable=sys.executable,
-        bug_issues=[2290],
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        mixed_fut = pool.submit(
+            verify_red_green,
+            repo=repo,
+            base=base,
+            head=head_mixed,
+            python_executable=sys.executable,
+            bug_issues=[2290],
+        )
+        col_fut = pool.submit(
+            verify_red_green,
+            repo=repo_col,
+            base=base_col,
+            head=head_col,
+            python_executable=sys.executable,
+            bug_issues=[2290],
+        )
+        mixed_verdict = mixed_fut.result()
+        col_verdict = col_fut.result()
+    assert mixed_verdict.passed is True, mixed_verdict.summary
+    assert mixed_verdict.classification == "red-green", mixed_verdict.summary
+    assert mixed_verdict.red_tests == ("tests.test_m1_red::test_positive_sum_parallel",)
+    assert _worktree_count(repo) == 1
     assert col_verdict.passed is False, col_verdict.summary
     assert col_verdict.classification == "red-green-collection", col_verdict.summary
     assert "no assertion ran" in col_verdict.summary
@@ -2414,18 +2653,6 @@ def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
     _write_files(repo, files)
     head = _commit(repo, "avoid worker crash on head across 4 files")
 
-    verdict = verify_red_green(
-        repo=repo,
-        base=base,
-        head=head,
-        python_executable=sys.executable,
-        bug_issues=[2290],
-    )
-    assert verdict.passed is False, verdict.summary
-    assert verdict.classification == "parent-error", verdict.summary
-    assert verdict.red_tests == ()
-    assert _worktree_count(repo) == 1
-
     # Mixed result: parent worker crash alongside a genuine failing sibling STILL returns parent-error.
     repo_mix, _ = _make_fixture_repo(tmp_path / "mixed-crash")
     _write_files(
@@ -2475,13 +2702,29 @@ def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
     _write_files(repo_mix, files_mix)
     head_mix = _commit(repo_mix, "fix add and worker crash across 4 files")
 
-    mixed_verdict = verify_red_green(
-        repo=repo_mix,
-        base=base_mix,
-        head=head_mix,
-        python_executable=sys.executable,
-        bug_issues=[2290],
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verdict_fut = pool.submit(
+            verify_red_green,
+            repo=repo,
+            base=base,
+            head=head,
+            python_executable=sys.executable,
+            bug_issues=[2290],
+        )
+        mixed_fut = pool.submit(
+            verify_red_green,
+            repo=repo_mix,
+            base=base_mix,
+            head=head_mix,
+            python_executable=sys.executable,
+            bug_issues=[2290],
+        )
+        verdict = verdict_fut.result()
+        mixed_verdict = mixed_fut.result()
+    assert verdict.passed is False, verdict.summary
+    assert verdict.classification == "parent-error", verdict.summary
+    assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
     assert mixed_verdict.passed is False, mixed_verdict.summary
     assert mixed_verdict.classification == "parent-error", mixed_verdict.summary
     assert mixed_verdict.red_tests == ()

@@ -1,5 +1,6 @@
 """#1591: network mode limits transfers independently of their usual opt-ins."""
 
+import functools
 import gzip
 import hashlib
 import json
@@ -9,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core import bwa_mem2, cpic_data, gene_lists
 from wgsextract_cli.core.config import settings
@@ -18,23 +21,30 @@ from wgsextract_cli.core.network_policy import NetworkRestricted, network_option
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library.processing import download_and_process_genome
 from wgsextract_cli.core.ref_library.removal import remove_genome
-from wgsextract_cli.main import main
 from wgsextract_cli.server import plan_helper
 from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import params_from_json
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-def test_1591_help_exposes_network_options_to_cli_callers(capsys) -> None:
-    main(["help", "--all", "--json"])
-    index = json.loads(capsys.readouterr().out)
+
+@functools.cache
+def _gzip_bytes(payload: bytes) -> bytes:
+    """Cache ordinary gzip-compressed fixture payloads across parametrized cases."""
+    return gzip.compress(payload)
+
+
+def test_1591_help_exposes_network_options_to_cli_callers() -> None:
+    rc, stdout, stderr = run_cli_in_process(["help", "--all", "--json"])
+    assert rc == 0, stderr
+    index = json.loads(stdout)
     options = {option["dest"]: option for option in index["global_options"]}
     assert options["network"]["choices"] == ["full", "low", "off"]
     assert "--allow-large-download" in options["allow_large_download"]["flags"]
 
-    main(["help", "ref", "download", "--json"])
-    props = json.loads(capsys.readouterr().out)["commands"][0]["input_schema"][
-        "properties"
-    ]
+    rc, stdout, stderr = run_cli_in_process(["help", "ref", "download", "--json"])
+    assert rc == 0, stderr
+    props = json.loads(stdout)["commands"][0]["input_schema"]["properties"]
     assert props["network"]["x-cli-flag"] == "--network"
     assert props["allow_large_download"]["x-cli-flag"] == "--allow-large-download"
 
@@ -50,12 +60,12 @@ def test_1591_help_exposes_network_options_to_cli_callers(capsys) -> None:
     ],
 )
 def test_1591_cli_limits_reference_transfers(
-    tmp_path: Path, capsys, configured: str, flags: list[str], refusal: str | None
+    tmp_path: Path, configured: str, flags: list[str], refusal: str | None
 ) -> None:
     config = tmp_path / "config.toml"
     config.write_text(
-        f'network_mode = "{configured}"\nstate_directory = '
-        f'"{tmp_path.as_posix()}/state"\n',
+        f"network_mode = {json.dumps(configured)}\n"
+        f"state_directory = {json.dumps((tmp_path / 'state').as_posix())}\n",
         encoding="utf-8",
     )
     dest = tmp_path / "ref.fa"
@@ -64,16 +74,15 @@ def test_1591_cli_limits_reference_transfers(
             "--config", str(config), "--json", "ref", "download",
             "--url", http.url_for("ref.fa"), "--out", str(dest), *flags,
         ]  # fmt: skip
+        rc, stdout, _ = run_cli_in_process(args)
         if refusal:
-            with pytest.raises(SystemExit) as error:
-                main(args)
-            assert error.value.code == 2
-            assert refusal in json.loads(capsys.readouterr().out)["error"]["message"]
+            assert rc == 2
+            assert refusal in json.loads(stdout)["error"]["message"]
             assert not dest.exists()
             assert not http.requests
         else:
-            main(args)
-            assert json.loads(capsys.readouterr().out)["status"] == "ok"
+            assert rc == 0
+            assert json.loads(stdout)["status"] == "ok"
             assert dest.read_bytes() == b">chr1\nACGT\n"
             assert "ref.fa" in http.get_paths
 
@@ -115,45 +124,40 @@ def test_1591_server_params_allow_small_probes_in_low_but_not_off(
 
 @pytest.mark.parametrize("mode", ["low", "off"])
 def test_1591_realign_checks_mode_before_remote_input_preflight(
-    tmp_path: Path, capsys, mode: str
+    tmp_path: Path, mode: str
 ) -> None:
     with serving(data=b"not a BAM") as http:
-        with pytest.raises(SystemExit) as error:
-            main(
-                [
-                    "--network",
-                    mode,
-                    "--json",
-                    "reads",
-                    "realign",
-                    "--input",
-                    http.url_for("reads.bam"),
-                    "--outdir",
-                    str(tmp_path),
-                ]  # fmt: skip
-            )
-        assert error.value.code == 2
-        assert (
-            f"--network {mode}"
-            in json.loads(capsys.readouterr().out)["error"]["message"]
+        rc, stdout, _ = run_cli_in_process(
+            [
+                "--network",
+                mode,
+                "--json",
+                "reads",
+                "realign",
+                "--input",
+                http.url_for("reads.bam"),
+                "--outdir",
+                str(tmp_path),
+            ]  # fmt: skip
         )
+        assert rc == 2
+        assert f"--network {mode}" in json.loads(stdout)["error"]["message"]
         assert not http.requests
 
 
 def test_1741_local_alignment_command_does_not_read_an_http_input(tmp_path):
     with serving(data=b"not a BAM") as http:
-        with pytest.raises(SystemExit) as error:
-            main(
-                [
-                    "bam",
-                    "to-bam",
-                    "-i",
-                    http.url_for("reads.bam"),
-                    "-o",
-                    str(tmp_path),
-                ]  # fmt: skip
-            )
-        assert error.value.code != 0
+        rc, _, _ = run_cli_in_process(
+            [
+                "bam",
+                "to-bam",
+                "-i",
+                http.url_for("reads.bam"),
+                "-o",
+                str(tmp_path),
+            ]  # fmt: skip
+        )
+        assert rc != 0
         assert not http.requests
 
 
@@ -263,7 +267,7 @@ def test_1591_reference_restart_reuses_cache_or_preserves_installed_fasta(
     name = "fixture.fa.gz"
     old = b">chr1\nACGT\n"
     new = b">chr1\nTGCA\n"
-    archive = gzip.compress(new)
+    archive = _gzip_bytes(new)
     with serving(data=archive) as http:
         genome = {
             "label": "fixture", "source": "loopback", "final": name,
@@ -272,7 +276,7 @@ def test_1591_reference_restart_reuses_cache_or_preserves_installed_fasta(
         assert download_and_process_genome(genome, str(library))
         # Restore an older installed reference at the target location.
         fasta = library / "genomes" / name
-        fasta.write_bytes(gzip.compress(old))
+        fasta.write_bytes(_gzip_bytes(old))
         http.requests.clear()
         with network_options("off", False):
             if cached:
@@ -306,9 +310,9 @@ def test_1591_interrupted_reference_replacement_preserves_fasta_and_staging(
 ):
     library = tmp_path / "library"
     name = "fixture.fa.gz"
-    old = gzip.compress(b">chr1\nACGT\n")
+    old = _gzip_bytes(b">chr1\nACGT\n")
     new_fasta = b">chr1\n" + b"TGCA" * 50_000 + b"\n"
-    replacement = gzip.compress(new_fasta)
+    replacement = _gzip_bytes(new_fasta)
     monkeypatch.setattr(downloads, "DOWNLOAD_ATTEMPTS", 1)
     with serving(files={"old": old, "new": replacement}) as http:
         http.etags = True

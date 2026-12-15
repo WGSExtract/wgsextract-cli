@@ -1,20 +1,43 @@
 """Research panel genotype, reference evidence and phase."""
 
+import copy
 import csv
 import gzip
 import json
 import subprocess
+import tempfile
 from fractions import Fraction
+from functools import cache
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib
 from tests.test_panel_spec import _audit_inputs, _check, _panel, _write
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import bgzip_index_fast as bgzip_index
 from wgsextract_cli import api
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.panel_calibration import CnvMatch, Opportunity, matched_null
+
+
+@pytest.fixture(autouse=True)
+def _fast_panel_audit_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 @needs_htslib
@@ -267,6 +290,42 @@ def test_1287_deepvariant_blocks_work_in_primary_gvcf(tmp_path: Path) -> None:
     assert audit["sites"][0]["status"] == "confident_reference"
 
 
+@cache
+def _weighted_audit_template() -> tuple[dict[str, Any], str, str, bytes]:
+    """Cache the read-only base panel, VCF header, and gVCF bytes for _weighted_audit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path, source, gvcf = _audit_inputs(Path(tmp), phase_set="1")
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        spec.pop("sites")
+        spec.pop("haplotypes")
+        with gzip.open(source, "rt", encoding="utf-8") as stream:
+            header, _, columns = stream.read().partition("#CHROM")
+        header_prefix = (
+            header.replace("IMPACT|SYMBOL", "IMPACT|SYMBOL|CLIN_SIG")
+            + '##FILTER=<ID=LowQual,Description="Low quality">\n'
+            + '##ALT=<ID=DEL,Description="Symbolic deletion">\n'
+            + '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="SpliceAI">\n'
+            + "".join(
+                f'##INFO=<ID={name},Number={number},Type=String,Description="{name}">\n'
+                for name, number in [
+                    ("WGSE_CLINVAR_ID", "1"),
+                    ("WGSE_CLINVAR_GERMLINE", "A"),
+                    ("SVTYPE", "1"),
+                    ("CLNSIG", "A"),
+                    ("CLNREVSTAT", "A"),
+                    ("CLNSIGCONF", "A"),
+                    ("WGSE_CONF", "A"),
+                ]
+            )
+        )
+        return (
+            spec,
+            header_prefix,
+            "#CHROM" + columns.splitlines()[0] + "\n",
+            gvcf.read_bytes(),
+        )
+
+
 def _weighted_audit(
     tmp_path: Path,
     calls: list[tuple[str, str, str, str]],
@@ -275,37 +334,19 @@ def _weighted_audit(
     *,
     split: bool = False,
 ) -> tuple[dict[str, Any], api.Result]:
-    path, source, gvcf = _audit_inputs(tmp_path, phase_set="1")
-    spec = json.loads(path.read_text(encoding="utf-8"))
-    spec.pop("sites")
-    spec.pop("haplotypes")
+    base_spec, header_prefix, columns_line, gvcf_bytes = _weighted_audit_template()
+    spec = copy.deepcopy(base_spec)
     spec["defaults"] = filters
     if dosage is not None:
         spec["groups"][0]["dosage"] = dosage
+    path = tmp_path / "panel.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
-    with gzip.open(source, "rt", encoding="utf-8") as stream:
-        header, _, columns = stream.read().partition("#CHROM")
+    gvcf = tmp_path / "audit.g.vcf"
+    gvcf.write_bytes(gvcf_bytes)
     weighted = tmp_path / "scoring.vcf"
     weighted.write_text(
-        header.replace("IMPACT|SYMBOL", "IMPACT|SYMBOL|CLIN_SIG")
-        + '##FILTER=<ID=LowQual,Description="Low quality">\n'
-        + '##ALT=<ID=DEL,Description="Symbolic deletion">\n'
-        + '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="SpliceAI">\n'
-        + "".join(
-            f'##INFO=<ID={name},Number={number},Type=String,Description="{name}">\n'
-            for name, number in [
-                ("WGSE_CLINVAR_ID", "1"),
-                ("WGSE_CLINVAR_GERMLINE", "A"),
-                ("SVTYPE", "1"),
-                ("CLNSIG", "A"),
-                ("CLNREVSTAT", "A"),
-                ("CLNSIGCONF", "A"),
-                ("WGSE_CONF", "A"),
-            ]
-        )
-        + "#CHROM"
-        + columns.splitlines()[0]
-        + "\n"
+        header_prefix
+        + columns_line
         + "".join(
             f"chr1\t{11796321 + i}\t.\tG\t{alt}\t50\t{flag}\t{info}\tGT:PS\t{sample}\n"
             for i, (alt, flag, info, sample) in enumerate(calls)
