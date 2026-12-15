@@ -1,9 +1,7 @@
 """Semantic genotype and source-status regressions for report delta."""
 
-import contextlib
 import os
 import shutil
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -25,25 +23,9 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = needs_htslib
-
-
-@contextlib.contextmanager
-def _worker_lock(lock_path: Path) -> Iterator[None]:
-    """Serialize xdist workers on POSIX via flock; Windows relies on atomic publish."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        yield
-        return
-    import fcntl
-
-    with lock_path.open("a+b") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -76,7 +58,8 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         if manifest.is_file():
             return {"november": manifest}
 
-    with _worker_lock(cache_dir / "build.lock"):
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "build.lock")):
         if manifest_ptr.is_file():
             manifest = Path(manifest_ptr.read_text(encoding="utf-8").strip())
             if manifest.is_file():

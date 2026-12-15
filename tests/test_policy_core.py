@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import jsonschema
 import pytest
 
 from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.policy import (
     SUPPORTED_LOCALES,
     SUPPORTED_REGIONS,
@@ -46,35 +46,6 @@ PARITY_PAIRS = (
     ("EU", "de"),
     ("GB", "en"),
 )
-
-# Capture host Go cache locations before pytest's home isolation runs so
-# ``go test -c`` reuses the warm build/module cache instead of rebuilding stdlib.
-_GO_ENV_KEYS = (
-    "HOME",
-    "USERPROFILE",
-    "XDG_CACHE_HOME",
-    "GOPATH",
-    "GOMODCACHE",
-    "GOCACHE",
-)
-_HOST_GO_ENV: dict[str, str | None] = {key: os.environ.get(key) for key in _GO_ENV_KEYS}
-
-
-@contextlib.contextmanager
-def _worker_lock(lock_path: Path) -> Iterator[None]:
-    """Serialize xdist workers on POSIX via flock; Windows relies on atomic publish."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        yield
-        return
-    import fcntl
-
-    with lock_path.open("a+b") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _policy_json_files(
@@ -114,7 +85,8 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if marker.is_file() and compiled.is_file():
         return compiled
 
-    with _worker_lock(cache_dir / "build.lock"):
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "build.lock")):
         if marker.is_file() and compiled.is_file():
             return compiled
         staging = cache_dir / f"staging.{os.getpid()}"
@@ -154,10 +126,9 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 f"Expected freshly compiled TS module at {staged_compiled}"
             )
             (staging / "complete").touch()
-            if not (marker.is_file() and compiled.is_file()):
-                if out_dir.exists():
-                    shutil.rmtree(out_dir)
-                staging.rename(out_dir)
+            if out_dir.exists():
+                shutil.rmtree(out_dir)
+            staging.rename(out_dir)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
@@ -176,14 +147,17 @@ def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if bin_path.is_file():
         return bin_path
 
-    build_env = {**os.environ, "CGO_ENABLED": "0", "GOPROXY": "off"}
-    for key, value in _HOST_GO_ENV.items():
-        if value is None:
-            build_env.pop(key, None)
-        else:
-            build_env[key] = value
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    go_cache = cache_dir / "gocache"
+    go_cache.mkdir(parents=True, exist_ok=True)
+    build_env = {
+        **os.environ,
+        "CGO_ENABLED": "0",
+        "GOPROXY": "off",
+        "GOCACHE": str(go_cache),
+    }
 
-    with _worker_lock(cache_dir / "build.lock"):
+    with build_lock(str(cache_dir / "build.lock")):
         if bin_path.is_file():
             return bin_path
         tmp_bin = cache_dir / f"{bin_name}.{os.getpid()}.tmp"
