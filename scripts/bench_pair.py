@@ -39,9 +39,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+import psutil
+
 Side = Literal["A", "B"]
 
 _TERM_GRACE_SECONDS = 2.0
+_KILL_GRACE_SECONDS = 5.0
+_MAX_POSIX_PID = 0x7FFFFFFF
 
 # Executed inside `agent-coord run -- ...` so lease queue wait time is excluded
 # from the reported wall-clock duration.
@@ -156,11 +160,48 @@ def _parse_env(entries: list[str]) -> dict[str, str]:
     return env
 
 
+def _posix_group_descendants(pgid: int) -> dict[int, psutil.Process]:
+    """Snapshot identity-bound non-leader processes in POSIX process group ``pgid``."""
+    descendants: dict[int, psutil.Process] = {}
+    if sys.platform != "win32":
+        for pid in psutil.pids():
+            if type(pid) is not int or not (1 < pid <= _MAX_POSIX_PID) or pid == pgid:
+                continue
+            try:
+                candidate = psutil.Process(pid)
+                # Bind process identity (create_time) before reading pgid, then
+                # re-verify the same process instance is still running so a PID
+                # reused around getpgid() is never captured.
+                candidate.create_time()
+                if os.getpgid(pid) != pgid:
+                    continue
+                if not candidate.is_running():
+                    continue
+                descendants[pid] = candidate
+            except (OSError, psutil.Error):
+                continue
+    return descendants
+
+
+def _descendant_is_alive(descendant: psutil.Process) -> bool:
+    """Return True while ``descendant`` is running (absent or zombie is dead)."""
+    try:
+        return bool(
+            descendant.is_running() and descendant.status() != psutil.STATUS_ZOMBIE
+        )
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+
+
 def _terminate_process_tree(
     proc: subprocess.Popen[str], *, grace_seconds: float | None = None
 ) -> None:
     """Terminate and reap ``proc`` and every descendant in its process tree."""
     grace = _TERM_GRACE_SECONDS if grace_seconds is None else grace_seconds
+    kill_deadline: float | None = None
+    survivors: list[int] = []
     try:
         if sys.platform == "win32":
             try:
@@ -178,6 +219,14 @@ def _terminate_process_tree(
                     pass
         else:
             pgid = proc.pid
+            if type(pgid) is not int or not (1 < pgid <= _MAX_POSIX_PID):
+                raise ValueError(
+                    f"Refusing to signal invalid POSIX process group id: {pgid!r}"
+                )
+            # Capture group members before signalling: on macOS, killpg(pgid, 0)
+            # can return EPERM or stop reporting an orphaned group before a
+            # dying descendant transitions to zombie or disappears.
+            descendants = _posix_group_descendants(pgid)
             try:
                 os.killpg(pgid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
@@ -185,32 +234,87 @@ def _terminate_process_tree(
             deadline = time.monotonic() + grace
             try:
                 while time.monotonic() < deadline:
-                    if proc.poll() is not None:
+                    descendants = {
+                        pid: child
+                        for pid, child in descendants.items()
+                        if _descendant_is_alive(child)
+                    }
+                    if proc.poll() is not None and not descendants:
                         try:
                             os.killpg(pgid, 0)
-                        except (ProcessLookupError, PermissionError):
+                        except ProcessLookupError:
                             break
-                    time.sleep(0.025)
+                        except PermissionError:
+                            pass
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(0.025, remaining))
             finally:
-                needs_kill = proc.poll() is None
+                descendants = {
+                    pid: child
+                    for pid, child in descendants.items()
+                    if _descendant_is_alive(child)
+                }
+                for pid, child in _posix_group_descendants(pgid).items():
+                    descendants.setdefault(pid, child)
+                needs_kill = proc.poll() is None or bool(descendants)
                 if not needs_kill:
                     try:
                         os.killpg(pgid, 0)
                         needs_kill = True
-                    except (ProcessLookupError, PermissionError):
+                    except ProcessLookupError:
                         needs_kill = False
+                    except PermissionError:
+                        needs_kill = True
                 if needs_kill:
                     try:
                         os.killpg(pgid, signal.SIGKILL)
                     except (ProcessLookupError, PermissionError):
                         pass
-                    kill_deadline = time.monotonic() + 2.0
-                    while time.monotonic() < kill_deadline:
+                    # Also signal every surviving identity-bound descendant handle
+                    # directly so descendants that left the process group during
+                    # TERM grace (or when killpg fails) cannot survive.
+                    for child in descendants.values():
+                        if _descendant_is_alive(child):
+                            try:
+                                child.kill()
+                            except psutil.Error:
+                                pass
+                    kill_deadline = time.monotonic() + _KILL_GRACE_SECONDS
+                    # Reap the group leader first so a zombie leader owned by
+                    # this process does not keep killpg(pgid, 0) succeeding.
+                    if proc.poll() is None:
                         try:
-                            os.killpg(pgid, 0)
-                        except (ProcessLookupError, PermissionError):
+                            proc.wait(
+                                timeout=max(0.0, kill_deadline - time.monotonic())
+                            )
+                        except subprocess.TimeoutExpired:
+                            pass
+                    while time.monotonic() < kill_deadline:
+                        proc.poll()
+                        descendants = {
+                            pid: child
+                            for pid, child in descendants.items()
+                            if _descendant_is_alive(child)
+                        }
+                        if not descendants and proc.returncode is not None:
+                            try:
+                                os.killpg(pgid, 0)
+                            except (ProcessLookupError, PermissionError):
+                                break
+                        remaining = kill_deadline - time.monotonic()
+                        if remaining <= 0:
                             break
-                        time.sleep(0.01)
+                        time.sleep(min(0.01, remaining))
+                    proc.poll()
+                    descendants = {
+                        pid: child
+                        for pid, child in descendants.items()
+                        if _descendant_is_alive(child)
+                    }
+                    if descendants:
+                        survivors.extend(sorted(descendants))
     finally:
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
@@ -218,11 +322,30 @@ def _terminate_process_tree(
                     stream.close()
                 except OSError:
                     pass
-        try:
-            proc.wait(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        if proc.poll() is None:
+            deadline_end = (
+                kill_deadline
+                if kill_deadline is not None
+                else time.monotonic() + _KILL_GRACE_SECONDS
+            )
+            remaining = max(0.0, deadline_end - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                proc.poll()
+        if proc.poll() is None and proc.pid not in survivors:
+            survivors.insert(0, proc.pid)
+        if survivors:
+            print(
+                f"Warning: process tree teardown timed out after "
+                f"{_KILL_GRACE_SECONDS:.1f}s; surviving PID(s): "
+                f"{', '.join(str(pid) for pid in survivors)}",
+                file=sys.stderr,
+            )
 
 
 def _run_managed(
