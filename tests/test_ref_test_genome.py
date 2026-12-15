@@ -1,6 +1,7 @@
 """#825: `ref test-genome` reports, installs and deletes the test genome, as
 the app's Datasets page did with its own script."""
 
+import functools
 import hashlib
 import io
 import json
@@ -14,8 +15,12 @@ from pathlib import Path
 import pytest
 
 from tests.http_server import RangeServer, serving
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core import mini_genome
 from wgsextract_cli.main import main
+
+_MODULE_HTTP_SERVER: RangeServer | None = None
+_PUBLISHED_SEQ = 0
 
 FILES = {
     "bam": "S.bam",
@@ -26,6 +31,7 @@ FILES = {
 }
 
 
+@functools.lru_cache(maxsize=4)
 def _dataset_zip(unsafe: str = "") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as zipped:
@@ -41,13 +47,50 @@ def _dataset_zip(unsafe: str = "") -> bytes:
     return buffer.getvalue()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _shared_http_server() -> Iterator[RangeServer]:
+    """Reuse one loopback RangeServer across the module instead of starting
+    and shutting down a fresh HTTP server thread for every test."""
+    global _MODULE_HTTP_SERVER
+    with serving(data=None, files={}) as http:
+        _MODULE_HTTP_SERVER = http
+        try:
+            yield http
+        finally:
+            _MODULE_HTTP_SERVER = None
+
+
+@pytest.fixture(autouse=True)
+def _reuse_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
 @contextmanager
 def _published(monkeypatch, data: bytes) -> Iterator[RangeServer]:
     """``data`` served locally as the test genome's release asset."""
-    with serving(data=None, files={"mini.zip": data}) as http:
-        monkeypatch.setattr(mini_genome, "URL", http.url_for("mini.zip"))
-        monkeypatch.setattr(mini_genome, "SHA256", hashlib.sha256(data).hexdigest())
+    global _PUBLISHED_SEQ
+    sha256 = hashlib.sha256(data).hexdigest()
+    http = _MODULE_HTTP_SERVER
+    if http is None:
+        with serving(data=None, files={"mini.zip": data}) as local_http:
+            monkeypatch.setattr(mini_genome, "URL", local_http.url_for("mini.zip"))
+            monkeypatch.setattr(mini_genome, "SHA256", sha256)
+            yield local_http
+        return
+
+    _PUBLISHED_SEQ += 1
+    filename = f"mini-{_PUBLISHED_SEQ}.zip"
+    http.files[filename] = data
+    http.requests.clear()
+    http.raw_requests.clear()
+    http.paths.clear()
+    http.get_paths.clear()
+    monkeypatch.setattr(mini_genome, "URL", http.url_for(filename))
+    monkeypatch.setattr(mini_genome, "SHA256", sha256)
+    try:
         yield http
+    finally:
+        http.files.pop(filename, None)
 
 
 @pytest.fixture

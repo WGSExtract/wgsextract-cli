@@ -1,10 +1,23 @@
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from scripts.benchmark_microarray_parallel import export_hashes, main, measure
+
+
+@pytest.fixture(autouse=True)
+def _fast_wait4_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use a short wait4 polling interval so short-lived test commands do not
+    sit idle for 100 ms after exiting."""
+    real_sleep = time.sleep
+    monkeypatch.setattr(
+        time,
+        "sleep",
+        lambda seconds: real_sleep(min(seconds, 0.005)),
+    )
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux wait4 resource accounting")
