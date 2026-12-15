@@ -139,17 +139,24 @@ func (s *stubIsolationPreflight) PrepareRerun(_ context.Context, req jobs.Prepar
 	s.prepareRerunJobIDs = append(s.prepareRerunJobIDs, req.JobID)
 	s.prepareRerunResumes = append(s.prepareRerunResumes, req.Resume)
 	s.mu.Unlock()
-	outdir := filepath.Join(s.root(), "ancestry-orig")
-	if req.JobID != "" {
+	wasIsolated, _ := req.Job["isolated_outdir"].(bool)
+	savedOutdir := ""
+	if params, ok := req.Job["params"].(map[string]any); ok {
+		savedOutdir, _ = params["outdir"].(string)
+	}
+	outdir := savedOutdir
+	if outdir == "" {
+		outdir = filepath.Join(s.root(), "ancestry-orig")
+	}
+	if !req.Resume && wasIsolated && req.JobID != "" {
 		outdir = filepath.Join(s.root(), "ancestry-"+req.JobID)
 	}
-	wasIsolated, _ := req.Job["isolated_outdir"].(bool)
 	return &jobs.PreparedSubmission{
 		Op:             "lineage/y",
 		Kind:           jobs.KindJob,
 		Params:         map[string]any{"input": filepath.Join(s.root(), "byron.vcf.gz"), "outdir": outdir},
 		Outdir:         outdir,
-		IsolatedOutdir: wasIsolated || req.JobID != "",
+		IsolatedOutdir: wasIsolated,
 		WriteFolders:   []string{outdir},
 	}, nil
 }
@@ -401,6 +408,39 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 	if err != nil || !resumedSnap.IsolatedOutdir() {
 		t.Fatalf("expected resumed snapshot to carry IsolatedOutdir=true, got snap=%v err=%v", resumedSnap, err)
 	}
+	resumedOutdir, _ := resumedSnap.Params()["outdir"].(string)
+	if resumedOutdir != origOutdir {
+		t.Fatalf("expected step-resume to reuse original isolated outdir %q, got %q", origOutdir, resumedOutdir)
+	}
+
+	// 3. Fresh rerun of the step-resumed snapshot allocates a NEW isolated directory (not origOutdir).
+	resumedJobMap := snapshotToPreflightJobMap(resumedSnap)
+	recFreshAfterResume := httptest.NewRecorder()
+	reqFreshAfterResume := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+resumedSnap.ID()+"/rerun", nil)
+	srv.dispatchNativeRerun(recFreshAfterResume, reqFreshAfterResume, context.Background(), ws, resumedSnap, resumedJobMap, stub, jobs.PrepareRerunRequest{
+		Job:     resumedJobMap,
+		Resume:  false,
+		Offline: true,
+		Context: jobs.PreflightContext{Allowed: []string{tmp}, DefaultOutdir: outRoot},
+	}, true)
+	if recFreshAfterResume.Code != http.StatusAccepted {
+		t.Fatalf("fresh rerun after resume failed: %d %s", recFreshAfterResume.Code, recFreshAfterResume.Body.String())
+	}
+	var freshAfterResumeResp struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(recFreshAfterResume.Body.Bytes(), &freshAfterResumeResp); err != nil {
+		t.Fatal(err)
+	}
+	freshAfterResumeSnap, err := mgr.Get(freshAfterResumeResp.ID)
+	if err != nil || !freshAfterResumeSnap.IsolatedOutdir() {
+		t.Fatalf("expected fresh-after-resume snapshot to carry IsolatedOutdir=true, got snap=%v err=%v", freshAfterResumeSnap, err)
+	}
+	freshAfterResumeOutdir, _ := freshAfterResumeSnap.Params()["outdir"].(string)
+	wantFreshOutdir := filepath.Join(outRoot, "ancestry-"+freshAfterResumeResp.ID)
+	if freshAfterResumeOutdir != wantFreshOutdir || freshAfterResumeOutdir == origOutdir {
+		t.Fatalf("expected fresh rerun after resume to allocate new isolated outdir %q (distinct from %q), got %q", wantFreshOutdir, origOutdir, freshAfterResumeOutdir)
+	}
 }
 
 func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.T) {
@@ -438,8 +478,15 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 	srv.workspace = ws
 
 	// 1. Review via POST /v1/downloads passes empty jobID ("") to PreparePublicDownload.
-	reviewBody := `{"kind":"analysis","id":"lineage/mt","options":{"input":"` + filepath.Join(tmp, "sample.vcf.gz") + `"}}`
-	reviewReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(reviewBody))
+	reviewPayload, err := json.Marshal(map[string]any{
+		"kind":    "analysis",
+		"id":      "lineage/mt",
+		"options": map[string]any{"input": filepath.Join(tmp, "sample.vcf.gz")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(string(reviewPayload)))
 	reviewReq.Header.Set("Content-Type", "application/json")
 	reviewRec := httptest.NewRecorder()
 	srv.handleNativeV1Downloads(reviewRec, reviewReq, ws, mgr, stub)
