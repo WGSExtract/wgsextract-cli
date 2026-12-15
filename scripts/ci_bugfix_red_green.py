@@ -776,7 +776,15 @@ def _parallel_pytest_args(
         return ()
     if not _python_has_xdist(python_executable):
         return _DISABLE_XDIST_ARGS
-    return ("-p", "xdist", "-n", str(workers), "--dist", "loadfile")
+    return (
+        "-p",
+        "xdist",
+        "-n",
+        str(workers),
+        "--dist",
+        "loadfile",
+        "--max-worker-restart=0",
+    )
 
 
 def _is_clean_head(repo: Path, head_sha: str) -> bool:
