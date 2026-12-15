@@ -270,25 +270,35 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
 ) -> None:
     pids = tmp_path / "pids"
     ready = tmp_path / "ready"
+    stop = tmp_path / "stop"
     interrupt = tmp_path / "interrupt"
     closing_pool = tmp_path / "closing-pool"
     # Write and close the PID file before touching a separate readiness marker
     # (without MoveFileExW/replace on ``pids``) so Windows never observes a
     # DELETE-access rename handle when the parent opens ``pids`` for reading.
     child = (
-        "import os, signal, sys, time; from pathlib import Path; "
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "import os, signal, sys, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         "Path(sys.argv[2]).write_text("
-        "sys.argv[1] + ' ' + str(os.getpid()), encoding='utf-8'); "
-        "Path(sys.argv[3]).write_text('1', encoding='utf-8'); "
-        "time.sleep(60)"
+        "sys.argv[1] + ' ' + str(os.getpid()), encoding='utf-8')\n"
+        "Path(sys.argv[3]).write_text('1', encoding='utf-8')\n"
+        "stop = Path(sys.argv[4])\n"
+        "end = time.monotonic() + 60\n"
+        "while not stop.exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.05)\n"
     )
     launcher = (
-        "import os, subprocess, sys, time; "
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
         f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid()), "
-        "sys.argv[1], sys.argv[2]], "
-        f"start_new_session={detached}); "
-        f"time.sleep({60 if detached else 0})"
+        "sys.argv[1], sys.argv[2], sys.argv[3]], "
+        f"start_new_session={detached})\n"
+        f"if {detached}:\n"
+        "    stop = Path(sys.argv[3])\n"
+        "    end = time.monotonic() + 60\n"
+        "    while not stop.exists() and time.monotonic() < end:\n"
+        "        time.sleep(0.05)\n"
     )
     script = textwrap.dedent(
         f"""
@@ -307,6 +317,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
                 {launcher!r},
                 {str(pids)!r},
                 {str(ready)!r},
+                {str(stop)!r},
             ]
             if {stream}:
                 tool = popen(command, stdout=subprocess.PIPE)
@@ -346,7 +357,6 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
             outdir={str(tmp_path)!r}), set())
         """
     )
-    observed_pids: tuple[int, int] | None = None
     with subprocess.Popen(
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
@@ -371,7 +381,6 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
                     f"descendant did not publish PIDs (cli poll={cli.poll()}): {stderr}"
                 )
             launcher_pid, child_pid = _read_pid_pair(pids, deadline)
-            observed_pids = (launcher_pid, child_pid)
             if pool_wait == "shutdown":
                 assert closing_pool.exists()
             while (
@@ -397,21 +406,12 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
             assert not _process_live(child_pid)
             assert not _process_live(launcher_pid)
         finally:
+            with suppress(OSError):
+                stop.write_text("1", encoding="utf-8")
             if cli.poll() is None:
                 cli.kill()
             with suppress(subprocess.TimeoutExpired):
                 cli.wait(timeout=5)
-            cleanup_pids = observed_pids
-            if cleanup_pids is None and pids.exists():
-                with suppress(OSError, ValueError, AssertionError):
-                    cleanup_pids = _read_pid_pair(pids, time.monotonic() + 1)
-            for pid in cleanup_pids or ():
-                if pid <= 1 or not _process_live(pid):
-                    continue
-                with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
-                    candidate = psutil.Process(pid)
-                    if str(pids) in candidate.cmdline():
-                        candidate.kill()
 
 
 def test_1746_read_pid_pair_retries_transient_windows_permission_error(
