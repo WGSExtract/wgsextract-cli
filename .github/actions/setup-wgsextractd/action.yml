@@ -1,0 +1,68 @@
+name: Cached wgsextractd binary
+description: Restore the static wgsextractd binary from a main-owned cache keyed by daemon/**, building from source on a miss.
+inputs:
+  writer:
+    description: Whether this job may seed the main-branch binary cache on a miss.
+    default: "false"
+  require-go:
+    description: Set up Go even on a binary cache hit (for tests that invoke go directly).
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Restore cached wgsextractd binary
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          out/wgsextractd
+          out/wgsextractd.exe
+        key: wgsextractd-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('daemon/**') }}
+    - name: Set up Go for wgsextractd
+      if: steps.restore.outputs.cache-hit != 'true' || inputs.require-go == 'true'
+      uses: ./.github/actions/setup-gui
+      with:
+        npm-install: none
+        go: "true"
+    - name: Build wgsextractd
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p out
+        if [ "$RUNNER_OS" = Windows ]; then
+          bin="$(pwd -W)/out/wgsextractd.exe"
+        else
+          bin="$PWD/out/wgsextractd"
+        fi
+        (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+    - name: Export wgsextractd binary
+      shell: bash
+      env:
+        HIT: ${{ steps.restore.outputs.cache-hit == 'true' }}
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = Windows ]; then
+          bin="$(pwd -W)/out/wgsextractd.exe"
+          test -f "out/wgsextractd.exe"
+        else
+          bin="$PWD/out/wgsextractd"
+          chmod +x "$bin"
+          test -x "$bin"
+        fi
+        echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
+        echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
+        echo "wgsextractd cache hit=${HIT}" >> "$GITHUB_STEP_SUMMARY"
+    - name: Save wgsextractd binary from main
+      if: >-
+        inputs.writer == 'true' &&
+        github.ref == 'refs/heads/main' &&
+        github.event_name != 'pull_request' &&
+        github.event_name != 'pull_request_target' &&
+        steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          out/wgsextractd
+          out/wgsextractd.exe
+        key: wgsextractd-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('daemon/**') }}

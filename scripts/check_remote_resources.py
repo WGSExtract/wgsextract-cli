@@ -80,6 +80,33 @@ def changed_urls(
     return {url: pin for url, pin in after.items() if before.get(url) != pin}
 
 
+NON_CHIP_REMOTE_PATHS = frozenset(
+    {
+        "src/wgsextract_cli/assets/report/gene_lists.json",
+        "src/wgsextract_cli/core/annotation_resources.py",
+        "src/wgsextract_cli/core/bigwig_resources.py",
+        "src/wgsextract_cli/core/gene_lists.py",
+        "src/wgsextract_cli/core/gene_map.py",
+        "src/wgsextract_cli/core/gnomad_af.py",
+        "src/wgsextract_cli/core/pharmgkb.py",
+        "tests/test_remote_downloads.py",
+        "tests/test_remote_resources.py",
+    }
+)
+
+
+def chip_benchmark_needed(paths: Iterable[str]) -> bool:
+    """Run the real-chip concordance on PRs unless only unrelated remote resources changed.
+
+    Fail open: any microarray, bootstrap, reference, workflow, manifest, or
+    unrecognised path keeps the real-chip concordance check active.
+    """
+    changed = [path for path in paths if path and not path.endswith(".md")]
+    if not changed:
+        return False
+    return any(path not in NON_CHIP_REMOTE_PATHS for path in changed)
+
+
 def live_test_targets(paths: Iterable[str]) -> list[str]:
     """Keep live behavior checks for changed resource code, not unrelated URLs."""
     changed = set(paths)
@@ -239,13 +266,46 @@ def main(argv: list[str] | None = None) -> int:
         "--live-tests-base",
         help="Run live behavior tests affected since the PR base SHA",
     )
+    selection.add_argument(
+        "--chip-benchmark-base",
+        help="Run real-chip concordance only when PR changes since base SHA can affect it",
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "out/remote-urls.json")
     args = parser.parse_args(argv)
-    base_sha = args.base or args.live_tests_base
+    base_sha = args.base or args.live_tests_base or args.chip_benchmark_base
     if base_sha and (
         not all(c in "0123456789abcdef" for c in base_sha) or len(base_sha) != 40
     ):
         parser.error("The PR base must be a full Git commit SHA")
+    if args.chip_benchmark_base:
+        paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "--no-renames", f"{base_sha}...HEAD"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+        ).splitlines()
+        if not chip_benchmark_needed(paths):
+            print(
+                "Skipping PR real-chip concordance: changed paths do not affect "
+                "microarray calling or reference bootstrap (nightly still runs it)."
+            )
+            return 0
+        return subprocess.call(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-m",
+                "remote",
+                "-v",
+                "tests/test_remote_benchmark.py",
+                "--basetemp",
+                str(ROOT / "out/remote-chip"),
+                "-o",
+                "tmp_path_retention_policy=all",
+            ],
+            cwd=ROOT,
+        )
     if args.live_tests_base:
         paths = subprocess.check_output(
             ["git", "diff", "--name-only", "--no-renames", f"{base_sha}...HEAD"],

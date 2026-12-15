@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 if __package__ in {None, ""}:
@@ -82,6 +84,35 @@ def require_executed(report: Path) -> None:
     print(f"{report}: {len(cases)} tests ran, zero skipped")
 
 
+def _run_suite(
+    test: str, expression: str, out: Path
+) -> tuple[str, Path, subprocess.CompletedProcess[str]]:
+    report = out / f"{Path(test).stem}.xml"
+    invocation = [
+        sys.executable,
+        "-m",
+        "pytest",
+        test,
+        "-p",
+        "no:randomly",
+        "-rs",
+        "-o",
+        "addopts=",
+        f"--basetemp={out / Path(test).stem}",
+        f"--junitxml={report}",
+    ]
+    if expression:
+        invocation += ["-k", expression]
+    completed = subprocess.run(
+        invocation,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return test, report, completed
+
+
 def main() -> None:
     from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -94,6 +125,8 @@ def main() -> None:
     tests = selected_suites(args.selection)
     for test in tests:
         (out / f"{Path(test).stem}.xml").unlink(missing_ok=True)
+    # Fail before launching any pytest process when a required binary is missing.
+    plans: list[tuple[str, str]] = []
     for test in tests:
         tool, expression = SUITES[test]
         command = get_tool_path(tool)
@@ -101,28 +134,38 @@ def main() -> None:
             raise ValueError(f"Required optional CI tool missing: {tool}")
         # VerifyBamID2's --version exits 255. Actual execution below validates
         # the binary and its shared libraries instead of a generic version flag.
-        print(f"Required {tool}: {shlex.split(command)[0]}")
-        report = out / f"{Path(test).stem}.xml"
-        invocation = [
-            "pixi",
-            "run",
-            "--no-install",
-            "-e",
-            "dev",
-            "pytest",
-            test,
-            "-p",
-            "no:randomly",
-            "-rs",
-            "-o",
-            "addopts=",
-            f"--basetemp={out / Path(test).stem}",
-            f"--junitxml={report}",
+        print(f"Required {tool}: {shlex.split(command)[0]}", flush=True)
+        plans.append((test, expression))
+    if not plans:
+        return
+    workers = min(len(plans), max(1, os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(_run_suite, test, expression, out) for test, expression in plans
         ]
-        if expression:
-            invocation += ["-k", expression]
-        subprocess.run(invocation, check=True)
-        require_executed(report)
+        results = [future.result() for future in futures]
+    first_failure: subprocess.CompletedProcess[str] | None = None
+    for test, report, completed in results:
+        print(f"::group::{test}", flush=True)
+        if completed.stdout:
+            sys.stdout.write(completed.stdout)
+            sys.stdout.flush()
+        if completed.stderr:
+            sys.stderr.write(completed.stderr)
+            sys.stderr.flush()
+        print("::endgroup::", flush=True)
+        if completed.returncode != 0:
+            if first_failure is None:
+                first_failure = completed
+        else:
+            require_executed(report)
+    if first_failure is not None:
+        raise subprocess.CalledProcessError(
+            first_failure.returncode,
+            first_failure.args,
+            output=first_failure.stdout,
+            stderr=first_failure.stderr,
+        )
 
 
 if __name__ == "__main__":

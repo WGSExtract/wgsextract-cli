@@ -67,6 +67,12 @@ jobs:
           environments: lint
           scope: lint
           writer: "true"
+      - name: Restore mypy cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mypy_cache
+          key: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}
+          restore-keys: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-
       - name: Lint, workflow validation and strict type check
         run: |
           pixi run -e lint -x ruff check .
@@ -74,6 +80,12 @@ jobs:
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
           pixi run -e lint typecheck-platforms
+      - name: Save mypy cache from main
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mypy_cache
+          key: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Seed the PR policy Pixi cache from main
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: ./.github/actions/setup-pixi

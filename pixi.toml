@@ -499,12 +499,8 @@ types-pyyaml = ">=6.0.12,<7"
 
 [feature.lint.tasks]
 # Longrun and the resource-usage benchmarks require Unix. Check the real
-# system APIs where each tool can run.
-typecheck-platforms = """
-mypy --platform linux --cache-dir .mypy_cache/linux &&
-mypy --platform darwin --cache-dir .mypy_cache/darwin &&
-mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
-"""
+# system APIs where each tool can run; run the three isolated caches in parallel.
+typecheck-platforms = "python scripts/ci_typecheck_platforms.py"
 
 [feature.ci-policy.dependencies]
 pytest = ">=9.1.1,<10"
