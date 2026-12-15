@@ -1,3 +1,4 @@
+import gzip
 import os
 import subprocess
 import threading
@@ -8,7 +9,7 @@ import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.session_probe_cache import install_session_probe_cache
-from tests.smoke_utils import ensure_fake_data, verify_vcf
+from tests.smoke_utils import ensure_fake_data
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -16,13 +17,6 @@ pytestmark = [
     pytest.mark.shared_fake_data,
     pytest.mark.usefixtures("reuse_tool_versions"),
 ]
-
-# --- DEPENDENCY CHECKS ---
-BCFTOOLS_MISSING = get_tool_path("bcftools") is None
-SAMTOOLS_MISSING = get_tool_path("samtools") is None
-FREEBAYES_MISSING = get_tool_path("freebayes") is None
-TABIX_MISSING = get_tool_path("tabix") is None
-BGZIP_MISSING = get_tool_path("bgzip") is None
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -45,31 +39,61 @@ def _get_pysam() -> Any | None:
     return _PYSAM_MOD
 
 
+def _require_tools(*tool_names: str) -> None:
+    """Skip inside a test's isolated home (after conftest pops PIXI_EXE)."""
+    missing = [name for name in tool_names if get_tool_path(name) is None]
+    if missing:
+        pytest.skip(f"{' or '.join(missing)} missing")
+
+
 def _run_cli(args: list[str]) -> tuple[int, str, str]:
     return run_cli_in_process(args)
 
 
+def _has_variant_line(file_path: str) -> bool:
+    try:
+        if file_path.endswith(".gz"):
+            with gzip.open(file_path, "rt", encoding="utf-8") as fh:
+                return any(not line.startswith("#") for line in fh)
+        with open(file_path, encoding="utf-8") as fh:
+            return any(not line.startswith("#") for line in fh)
+    except OSError:
+        return False
+
+
 def _verify_vcf(file_path: str, allow_empty: bool = False) -> bool:
-    """Verify VCF existence, readable header, and optional non-empty records."""
+    """Verify VCF existence, gzip magic, readable header, and optional records."""
     if not os.path.exists(file_path):
         return False
-    if BCFTOOLS_MISSING:
+    bcftools = get_tool_path("bcftools")
+    if bcftools is None:
         return os.path.getsize(file_path) > 0
-    pysam = _get_pysam()
-    if pysam is None:
-        return verify_vcf(file_path, allow_empty=allow_empty)
-    with _PYSAM_LOCK:
-        prev = pysam.set_verbosity(0)
+    if file_path.endswith(".gz"):
         try:
-            with pysam.VariantFile(file_path) as vf:
-                _ = str(vf.header)
-                if not allow_empty:
-                    return next(iter(vf), None) is not None
-                return True
-        except (OSError, ValueError):
+            with open(file_path, "rb") as fh:
+                if fh.read(2) != b"\x1f\x8b":
+                    return False
+        except OSError:
             return False
-        finally:
-            pysam.set_verbosity(prev)
+    pysam = _get_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.VariantFile(file_path) as vf:
+                    if len(vf.header.samples) == 1:
+                        _ = str(vf.header)
+                        if not allow_empty:
+                            return next(iter(vf), None) is not None
+                        return True
+            except (OSError, ValueError):
+                return False
+            finally:
+                pysam.set_verbosity(prev)
+    result = subprocess.run(["bcftools", "view", "-h", file_path], capture_output=True)
+    if result.returncode != 0:
+        return False
+    return True if allow_empty else _has_variant_line(file_path)
 
 
 @pytest.fixture(autouse=True)
@@ -98,8 +122,8 @@ class TestVcfBasicsSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
-    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_annotate(self):
+        _require_tools("bcftools")
         args = [
             "annotate",
             "custom",
@@ -116,8 +140,8 @@ class TestVcfBasicsSmoke:
         assert rc == 0
         assert _verify_vcf(os.path.join(self.outdir, "annotated.vcf.gz"))
 
-    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_filter(self):
+        _require_tools("bcftools")
         args = [
             "vcf",
             "filter",
@@ -142,8 +166,8 @@ class TestVcfCallingSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
-    @pytest.mark.skipif(FREEBAYES_MISSING or SAMTOOLS_MISSING, reason="tools missing")
     def test_vcf_freebayes(self):
+        _require_tools("freebayes", "samtools")
         args = [
             "call",
             "small",
@@ -175,6 +199,8 @@ class TestVcfTrioSmoke:
             os.path.join(self.outdir, f"{n}.vcf.gz") for n in ["c", "m", "f"]
         )
         pysam = _get_pysam()
+        bgzip_tool = get_tool_path("bgzip")
+        tabix_tool = get_tool_path("tabix")
         for n, gt, p in [
             ("PROBAND", "0/1", self.child_vcf),
             ("MOTHER", "0/0", self.mom_vcf),
@@ -182,12 +208,12 @@ class TestVcfTrioSmoke:
         ]:
             raw = p.replace(".gz", "")
             content = f"{vcf_header}\t{n}\nchrM\t100\t.\tA\tG\t100\tPASS\t.\tGT\t{gt}\n"
-            if not BGZIP_MISSING:
+            if bgzip_tool is not None:
                 if pysam is not None:
                     with _PYSAM_LOCK:
                         with pysam.BGZFile(p, "wb") as sink:
                             sink.write(content.encode("utf-8"))
-                        if not TABIX_MISSING:
+                        if tabix_tool is not None:
                             prev = pysam.set_verbosity(0)
                             try:
                                 pysam.tabix_index(p, preset="vcf", force=True)
@@ -196,13 +222,13 @@ class TestVcfTrioSmoke:
                 else:
                     Path(raw).write_bytes(content.encode("utf-8"))
                     subprocess.run(["bgzip", "-f", raw], check=True)
-                    if not TABIX_MISSING:
+                    if tabix_tool is not None:
                         subprocess.run(["tabix", "-f", "-p", "vcf", p], check=True)
             else:
                 Path(raw).write_bytes(content.encode("utf-8"))
 
-    @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_trio_denovo(self):
+        _require_tools("bcftools")
         args = [
             "vcf",
             "trio",

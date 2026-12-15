@@ -23,16 +23,10 @@ from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     require_runnable,
-    sam_to_bam,
     vcf_calls,
-    write_fasta,
 )
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
-from tests.test_clair3 import DORADO_RG, as_cram, make_model
-from tests.test_clair3 import fake_clair3 as fake_clair3
-from tests.test_clair3 import linux_x86 as linux_x86
-from tests.test_info import tiny_bam as tiny_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.call import structural
 from wgsextract_cli.commands.info import metrics, render
@@ -94,11 +88,13 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
 def _same_cwd(cwd: Any) -> bool:
     if cwd is None:
         return True
-    raw = os.fspath(cwd) if isinstance(cwd, os.PathLike) else cwd
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(cwd, str) or not cwd:
         return False
+    candidate = Path(cwd)
     try:
-        return Path(raw).resolve() == Path.cwd().resolve()
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
     except OSError:
         return False
 
@@ -123,9 +119,13 @@ def _run_region_pysam_op(
         str_args.append(raw)
 
     if _matches_tool(exe, samtools_expected, path_env):
-        # `samtools view -H <path>` or `samtools view -H -T <ref> <path>`
-        if len(str_args) == 3 and str_args[0] == "view" and str_args[1] == "-H":
-            target = str_args[2]
+        # Intercept explicit `--no-PG` header reads only (delegate plain `view -H`).
+        if (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+        ):
+            target = str_args[3]
             if not target or target.startswith("-") or not Path(target).is_file():
                 return None
             with _PYSAM_LOCK:
@@ -139,12 +139,12 @@ def _run_region_pysam_op(
                     pysam.set_verbosity(prev)
 
         if (
-            len(str_args) == 5
+            len(str_args) == 6
             and str_args[0] == "view"
-            and str_args[1] == "-H"
-            and str_args[2] == "-T"
+            and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+            and str_args[3] == "-T"
         ):
-            ref_path, target = str_args[3], str_args[4]
+            ref_path, target = str_args[4], str_args[5]
             if (
                 not target
                 or target.startswith("-")
@@ -258,6 +258,8 @@ def _fast_region_selection_runtime(
         ) -> Any:
             if (
                 factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
                 and isinstance(command, Sequence)
                 and not isinstance(command, (str, bytes))
                 and len(command) >= 3
@@ -315,6 +317,71 @@ def _fast_region_selection_runtime(
     )
 
 
+@pytest.fixture
+def linux_x86(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deferred host fixture mirroring ``tests.test_clair3.linux_x86``."""
+    import platform
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+
+
+@pytest.fixture
+def fake_clair3(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    from tests.test_clair3 import _clair3_on_path, require_bare_name_fakes
+
+    require_bare_name_fakes()
+    return _clair3_on_path(tmp_path, monkeypatch, getattr(request, "param", "2.0.5"))
+
+
+@pytest.fixture
+def tiny_bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
+    """Deferred fixture wrapper avoiding collection-time ``pysam`` import."""
+    if not get_tool_path("samtools"):
+        pytest.skip("samtools not available")
+    from tests.test_info import _tiny_bam_template
+
+    cached = _tiny_bam_template(tmp_path_factory)
+    bam = tmp_path / "tiny.bam"
+    shutil.copy2(cached / "tiny.bam", bam)
+    shutil.copy2(cached / "tiny.bam.bai", tmp_path / "tiny.bam.bai")
+    return str(bam)
+
+
+def _write_lf_fasta_indexed(path: Path, contigs: dict[str, str]) -> Path:
+    """Write a single-line FASTA and its ``.fai`` index with explicit LF bytes."""
+    fasta_chunks: list[bytes] = []
+    fai_lines: list[str] = []
+    offset = 0
+    for name, seq in contigs.items():
+        header = f">{name}\n".encode("ascii")
+        seq_bytes = seq.encode("ascii")
+        offset += len(header)
+        fai_lines.append(f"{name}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n")
+        offset += len(seq_bytes) + 1
+        fasta_chunks.append(header)
+        fasta_chunks.append(seq_bytes + b"\n")
+    path.write_bytes(b"".join(fasta_chunks))
+    Path(f"{path}.fai").write_bytes("".join(fai_lines).encode("ascii"))
+    return path
+
+
+def _write_lf_sam_to_bam(lines: Sequence[str], bam_path: Path) -> str:
+    """Write SAM with explicit LF bytes, then sort and index with samtools."""
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    run_command([samtools, "sort", "-o", str(bam_path), str(sam)])
+    run_command([samtools, "index", str(bam_path)])
+    return str(bam_path)
+
+
 def _cached_snp_bam_sample(
     work: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -348,7 +415,7 @@ def _cached_snp_bam_sample(
                     shutil.rmtree(staging)
                 staging.mkdir(parents=True)
                 try:
-                    write_fasta(staging / "ref.fa", {contig: ref_seq})
+                    _write_lf_fasta_indexed(staging / "ref.fa", {contig: ref_seq})
                     lines = [
                         "@HD\tVN:1.6\tSO:unsorted",
                         f"@SQ\tSN:{contig}\tLN:3000",
@@ -359,7 +426,7 @@ def _cached_snp_bam_sample(
                             f"r{i}\t{16 if i % 2 else 0}\t{contig}\t{start}\t60\t100M\t*\t0\t0\t"
                             f"{''.join(sample_seq[start - 1 : start + 99])}\t{'I' * 100}\tRG:Z:rg"
                         )
-                    sam_to_bam(lines, staging / "s.bam")
+                    _write_lf_sam_to_bam(lines, staging / "s.bam")
                     (staging / ".ready").write_bytes(b"ok\n")
                     if entry.exists():
                         shutil.rmtree(entry)
@@ -442,8 +509,10 @@ def _fast_vcf_calls(vcf: str | Path) -> list[tuple[str, ...]]:
 
 @needs_htslib
 def test_region_bam_1250_is_indexable_in_reference_contig_order(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 50, "chr2": "C" * 50})
-    bam = sam_to_bam(
+    ref = _write_lf_fasta_indexed(
+        tmp_path / "ref.fa", {"chr1": "A" * 50, "chr2": "C" * 50}
+    )
+    bam = _write_lf_sam_to_bam(
         [
             "@HD\tVN:1.6\tSO:coordinate",
             "@SQ\tSN:chr2\tLN:50",
@@ -546,6 +615,8 @@ def test_1895_extraction_and_variant_calling_agree_on_regions(
 def test_1895_clair3_staging_and_calling_select_the_same_single_base(
     tmp_path, tmp_path_factory, linux_x86, fake_clair3
 ):
+    from tests.test_clair3 import DORADO_RG, as_cram, make_model
+
     require_runnable("samtools", "bcftools", "tabix")
     reads = _cached_snp_bam_sample(tmp_path, tmp_path_factory, read_group=DORADO_RG)
     model = make_model(tmp_path, "my_r1041_model")

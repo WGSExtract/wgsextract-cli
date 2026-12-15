@@ -80,11 +80,13 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
 def _same_cwd(cwd: Any) -> bool:
     if cwd is None:
         return True
-    raw = os.fspath(cwd) if isinstance(cwd, os.PathLike) else cwd
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(cwd, str) or not cwd:
         return False
+    candidate = Path(cwd)
     try:
-        return Path(raw).resolve() == Path.cwd().resolve()
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
     except OSError:
         return False
 
@@ -114,9 +116,11 @@ def _fast_file_limits_runtime(
         ) -> Any:
             if (
                 factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
                 and isinstance(command, Sequence)
                 and not isinstance(command, (str, bytes))
-                and len(command) >= 4
+                and len(command) >= 5
                 and isinstance(command[0], str)
                 and kwargs.get("stdin") in (None, subprocess.DEVNULL)
                 and kwargs.get("stderr") != subprocess.STDOUT
@@ -137,13 +141,14 @@ def _fast_file_limits_runtime(
                         str_args.append(raw)
                     out_text: str | None = None
                     pysam = _get_pysam()
+                    # Intercept explicit `--no-PG` header reads only (delegate plain `view -H`).
                     if (
                         pysam is not None
-                        and len(str_args) == 3
+                        and len(str_args) == 4
                         and str_args[0] == "view"
-                        and str_args[1] == "-H"
+                        and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
                     ):
-                        target = str_args[2]
+                        target = str_args[3]
                         if (
                             target
                             and not target.startswith("-")
@@ -160,12 +165,12 @@ def _fast_file_limits_runtime(
                                     pysam.set_verbosity(prev)
                     elif (
                         pysam is not None
-                        and len(str_args) == 5
+                        and len(str_args) == 6
                         and str_args[0] == "view"
-                        and str_args[1] == "-H"
-                        and str_args[2] == "-T"
+                        and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+                        and str_args[3] == "-T"
                     ):
-                        ref_path, target = str_args[3], str_args[4]
+                        ref_path, target = str_args[4], str_args[5]
                         if (
                             target
                             and not target.startswith("-")

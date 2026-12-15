@@ -89,11 +89,13 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
 def _same_cwd(cwd: Any) -> bool:
     if cwd is None:
         return True
-    raw = os.fspath(cwd) if isinstance(cwd, os.PathLike) else cwd
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(cwd, str) or not cwd:
         return False
+    candidate = Path(cwd)
     try:
-        return Path(raw).resolve() == Path.cwd().resolve()
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
     except OSError:
         return False
 
@@ -277,6 +279,8 @@ def _fast_vcf_compare_runtime(
         ) -> Any:
             if (
                 factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
                 and isinstance(command, Sequence)
                 and not isinstance(command, (str, bytes))
                 and len(command) >= 3
@@ -640,7 +644,7 @@ def test_compare_1295_unverified_override_does_not_bypass_known_mismatch(tmp_pat
 def test_compare_1295_bed_is_applied_after_left_alignment(tmp_path):
     ref = tmp_path / "reference.fa"
     seq = "C" + "A" * 79
-    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
     run_command(["samtools", "faidx", ref])
     md5 = hashlib.md5(seq.encode()).hexdigest()
     a = _vcf(tmp_path / "shifted.vcf", ["7\t.\tAA\tA\t.\tPASS\t.\tGT\t0/1"])
@@ -694,7 +698,7 @@ def test_compare_1295_bed_is_applied_after_left_alignment(tmp_path):
 
 def test_compare_1582_atomizes_mnps_without_losing_original_dosage(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\nCAAAAAAA" + "AC" * 36 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\nCAAAAAAA" + "AC" * 36 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     build = "##reference=GRCh38\n"
     a = _vcf(
@@ -761,7 +765,7 @@ def test_compare_1582_atomizes_mnps_without_losing_original_dosage(tmp_path):
 
 def test_compare_1582_does_not_carry_primitives_from_uncalled_alts(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\n" + "AC" * 40 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\n" + "AC" * 40 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     a = _vcf(tmp_path / "a.vcf", ["9\t.\tAC\tG,GTC\t.\tPASS\t.\tGT\t0/1"])
     b = _vcf(tmp_path / "b.vcf", ["9\t.\tA\tAT\t.\tPASS\t.\tGT\t0/1"])
@@ -840,7 +844,7 @@ def test_compare_1582_partition_vcfs_follow_observed_pairs(callsets, tmp_path):
 
 def test_compare_1582_atomized_sites_use_intact_gvcf_blocks(tmp_path):
     ref = tmp_path / "GRCh38.fa"
-    ref.write_text(">chr1\n" + "AC" * 40 + "\n", encoding="utf-8")
+    ref.write_bytes((">chr1\n" + "AC" * 40 + "\n").encode("ascii"))
     run_command(["samtools", "faidx", ref])
     build = "##reference=GRCh38\n"
     a = _vcf(tmp_path / "a.vcf", ["9\t.\tAC\tGT\t.\tPASS\t.\tGT\t0/1"], metadata=build)
@@ -931,7 +935,7 @@ def test_compare_1295_nway_parquet_excludes_conflicting_duplicates_from_support(
 def test_compare_1295_gvcf_scopes_normalized_insertion_with_adjacent_base(tmp_path):
     seq = "A" * 80
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    ref.write_bytes(f">chr1\n{seq}\n".encode("ascii"))
     run_command(["samtools", "faidx", ref])
     first = _vcf(tmp_path / "a.vcf", ["10\t.\tA\tAT\t.\tPASS\t.\tGT\t0/1"])
     second = _vcf(
@@ -964,7 +968,7 @@ def test_compare_1295_gvcf_scopes_normalized_insertion_with_adjacent_base(tmp_pa
 
 def test_compare_1295_missing_gzi_does_not_modify_input_reference(tmp_path):
     fasta = tmp_path / "reference.fa"
-    fasta.write_text(">chr1\n" + "A" * 80 + "\n", encoding="utf-8", newline="\n")
+    fasta.write_bytes((">chr1\n" + "A" * 80 + "\n").encode("ascii"))
     ref = tmp_path / "reference.fasta.bgzf"
     with ref.open("wb") as compressed:
         run_command(["bgzip", "-c", fasta], stdout=compressed)

@@ -20,7 +20,7 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
+from tests.htslib_helpers import needs_htslib, vcf_calls
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -31,6 +31,7 @@ from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.assets import sequence_signature
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -41,30 +42,128 @@ _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
 
+_VEP_BOOL_FLAGS = frozenset(
+    {
+        "--vcf",
+        "--json",
+        "--tab",
+        "--offline",
+        "--everything",
+        "--symbol",
+        "--canonical",
+        "--mane",
+        "--biotype",
+        "--variant_class",
+        "--overlaps",
+    }
+)
+_VEP_VALUE_OPTS = frozenset(
+    {
+        "-i",
+        "-o",
+        "--fork",
+        "--assembly",
+        "--fasta",
+        "--dir_cache",
+        "--cache_version",
+        "--sift",
+        "--polyphen",
+        "--max_sv_size",
+        "--buffer_size",
+        "--compress_output",
+    }
+)
+
 _FAKE_VEP_SCRIPT = """\
 import json, subprocess, sys
 from pathlib import Path
+
+BOOL_FLAGS = {bool_flags!r}
+VALUE_OPTS = {value_opts!r}
+
 argv = sys.argv[1:]
 if argv == ["--version"]:
     print("ensembl-vep : 116.0")
     sys.exit(0)
-if "-i" not in argv or "-o" not in argv:
+
+inp = None
+out = None
+compress_output = False
+idx = 0
+while idx < len(argv):
+    tok = argv[idx]
+    if tok in BOOL_FLAGS:
+        idx += 1
+    elif tok in VALUE_OPTS:
+        if idx + 1 >= len(argv):
+            sys.exit(2)
+        val = argv[idx + 1]
+        if not val or val.startswith("-"):
+            sys.exit(2)
+        if tok == "-i":
+            if inp is not None:
+                sys.exit(2)
+            inp = val
+        elif tok == "-o":
+            if out is not None:
+                sys.exit(2)
+            out = val
+        elif tok == "--compress_output":
+            if val != "bgzip" or compress_output:
+                sys.exit(2)
+            compress_output = True
+        idx += 2
+    else:
+        sys.exit(2)
+
+if inp is None or out is None:
     sys.exit(2)
-i_idx, o_idx = argv.index("-i"), argv.index("-o")
-if i_idx + 1 >= len(argv) or o_idx + 1 >= len(argv):
-    sys.exit(2)
-inp, out = argv[i_idx + 1], argv[o_idx + 1]
-if not inp or inp.startswith("-") or not out or out.startswith("-"):
-    sys.exit(2)
+
 with open({log!r}, "a", encoding="utf-8", newline="\\n") as handle:
     handle.write(json.dumps(argv) + "\\n")
-if "--compress_output" in argv:
+if compress_output:
     subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out, inp], check=True)
 else:
     Path(out).write_bytes(b"#Uploaded_variation\\tLocation\\n")
 Path(out + "_summary.html").write_bytes(b"<html/>")
 sys.exit(0)
 """
+
+
+def _parse_fake_vep_args(argv: list[str]) -> tuple[str, str, bool] | None:
+    """Strictly validate fake VEP CLI arguments; return ``None`` on invalid argv."""
+    inp: str | None = None
+    out: str | None = None
+    compress_output = False
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok in _VEP_BOOL_FLAGS:
+            idx += 1
+        elif tok in _VEP_VALUE_OPTS:
+            if idx + 1 >= len(argv):
+                return None
+            val = argv[idx + 1]
+            if not val or val.startswith("-"):
+                return None
+            if tok == "-i":
+                if inp is not None:
+                    return None
+                inp = val
+            elif tok == "-o":
+                if out is not None:
+                    return None
+                out = val
+            elif tok == "--compress_output":
+                if val != "bgzip" or compress_output:
+                    return None
+                compress_output = True
+            idx += 2
+        else:
+            return None
+    if inp is None or out is None:
+        return None
+    return inp, out, compress_output
 
 
 def _get_pysam() -> Any | None:
@@ -104,44 +203,52 @@ def _resolve_exe(exe: str, path_env: str) -> Path | None:
 def _same_cwd(cwd: Any) -> bool:
     if cwd is None:
         return True
-    raw = os.fspath(cwd) if isinstance(cwd, os.PathLike) else cwd
-    if not isinstance(raw, str) or not raw:
+    if not isinstance(cwd, str) or not cwd:
         return False
+    candidate = Path(cwd)
     try:
-        return Path(raw).resolve() == Path.cwd().resolve()
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
     except OSError:
         return False
 
 
-def _run_fake_vep_in_process(
-    argv: list[str], log: Path, bcftools_path: str
-) -> tuple[int, str, str]:
+def _run_fake_vep_in_process(argv: list[str], log: Path) -> tuple[int, str, str] | None:
     if argv == ["--version"]:
         return (0, "ensembl-vep : 116.0\n", "")
-    if "-i" not in argv or "-o" not in argv:
+    parsed = _parse_fake_vep_args(argv)
+    if parsed is None:
         return (2, "", "")
-    i_idx, o_idx = argv.index("-i"), argv.index("-o")
-    if i_idx + 1 >= len(argv) or o_idx + 1 >= len(argv):
-        return (2, "", "")
-    inp, out = argv[i_idx + 1], argv[o_idx + 1]
-    if not inp or inp.startswith("-") or not out or out.startswith("-"):
-        return (2, "", "")
+    inp, out, compress_output = parsed
+    inp_path = Path(inp)
+    if compress_output:
+        if not inp_path.is_file():
+            return None
+        inp_is_bgzf = is_bgzf(inp)
+        if not inp_is_bgzf:
+            try:
+                with inp_path.open("rb") as fh:
+                    magic = fh.read(2)
+            except OSError:
+                return None
+            # Delegate ordinary non-BGZF gzip inputs to the real launcher (`bcftools view -Oz`).
+            if magic == b"\x1f\x8b":
+                return None
+            if _get_pysam() is None:
+                return None
     with log.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(argv) + "\n")
-    if "--compress_output" in argv:
-        if is_bgzf(inp):
+    if compress_output:
+        if inp_is_bgzf:
             shutil.copy2(inp, out)
         else:
             pysam = _get_pysam()
-            if pysam is not None:
-                with _PYSAM_LOCK:
-                    raw = Path(inp).read_bytes()
-                    with pysam.BGZFile(out, "wb") as sink:
-                        sink.write(raw)
-            else:
-                subprocess.run(
-                    [bcftools_path, "view", "-Oz", "-o", out, inp], check=True
-                )
+            assert pysam is not None
+            with _PYSAM_LOCK:
+                raw = inp_path.read_bytes()
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(raw)
     else:
         Path(out).write_bytes(b"#Uploaded_variation\tLocation\n")
     Path(out + "_summary.html").write_bytes(b"<html/>")
@@ -173,16 +280,21 @@ def _run_vep_ploidy_pysam_op(
 
     fake_target = fake_vep_targets.get(resolved_exe)
     if fake_target is not None:
-        log, bcftools_path = fake_target
-        return _run_fake_vep_in_process(str_args, log, bcftools_path)
+        log, _bcftools_path = fake_target
+        return _run_fake_vep_in_process(str_args, log)
 
     pysam = _get_pysam()
     if pysam is None or len(str_args) < 2:
         return None
 
     if samtools_expected is not None and resolved_exe == samtools_expected:
-        if len(str_args) == 3 and str_args[0] == "view" and str_args[1] == "-H":
-            target = str_args[2]
+        # Intercept explicit `--no-PG` header reads only (delegate plain `view -H`).
+        if (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+        ):
+            target = str_args[3]
             if not target or target.startswith("-") or not Path(target).is_file():
                 return None
             with _PYSAM_LOCK:
@@ -196,12 +308,12 @@ def _run_vep_ploidy_pysam_op(
                     pysam.set_verbosity(prev)
 
         if (
-            len(str_args) == 5
+            len(str_args) == 6
             and str_args[0] == "view"
-            and str_args[1] == "-H"
-            and str_args[2] == "-T"
+            and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+            and str_args[3] == "-T"
         ):
-            ref_path, target = str_args[3], str_args[4]
+            ref_path, target = str_args[4], str_args[5]
             if (
                 not target
                 or target.startswith("-")
@@ -315,6 +427,8 @@ def _vep_ploidy_runtime(
     ) -> Any:
         if (
             factory is None
+            and not kwargs.get("shell")
+            and kwargs.get("executable") is None
             and isinstance(command, Sequence)
             and not isinstance(command, (str, bytes))
             and len(command) >= 2
@@ -392,7 +506,12 @@ def fake_vep(
     def install(dirname: str = "fakebin", tool: str = "vep") -> None:
         bindir = tmp_path / dirname
         bindir.mkdir(exist_ok=True)
-        source = _FAKE_VEP_SCRIPT.format(log=str(log), bcftools=bcftools_path)
+        source = _FAKE_VEP_SCRIPT.format(
+            bool_flags=set(_VEP_BOOL_FLAGS),
+            value_opts=set(_VEP_VALUE_OPTS),
+            log=str(log),
+            bcftools=bcftools_path,
+        )
         launcher = python_tool(bindir, tool, source)
         _vep_ploidy_runtime[launcher.resolve()] = (log, bcftools_path)
         monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
@@ -408,6 +527,35 @@ def fake_vep(
     install()
     calls.install = install  # type: ignore[attr-defined]
     return calls
+
+
+def _write_lf_fasta_indexed(path: Path, contigs: dict[str, str]) -> Path:
+    """Write a single-line FASTA and its ``.fai`` index with explicit LF bytes."""
+    fasta_chunks: list[bytes] = []
+    fai_lines: list[str] = []
+    offset = 0
+    for name, seq in contigs.items():
+        header = f">{name}\n".encode("ascii")
+        seq_bytes = seq.encode("ascii")
+        offset += len(header)
+        fai_lines.append(f"{name}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n")
+        offset += len(seq_bytes) + 1
+        fasta_chunks.append(header)
+        fasta_chunks.append(seq_bytes + b"\n")
+    path.write_bytes(b"".join(fasta_chunks))
+    Path(f"{path}.fai").write_bytes("".join(fai_lines).encode("ascii"))
+    return path
+
+
+def _write_lf_sam_to_bam(lines: Sequence[str], bam_path: Path) -> str:
+    """Write SAM with explicit LF bytes, then sort and index with samtools."""
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    run_command([samtools, "sort", "-o", str(bam_path), str(sam)])
+    run_command([samtools, "index", str(bam_path)])
+    return str(bam_path)
 
 
 @pytest.fixture(scope="session")
@@ -430,7 +578,7 @@ def _cached_snps_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
                     shutil.rmtree(staging)
                 staging.mkdir(parents=True)
                 try:
-                    write_fasta(staging / "ref.fa", {"chr1": _GENOME})
+                    _write_lf_fasta_indexed(staging / "ref.fa", {"chr1": _GENOME})
                     alt = {"A": "C", "C": "G", "G": "T", "T": "A"}
                     lines = [
                         "@HD\tVN:1.6\tSO:unsorted",
@@ -445,7 +593,7 @@ def _cached_snps_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
                                 f"r{snp}_{i}\t0\tchr1\t{start}\t60\t100M\t*\t0\t0\t"
                                 f"{''.join(seq)}\t{'I' * 100}"
                             )
-                    sam_to_bam(lines, staging / "s.bam")
+                    _write_lf_sam_to_bam(lines, staging / "s.bam")
                     (staging / ".ready").write_bytes(b"ok\n")
                     if entry.exists():
                         shutil.rmtree(entry)
@@ -478,7 +626,7 @@ def _write_header_only_bam(
         header_lines = ["@HD\tVN:1.6\tSO:coordinate"]
         header_lines += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs]
         header_lines += [f"@CO\t{comment}" for comment in (comments or ())]
-        return sam_to_bam(header_lines, bam_path)
+        return _write_lf_sam_to_bam(header_lines, bam_path)
     header: dict[str, Any] = {
         "HD": {"VN": "1.6", "SO": "coordinate"},
         "SQ": [{"SN": name, "LN": length} for name, length in contigs],
