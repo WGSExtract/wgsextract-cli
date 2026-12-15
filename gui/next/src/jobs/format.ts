@@ -39,6 +39,35 @@ export function bytes(value: number) {
   return unitValue(count, unit);
 }
 
+export function transferRate(bytesPerSecond: number): string {
+  const unit =
+    bytesPerSecond >= 1e12
+      ? "terabyte-per-second"
+      : bytesPerSecond >= 1e9
+        ? "gigabyte-per-second"
+        : bytesPerSecond >= 1e6
+          ? "megabyte-per-second"
+          : bytesPerSecond >= 1e3
+            ? "kilobyte-per-second"
+            : "byte-per-second";
+  const divisor =
+    unit === "terabyte-per-second"
+      ? 1e12
+      : unit === "gigabyte-per-second"
+        ? 1e9
+        : unit === "megabyte-per-second"
+          ? 1e6
+          : unit === "kilobyte-per-second"
+            ? 1e3
+            : 1;
+  return formatNumber(bytesPerSecond / divisor, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+    maximumFractionDigits: unit === "byte-per-second" ? 0 : 1,
+  });
+}
+
 function unitValue(value: number, unit: string) {
   return formatNumber(value, {
     style: "unit",

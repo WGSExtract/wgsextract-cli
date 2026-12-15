@@ -62,6 +62,7 @@ export interface Progress {
   fraction_scope?: "job" | "step";
   bytes_done?: number;
   bytes_total?: number;
+  bytes_per_second?: number;
   eta_s?: number;
   working_copy?: WorkingCopyUsage;
 }
@@ -519,6 +520,20 @@ async function checked(response: Response, onUnauthorized?: () => void) {
 
 export type JobsApi = ReturnType<typeof createJobsApi>;
 
+export function readProgress(value: unknown): Progress | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const rate = record.bytes_per_second;
+  const bytes_per_second = typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : undefined;
+  const progress: Progress = { ...(record as Progress) };
+  if (bytes_per_second === undefined) {
+    delete progress.bytes_per_second;
+  } else {
+    progress.bytes_per_second = bytes_per_second;
+  }
+  return progress;
+}
+
 export function decodeEvent(block: string): StreamUpdate | undefined {
   let event = "";
   let seq: number | undefined;
@@ -531,7 +546,10 @@ export function decodeEvent(block: string): StreamUpdate | undefined {
   try {
     const parsed: unknown = JSON.parse(data.join("\n"));
     if (!parsed || typeof parsed !== "object") return;
-    if (event === "progress") return { type: event, progress: { ...parsed, seq } };
+    if (event === "progress") {
+      const progress = readProgress(parsed);
+      if (progress) return { type: event, progress: { ...progress, seq } };
+    }
     if (event === "status" && "status" in parsed) {
       switch (parsed.status) {
         case "queued":

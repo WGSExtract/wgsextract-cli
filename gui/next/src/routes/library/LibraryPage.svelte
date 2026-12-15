@@ -43,6 +43,7 @@
     batch,
     openViewer,
     confirmAnalysis,
+    disconnected,
   }: {
     people: Person[];
     unassigned: GenomeFile[];
@@ -65,6 +66,7 @@
     batch: ReturnType<typeof createBatchRun>;
     openViewer?: OpenViewer;
     confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
+    disconnected?: boolean;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
@@ -236,6 +238,7 @@
     {lineage}
     {quickFix}
     {openViewer}
+    {disconnected}
   />
 {/if}
 {#if disks.length || files.length}

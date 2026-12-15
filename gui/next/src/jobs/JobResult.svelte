@@ -26,7 +26,7 @@
     type OnlineOnlyApproval,
     type SavedSource,
   } from "./api.ts";
-  import { jobHref, time } from "./format.ts";
+  import { bytes, duration, jobHref, time, transferRate } from "./format.ts";
   import { taskHref } from "../tasks/routes.ts";
   import { currentRoute, navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
@@ -46,7 +46,7 @@
   import ResultProvenance from "./ResultProvenance.svelte";
   import StepTimeline from "./StepTimeline.svelte";
   import { resultPerson, resultTitle } from "./result-details.ts";
-  import { recoveryLink, savedRecipeSelector, savedRecipeSlug, toolHref } from "./details.ts";
+  import { numberReported, recoveryLink, savedRecipeSelector, savedRecipeSlug, toolHref } from "./details.ts";
   import type { JobsStore } from "./store.svelte.ts";
   import { inputLabel, jobSubjects, subjectTitle } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -118,6 +118,26 @@
   );
   const rerunState = $derived(store.rerunState(id));
   const progress = $derived(job && store.progress(job));
+  const transferSummary = $derived.by(() => {
+    if (job?.status !== "running" || !progress) return "";
+    const stale = store.disconnected || pollError;
+    const parts: string[] = [];
+    if (numberReported(progress.bytes_done)) {
+      parts.push(
+        text.transferred(
+          bytes(progress.bytes_done),
+          numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
+        )
+      );
+    }
+    if (!stale && numberReported(progress.bytes_per_second) && progress.bytes_per_second > 0) {
+      parts.push(transferRate(progress.bytes_per_second));
+    }
+    if (!stale && numberReported(progress.eta_s)) {
+      parts.push(text.estimate(duration(progress.eta_s), progress.fraction_scope === "job"));
+    }
+    return parts.join(" · ");
+  });
   const copySummary = $derived(
     workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy)
   );
@@ -368,6 +388,7 @@
                 {time(headingTimestamp, true)}
               </time>{/if}
           </p>
+          {#if transferSummary}<p class="job-muted">{transferSummary}</p>{/if}
         {/if}
       {/if}
     </div>

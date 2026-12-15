@@ -7,7 +7,7 @@
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
   import { numberReported, stageLabel, type Step } from "./details.ts";
-  import { bytes, duration, jobHref, percent, time } from "./format.ts";
+  import { bytes, duration, jobHref, percent, time, transferRate } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
@@ -168,6 +168,9 @@
           </span>
         {:else if progressMessage}
           <span>{progressMessage}</span>
+        {/if}
+        {#if running && !stale && numberReported(progress?.bytes_per_second) && progress.bytes_per_second > 0}
+          <span>{transferRate(progress.bytes_per_second)}</span>
         {/if}
         {#if measuredStep === undefined && value !== undefined && progress?.fraction_scope !== "job"}
           <span>{text.stepPercent(percent(value))}</span>
