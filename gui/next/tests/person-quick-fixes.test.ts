@@ -6,7 +6,7 @@ import type { GenomeFile, Person } from "../src/library.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
 import { fixReviewRepairs, indexRepair, showReviewAddIndex } from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
-import type { Estimate } from "../src/tools/api.ts";
+import { ApiError, type Estimate } from "../src/tools/api.ts";
 import {
   activeRepair,
   canInlineRepair,
@@ -14,6 +14,7 @@ import {
   inlineRepairLabel,
   inlineRepairQueuedMessage,
   isInPlaceRepair,
+  isOnlineOnlyRefusal,
   rememberActiveRepair,
   repairKey,
   reserveActiveRepair,
@@ -183,18 +184,24 @@ test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate ex
   assert.equal(inlineRepairQueuedMessage(sortHint), "Repair job queued.");
 });
 
-test("fixReviewRepairs offers inline non-overwriting vcf/sort for blocked variants and preserves AddIndex and safety bounds", () => {
+test("fixReviewRepairs restricts synthesized vcf/sort to compressed-sibling conflicts, never synthesizes reads/sort, and preserves AddIndex", () => {
   const existingCopyBlocker = "A compressed file with this name already exists. It won't be replaced.";
-  for (const [tag, name] of [
-    ["VCF", "high_impact_variants.vcf"],
-    ["gVCF", "sample.g.vcf"],
-    ["BCF", "calls.bcf"],
+  const existingCopyIndexBlocker = "An existing index uses the compressed copy's name. It won't be replaced.";
+  const existingSortedBlocker = "A sorted file with this name already exists. It won't be replaced.";
+  const existingSortedIndexBlocker = "An existing index uses the sorted copy's name. It won't be replaced.";
+  const unwritableFolderBlocker = "The file's folder isn't writable.";
+  const unwritableIndexBlocker = "The file's folder isn't writable. Use a copy in a writable folder to make an index.";
+
+  for (const [tag, name, blocker] of [
+    ["VCF", "high_impact_variants.vcf", existingCopyBlocker],
+    ["gVCF", "sample.g.vcf", existingCopyBlocker],
+    ["BCF", "calls.bcf", existingCopyIndexBlocker],
   ] as const) {
     const blocked = makeFile({
       tag,
       name,
       location: `/fixture/mahyar/${name}`,
-      readiness: { index_blocker: existingCopyBlocker },
+      readiness: { index_blocker: blocker },
     });
     assert.equal(showReviewAddIndex(blocked), false);
     const repairs = fixReviewRepairs(blocked);
@@ -205,6 +212,28 @@ test("fixReviewRepairs offers inline non-overwriting vcf/sort for blocked varian
     assert.ok(firstRepair);
     assert.equal(canInlineRepair(firstRepair), true);
     assert.equal(isInPlaceRepair(firstRepair), false);
+  }
+
+  // Sorted-destination-exists and unwritable-folder blockers must NOT synthesize vcf/sort (keep tool-form fallback).
+  for (const blocker of [
+    existingSortedBlocker,
+    existingSortedIndexBlocker,
+    unwritableFolderBlocker,
+    unwritableIndexBlocker,
+    "The file's folder isn't allowed for writes by this app.",
+  ]) {
+    const blocked = makeFile({
+      tag: "VCF",
+      name: "blocked.vcf",
+      location: "/fixture/mahyar/blocked.vcf",
+      readiness: { index_blocker: blocker },
+    });
+    assert.equal(showReviewAddIndex(blocked), false);
+    assert.deepEqual(
+      fixReviewRepairs(blocked),
+      [],
+      `Blocker "${blocker}" must fall back to the tool form rather than synthesizing inline vcf/sort`
+    );
   }
 
   // Unsorted VCF handled by AddIndex (quick_sort, no index_blocker) stays on AddIndex without duplicate button.
@@ -245,14 +274,26 @@ test("fixReviewRepairs offers inline non-overwriting vcf/sort for blocked varian
   assert.equal(fixReviewRepairs(explicitBlockedSort).length, 1);
   assert.equal(fixReviewRepairs(explicitBlockedSort)[0]?.params.new_copy, true);
 
-  // Unsorted alignment with index_blocker gets inline reads/sort; already-sorted blocked alignment does not.
-  const unsortedBlockedBam = makeFile({
+  // Unsorted alignment WITHOUT an explicit daemon repair hint (e.g. invalid trailer) must never synthesize reads/sort.
+  const unsortedDamagedBam = makeFile({
+    tag: "BAM",
+    name: "unsorted_bad_trailer.bam",
+    location: "/fixture/unsorted_bad_trailer.bam",
+    readiness: { coordinate_sorted: false, index_blocker: unwritableFolderBlocker },
+  });
+  assert.deepEqual(fixReviewRepairs(unsortedDamagedBam), []);
+
+  // Explicit daemon reads/sort repair hint continues to work inline.
+  const unsortedHintedBam = makeFile({
     tag: "BAM",
     name: "unsorted.bam",
     location: "/fixture/unsorted.bam",
-    readiness: { coordinate_sorted: false, index_blocker: "The file's folder isn't writable." },
+    readiness: {
+      coordinate_sorted: false,
+      repairs: [{ op: "reads/sort", path: "/fixture/unsorted.bam", params: { input: "/fixture/unsorted.bam" } }],
+    },
   });
-  assert.deepEqual(fixReviewRepairs(unsortedBlockedBam), [
+  assert.deepEqual(fixReviewRepairs(unsortedHintedBam), [
     { op: "reads/sort", path: "/fixture/unsorted.bam", params: { input: "/fixture/unsorted.bam" } },
   ]);
 
@@ -260,7 +301,7 @@ test("fixReviewRepairs offers inline non-overwriting vcf/sort for blocked varian
     tag: "BAM",
     name: "sorted.bam",
     location: "/fixture/sorted.bam",
-    readiness: { coordinate_sorted: true, index_blocker: "The file's folder isn't writable." },
+    readiness: { coordinate_sorted: true, index_blocker: unwritableFolderBlocker },
   });
   assert.deepEqual(fixReviewRepairs(sortedBlockedBam), []);
 
@@ -540,6 +581,20 @@ test("submitRepairOnce releases reservation on 409 file_online_only and forwards
   const retryUrl = new URL(retryTarget);
   assert.equal(retryUrl.searchParams.get("allow_online_only"), "1");
   assert.equal(retryUrl.searchParams.get("online_only_digest"), digest);
+});
+
+test("isOnlineOnlyRefusal classifies 409 file_online_only and structured 409 reference_unconfirmed only", () => {
+  const digest = "b".repeat(64);
+  const disclosure = { files: [], references: ["/cloud/refs/genomes"], digest };
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "file_online_only", "Online only.")), true);
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "file_online_only", "Online only.", disclosure)), true);
+  assert.equal(isOnlineOnlyRefusal(new ApiError(409, "reference_unconfirmed", "Unconfirmed.", disclosure)), true);
+  assert.equal(
+    isOnlineOnlyRefusal(new ApiError(409, "reference_unconfirmed", "Missing ref without disclosure.")),
+    false
+  );
+  assert.equal(isOnlineOnlyRefusal(new ApiError(400, "reference_unconfirmed", "Missing ref.", disclosure)), false);
+  assert.equal(isOnlineOnlyRefusal(new Error("generic")), false);
 });
 
 test("waitForRepairJob reports queued and running statuses via onStatus before resolving", async () => {

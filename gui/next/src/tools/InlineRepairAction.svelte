@@ -16,6 +16,7 @@
     inlineRepairLabel,
     inlineRepairQueuedMessage,
     isInPlaceRepair,
+    isOnlineOnlyRefusal,
     repairKey,
     repairOnlineOnlyFromEstimate,
     submitRepairOnce,
@@ -73,7 +74,7 @@
   const fallbackName = $derived(repair.path.split(/[/\\]/).at(-1) || repair.path);
   const isIndex = $derived(repair.op === "reads/index" || repair.op === "vcf/index");
   const displayedJobId = $derived(activeJobId || completedJobId);
-  const isActive = $derived(busy || watching || Boolean(activeJobId));
+  const isActive = $derived(busy || watching || Boolean(activeJobId) || Boolean(pendingOnlineOnly));
 
   $effect(() => {
     if (!onInteractionChange || !isActive) return;
@@ -101,7 +102,11 @@
   async function openOnlineOnly(online: RepairOnlineOnly) {
     pendingOnlineOnly = online;
     await tick();
-    if (!scope.signal.aborted && !onlineDialog?.open) onlineDialog?.showModal();
+    if (scope.signal.aborted) {
+      pendingOnlineOnly = undefined;
+      return;
+    }
+    if (!onlineDialog?.open) onlineDialog?.showModal();
   }
 
   async function watchRepair(id: string, forKey: string) {
@@ -162,7 +167,7 @@
     if (outcome.kind === "refused") {
       activeJobId = "";
       activeKey = "";
-      if (outcome.error instanceof ApiError && outcome.error.code === "file_online_only") {
+      if (isOnlineOnlyRefusal(outcome.error)) {
         const disclosed = outcome.error.onlineOnly;
         const online = disclosed
           ? {
@@ -346,6 +351,9 @@
       const approval = { digest: pendingOnlineOnly?.digest };
       pendingOnlineOnly = undefined;
       void runRepair(approval);
+    }}
+    onClose={() => {
+      pendingOnlineOnly = undefined;
     }}
   />
 {/if}

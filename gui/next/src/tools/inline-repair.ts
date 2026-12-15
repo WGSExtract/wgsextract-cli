@@ -77,6 +77,11 @@ export interface RepairOnlineOnly {
   changed?: boolean;
 }
 
+export function isOnlineOnlyRefusal(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  return error.code === "file_online_only" || (error.code === "reference_unconfirmed" && Boolean(error.onlineOnly));
+}
+
 export function repairOnlineOnlyFromEstimate(
   plan: Pick<Estimate, "diagnostics" | "online_only_digest" | "online_only_references">,
   fallbackName: string,
