@@ -210,7 +210,11 @@ def test_regions_step_builds_supervised_frequencies_pinned_to_the_base(
         pos_GRCh38=np.array([p for _, p in sites], dtype=np.int32),
     )
 
-    result = _run_build("regions", "--work", str(work), "--base", str(base))
+    # Keep one real script-subprocess build case so bootstrap and __main__ stay covered.
+    result = subprocess.run(
+        [sys.executable, str(BUILD), "regions", "--work", str(work), "--base", str(base)],
+        text=True, encoding="utf-8", capture_output=True, timeout=60,
+    )  # fmt: skip
     assert result.returncode == 0, result.stderr
     with np.load(work / NAME, allow_pickle=False) as data:
         p = data["P"].astype(float) / 65535

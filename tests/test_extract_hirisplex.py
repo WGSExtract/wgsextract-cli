@@ -9,29 +9,26 @@ import random
 import shutil
 import struct
 import subprocess
-import sys
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 import pytest
 
-from tests import server_preflight_helpers
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.prepared_data import cacheable_tool
-from tests.server_helpers import _serve, ensure_wgsextractd_binary
+from tests.server_helpers import _serve
 from tests.server_helpers import work as work
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_hirisplex as export
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray import raw_parse
 from wgsextract_cli.core.microarray.revisions import (
@@ -83,12 +80,15 @@ def _install_fast_samtools_header(monkeypatch: pytest.MonkeyPatch) -> None:
         **kwargs: Any,
     ) -> Any:
         exe = cmd[0] if cmd else None
+        env = kwargs.get("env")
         cwd = kwargs.get("cwd")
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         compatible_stdin = stdin in (None, subprocess.DEVNULL)
         if (
             isinstance(exe, str)
+            and isinstance(env, Mapping)
+            and isinstance(env.get("PATH"), str)
             and Path(exe).stem.lower() == "samtools"
             and len(cmd) == 4
             and str(cmd[1]) == "view"
@@ -97,12 +97,7 @@ def _install_fast_samtools_header(monkeypatch: pytest.MonkeyPatch) -> None:
             and compatible_stdin
         ):
             target = str(cmd[3])
-            env = kwargs.get("env")
-            path_env = (
-                env.get("PATH")
-                if isinstance(env, Mapping) and isinstance(env.get("PATH"), str)
-                else None
-            )
+            path_env = env["PATH"]
             try:
                 located = (
                     shutil.which(exe, path=path_env)
@@ -169,43 +164,12 @@ def _fast_htslib_queries(
     _install_fast_samtools_header(monkeypatch)
 
 
-@pytest.fixture(scope="module")
-def _shared_daemon_bin(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[Path]:
-    """Compile or locate wgsextractd once per pytest run across xdist workers."""
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "wgsextractd-bin")
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    cached_bin = cache_dir / binary_name
-    if not cached_bin.is_file():
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        with build_lock(str(cached_bin) + ".lock"):
-            if not cached_bin.is_file():
-                built = ensure_wgsextractd_binary()
-                staging = cache_dir / f"{binary_name}.{os.getpid()}.tmp"
-                shutil.copy2(built, staging)
-                os.replace(staging, cached_bin)
-    prev_env = os.environ.get("WGSE_DAEMON_BIN")
-    prev_cached = server_preflight_helpers._CACHED_DAEMON
-    os.environ["WGSE_DAEMON_BIN"] = str(cached_bin)
-    server_preflight_helpers._CACHED_DAEMON = cached_bin
-    try:
-        yield cached_bin
-    finally:
-        if prev_env is None:
-            os.environ.pop("WGSE_DAEMON_BIN", None)
-        else:
-            os.environ["WGSE_DAEMON_BIN"] = prev_env
-        server_preflight_helpers._CACHED_DAEMON = prev_cached
-
-
 def _rows(result):
     assert result.status == "ok", result.to_dict()
     (output,) = result.outputs
     assert output.role == "hirisplex_s_csv"
     with Path(output.path).open(newline="", encoding="ascii") as written:
-        rows = [row for row in csv.reader(written) if row]
-    header, values = rows
+        header, values = list(csv.reader(written))
     assert header == _EXPECTED_HEADER
     assert len(values) == 42
     assert values[0] == "sample"
@@ -288,9 +252,8 @@ def test_vcf_exports_all_41_on_each_assembly(tmp_path, build):
     "joint,selected", [(False, False), (True, True), (False, True)]
 )
 def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
-    tmp_path: Path, work: Path, _shared_daemon_bin: Path, joint: bool, selected: bool
+    tmp_path: Path, work: Path, joint: bool, selected: bool
 ) -> None:
-    del _shared_daemon_bin
     source = _vcf(work / "fixture.vcf", "hg38", joint=joint)
     lookup = f"/jobs?{urlencode({'source': str(source)})}"
     with _serve(tmp_path, [work], network="off") as http:

@@ -126,24 +126,22 @@ def _install_fast_bam_queries(monkeypatch: pytest.MonkeyPatch) -> None:
         **kwargs: Any,
     ) -> Any:
         exe = cmd[0] if cmd else None
+        env = kwargs.get("env")
         cwd = kwargs.get("cwd")
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         compatible_stdin = stdin in (None, subprocess.DEVNULL)
         if (
             isinstance(exe, str)
+            and isinstance(env, Mapping)
+            and isinstance(env.get("PATH"), str)
             and Path(exe).stem.lower() == "samtools"
             and len(cmd) >= 3
             and same_cwd
             and compatible_stdin
         ):
             cmd_list = [str(part) for part in cmd]
-            env = kwargs.get("env")
-            path_env = (
-                env.get("PATH")
-                if isinstance(env, Mapping) and isinstance(env.get("PATH"), str)
-                else None
-            )
+            path_env = env["PATH"]
             try:
                 located = (
                     shutil.which(exe, path=path_env)

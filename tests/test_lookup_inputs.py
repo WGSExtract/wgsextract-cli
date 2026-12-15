@@ -2,9 +2,7 @@
 
 import itertools
 import json
-import os
 import shutil
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlencode
@@ -12,42 +10,9 @@ from urllib.parse import urlencode
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests import server_preflight_helpers
-from tests.server_helpers import Client, Mcp, _serve, ensure_wgsextractd_binary
-from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.core.file_lock import build_lock
+from tests.server_helpers import Client, Mcp, _serve
 
 _WORK_SEQ = itertools.count(1)
-
-
-@pytest.fixture(scope="module")
-def _shared_daemon_bin(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[Path]:
-    """Compile or locate wgsextractd once per pytest run across xdist workers."""
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "wgsextractd-bin")
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    cached_bin = cache_dir / binary_name
-    if not cached_bin.is_file():
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        with build_lock(str(cached_bin) + ".lock"):
-            if not cached_bin.is_file():
-                built = ensure_wgsextractd_binary()
-                staging = cache_dir / f"{binary_name}.{os.getpid()}.tmp"
-                shutil.copy2(built, staging)
-                os.replace(staging, cached_bin)
-    prev_env = os.environ.get("WGSE_DAEMON_BIN")
-    prev_cached = server_preflight_helpers._CACHED_DAEMON
-    os.environ["WGSE_DAEMON_BIN"] = str(cached_bin)
-    server_preflight_helpers._CACHED_DAEMON = cached_bin
-    try:
-        yield cached_bin
-    finally:
-        if prev_env is None:
-            os.environ.pop("WGSE_DAEMON_BIN", None)
-        else:
-            os.environ["WGSE_DAEMON_BIN"] = prev_env
-        server_preflight_helpers._CACHED_DAEMON = prev_cached
 
 
 @pytest.fixture(scope="module")
@@ -60,10 +25,8 @@ def _lookup_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _lookup_http(
     tmp_path_factory: pytest.TempPathFactory,
     _lookup_root: Path,
-    _shared_daemon_bin: Path,
 ) -> Iterator[Client]:
     """Reuse one wgsextractd HTTP server across stateless lookup tests."""
-    del _shared_daemon_bin
     with _serve(
         tmp_path_factory.mktemp("lookup_inputs_http_state"), [_lookup_root]
     ) as http_client:
@@ -71,9 +34,8 @@ def _lookup_http(
 
 
 @pytest.fixture(scope="module")
-def _lookup_mcp(_lookup_root: Path, _shared_daemon_bin: Path) -> Iterator[Mcp]:
+def _lookup_mcp(_lookup_root: Path) -> Iterator[Mcp]:
     """Reuse one read-only MCP server across stateless lookup tests."""
-    del _shared_daemon_bin
     mcp = Mcp("--allow", str(_lookup_root))
     try:
         yield mcp
@@ -82,11 +44,14 @@ def _lookup_mcp(_lookup_root: Path, _shared_daemon_bin: Path) -> Iterator[Mcp]:
 
 
 @pytest.fixture
-def lookup_work(_lookup_root: Path) -> Path:
+def lookup_work(_lookup_root: Path) -> Iterator[Path]:
     """Per-test isolated directory inside the shared allowed root."""
     folder = _lookup_root / f"case-{next(_WORK_SEQ)}"
     folder.mkdir()
-    return folder
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_929_optional_lookup_fields_are_omittable_not_nullable(
