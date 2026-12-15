@@ -520,7 +520,7 @@ def _restore_staged_vcf_sample(
     }:
         return
     sample_file = work_dir / "archive_sample.txt"
-    sample_file.write_text(f"{archive_input}\n", encoding="utf-8")
+    sample_file.write_text(f"{archive_input}\n", encoding="utf-8", newline="\n")
     reheadered = str(work_dir / "reheadered_mt.vcf.gz")
     run_command(
         ["bcftools", "reheader", "-s", str(sample_file), "-o", reheadered, vcf_path]
