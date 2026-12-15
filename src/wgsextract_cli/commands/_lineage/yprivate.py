@@ -10,6 +10,7 @@ errors pass such filters too.
 import csv
 import re
 import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,10 @@ from wgsextract_cli.core.vcf_samples import (
     header_samples,
     sample_file_args,
     vcf_sample_index,
+)
+from wgsextract_cli.core.working_copies import (
+    min_max_regions,
+    working_alignment_slice,
 )
 from wgsextract_cli.core.y_contigs import primary_y
 from wgsextract_cli.core.y_lineage_gate import (
@@ -618,7 +623,33 @@ def run_y_private(params: YPrivateParams) -> None:
             select_dfasta_y_calls(input_file, ref, chr_y, intervals, calls_path)
         else:
             assert ref is not None
-            _call_alignment(params, input_file, ref, bed, calls_path, work)
+            slice_regions = (
+                min_max_regions(
+                    [
+                        *((chr_y, start + 1) for start, _ in intervals),
+                        *((chr_y, end) for _, end in intervals),
+                    ],
+                    padding=1000,
+                    lengths=contigs,
+                )
+                if intervals
+                else [chr_y]
+            )
+            with ExitStack() as copies:
+                reads = working_alignment_slice(
+                    copies,
+                    input_file,
+                    slice_regions,
+                    reference=ref,
+                    access="sampled",
+                    lengths=contigs,
+                    disk=[
+                        (str(work), 32 * 1024 * 1024),
+                        (str(result_dir), 8 * 1024 * 1024),
+                    ],
+                    indexed=True,
+                )
+                _call_alignment(params, reads, ref, bed, calls_path, work)
         header, calls = _read_calls(calls_path)
 
         positions = {call.pos for call in calls}

@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -31,6 +32,10 @@ from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import VCF_SUFFIXES, is_vcf_path
+from wgsextract_cli.core.working_copies import (
+    min_max_regions,
+    working_alignment_slice,
+)
 
 from .data import file_sha256, manifest
 from .markers import (
@@ -100,21 +105,41 @@ def _alignment_calls(
         newline="\n",
     )
     pileup = work / "chrY.pileup"
-    command = [
-        "samtools",
-        "mpileup",
-        "-l",
-        str(bed),
-        "-r",
-        name,
-        f"-ABQ{quality}q1",
-        "-B",
-    ]
-    if reference and path.suffix.lower() == ".cram":
-        command += ["-f", str(reference)]
-    command.append(str(path))
-    with pileup.open("w", encoding="utf-8", newline="\n") as stream:
-        run_command(command, stdout=stream)
+    slice_regions = (
+        min_max_regions(
+            [(name, pos) for pos in positions], padding=1000, lengths=lengths
+        )
+        if positions
+        else [name]
+    )
+    with ExitStack() as copies:
+        staged_reads = Path(
+            working_alignment_slice(
+                copies,
+                str(path),
+                slice_regions,
+                reference=str(reference) if reference else None,
+                access="sampled",
+                lengths=lengths,
+                disk=[(str(work), 32 * 1024 * 1024)],
+                indexed=True,
+            )
+        )
+        command = [
+            "samtools",
+            "mpileup",
+            "-l",
+            str(bed),
+            "-r",
+            name,
+            f"-ABQ{quality}q1",
+            "-B",
+        ]
+        if reference and staged_reads.suffix.lower() == ".cram":
+            command += ["-f", str(reference)]
+        command.append(str(staged_reads))
+        with pileup.open("w", encoding="utf-8", newline="\n") as stream:
+            run_command(command, stdout=stream)
     calls = {}
     with pileup.open(encoding="utf-8") as stream:
         for line in stream:

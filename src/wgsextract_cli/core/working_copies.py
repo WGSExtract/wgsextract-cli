@@ -9,10 +9,12 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
+import tempfile
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -58,7 +60,11 @@ _AUTO_PATTERNS: frozenset[AccessPattern] = frozenset(
 # The paired 10% benchmark gave opposite signs for calling-only savings.
 # Without a defensible partial-scope break-even, require the full input.
 _AUTO_MIN_SCOPE = 1.0
+# Above this fraction of the genome, extracting a disposable slice re-encodes
+# too much of the input and a reusable full working copy is preferred instead.
+_SLICE_MAX_SCOPE = 0.15
 _GIB = 1024**3
+_MIB = 1024**2
 _KEY = re.compile(r"[a-f0-9]{64}")
 _PIN = re.compile(
     r"(?P<nonce>[a-f0-9]{32})(?:-(?P<job>[a-f0-9]+-[a-f0-9]+))?-(?P<reserve>\d+)"
@@ -758,3 +764,359 @@ def working_copy_caches() -> Iterator[WorkingCopyCache]:
         cache = WorkingCopyCache(base, policy)
         if _regular_directory(cache.root) and drive_speed(base) == "fast":
             yield cache
+
+
+def slow_source(source: str | Path) -> bool:
+    """Whether ``source`` sits on storage classified as slow (e.g. HDD or network)."""
+    text = str(source)
+    if is_url(text):
+        return False
+    try:
+        resolved = absolute_path(text).resolve(strict=True)
+    except OSError:
+        return False
+    return drive_speed(resolved) == "slow"
+
+
+def min_max_regions(
+    sites: Iterable[tuple[str, int]],
+    *,
+    padding: int = 0,
+    lengths: Mapping[str, int] | None = None,
+) -> list[str]:
+    """Build one 1-based inclusive ``contig:min-max`` span per contig."""
+    pad = max(0, int(padding))
+    bounds: dict[str, list[int]] = {}
+    for contig, pos in sites:
+        position = int(pos)
+        if contig not in bounds:
+            bounds[contig] = [position, position]
+        else:
+            span = bounds[contig]
+            if position < span[0]:
+                span[0] = position
+            if position > span[1]:
+                span[1] = position
+    regions: list[str] = []
+    for contig, (lo, hi) in bounds.items():
+        start = max(1, lo - pad)
+        end = hi + pad
+        if lengths is not None and (length := lengths.get(contig)):
+            end = min(length, end)
+            start = min(start, end)
+        regions.append(f"{contig}:{start}-{end}")
+    return regions
+
+
+def _parse_region_span(
+    region: str, lengths: Mapping[str, int]
+) -> tuple[str, int, int] | None:
+    if region in lengths:
+        length = lengths[region]
+        return (region, 0, length) if length > 0 else None
+    contig, sep, coords = region.rpartition(":")
+    if not sep or contig not in lengths:
+        return None
+    length = lengths[contig]
+    if length <= 0:
+        return None
+    start_text, dash, end_text = coords.partition("-")
+    if not start_text.isdigit():
+        return None
+    start = max(0, int(start_text) - 1)
+    if not dash:
+        end = min(length, start + 1)
+    elif not end_text:
+        end = length
+    elif end_text.isdigit():
+        end = min(length, int(end_text))
+    else:
+        return None
+    return (contig, start, end) if end > start else None
+
+
+def regions_scope_fraction(
+    regions: Sequence[str], lengths: Mapping[str, int]
+) -> float | None:
+    """Fraction of the alignment's total contig length spanned by ``regions``."""
+    total = sum(length for length in lengths.values() if length > 0)
+    if total <= 0 or not regions:
+        return None
+    by_contig: dict[str, list[tuple[int, int]]] = {}
+    for region in regions:
+        parsed = _parse_region_span(region, lengths)
+        if parsed is None:
+            return None
+        contig, start, end = parsed
+        by_contig.setdefault(contig, []).append((start, end))
+    covered = 0
+    for intervals in by_contig.values():
+        intervals.sort()
+        cur_start, cur_end = intervals[0]
+        for start, end in intervals[1:]:
+            if start <= cur_end:
+                cur_end = max(cur_end, end)
+            else:
+                covered += cur_end - cur_start
+                cur_start, cur_end = start, end
+        covered += cur_end - cur_start
+    return min(1.0, covered / total)
+
+
+def _reuse_existing_working_path(
+    stack: ExitStack,
+    files: tuple[Path, ...],
+    policy: StorageSettings,
+    *,
+    disk: DiskNeeds,
+    pools: SpacePools,
+    input_pools: set[str],
+) -> str | None:
+    for base in _directory_candidates(policy):
+        base = base.resolve()
+        cache = WorkingCopyCache(base, policy)
+        if not cache.root.is_dir():
+            continue
+        key = pools.key(cache.root)
+        if key in input_pools or drive_speed(base) != "fast":
+            continue
+        reserve = _reserve(pools, key, disk)
+        if reserve is None:
+            continue
+        try:
+            acquired = cache.acquire(
+                stack, files, reserve, allow_create=False, pools=pools
+            )
+        except _AdmissionRefused:
+            continue
+        if acquired is not None:
+            return str(acquired)
+    return None
+
+
+def _slice_budget_estimate(source_size: int, scope_fraction: float | None) -> int:
+    # A BAM slice can be ~1.5-2x larger than CRAM or hit a denser contig (e.g. chrM).
+    if scope_fraction is not None:
+        scaled = int(source_size * min(1.0, max(0.0, scope_fraction) * 2.0))
+        return min(max(source_size, 16 * _MIB), max(16 * _MIB, scaled))
+    return min(source_size, max(64 * _MIB, source_size // 10))
+
+
+def _slice_fits_budget(
+    base: Path,
+    policy: StorageSettings,
+    estimated_bytes: int,
+    reserve: int,
+) -> bool:
+    cap = policy.working_copy_max_size * _GIB
+    if estimated_bytes > cap:
+        return False
+    headroom = (
+        max(_GIB, (estimated_bytes + reserve + 9) // 10)
+        if policy.working_copies == "auto"
+        else 0
+    )
+    active_claims = 0
+    cache = WorkingCopyCache(base, policy)
+    if _regular_directory(cache.root):
+        try:
+            with cache._locked(create=False, cancel=True) as exists:
+                if exists:
+                    claims = cache._contents().claims
+                    active_claims = claims.in_flight + sum(claims.reservations.values())
+        except (OSError, ValueError):
+            pass
+    try:
+        free = shutil.disk_usage(base).free
+    except OSError:
+        return False
+    return free >= estimated_bytes + reserve + headroom + active_claims
+
+
+def _extract_slice_to_ssd(
+    stack: ExitStack,
+    source_path: Path,
+    kind: Literal["bam", "cram"],
+    regions: Sequence[str],
+    *,
+    base: Path,
+    reference: str | None,
+    indexed: bool,
+    threads: int,
+    lengths: Mapping[str, int] | None,
+) -> str | None:
+    from wgsextract_cli.core.utils import run_command
+
+    checkpoint()
+    base.mkdir(parents=True, exist_ok=True)
+    slice_stack = ExitStack()
+    try:
+        slice_dir = Path(
+            slice_stack.enter_context(
+                tempfile.TemporaryDirectory(dir=base, prefix=".wgse-slice-")
+            )
+        )
+        out_bam = slice_dir / f"{source_path.stem}.slice.bam"
+        cmd = ["samtools", "view", "-M", "-O", "bam,level=1"]
+        if threads > 1:
+            cmd += ["-@", str(threads)]
+        if kind == "cram" and reference:
+            cmd += ["-T", str(reference)]
+        cmd += ["-o", str(out_bam)]
+        bed_rows: list[tuple[str, int, int]] | None = None
+        if len(regions) > 16 and lengths:
+            parsed = [_parse_region_span(region, lengths) for region in regions]
+            if all(item is not None for item in parsed):
+                bed_rows = [item for item in parsed if item is not None]
+        if bed_rows is not None:
+            bed = slice_dir / "slice.bed"
+            bed.write_text(
+                "".join(f"{c}\t{s}\t{e}\n" for c, s, e in bed_rows),
+                encoding="utf-8",
+                newline="\n",
+            )
+            cmd += ["-L", str(bed), str(source_path)]
+        else:
+            cmd += [str(source_path), *regions]
+        report(
+            "working_copy",
+            f"Extracting temporary SSD slice of {source_path.name} "
+            f"({len(regions)} region{'s' if len(regions) != 1 else ''}).",
+        )
+        run_command(cmd, capture_output=True)
+        checkpoint()
+        if indexed:
+            index_cmd = ["samtools", "index"]
+            if threads > 1:
+                index_cmd += ["-@", str(threads)]
+            index_cmd.append(str(out_bam))
+            run_command(index_cmd, capture_output=True)
+        slice_size = out_bam.stat().st_size
+        message = (
+            f"Temporary SSD slice ready: {source_path.name} "
+            f"({slice_size / _MIB:.3g} MiB across {len(regions)} "
+            f"region{'s' if len(regions) != 1 else ''}); removed when this job ends."
+        )
+        logging.info("%s", message)
+        report("working_copy", message)
+    except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
+        slice_stack.close()
+        logging.debug("Temporary SSD slice skipped: %s", error)
+        return None
+    except BaseException:
+        slice_stack.close()
+        raise
+    stack.push(slice_stack)
+    return str(out_bam)
+
+
+def working_alignment_slice(
+    stack: ExitStack,
+    source: str,
+    regions: Sequence[str],
+    *,
+    reference: str | None = None,
+    access: AccessPattern = "sampled",
+    scope_fraction: float | None = None,
+    disk: DiskNeeds = (),
+    indexed: bool = True,
+    threads: int = 1,
+    lengths: Mapping[str, int] | None = None,
+) -> str:
+    """Stage targeted alignment regions on fast SSD using a 3-tier strategy:
+
+    1. Reuse an already-cached full working copy on SSD if present (0 copy cost).
+    2. For narrow regional scopes (<= 15% of genome, e.g. ``chrY``, ``chrM``, or
+       bounded ``min..max`` marker intervals) from a slow source, extract a
+       disposable indexed BAM slice onto SSD temp and delete it when ``stack``
+       closes, respecting ``working_copy_max_size`` and free-space headroom.
+    3. For wider/whole-genome scopes (> 15%), delegate to ``working_alignment``
+       so the full file is cached once in the reusable working-copy pool.
+    """
+    suffix = Path(source).suffix.casefold()
+    if suffix not in {".bam", ".cram"}:
+        return source
+    policy = working_copy_policy()
+    if (
+        policy.working_copies == "never"
+        or not policy.working_copy_max_size
+        or is_url(source)
+    ):
+        return source
+    kind: Literal["bam", "cram"] = "cram" if suffix == ".cram" else "bam"
+    try:
+        path = absolute_path(source)
+        if not read_scope.may_follow(path) or not path.is_file():
+            return source
+        files = _files(path, kind)
+        if not files or (indexed and len(files) < 2):
+            return source
+        pools = SpacePools()
+        input_pools = {pools.key(file) for file in files}
+        reused = _reuse_existing_working_path(
+            stack,
+            files,
+            policy,
+            disk=disk,
+            pools=pools,
+            input_pools=input_pools,
+        )
+        if reused is not None:
+            return reused
+        effective_scope = (
+            scope_fraction
+            if scope_fraction is not None
+            else (regions_scope_fraction(regions, lengths) if lengths else None)
+        )
+        if not regions or (
+            effective_scope is not None and effective_scope > _SLICE_MAX_SCOPE
+        ):
+            return working_alignment(
+                stack,
+                source,
+                access=access,
+                scope_fraction=effective_scope,
+                disk=disk,
+                indexed=indexed,
+            )
+        if kind == "cram" and not reference:
+            return source
+        if (
+            policy.working_copies == "auto"
+            and drive_speed(path.resolve(strict=True)) != "slow"
+        ):
+            return source
+        estimated = _slice_budget_estimate(path.stat().st_size, effective_scope)
+        checked_pools: set[str] = set()
+        for base in _directory_candidates(policy):
+            base = base.resolve()
+            key = pools.key(base)
+            if (
+                key in input_pools
+                or key in checked_pools
+                or drive_speed(base) != "fast"
+            ):
+                continue
+            reserve = _reserve(pools, key, disk)
+            if reserve is None:
+                continue
+            if not _slice_fits_budget(base, policy, estimated, reserve):
+                checked_pools.add(key)
+                continue
+            extracted = _extract_slice_to_ssd(
+                stack,
+                path,
+                kind,
+                regions,
+                base=base,
+                reference=reference,
+                indexed=indexed,
+                threads=max(1, int(threads)),
+                lengths=lengths,
+            )
+            if extracted is not None:
+                return extracted
+            checked_pools.add(key)
+    except (OSError, WGSExtractError, ValueError) as error:
+        logging.debug("Working alignment slice skipped: %s", error)
+    return source

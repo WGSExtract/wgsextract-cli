@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,44 @@ from xml.parsers.expat import ExpatError
 from wgsextract_cli.core.storage_placement import StorageInspector
 
 DriveSpeed = Literal["fast", "slow", "unknown"]
+_ZFS_AUX_SECTIONS = frozenset({"logs", "cache", "spares", "special", "dedup"})
+
+
+def _zpool_binary() -> str:
+    if found := shutil.which("zpool"):
+        return found
+    for candidate in ("/usr/sbin/zpool", "/sbin/zpool"):
+        if Path(candidate).is_file():
+            return candidate
+    return "zpool"
+
+
+def _zfs_data_devices(status: str) -> list[str]:
+    """Return block device paths of a ZFS pool's primary data vdevs.
+
+    Auxiliary sections (``logs``, ``cache``, ``spares``, ``special``, ``dedup``)
+    do not hold primary data payloads and are excluded so an SSD pool with an
+    HDD spare or an HDD pool with an SSD cache/log vdev is classified by its
+    data vdevs.
+    """
+    devices: list[str] = []
+    in_config = False
+    for line in status.splitlines():
+        stripped = line.strip()
+        if not in_config:
+            if stripped == "config:":
+                in_config = True
+            continue
+        if not stripped:
+            continue
+        if stripped.startswith("errors:"):
+            break
+        first = stripped.split(None, 1)[0]
+        if first in _ZFS_AUX_SECTIONS:
+            break
+        if first.startswith("/dev/"):
+            devices.append(first)
+    return devices
 
 
 def command_bytes(*argv: str) -> bytes:
@@ -45,8 +84,10 @@ def _linux_speed(path: Path) -> DriveSpeed:
     device, filesystem = fields
     if filesystem == "zfs":
         pool = device.split("/", 1)[0]
-        status = command_bytes("zpool", "status", "-LP", pool).decode(errors="replace")
-        devices = re.findall(r"^\s+(/dev/\S+)\s", status, re.MULTILINE)
+        status = command_bytes(_zpool_binary(), "status", "-LP", pool).decode(
+            errors="replace"
+        )
+        devices = _zfs_data_devices(status)
     else:
         devices = [device.split("[", 1)[0]] if device.startswith("/dev/") else []
     speeds: list[DriveSpeed] = []
