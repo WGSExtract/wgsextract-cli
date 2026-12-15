@@ -503,3 +503,48 @@ def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
     (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(b"chain")
     assert blocked(kit) == []
     assert blocked(lift) == []
+
+
+def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> None:
+    from wgsextract_cli.server.job_rerun_plan import public_download_plan
+    from wgsextract_cli.server.operation_specs import find_spec
+    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    guard = PathGuard([library])
+
+    aadr_plan = public_download_plan(
+        params_from_json(find_spec("ref/aadr"), {"ref": str(library)}), guard
+    )
+    assert set(aadr_plan["origins"]) == {
+        "https://dataverse.harvard.edu",
+        "https://dvn-cloud-iqss.s3.amazonaws.com",
+        "https://dvn-cloud.s3.amazonaws.com",
+    }
+
+    pharmgkb_plan = public_download_plan(
+        params_from_json(find_spec("ref/pharmgkb"), {"ref": str(library)}), guard
+    )
+    assert set(pharmgkb_plan["origins"]) == {
+        "https://api.clinpgx.org",
+        "https://s3.pgkb.org",
+    }
+
+    bootstrap_plan = public_download_plan(
+        params_from_json(find_spec("ref/bootstrap"), {"ref": str(library)}), guard
+    )
+    assert set(bootstrap_plan["origins"]) == {
+        "https://github.com",
+        "https://api.github.com",
+        "https://release-assets.githubusercontent.com",
+        "https://objects.githubusercontent.com",
+    }
+
+    regulatory_plan = public_download_plan(
+        params_from_json(
+            find_spec("ref/regulatory"), {"ref": str(library), "download": True}
+        ),
+        guard,
+    )
+    assert regulatory_plan["origins"] == ["https://downloads.wenglab.org"]
