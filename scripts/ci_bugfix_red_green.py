@@ -721,8 +721,10 @@ def _python_has_xdist(python_executable: str) -> bool:
     """Return whether `python_executable` can import the `pytest-xdist` plugin."""
     if python_executable == sys.executable:
         try:
-            for module_name in _XDIST_MODULES:
-                importlib.import_module(module_name)
+            importlib.import_module("xdist")
+            importlib.import_module("xdist.plugin")
+            importlib.import_module("xdist.newhooks")
+            importlib.import_module("execnet")
         except Exception:
             return False
         return True

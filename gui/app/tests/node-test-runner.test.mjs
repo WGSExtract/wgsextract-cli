@@ -7,7 +7,7 @@ import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-describe("run-node-tests", { concurrency: true }, () => {
+describe("run-node-tests", () => {
     test("#1775 preserves the failing test's details after verbose output when stdout is piped", async (t) => {
         const root = await mkdtemp(path.join(tmpdir(), "gui-test-output-"));
         t.after(() => rm(root, { recursive: true, force: true }));

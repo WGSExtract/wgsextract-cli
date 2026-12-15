@@ -8,6 +8,8 @@ from pathlib import Path
 
 from scripts.ci_test_dependencies import PACKAGED_ASSET_READERS
 
+REPOSITORY_GUARD = True
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
