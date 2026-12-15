@@ -39,9 +39,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+import psutil
+
 Side = Literal["A", "B"]
 
 _TERM_GRACE_SECONDS = 2.0
+_KILL_GRACE_SECONDS = 5.0
+_MAX_POSIX_PID = 0x7FFFFFFF
 
 # Executed inside `agent-coord run -- ...` so lease queue wait time is excluded
 # from the reported wall-clock duration.
@@ -156,6 +160,33 @@ def _parse_env(entries: list[str]) -> dict[str, str]:
     return env
 
 
+def _posix_group_descendants(pgid: int) -> dict[int, psutil.Process]:
+    """Snapshot non-leader processes currently in POSIX process group ``pgid``."""
+    descendants: dict[int, psutil.Process] = {}
+    if sys.platform != "win32":
+        for pid in psutil.pids():
+            if pid <= 1 or pid == pgid:
+                continue
+            try:
+                if os.getpgid(pid) == pgid:
+                    descendants[pid] = psutil.Process(pid)
+            except (OSError, psutil.Error):
+                continue
+    return descendants
+
+
+def _descendant_is_alive(descendant: psutil.Process) -> bool:
+    """Return True while ``descendant`` is running (absent or zombie is dead)."""
+    try:
+        return bool(
+            descendant.is_running() and descendant.status() != psutil.STATUS_ZOMBIE
+        )
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+
+
 def _terminate_process_tree(
     proc: subprocess.Popen[str], *, grace_seconds: float | None = None
 ) -> None:
@@ -178,6 +209,14 @@ def _terminate_process_tree(
                     pass
         else:
             pgid = proc.pid
+            if type(pgid) is not int or not (1 < pgid <= _MAX_POSIX_PID):
+                raise ValueError(
+                    f"Refusing to signal invalid POSIX process group id: {pgid!r}"
+                )
+            # Capture group members before signalling: on macOS, killpg(pgid, 0)
+            # can return EPERM or stop reporting an orphaned group before a
+            # dying descendant transitions to zombie or disappears.
+            descendants = _posix_group_descendants(pgid)
             try:
                 os.killpg(pgid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
@@ -185,31 +224,67 @@ def _terminate_process_tree(
             deadline = time.monotonic() + grace
             try:
                 while time.monotonic() < deadline:
-                    if proc.poll() is not None:
+                    descendants = {
+                        pid: child
+                        for pid, child in descendants.items()
+                        if _descendant_is_alive(child)
+                    }
+                    if proc.poll() is not None and not descendants:
                         try:
                             os.killpg(pgid, 0)
-                        except (ProcessLookupError, PermissionError):
+                        except ProcessLookupError:
                             break
+                        except PermissionError:
+                            pass
                     time.sleep(0.025)
             finally:
-                needs_kill = proc.poll() is None
+                descendants = {
+                    pid: child
+                    for pid, child in descendants.items()
+                    if _descendant_is_alive(child)
+                }
+                for pid, child in _posix_group_descendants(pgid).items():
+                    descendants.setdefault(pid, child)
+                needs_kill = proc.poll() is None or bool(descendants)
                 if not needs_kill:
                     try:
                         os.killpg(pgid, 0)
                         needs_kill = True
-                    except (ProcessLookupError, PermissionError):
+                    except ProcessLookupError:
                         needs_kill = False
+                    except PermissionError:
+                        needs_kill = True
                 if needs_kill:
+                    kill_failed = False
                     try:
                         os.killpg(pgid, signal.SIGKILL)
                     except (ProcessLookupError, PermissionError):
+                        kill_failed = True
+                    if kill_failed:
+                        for child in descendants.values():
+                            try:
+                                child.kill()
+                            except psutil.Error:
+                                pass
+                    kill_deadline = time.monotonic() + _KILL_GRACE_SECONDS
+                    # Reap the group leader first so a zombie leader owned by
+                    # this process does not keep killpg(pgid, 0) succeeding.
+                    try:
+                        proc.wait(timeout=max(0.0, kill_deadline - time.monotonic()))
+                    except subprocess.TimeoutExpired:
                         pass
-                    kill_deadline = time.monotonic() + 2.0
                     while time.monotonic() < kill_deadline:
-                        try:
-                            os.killpg(pgid, 0)
-                        except (ProcessLookupError, PermissionError):
-                            break
+                        proc.poll()
+                        descendants = {
+                            pid: child
+                            for pid, child in descendants.items()
+                            if _descendant_is_alive(child)
+                        }
+                        if not descendants and proc.returncode is not None:
+                            try:
+                                os.killpg(pgid, 0)
+                            except (ProcessLookupError, PermissionError):
+                                break
                         time.sleep(0.01)
     finally:
         for stream in (proc.stdout, proc.stderr):
