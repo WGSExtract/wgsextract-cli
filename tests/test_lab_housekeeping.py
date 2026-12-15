@@ -5,7 +5,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,33 +21,113 @@ posix_only = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def hk(tmp_path, monkeypatch):
-    """housekeeping.py as run from a checkout in tmp_path, so its lab is that
-    checkout's out/installlab, on a host with none of the tools it manages
-    (Tart, Docker, Pixi, Homebrew) and no running QEMU: only `bin` is on PATH,
-    and its `ps` lists ``bin/ps.txt``."""
-    script = tmp_path / "repo" / "scripts" / "installlab" / "housekeeping.py"
+@pytest.fixture(scope="module")
+def _hk_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Any, Path, Path, Path]]:
+    root = tmp_path_factory.mktemp("hk-template")
+    script = root / "repo" / "scripts" / "installlab" / "housekeeping.py"
     script.parent.mkdir(parents=True)
-    shutil.copy(LAB_SCRIPTS / "housekeeping.py", script)
+    shutil.copy2(LAB_SCRIPTS / "housekeeping.py", script)
     if GIT:  # its own repository, even where tmp_path is inside another
         subprocess.run([GIT, "init", "-q", str(script.parents[2])], check=True)
     spec = importlib.util.spec_from_file_location("housekeeping", script)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
+    saved = sys.modules.get("housekeeping")
+    sys.modules["housekeeping"] = module
+    try:
+        spec.loader.exec_module(module)
+        assert module.LAB == root / "repo" / "out" / "installlab"
+        bindir = root / "bin"
+        fake_ps = python_tool(
+            bindir, "ps", f"print(open({str(bindir / 'ps.txt')!r}).read())"
+        )
+        # Shadows the OrbStack fallback, so a developer's daemon is never reached.
+        fake_docker = python_tool(bindir, "docker", "import sys; sys.exit(1)")
+        yield module, bindir, fake_ps.resolve(), fake_docker.resolve()
+    finally:
+        if saved is None:
+            sys.modules.pop("housekeeping", None)
+        else:
+            sys.modules["housekeeping"] = saved
+
+
+@pytest.fixture
+def hk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _hk_template: tuple[Any, Path, Path, Path],
+) -> Any:
+    """housekeeping.py as run from a checkout in tmp_path, so its lab is that
+    checkout's out/installlab, on a host with none of the tools it manages
+    (Tart, Docker, Pixi, Homebrew) and no running QEMU: only `bin` is on PATH,
+    and its `ps` lists ``bin/ps.txt``."""
+    module, bindir, fake_ps, fake_docker = _hk_template
+    repo = tmp_path / "repo"
+    lab = repo / "out" / "installlab"
+    win_dirs = (lab / "windows", lab / "windows-x64")
     monkeypatch.setitem(sys.modules, "housekeeping", module)
-    spec.loader.exec_module(module)
-    assert module.LAB == tmp_path / "repo" / "out" / "installlab"
-    module.WIN = module.WIN_DIRS[0]  # the ARM64 images, which most tests use
-    bindir = tmp_path / "bin"
-    python_tool(bindir, "ps", f"print(open({str(bindir / 'ps.txt')!r}).read())")
-    (bindir / "ps.txt").write_text("", encoding="utf-8")
-    # Shadows the OrbStack fallback, so a developer's daemon is never reached.
-    python_tool(bindir, "docker", "import sys; sys.exit(1)")
-    module.ps_lines = bindir / "ps.txt"
+    monkeypatch.setattr(module, "REPO", repo)
+    monkeypatch.setattr(module, "LAB", lab)
+    monkeypatch.setattr(module, "WIN_DIRS", win_dirs)
+    monkeypatch.setattr(
+        module, "WIN", win_dirs[0], raising=False
+    )  # the ARM64 images, which most tests use
+    monkeypatch.setattr(module, "LEDGER", lab / "last-used.json")
+    ps_lines = tmp_path / "ps.txt"
+    ps_lines.write_text("", encoding="utf-8")
+    monkeypatch.setattr(module, "ps_lines", ps_lines, raising=False)
     monkeypatch.setenv("PATH", str(bindir))
     (tmp_path / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+
+    real_run = module.subprocess.run
+
+    def _run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        if (
+            not args
+            and not kwargs.get("shell")
+            and not kwargs.get("check")
+            and kwargs.get("input") is None
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and isinstance(cmd, (list, tuple))
+            and cmd
+            and isinstance(cmd[0], str)
+        ):
+            env = kwargs.get("env")
+            if env is None or isinstance(env, Mapping):
+                executable = cmd[0]
+                path_env = (
+                    env.get("PATH") if env is not None else os.environ.get("PATH")
+                )
+                located = (
+                    executable
+                    if os.path.isabs(executable)
+                    or os.sep in executable
+                    or (os.altsep and os.altsep in executable)
+                    else shutil.which(executable, path=path_env)
+                )
+                if located is not None:
+                    try:
+                        resolved = Path(located).resolve()
+                    except OSError:
+                        resolved = None
+                    if resolved == fake_docker:
+                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        empty: str | bytes = "" if text_mode else b""
+                        return subprocess.CompletedProcess(cmd, 1, empty, empty)
+                    if resolved == fake_ps:
+                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        content = ps_lines.read_text(encoding="utf-8") + "\n"
+                        out: str | bytes = (
+                            content if text_mode else content.encode("utf-8")
+                        )
+                        err: str | bytes = "" if text_mode else b""
+                        return subprocess.CompletedProcess(cmd, 0, out, err)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(module.subprocess, "run", _run)
     return module
 
 
