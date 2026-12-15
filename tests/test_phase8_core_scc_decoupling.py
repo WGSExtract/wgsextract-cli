@@ -6,7 +6,6 @@ import argparse
 import json
 import subprocess
 import sys
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -177,74 +176,84 @@ def test_2606_p8_context_executor_cancel_honors_live_process_registry_patch(
     assert events == [("cancel", scope), ("accept_new", scope)]
 
 
-def test_2606_p8_context_executor_cancels_child_spawned_during_cold_import_join(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """P0 regression: worker imports process_registry, spawns a child, and exits
-    during worker.join(); the final post-join cancel pass must terminate it."""
-    from wgsextract_cli.core import _context_executor, execution_context
+def test_2606_p8_context_executor_cancels_child_spawned_during_cold_import_join() -> (
+    None
+):
+    """P0 regression: in a fresh process where process_registry is genuinely
+    unimported, a worker imports process_registry, spawns a child, and exits
+    during worker.join(); the final post-join cancel pass must terminate it
+    without leaking re-imported modules or atexit hooks into the pytest worker."""
+    script = """
+import sys
+import threading
+from wgsextract_cli.core import _context_executor, execution_context
 
-    reg_key = PKG_PREFIX + "core.process_registry"
-    saved_module = sys.modules.get(reg_key)
-    scope = object()
-    worker_started = threading.Event()
-    allow_spawn = threading.Event()
-    worker_spawned = threading.Event()
-    spawned: list[subprocess.Popen[bytes]] = []
+reg_key = "wgsextract_cli.core.process_registry"
+assert reg_key not in sys.modules, "expected process_registry cold before join"
 
-    def task() -> None:
-        worker_started.set()
-        assert allow_spawn.wait(timeout=5)
-        import wgsextract_cli.core.process_registry as reg_mod
+scope = object()
+worker_started = threading.Event()
+allow_spawn = threading.Event()
+worker_spawned = threading.Event()
+spawned = []
 
-        assert reg_key in sys.modules
-        proc = reg_mod.proc_registry.spawn(
-            "p8-cold-import",
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-        )
-        spawned.append(proc)
-        worker_spawned.set()
+def task():
+    worker_started.set()
+    assert allow_spawn.wait(timeout=5)
+    import wgsextract_cli.core.process_registry as reg_mod
 
-    pool = _context_executor.ContextThreadPoolExecutor(max_workers=1)
-    try:
-        with execution_context.bound(process_scope=scope):
-            pool.submit(task)
-        assert worker_started.wait(timeout=5)
+    assert reg_key in sys.modules
+    proc = reg_mod.proc_registry.spawn(
+        "p8-cold-import",
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+    )
+    spawned.append(proc)
+    worker_spawned.set()
 
-        # Hide process_registry before _cancel_and_join polls so both the entry
-        # poll and loop-top poll see it absent, then release the worker inside
-        # worker.join() so it imports process_registry, spawns, and exits
-        # before worker.join() returns.
-        monkeypatch.delitem(sys.modules, reg_key, raising=False)
-        worker = next(iter(pool._threads))
-        real_join = worker.join
-        released = False
+pool = _context_executor.ContextThreadPoolExecutor(max_workers=1)
+try:
+    with execution_context.bound(process_scope=scope):
+        pool.submit(task)
+    assert worker_started.wait(timeout=5)
+    assert reg_key not in sys.modules
 
-        def synchronized_join(timeout: float | None = None) -> None:
-            nonlocal released
-            if not released:
-                released = True
-                allow_spawn.set()
-                assert worker_spawned.wait(timeout=5)
-                real_join(timeout=5)
-                return
-            real_join(timeout=timeout)
+    worker = next(iter(pool._threads))
+    real_join = worker.join
+    released = False
 
-        monkeypatch.setattr(worker, "join", synchronized_join)
-        pool._cancel_and_join(scope)
+    def synchronized_join(timeout=None):
+        global released
+        if not released:
+            released = True
+            allow_spawn.set()
+            assert worker_spawned.wait(timeout=5)
+            real_join(timeout=5)
+            return
+        real_join(timeout=timeout)
 
-        assert len(spawned) == 1
-        assert spawned[0].poll() is not None, (
-            "Child spawned during final worker.join() was left running"
-        )
-    finally:
-        for proc in spawned:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-        if saved_module is not None:
-            sys.modules[reg_key] = saved_module
-        pool.shutdown(wait=True, cancel_futures=True)
+    worker.join = synchronized_join
+    pool._cancel_and_join(scope)
+
+    assert len(spawned) == 1
+    assert spawned[0].poll() is not None, (
+        "Child spawned during final worker.join() was left running"
+    )
+finally:
+    for proc in spawned:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+    pool.shutdown(wait=True, cancel_futures=True)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
 
 
 def test_2606_p8_reexported_identities_preserved() -> None:
