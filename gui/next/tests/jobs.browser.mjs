@@ -7,11 +7,58 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
 
-async function openBrowser(t) {
+async function openBrowser(t, { installClock = false } = {}) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
+  if (installClock) await page.clock.install();
   return { page, url };
+}
+
+async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
+  const before = getCount();
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
+  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    const settled = await response;
+    await settled.finished();
+    return settled;
+  } catch (error) {
+    void response.catch(() => undefined);
+    throw error;
+  }
+}
+
+async function advanceAbortedPoll(page, getCount, matchRequest, expectedIntervalMs) {
+  const before = getCount();
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
+  const failed = page.waitForEvent("requestfailed", { predicate: matchRequest, timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    assert.ok(getCount() > before, `Expected aborted poll within ${maxBudgetMs}ms of fake time`);
+    await failed;
+  } catch (error) {
+    void failed.catch(() => undefined);
+    throw error;
+  }
 }
 
 test(
@@ -237,7 +284,7 @@ test(
   "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
   { timeout: 30_000 },
   async (t) => {
-    const { page, url } = await openBrowser(t);
+    const { page, url } = await openBrowser(t, { installClock: true });
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
       Object.defineProperty(globalThis.navigator, "clipboard", {
@@ -262,9 +309,11 @@ test(
     const lines = Array.from({ length: 60 }, (_, n) => `First pass ${n}\n`).join("");
     const full = `/next-job-log/${job.id}/${"A".repeat(43)}`;
     let body = lines;
-    await page.route("**/api/next/jobs/live-output/log", (route) =>
-      route.fulfill({ body, headers: { "x-wgse-full-log": full } })
-    );
+    let logReads = 0;
+    await page.route("**/api/next/jobs/live-output/log", (route) => {
+      logReads += 1;
+      return route.fulfill({ body, headers: { "x-wgse-full-log": full } });
+    });
     await page.goto(`${url}/next/jobs/${job.id}`);
     assert.equal(await page.getByLabel("Recorded command").textContent(), command);
     await page.getByRole("button", { name: "Copy command" }).click();
@@ -280,7 +329,13 @@ test(
     const follow = page.getByRole("button", { name: "Jump to latest output" });
     await follow.waitFor();
     body = "Older text".repeat(35_000) + "\nA new line from stderr\n";
-    await page.waitForResponse("**/api/next/jobs/live-output/log");
+    await advancePoll(
+      page,
+      () => logReads,
+      (response) =>
+        new URL(response.url()).pathname === "/api/next/jobs/live-output/log" && response.request().method() === "GET",
+      1_200
+    );
     assert.match(await output.textContent(), /First pass 0/);
     await follow.click();
     await output.getByText(/A new line from stderr/).waitFor();
@@ -354,7 +409,7 @@ test(
   "#2083: Jobs shows working-copy progress and the saved path-free size after reload",
   { timeout: 45_000 },
   async (t) => {
-    const { page, url } = await openBrowser(t);
+    const { page, url } = await openBrowser(t, { installClock: true });
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
@@ -370,6 +425,7 @@ test(
       })
     );
     let phase = "first";
+    let jobPolls = 0;
     const firstCopy = { bytes: 2e9, idle_hours: 6 };
     const copying = { stage: "working_copy", message: "/private/tmp/cache/sensitive.cram" };
     const phases = {
@@ -382,16 +438,19 @@ test(
       second: { status: "running", progress: copying, working_copy: firstCopy },
       finished: { status: "succeeded", progress: { stage: "finish" }, working_copy: { bytes: 3e9, idle_hours: 6 } },
     };
-    await page.route("**/api/next/jobs/cache-job?connect=1", (route) =>
-      route.fulfill({
+    await page.route("**/api/next/jobs/cache-job?connect=1", (route) => {
+      jobPolls += 1;
+      return route.fulfill({
         json: {
           id: "cache-job",
           op: "call/small",
           created: "2026-01-01",
           ...phases[phase],
         },
-      })
-    );
+      });
+    });
+    const isCacheJobResponse = (response) =>
+      new URL(response.url()).pathname === "/api/next/jobs/cache-job" && response.request().method() === "GET";
     await page.goto(`${url}/next/jobs/cache-job`);
     const details = page.getByRole("region", { name: "Details" });
     const preparing = details.getByText("Preparing a working copy on SSD…");
@@ -399,12 +458,15 @@ test(
     const finalSummary = details.getByText("Working copy on SSD: 3 GB, removed after 6 h idle.");
     await preparing.waitFor();
     phase = "ready";
+    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
     await firstSummary.waitFor();
     await preparing.waitFor({ state: "hidden" });
     phase = "second";
+    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
     await preparing.waitFor();
     await firstSummary.waitFor();
     phase = "finished";
+    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
     await finalSummary.waitFor();
     await page.reload();
     await finalSummary.waitFor();
@@ -437,7 +499,7 @@ test(
 );
 
 test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
-  const { page, url } = await openBrowser(t);
+  const { page, url } = await openBrowser(t, { installClock: true });
   const mutations = [];
   page.on("request", (request) => {
     if (request.method() !== "GET") mutations.push(request.url());
@@ -450,7 +512,9 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
   await page.unroute("**/v1/jobs?detail=1");
 
+  let jobsPolls = 0;
   await page.route("**/v1/jobs?detail=1", async (route) => {
+    jobsPolls += 1;
     const response = await route.fetch();
     const { jobs } = await response.json();
     await route.fulfill({
@@ -479,6 +543,12 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
       },
     });
   });
+  await advancePoll(
+    page,
+    () => jobsPolls,
+    (response) => new URL(response.url()).pathname === "/v1/jobs" && response.request().method() === "GET",
+    5_000
+  );
   await verifyJobsWorkflow(page, url, mutations);
 });
 
@@ -2485,7 +2555,21 @@ async function verifyJobsWorkflow(page, url, mutations) {
   await dialog.waitFor({ state: "hidden" });
   await page.screenshot({ path: `${output}/jobs-light.png`, animations: "disabled" });
 
-  await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
+  let abortPolls = 0;
+  await page.route(
+    "**/v1/jobs?detail=1",
+    (route) => {
+      abortPolls += 1;
+      return route.abort();
+    },
+    { times: 1 }
+  );
+  await advanceAbortedPoll(
+    page,
+    () => abortPolls,
+    (request) => new URL(request.url()).pathname === "/v1/jobs" && request.method() === "GET",
+    5_000
+  );
   await page.getByText("Lost the connection to WGS Extract").waitFor();
   const topStatus = page.getByRole("banner").getByRole("status");
   await topStatus.getByText("Disconnected", { exact: true }).waitFor();
