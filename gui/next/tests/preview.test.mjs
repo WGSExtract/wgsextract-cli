@@ -970,3 +970,136 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
   assert.equal(shared.liveContexts.size, 0);
   assert.equal(t.signal.aborted, false);
 });
+
+test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", async (t) => {
+  const viewerMod = await import("../../app/scripts/viewer-process-groups.mjs");
+  const viteCacheMod = await import("./vite-cache.mjs");
+  const safeKillViewerGroup = viewerMod.safeKillProcessGroup;
+  const safeKillProcessGroup = viteCacheMod.safeKillProcessGroup;
+  const stopChildProcess = viteCacheMod.stopChildProcess;
+  assert.equal(typeof safeKillViewerGroup, "function", "viewer-process-groups.mjs must export safeKillProcessGroup");
+  assert.equal(typeof safeKillProcessGroup, "function", "vite-cache.mjs must export safeKillProcessGroup");
+  assert.equal(typeof stopChildProcess, "function", "vite-cache.mjs must export stopChildProcess");
+
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    return true;
+  };
+  t.after(() => {
+    process.kill = originalKill;
+  });
+
+  const invalidPids = [
+    undefined,
+    null,
+    Number.NaN,
+    0,
+    1,
+    -1,
+    -5,
+    "1",
+    "42",
+    1.5,
+    true,
+    false,
+    Number.POSITIVE_INFINITY,
+    0x80000000,
+    0xffffffff,
+    0x100000001,
+    Number.MAX_SAFE_INTEGER,
+  ];
+  for (const badPid of invalidPids) {
+    assert.throws(() => safeKillProcessGroup(badPid, "SIGTERM"), RangeError);
+    assert.throws(() => safeKillViewerGroup(badPid, "SIGKILL"), RangeError);
+    assert.throws(() => stopChildProcess({ exitCode: null, signalCode: null, pid: badPid }, "SIGTERM"), RangeError);
+  }
+  assert.deepEqual(calls, [], "Invalid PIDs must never reach process.kill");
+
+  // Already-exited children skip signalling without throwing even if pid is missing.
+  stopChildProcess({ exitCode: 0, signalCode: null, pid: undefined }, "SIGKILL");
+  stopChildProcess({ exitCode: null, signalCode: "SIGTERM", pid: undefined }, "SIGKILL");
+  assert.deepEqual(calls, []);
+
+  // Valid integer PID in 2..0x7fffffff forwards -pid to process.kill.
+  safeKillProcessGroup(424242, "SIGTERM");
+  safeKillViewerGroup(0x7fffffff, "SIGKILL");
+  assert.deepEqual(calls, [
+    [-424242, "SIGTERM"],
+    [-0x7fffffff, "SIGKILL"],
+  ]);
+
+  if (process.platform !== "win32") {
+    // stopChildProcess suppresses only ESRCH and rethrows EPERM.
+    process.kill = () => {
+      const err = new Error("No such process");
+      err.code = "ESRCH";
+      throw err;
+    };
+    stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM");
+
+    process.kill = () => {
+      const err = new Error("Operation not permitted");
+      err.code = "EPERM";
+      throw err;
+    };
+    assert.throws(
+      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", { platform: "linux" }),
+      (err) => err?.code === "EPERM"
+    );
+
+    const darwinKills = [];
+    stopChildProcess(
+      {
+        exitCode: null,
+        signalCode: null,
+        pid: 424242,
+        kill: (sig) => {
+          darwinKills.push(sig);
+          return true;
+        },
+      },
+      "SIGTERM",
+      { platform: "darwin" }
+    );
+    assert.deepEqual(darwinKills, ["SIGTERM"]);
+  }
+
+  // Windows taskkill path passes a 5s timeout, ignores exit 128, and surfaces timeout/errors.
+  const winCalls = [];
+  stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+    platform: "win32",
+    runSpawnSync: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 128, stdout: "", stderr: "ERROR: The process was not found." };
+    },
+  });
+  assert.deepEqual(winCalls, [
+    {
+      cmd: "taskkill",
+      args: ["/PID", "424242", "/T", "/F"],
+      opts: { windowsHide: true, encoding: "utf8", timeout: 5_000 },
+    },
+  ]);
+
+  const timeoutErr = new Error("spawnSync taskkill ETIMEDOUT");
+  timeoutErr.code = "ETIMEDOUT";
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: null, error: timeoutErr, stdout: "", stderr: "" }),
+      }),
+    (err) => err === timeoutErr
+  );
+
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: 1, stdout: "", stderr: "ERROR: Access is denied." }),
+      }),
+    /taskkill \/PID 424242 \/T \/F failed \(status=1\)/
+  );
+});

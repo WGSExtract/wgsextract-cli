@@ -770,3 +770,34 @@ func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
 		}
 	}
 }
+
+func TestDocsOpenAllowsPolicyLicenseTermsURLs(t *testing.T) {
+	tmp := t.TempDir()
+	var opened []string
+	launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+		opened = append(opened, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	srv, err := New(Config{
+		APIToken:       testDesktopToken,
+		ConfigFilePath: filepath.Join(tmp, "config.toml"),
+		OpenerLauncher: launcher,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	caddURL := defaultDesktopExtraPolicy.Licenses.ResourceLicenses["cadd"].LicenseURL
+	resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/docs/open", map[string]any{"url": caddURL}, desktopHdr)
+	if resp.StatusCode != http.StatusOK || len(opened) != 1 {
+		t.Fatalf("POST /api/docs/open(cadd licence) = (%d, opened=%d), want (200, 1)", resp.StatusCode, len(opened))
+	}
+
+	resp, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/docs/open", map[string]any{"url": "https://evil.example/license"}, desktopHdr)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST /api/docs/open(unlisted URL) = %d, want 400", resp.StatusCode)
+	}
+}

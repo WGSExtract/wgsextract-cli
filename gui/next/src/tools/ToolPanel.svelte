@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { desktopLocation } from "../desktop-location.ts";
   import { formatList, message } from "../locale.ts";
   import { onMount, untrack } from "svelte";
+  import { disallowedForOperation } from "../use-type.ts";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
@@ -68,6 +70,7 @@
   let operations = $state<Operation[]>();
   let failure = $state(false);
   const scope = new AbortController();
+  const { useType } = desktopLocation();
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const toolOps = $derived(tool.slug === "scores" ? [scoresOp, ...ops] : ops);
   const offered = $derived(toolOps.filter((op) => available.has(op)));
@@ -209,14 +212,18 @@
             ? message("next.recipe.outputMode")
             : message("next.recipe.operation")}
         value={selected}
-        options={toolOps.map((op) => ({
-          value: op,
-          label:
+        options={toolOps.map((op) => {
+          const baseLabel =
             tool.slug === "scores" && op === scoresOp
               ? message("next.recipe.combineScores")
-              : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? operationLabel(op)),
-          disabled: !available.has(op),
-        }))}
+              : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? operationLabel(op));
+          const restricted = disallowedForOperation(op, useType()).some((item) => item.status === "disallowed");
+          return {
+            value: op,
+            label: restricted ? `${baseLabel} · ${message("next.policy.unavailableTag")}` : baseLabel,
+            disabled: !available.has(op),
+          };
+        })}
         change={(op: string) => navigate(href(op))}
       />
     </div>

@@ -706,7 +706,8 @@ def test_2646_hidden_linux_pid_with_missing_procfs_and_eperm_preserves_lock(
     def fake_kill(pid: int, sig: int) -> None:
         if pid == hidden_pid and sig == 0:
             raise kill_error[0]
-        real_kill(pid, sig)
+        assert sig == 0, f"Unexpected non-probe signal {sig} in hidepid lock test"
+        real_kill(pid, 0)
 
     real_process = psutil.Process
 

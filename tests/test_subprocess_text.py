@@ -126,7 +126,9 @@ def test_1213_wait_with_cancel_terminates_and_reaps_process_tree() -> None:
             assert parent.stdout.read(1) == b""
         finally:
             with suppress(ProcessLookupError):
-                os.kill(child_pid, signal.SIGKILL)
+                from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                safe_kill_pid(child_pid, signal.SIGKILL)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
@@ -181,8 +183,12 @@ with signal_handlers():
         pid_file.unlink()
     finally:
         if pid_file.exists():
-            with suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            if raw:
+                with suppress(ProcessLookupError):
+                    from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                    safe_kill_pid(int(raw), signal.SIGKILL)
 
 
 @pytest.mark.parametrize("inherits_output", [True, False])

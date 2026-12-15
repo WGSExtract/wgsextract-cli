@@ -407,8 +407,8 @@ def _run_fake_docker(
         try:
             pid = json.loads(record.read_text(encoding="utf-8"))["pid"]
             record.unlink()
-            if pid > 0:
-                os.kill(pid, signal.SIGKILL)
+            if pid > 1:
+                process_registry.safe_kill_pid(pid, signal.SIGKILL)
         except (OSError, ValueError):
             pass
         return 0, "", ""

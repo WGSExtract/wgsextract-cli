@@ -41,6 +41,11 @@ from typing import Literal
 
 import psutil
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 Side = Literal["A", "B"]
 
 _TERM_GRACE_SECONDS = 2.0
@@ -228,7 +233,7 @@ def _terminate_process_tree(
             # dying descendant transitions to zombie or disappears.
             descendants = _posix_group_descendants(pgid)
             try:
-                os.killpg(pgid, signal.SIGTERM)
+                safe_killpg(pgid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 pass
             deadline = time.monotonic() + grace
@@ -241,7 +246,7 @@ def _terminate_process_tree(
                     }
                     if proc.poll() is not None and not descendants:
                         try:
-                            os.killpg(pgid, 0)
+                            safe_killpg(pgid, 0)
                         except ProcessLookupError:
                             break
                         except PermissionError:
@@ -261,7 +266,7 @@ def _terminate_process_tree(
                 needs_kill = proc.poll() is None or bool(descendants)
                 if not needs_kill:
                     try:
-                        os.killpg(pgid, 0)
+                        safe_killpg(pgid, 0)
                         needs_kill = True
                     except ProcessLookupError:
                         needs_kill = False
@@ -269,7 +274,7 @@ def _terminate_process_tree(
                         needs_kill = True
                 if needs_kill:
                     try:
-                        os.killpg(pgid, signal.SIGKILL)
+                        safe_killpg(pgid, signal.SIGKILL)
                     except (ProcessLookupError, PermissionError):
                         pass
                     # Also signal every surviving identity-bound descendant handle
@@ -300,7 +305,7 @@ def _terminate_process_tree(
                         }
                         if not descendants and proc.returncode is not None:
                             try:
-                                os.killpg(pgid, 0)
+                                safe_killpg(pgid, 0)
                             except (ProcessLookupError, PermissionError):
                                 break
                         remaining = kill_deadline - time.monotonic()

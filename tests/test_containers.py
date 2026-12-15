@@ -1,6 +1,5 @@
 """The container runner against fake Docker executables."""
 
-import os
 import subprocess
 import sys
 import threading
@@ -87,7 +86,9 @@ def test_other_failures_keep_their_error(docker, monkeypatch):
     def stop_run():
         while not (docker / "run.pid").exists():
             time.sleep(0.05)
-        os.kill(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
+        from wgsextract_cli.core.process_registry import safe_kill_pid
+
+        safe_kill_pid(int((docker / "run.pid").read_text(encoding="utf-8")), 15)
 
     threading.Thread(target=stop_run, daemon=True).start()
     with pytest.raises(subprocess.CalledProcessError) as error:

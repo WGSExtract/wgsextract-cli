@@ -88,6 +88,10 @@
       {/if}
     {/if}
   </div>
+{:else if failed}
+  <FailureNotice fallback={t.loadError} announce="alert">
+    {#snippet actions()}<button class="ui-button" type="button" onclick={retry}>{text.retry}</button>{/snippet}
+  </FailureNotice>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
@@ -105,10 +109,6 @@
       />
     {/key}
   {/if}
-{:else if failed}
-  <FailureNotice fallback={t.loadError} announce="alert">
-    {#snippet actions()}<button class="ui-button" type="button" onclick={retry}>{text.retry}</button>{/snippet}
-  </FailureNotice>
 {:else}
   <p role="status">{t.loading}</p>
 {/if}
