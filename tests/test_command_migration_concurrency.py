@@ -11,7 +11,7 @@ import os
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 
@@ -248,17 +248,37 @@ class _SpawnWorker:
                 f"spawn worker died unexpectedly between tasks with exitcode={exitcode}"
             )
 
+    def _fail_pipe(self, exc: BaseException) -> NoReturn:
+        self._close_conn()
+        proc = self._proc
+        exitcode: int | None = None
+        if proc is not None:
+            exitcode = self._reap(proc, force=False)
+            self._proc = None
+        raise AssertionError(
+            f"spawn worker died during task with exitcode={exitcode}"
+        ) from exc
+
     def send_task(self, op: str, payload: Any) -> None:
-        self._conn.send((op, payload, dict(os.environ), os.getcwd()))
+        try:
+            self._conn.send((op, payload, dict(os.environ), os.getcwd()))
+        except (EOFError, BrokenPipeError, OSError) as exc:
+            self._fail_pipe(exc)
 
     def send(self, message: Any) -> None:
-        self._conn.send(message)
+        try:
+            self._conn.send(message)
+        except (EOFError, BrokenPipeError, OSError) as exc:
+            self._fail_pipe(exc)
 
     def recv(self, timeout: float = 20.0) -> Any:
-        if not self._conn.poll(timeout):
-            self.discard()
-            raise TimeoutError(f"spawn worker did not reply within {timeout}s")
-        return self._conn.recv()
+        try:
+            if not self._conn.poll(timeout):
+                self.discard()
+                raise TimeoutError(f"spawn worker did not reply within {timeout}s")
+            return self._conn.recv()
+        except (EOFError, BrokenPipeError, OSError) as exc:
+            self._fail_pipe(exc)
 
     def _close_conn(self) -> None:
         if self._conn is not None:
