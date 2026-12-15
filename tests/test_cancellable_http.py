@@ -1,6 +1,7 @@
 """Verify the download redirect policy against loopback servers."""
 
 import errno
+import io
 import selectors
 import socket
 import ssl
@@ -10,13 +11,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from email.message import Message
 from urllib.error import URLError
-from urllib.request import Request
+from urllib.parse import urlsplit
+from urllib.request import HTTPSHandler, Request
+from urllib.response import addinfourl
 
 import pytest
 
 from tests.http_fixtures import cancellable_socket_mode as cancellable_socket_mode
 from tests.http_server import serving
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.cancellable_http import (
     cancellable_http,
     http_response,
@@ -24,6 +29,7 @@ from wgsextract_cli.core.cancellable_http import (
     open_http,
 )
 from wgsextract_cli.core.download_progress import DownloadCancelled
+from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.ref_library.downloads import download_file
 
 
@@ -295,3 +301,145 @@ def test_1741_range_session_reuses_consumed_response_but_discards_unread_body():
                 assert response.read() == b"67"
         assert server.client_ports[:3] == [server.client_ports[0]] * 3
         assert server.client_ports[3] != server.client_ports[0]
+
+
+def _server_origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def test_public_download_policy_allows_approved_redirect_and_names_blocked_origin():
+    with (
+        serving() as source,
+        serving(b"approved-bytes") as approved,
+        serving(b"blocked-bytes") as blocked,
+    ):
+        source_origin = _server_origin(source.url)
+        approved_origin = _server_origin(approved.url)
+        blocked_origin = _server_origin(blocked.url)
+        source.redirects["ok.bin"] = approved.url_for("asset.bin")
+        source.redirects["bad.bin"] = (
+            f"{blocked.url_for('secret/path.bin')}"
+            "?X-Amz-Signature=super-secret-sig&token=private"
+        )
+
+        with execution_context.bound(
+            public_http_origins=frozenset({source_origin, approved_origin})
+        ):
+            with open_http(source.url_for("ok.bin"), timeout=5) as response:
+                assert response.read() == b"approved-bytes"
+
+            with pytest.raises(NetworkRestricted) as refused:
+                open_http(source.url_for("bad.bin"), timeout=5)
+            message = str(refused.value)
+            assert "outside the approved public download" in message
+            assert blocked_origin in message
+            assert "secret/path.bin" not in message
+            assert "X-Amz-Signature" not in message
+            assert "super-secret-sig" not in message
+            assert not blocked.requests
+
+
+@pytest.mark.parametrize(
+    ("request_factory", "expected_fragment", "forbidden"),
+    [
+        (
+            lambda url: Request(url, method="POST"),
+            "POST request is outside the approved public download",
+            (),
+        ),
+        (
+            lambda url: Request(url, data=b"body", method="GET"),
+            "request with a body is outside the approved public download",
+            (),
+        ),
+        (
+            lambda url: Request(url, headers={"Authorization": "Bearer secret"}),
+            "authentication or cookie headers is outside the approved public download",
+            ("Bearer", "secret"),
+        ),
+        (
+            lambda url: Request(url, headers={"Cookie": "session_token=secret"}),
+            "authentication or cookie headers is outside the approved public download",
+            ("session_token", "secret"),
+        ),
+        (
+            lambda url: Request(url.replace("http://", "http://alice:s3cret@", 1)),
+            "embedded URL credentials is outside the approved public download",
+            ("alice", "s3cret"),
+        ),
+    ],
+)
+def test_public_download_policy_explains_non_origin_refusals(
+    request_factory, expected_fragment, forbidden
+):
+    with serving(b"data") as server:
+        origin = _server_origin(server.url)
+        with execution_context.bound(public_http_origins=frozenset({origin})):
+            with pytest.raises(NetworkRestricted) as refused:
+                open_http(request_factory(server.url_for("file.bin")), timeout=5)
+        message = str(refused.value)
+        assert expected_fragment in message
+        for token in forbidden:
+            assert token not in message
+        assert not server.requests
+
+
+def test_aadr_public_download_follows_dataverse_303_to_s3_and_blocks_unrelated(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.core.aadr_resources import AADR_2M_URL
+    from wgsextract_cli.server.job_rerun_plan import public_download_plan
+    from wgsextract_cli.server.operation_specs import find_spec
+    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    params = params_from_json(find_spec("ref/aadr"), {"ref": str(library)})
+    plan = public_download_plan(params, PathGuard([library]))
+    assert "https://dataverse.harvard.edu" in plan["origins"]
+    assert "https://dvn-cloud-iqss.s3.amazonaws.com" in plan["origins"]
+
+    s3_url = (
+        "https://dvn-cloud-iqss.s3.amazonaws.com/10.7910/DVN/FFIDCW/19ea"
+        "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=signed123"
+    )
+    evil_url = "https://unapproved.example/leak/data?X-Amz-Signature=secret456"
+    seen: list[str] = []
+    redirect_target = s3_url
+
+    class _ResponseBody(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            return b"" if self.closed else super().read(size)
+
+    def fake_do_open(_self, _http_class, req: Request, **_kwargs):
+        seen.append(req.full_url)
+        headers = Message()
+        if req.full_url == AADR_2M_URL:
+            headers["Location"] = redirect_target
+            reply = addinfourl(_ResponseBody(b""), headers, req.full_url, code=303)
+            reply.msg = "See Other"  # type: ignore[attr-defined]
+            return reply
+        reply = addinfourl(
+            _ResponseBody(b"aadr-snp-payload"), headers, req.full_url, code=200
+        )
+        reply.msg = "OK"  # type: ignore[attr-defined]
+        return reply
+
+    monkeypatch.setattr(HTTPSHandler, "do_open", fake_do_open)
+
+    with execution_context.bound(public_http_origins=frozenset(plan["origins"])):
+        with open_http(AADR_2M_URL, timeout=5) as response:
+            assert response.read() == b"aadr-snp-payload"
+        assert seen == [AADR_2M_URL, s3_url]
+
+        seen.clear()
+        redirect_target = evil_url
+        with pytest.raises(NetworkRestricted) as refused:
+            open_http(AADR_2M_URL, timeout=5)
+        message = str(refused.value)
+        assert "https://unapproved.example" in message
+        assert "outside the approved public download" in message
+        assert "secret456" not in message
+        assert "/leak/data" not in message
+        assert seen == [AADR_2M_URL]

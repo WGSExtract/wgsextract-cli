@@ -223,21 +223,52 @@ class _RedirectPolicy(HTTPRedirectHandler):
         return redirected
 
 
+def _safe_origin(url: str) -> str:
+    """Return ``scheme://host[:port]`` with no userinfo, path, or query."""
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        hostname = (parts.hostname or "").lower()
+        if not scheme or not hostname:
+            return "<invalid-url>"
+        host = f"[{hostname}]" if ":" in hostname else hostname
+        port = f":{parts.port}" if parts.port is not None else ""
+        return f"{scheme}://{host}{port}"
+    except ValueError:
+        return "<invalid-url>"
+
+
 class _PublicDownloadPolicy(BaseHandler):
     def http_request(self, request: Request) -> Request:
         parts = urlsplit(request.full_url)
-        if (
-            f"{parts.scheme}://{parts.netloc.lower()}"
-            not in (current().public_http_origins or ())
-            or request.get_method() not in {"GET", "HEAD"}
-            or request.data is not None
-            or any(
-                request.has_header(key)
-                for key in ("Authorization", "Proxy-authorization", "Cookie")
+        if parts.username is not None or parts.password is not None:
+            raise NetworkRestricted(
+                "This request with embedded URL credentials is outside the "
+                "approved public download."
             )
+        origin = f"{parts.scheme}://{parts.netloc.lower()}"
+        if origin not in (current().public_http_origins or ()):
+            raise NetworkRestricted(
+                f"This request to {_safe_origin(request.full_url)} is outside "
+                "the approved public download."
+            )
+        method = request.get_method()
+        if method not in {"GET", "HEAD"}:
+            raise NetworkRestricted(
+                f"This {method} request is outside the approved public "
+                "download; only GET and HEAD are allowed."
+            )
+        if request.data is not None:
+            raise NetworkRestricted(
+                "This request with a body is outside the approved public download."
+            )
+        if any(
+            request.has_header(key)
+            for key in ("Authorization", "Proxy-authorization", "Cookie")
         ):
             raise NetworkRestricted(
-                "This request is outside the approved public download."
+                "This request with authentication or cookie headers is outside "
+                "the approved public download."
             )
         return request
 
