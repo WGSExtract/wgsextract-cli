@@ -212,11 +212,13 @@ test("batch plans, repair plans, groupItems, and search destinations preserve pe
 });
 
 test("groupJobs history sorts valid dated rows by epoch time and places invalid timestamps last", () => {
+  // Share the same invalid `created` across all three fixtures so the initial created-order
+  // pre-sort preserves every input permutation when reaching the history comparator.
   const tzLater: Job = {
     id: "j-tz-1500z",
     op: "info",
     status: "succeeded",
-    created: "2026-12-09T09:00:00Z",
+    created: "2026-12-09T11:XX:00Z",
     finished: "2026-12-09T10:00:00-05:00",
   };
   const invalidTs: Job = {
@@ -229,14 +231,17 @@ test("groupJobs history sorts valid dated rows by epoch time and places invalid 
     id: "j-1200z",
     op: "info",
     status: "succeeded",
-    created: "2026-12-09T11:30:00Z",
+    created: "2026-12-09T11:XX:00Z",
     finished: "2026-12-09T12:00:00Z",
   };
 
-  // Exercise all permutations so comparator transitivity with an invalid row is verified.
+  // Exercise all six permutations to prove comparator transitivity across dated & invalid rows.
   for (const input of [
     [tzLater, invalidTs, noonUtc],
+    [tzLater, noonUtc, invalidTs],
+    [noonUtc, tzLater, invalidTs],
     [noonUtc, invalidTs, tzLater],
+    [invalidTs, tzLater, noonUtc],
     [invalidTs, noonUtc, tzLater],
   ]) {
     const { history } = groupJobs(input);
