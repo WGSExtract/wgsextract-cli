@@ -1,3 +1,5 @@
+import gzip
+import hashlib
 import os
 import unittest
 from pathlib import Path
@@ -6,6 +8,7 @@ import pytest
 
 from tests.smoke_utils import REPO_ROOT
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,
     liftover_hg38_to_hg19,
@@ -13,6 +16,104 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+
+
+def _chr1_chain_subset(
+    chain_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """Extract all real ``chr1`` chain blocks from ``chain_path`` into a shared cache.
+
+    ``pyliftover.LiftOver`` indexes chains independently per source contig, so keeping
+    every ``chr1`` chain block from the real chain file yields identical ``chr1``
+    liftover results (including ambiguity/collision detection) without building
+    interval trees for the other ~450 contigs.
+    """
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    resolved = chain_path.resolve()
+    stat = resolved.stat()
+    key = hashlib.sha256(
+        f"{resolved}\0{stat.st_size}\0{stat.st_mtime_ns}".encode()
+    ).hexdigest()[:16]
+    cache_dir = (
+        shared_basetemp_cache(tmp_path_factory, "microarray-translation-chr1-chain")
+        / key
+    )
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / "chr1.over.chain"
+    ready = cache_dir / ".ready"
+    if ready.is_file() and target.is_file():
+        return target
+    with build_lock(str(cache_dir / "build.lock")):
+        if ready.is_file() and target.is_file():
+            return target
+        raw = resolved.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        normalized = raw.replace(b"\r\n", b"\n")
+        blocks: list[bytes] = []
+        for raw_block in normalized.split(b"\n\n"):
+            lines = [
+                line
+                for line in raw_block.split(b"\n")
+                if line and not line.startswith(b"#")
+            ]
+            if (
+                lines
+                and lines[0].startswith(b"chain ")
+                and len(parts := lines[0].split(None, 3)) >= 3
+                and parts[2] == b"chr1"
+            ):
+                blocks.append(b"\n".join(lines))
+        if not blocks:
+            return resolved
+        staged = cache_dir / f".chr1.over.chain.{os.getpid()}.tmp"
+        staged.write_bytes(b"\n\n".join(blocks) + b"\n\n")
+        os.replace(staged, target)
+        ready_tmp = cache_dir / f".ready.{os.getpid()}.tmp"
+        ready_tmp.write_bytes(b"ok\n")
+        os.replace(ready_tmp, ready)
+    return target
+
+
+def _extract_last_template_rows(
+    fmt_name: str, body: Path, ids: set[str], scratch: Path
+) -> dict[str, tuple[str, ...]]:
+    """Extract the last matching template row for each ID in ``ids``.
+
+    Fast-scans plain tab-delimited template bodies via ``bytes.rfind`` and parses
+    the matched lines through ``template_rows`` for exact semantic parity; falls
+    back to a full ``template_rows`` scan for delta-encoded or non-standard bodies.
+    """
+    raw = body.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    if raw.startswith(b"#base\t"):
+        return {
+            row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids
+        }
+    matched_lines: list[bytes] = []
+    for rsid in sorted(ids):
+        needle = rsid.encode("ascii") + b"\t"
+        pos = raw.rfind(b"\n" + needle)
+        if pos != -1:
+            start = pos + 1
+        elif raw.startswith(needle):
+            start = 0
+        else:
+            continue
+        end = raw.find(b"\n", start)
+        line = raw[start:] if end == -1 else raw[start:end]
+        matched_lines.append(line.rstrip(b"\r"))
+    if len(matched_lines) != len(ids):
+        return {
+            row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids
+        }
+    subset = scratch / f".{fmt_name}_subset.txt"
+    subset.write_bytes(b"\n".join(matched_lines) + b"\n")
+    return {
+        row[0]: row for row in template_rows(fmt_name, str(subset)) if row[0] in ids
+    }
 
 
 @pytest.mark.real_config
@@ -23,8 +124,9 @@ class TestMicroarrayTranslation(unittest.TestCase):
     """
 
     @pytest.fixture(autouse=True)
-    def _setup(self, tmp_path: Path) -> None:
+    def _setup(self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
         self.test_dir = str(tmp_path)
+        self._tmp_path_factory = tmp_path_factory
         # Liftover needs a real chain file and vendor formatting needs the
         # raw_file_templates: use the configured reference library when it has
         # them, else the repo-local reference/ directory.
@@ -64,8 +166,9 @@ class TestMicroarrayTranslation(unittest.TestCase):
 
         output_txt = os.path.join(self.test_dir, "output_hg19.txt")
 
-        # Run liftover
-        liftover_hg38_to_hg19(input_txt, output_txt, self.chain_file)
+        # Run liftover against all real chr1 chain blocks from self.chain_file.
+        chr1_chain = _chr1_chain_subset(Path(self.chain_file), self._tmp_path_factory)
+        liftover_hg38_to_hg19(input_txt, output_txt, str(chr1_chain))
 
         # Verify results
         with open(output_txt, encoding="utf-8") as f:
@@ -118,11 +221,9 @@ class TestMicroarrayTranslation(unittest.TestCase):
         _, body, *_ = template_resource_paths(templates_root, "23andMe_V3")
         ids = {"rs3094315", "rs3131972"}
         # Match the assertion's last-row-wins behaviour for repeated IDs.
-        rows = {
-            row[0]: row
-            for row in template_rows("23andMe_V3", str(body))
-            if row[0] in ids
-        }
+        rows = _extract_last_template_rows(
+            "23andMe_V3", Path(body), ids, Path(self.test_dir)
+        )
         sample_templates = Path(self.test_dir) / "raw_file_templates"
         sample_body = sample_templates / "body" / "23andMe_V3.txt"
         sample_body.parent.mkdir(parents=True)
