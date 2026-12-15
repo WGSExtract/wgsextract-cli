@@ -20,7 +20,7 @@ from scripts import (
 )
 from scripts.ci_test_dependencies import marked_test_modules
 from scripts.ci_test_markers import MARKER_MAX_BYTES, has_test_marker
-from tests.ci_routing_helpers import run_router
+from tests.ci_routing_helpers import stage_router
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -278,6 +278,19 @@ def test_2384_ready_router_reads_marker_from_head_without_importing(
         assert f"{path}: declare CI_POLICY = True" in capfd.readouterr().err
 
 
+def _run_staged_router_subprocess(root: Path, base: str, *args: str) -> str:
+    """Run staged ``scripts/ci_changes.py`` in a real subprocess without parent PYTHONPATH."""
+    script = stage_router(root)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    return subprocess.check_output(
+        [sys.executable, str(script), "--base", base, "--head", "HEAD", *args],
+        cwd=root,
+        env=env,
+        text=True,
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.parametrize("mode", ["--ready", "--queue"])
 def test_removed_policy_test_retains_its_routing_lane(
     empty_routing_checkout: Path, mode: str
@@ -293,7 +306,9 @@ def test_removed_policy_test_retains_its_routing_lane(
     subprocess.run(["git", "rm", "--", path], cwd=root, check=True)
     subprocess.run([*COMMIT, "remove one policy test"], cwd=root, check=True)
     # Keep one real staged subprocess invocation end-to-end; run the sibling in-process.
-    runner = run_router if mode == "--ready" else _run_router_in_process
+    runner = (
+        _run_staged_router_subprocess if mode == "--ready" else _run_router_in_process
+    )
     output = runner(root, "HEAD^", mode).splitlines()
     assert 'ci_tests=["tests/test_ci_remaining.py"]' in output
     assert "ci=true" in output
