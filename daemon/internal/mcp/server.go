@@ -94,10 +94,11 @@ type Handler struct {
 	cfg Config
 	now func() time.Time
 
-	mu          sync.Mutex
-	closing     bool
-	sessions    map[string]*session
-	activeCount int
+	mu              sync.Mutex
+	closing         bool
+	sessions        map[string]*session
+	activeCount     int
+	onAfterSetJobID func(jobID string)
 }
 
 // NewHandler creates a new MCP JSON-RPC handler.
@@ -858,6 +859,9 @@ func (h *Handler) handleToolsCall(w http.ResponseWriter, r *http.Request, sessio
 
 	res, err := h.dispatchTool(callCtx, name, args, func(jobID string) {
 		call.setJobID(jobID, h.currentManager())
+		if h.onAfterSetJobID != nil {
+			h.onAfterSetJobID(jobID)
+		}
 	}, onProgress)
 
 	sseMu.Lock()

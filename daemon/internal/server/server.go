@@ -360,6 +360,8 @@ type Server struct {
 	onBeforeStateWriteAdmit func()
 	onAfterStateWriteWait   func()
 	onBeforeStateWriteWait  func()
+	onBeforeNativeSubmit    func()
+	onResultReaderWait      func(gen uint64)
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}
@@ -1217,9 +1219,14 @@ func (s *Server) waitForResultReaders(ctx context.Context, gen uint64, timeout t
 
 	s.resultReadersMu.Lock()
 	defer s.resultReadersMu.Unlock()
+	notified := false
 	for s.resultReaders[gen] > 0 {
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return false
+		}
+		if !notified && s.onResultReaderWait != nil {
+			notified = true
+			s.onResultReaderWait(gen)
 		}
 		s.resultReadersCond.Wait()
 	}

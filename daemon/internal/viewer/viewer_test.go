@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
 
 func minimalBGZF(t *testing.T, text string) []byte {
@@ -924,5 +926,364 @@ func TestRecordedTime_MicrosecondDrift(t *testing.T) {
 	}
 	if MatchesRecordedMtime(ts.UnixNano()+110_000, rec, true) {
 		t.Fatalf("110us drift within same ms must NOT match")
+	}
+}
+
+// TestInterleavingRemoteConnectionCancelledImportPreservesSavedConfig deterministically
+// forces CancelImport and superseding BeginImport right before persistImportedAddressLocked
+// commits its temp file over configFile, proving an aborted replacement never clobbers or
+// deletes an already-saved active remote connection on disk (#2294).
+func TestInterleavingRemoteConnectionCancelledImportPreservesSavedConfig(t *testing.T) {
+	writeCfg := func(path, urlStr, tok string) {
+		t.Helper()
+		content := fmt.Sprintf("url = %q\ntoken = %q\n", urlStr, tok)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	const (
+		url1 = "https://saved-one.example.test/v1"
+		tok1 = "saved_token_one_abcdefghijklmnopqrstuvwxyz0123"
+		url2 = "https://aborted-two.example.test/v1"
+		tok2 = "aborted_token_two_abcdefghijklmnopqrstuvwxyz45"
+	)
+
+	for _, tc := range []struct {
+		name      string
+		intervene func(rc *RemoteConnection, owner string)
+	}{
+		{
+			name: "cancel-before-rename",
+			intervene: func(rc *RemoteConnection, owner string) {
+				rc.CancelImport(owner)
+			},
+		},
+		{
+			name: "superseded-by-second-import-before-rename",
+			intervene: func(rc *RemoteConnection, _ string) {
+				if _, herr := rc.BeginImport("owner-b"); herr != nil {
+					t.Errorf("superseding BeginImport failed: %v", herr)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			privateCfg := filepath.Join(tmp, "private", "remote.toml")
+			src1 := filepath.Join(tmp, "src1.toml")
+			src2 := filepath.Join(tmp, "src2.toml")
+			writeCfg(src1, url1, tok1)
+			writeCfg(src2, url2, tok2)
+
+			rc := NewRemoteConnection(privateCfg)
+			gen1, herr := rc.BeginImport("init-owner")
+			if herr != nil {
+				t.Fatalf("initial BeginImport: %v", herr)
+			}
+			st1, herr := rc.Import(src1, gen1)
+			if herr != nil || st1.Destination != url1 {
+				t.Fatalf("initial Import: st=%+v err=%v", st1, herr)
+			}
+			rc.FinishImport("init-owner")
+
+			gen2, herr := rc.BeginImport("owner-a")
+			if herr != nil {
+				t.Fatalf("second BeginImport: %v", herr)
+			}
+			rc.beforeRenameHook = func() {
+				tc.intervene(rc, "owner-a")
+			}
+			_, herr = rc.Import(src2, gen2)
+			rc.beforeRenameHook = nil
+			if herr == nil || herr.Status != http.StatusConflict {
+				t.Fatalf("expected 409 remoteConnectionChanged for invalidated import, got %v", herr)
+			}
+
+			// Active in-memory status must still be C1.
+			got, herr := rc.Status()
+			if herr != nil || got.Destination != url1 || got.ID != st1.ID {
+				t.Fatalf("in-memory status corrupted: got=%+v err=%v want=%+v", got, herr, st1)
+			}
+			// Reloading from disk (simulating daemon restart) must still find C1 intact.
+			reloaded := NewRemoteConnection(privateCfg)
+			diskStatus, herr := reloaded.Status()
+			if herr != nil || diskStatus.Destination != url1 {
+				t.Fatalf("aborted import destroyed persisted config on disk: got=%+v err=%v want=%q", diskStatus, herr, url1)
+			}
+		})
+	}
+}
+
+// TestInterleavingRemoteViewerBeginImportVsRevoke proves that a concurrent Revoke(owner)
+// racing with BeginImport(owner) can never leave a revoked owner with a live import
+// generation that succeeds in Connection.Import (#2294).
+func TestInterleavingRemoteViewerBeginImportVsRevoke(t *testing.T) {
+	tmp := t.TempDir()
+	srcCfg := filepath.Join(tmp, "import.toml")
+	if err := os.WriteFile(srcCfg, []byte("url = \"https://revoked.example.test/v1\"\ntoken = \"revoked_owner_token_abcdefghijklmnopqrstuvwxyz\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("revoke-between-check-and-register", func(t *testing.T) {
+		rc := NewRemoteConnection(filepath.Join(tmp, "det", "remote.toml"))
+		rv := NewRemoteViewer(rc)
+		defer rv.Close()
+
+		const owner = "req-revoked-det"
+		revokeDone := make(chan struct{})
+		rv.beforeBeginImportHook = func() {
+			// Hook fires strictly between the rv.revoked[owner] check and Connection.BeginImport.
+			// If rv.mu were ever released across that boundary, TryLock() succeeds and we run
+			// Revoke(owner) synchronously in the TOCTOU window so Connection.Import fails the test!
+			if rv.mu.TryLock() {
+				rv.mu.Unlock()
+				rv.Revoke(owner)
+				close(revokeDone)
+				return
+			}
+			// Fixed path: rv.mu is held across check + registration; launch Revoke(owner) to
+			// contend on rv.mu and cancel the registered import immediately upon unlock.
+			go func() {
+				defer close(revokeDone)
+				rv.Revoke(owner)
+			}()
+		}
+		gen, herr := rv.BeginImport(owner)
+		rv.beforeBeginImportHook = nil
+		<-revokeDone
+		if herr == nil {
+			defer rc.FinishImport(owner)
+			if st, ierr := rc.Import(srcCfg, gen); ierr == nil {
+				t.Fatalf("revoked owner succeeded in Connection.Import: %+v", st)
+			}
+		} else if herr.Status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 remoteGrantExpired, got %v", herr)
+		}
+
+		// Subsequent BeginImport for the already-revoked owner must immediately fail with 401.
+		if _, aherr := rv.BeginImport(owner); aherr == nil || aherr.Status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for already-revoked owner, got %v", aherr)
+		}
+	})
+
+	t.Run("concurrent-barrier-race", func(t *testing.T) {
+		const rounds = 20
+		for round := range rounds {
+			rc := NewRemoteConnection(filepath.Join(tmp, fmt.Sprintf("r%d", round), "remote.toml"))
+			rv := NewRemoteViewer(rc)
+			owner := fmt.Sprintf("req-race-%d", round)
+
+			start := make(chan struct{})
+			var (
+				gen  uint64
+				herr *auth.HTTPError
+				wg   sync.WaitGroup
+			)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				gen, herr = rv.BeginImport(owner)
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				rv.Revoke(owner)
+			}()
+			close(start)
+			wg.Wait()
+
+			if herr == nil {
+				_, ierr := rc.Import(srcCfg, gen)
+				rc.FinishImport(owner)
+				if ierr == nil {
+					rv.Close()
+					t.Fatalf("round %d: revoked owner committed Import with gen=%d", round, gen)
+				}
+			}
+			rv.Close()
+		}
+	})
+}
+
+// TestInterleavingFileStoreGrantEvictionServeAndRevoke exercises concurrent FileStore
+// session grants exceeding MaxSessions (FIFO eviction), byte-range Serve/PrecheckRequest/
+// RsidIndexFor reads, Revoke, and deterministic clock expiry under a channel barrier.
+func TestInterleavingFileStoreGrantEvictionServeAndRevoke(t *testing.T) {
+	tmp := t.TempDir()
+	refDir := filepath.Join(tmp, "refs")
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("ACGT0123456789\n"), 256)
+	refFile := filepath.Join(refDir, "ref.fa")
+	if err := os.WriteFile(refFile, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	fs := NewFileStore(nil)
+	fs.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	noOnline := func(context.Context, string) (bool, error) { return false, nil }
+
+	// Seed an initial session that will be revoked concurrently while another stays live.
+	seedGrant, err := fs.GrantWithOptions(context.Background(), GrantOptions{
+		ReferenceFiles:  []string{refFile},
+		Roots:           []string{refDir},
+		RootKey:         "rk-1",
+		CheckOnlineOnly: noOnline,
+	})
+	if err != nil {
+		t.Fatalf("seed GrantWithOptions: %v", err)
+	}
+	seedURL := seedGrant.URLs[refFile]
+	seedTok := seedGrant.Headers[strings.ToLower(TokenHeader)]
+
+	const grantWorkers = MaxSessions + 4
+	grants := make([]*GrantResult, grantWorkers)
+	grantErrs := make([]error, grantWorkers)
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	// Concurrent grants exceeding MaxSessions force FIFO eviction under fs.mu.
+	for i := range grantWorkers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			grants[idx], grantErrs[idx] = fs.GrantWithOptions(context.Background(), GrantOptions{
+				ReferenceFiles:  []string{refFile},
+				Roots:           []string{refDir},
+				RootKey:         "rk-1",
+				CheckOnlineOnly: noOnline,
+			})
+		}(i)
+	}
+
+	// Concurrent Serve, PrecheckRequest, RsidIndexFor, and Revoke on the seed session.
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodGet, seedURL, nil)
+			req.Header.Set(TokenHeader, seedTok)
+			req.Header.Set("Range", "bytes=0-15")
+			rec := httptest.NewRecorder()
+			herr := fs.Serve(rec, req, seedURL, []string{refDir}, "rk-1")
+			if herr == nil {
+				if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), payload[:16]) {
+					t.Errorf("unexpected Serve response: code=%d body=%q", rec.Code, rec.Body.Bytes())
+				}
+			} else if herr.Status != http.StatusUnauthorized {
+				t.Errorf("expected 401 on revoked/evicted seed grant, got %v", herr)
+			}
+			_ = fs.PrecheckRequest(req, seedURL)
+			_ = fs.RsidIndexFor(seedGrant.ID, "rk-1")
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		fs.Revoke(seedGrant.ID)
+	}()
+
+	close(start)
+	wg.Wait()
+
+	for i, gerr := range grantErrs {
+		if gerr != nil {
+			t.Fatalf("grant worker %d failed: %v", i, gerr)
+		}
+	}
+
+	fs.mu.Lock()
+	activeCount := len(fs.sessions)
+	orderCopy := append([]string(nil), fs.order...)
+	fs.mu.Unlock()
+	if activeCount != MaxSessions || len(orderCopy) != MaxSessions {
+		t.Fatalf("FileStore session cap/order invariant broken: sessions=%d order=%d want=%d", activeCount, len(orderCopy), MaxSessions)
+	}
+	// Verify every surviving ID in fs.order passes PrecheckRequest and every evicted grant gets 401.
+	survivors := make(map[string]struct{}, len(orderCopy))
+	for _, id := range orderCopy {
+		survivors[id] = struct{}{}
+	}
+	evictedCount := 0
+	for _, g := range grants {
+		u := g.URLs[refFile]
+		r := httptest.NewRequest(http.MethodGet, u, nil)
+		r.Header.Set(TokenHeader, g.Headers[strings.ToLower(TokenHeader)])
+		herr := fs.PrecheckRequest(r, u)
+		if _, alive := survivors[g.ID]; alive {
+			if herr != nil {
+				t.Fatalf("expected surviving grant %s to pass PrecheckRequest, got %v", g.ID, herr)
+			}
+		} else {
+			evictedCount++
+			if herr == nil || herr.Status != http.StatusUnauthorized {
+				t.Fatalf("expected evicted grant %s to fail with 401, got %v", g.ID, herr)
+			}
+		}
+	}
+	if evictedCount != grantWorkers-MaxSessions {
+		t.Fatalf("expected %d evicted grants, got %d", grantWorkers-MaxSessions, evictedCount)
+	}
+
+	// Deterministic FIFO order verification: 2 more grants must evict exact orderCopy[0..1]
+	// and leave orderCopy[2:] followed by the 2 newest grant IDs.
+	extra := make([]*GrantResult, 2)
+	for i := range 2 {
+		g, gerr := fs.GrantWithOptions(context.Background(), GrantOptions{
+			ReferenceFiles:  []string{refFile},
+			Roots:           []string{refDir},
+			RootKey:         "rk-1",
+			CheckOnlineOnly: noOnline,
+		})
+		if gerr != nil {
+			t.Fatalf("FIFO GrantWithOptions %d: %v", i, gerr)
+		}
+		extra[i] = g
+		grants = append(grants, g)
+	}
+	wantOrder := append(append([]string(nil), orderCopy[2:]...), extra[0].ID, extra[1].ID)
+	fs.mu.Lock()
+	gotOrder := append([]string(nil), fs.order...)
+	fs.mu.Unlock()
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("FIFO survivor order mismatch: got %v, want %v", gotOrder, wantOrder)
+	}
+
+	// Revoked seed session must now deterministically fail PrecheckRequest with 401.
+	req := httptest.NewRequest(http.MethodGet, seedURL, nil)
+	req.Header.Set(TokenHeader, seedTok)
+	if herr := fs.PrecheckRequest(req, seedURL); herr == nil || herr.Status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked seed session, got %v", herr)
+	}
+
+	// Advancing deterministic clock past DefaultIdleLifetime must expire all remaining grants.
+	clockMu.Lock()
+	curTime = curTime.Add(DefaultIdleLifetime + time.Second)
+	clockMu.Unlock()
+	for _, g := range grants {
+		u := g.URLs[refFile]
+		r := httptest.NewRequest(http.MethodGet, u, nil)
+		r.Header.Set(TokenHeader, g.Headers[strings.ToLower(TokenHeader)])
+		if herr := fs.PrecheckRequest(r, u); herr == nil || herr.Status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 after idle expiry for session %s, got %v", g.ID, herr)
+		}
+	}
+	fs.mu.Lock()
+	afterExpiry := len(fs.sessions)
+	fs.mu.Unlock()
+	if afterExpiry != 0 {
+		t.Fatalf("expected 0 sessions after idle expiry, got %d", afterExpiry)
 	}
 }
