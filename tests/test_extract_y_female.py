@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -82,12 +83,32 @@ def _same_cwd(cwd: Any) -> bool:
         return False
 
 
-def _has_bgzf_magic(path: Path) -> bool:
+def _is_bgzf_file(path: Path) -> bool:
     try:
-        with path.open("rb") as fh:
-            return fh.read(2) == b"\x1f\x8b"
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
     except OSError:
         return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1, si2, slen = (
+            extra[pos],
+            extra[pos + 1],
+            struct.unpack("<H", extra[pos + 2 : pos + 4])[0],
+        )
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
 
 
 def _is_positive_ascii_int(value: str) -> bool:
@@ -165,7 +186,7 @@ def _fast_extract_y_female_runtime(
                                 and str_args[:3] == ["quickcheck", "-v", "-u"]
                                 and not str_args[3].startswith("-")
                                 and Path(str_args[3]).is_file()
-                                and _has_bgzf_magic(Path(str_args[3]))
+                                and _is_bgzf_file(Path(str_args[3]))
                             ):
                                 with _PYSAM_LOCK:
                                     prev = pysam.set_verbosity(0)
@@ -188,7 +209,7 @@ def _fast_extract_y_female_runtime(
                                 and not str_args[1].startswith("-")
                                 and Path(str_args[1]).is_file()
                                 and Path(f"{str_args[1]}.bai").is_file()
-                                and _has_bgzf_magic(Path(str_args[1]))
+                                and _is_bgzf_file(Path(str_args[1]))
                             ):
                                 with _PYSAM_LOCK:
                                     prev = pysam.set_verbosity(0)
@@ -212,12 +233,18 @@ def _fast_extract_y_female_runtime(
                                 and "," not in str_args[7]
                             ):
                                 out_bam, in_bam, region = str_args[5:8]
+                                out_path = Path(out_bam)
                                 if (
                                     Path(in_bam).is_file()
                                     and Path(f"{in_bam}.bai").is_file()
-                                    and _has_bgzf_magic(Path(in_bam))
-                                    and Path(out_bam).parent.is_dir()
+                                    and _is_bgzf_file(Path(in_bam))
+                                    and out_path.parent.is_dir()
+                                    and not out_path.is_dir()
                                 ):
+                                    staged_out = out_path.parent / (
+                                        f".{out_path.name}.{os.getpid()}"
+                                        f".{threading.get_ident()}.tmp"
+                                    )
                                     with _PYSAM_LOCK:
                                         prev = pysam.set_verbosity(0)
                                         try:
@@ -225,10 +252,13 @@ def _fast_extract_y_female_runtime(
                                                 in_bam, "rb"
                                             ) as src:
                                                 with pysam.AlignmentFile(
-                                                    out_bam, "wb", template=src
+                                                    str(staged_out),
+                                                    "wb",
+                                                    template=src,
                                                 ) as dst:
                                                     for rec in src.fetch(region):
                                                         dst.write(rec)
+                                            os.replace(staged_out, out_path)
                                             out_text = ""
                                         except (
                                             OSError,
@@ -236,7 +266,7 @@ def _fast_extract_y_female_runtime(
                                             KeyError,
                                             pysam.SamtoolsError,
                                         ):
-                                            Path(out_bam).unlink(missing_ok=True)
+                                            staged_out.unlink(missing_ok=True)
                                             out_text = None
                                         finally:
                                             pysam.set_verbosity(prev)
@@ -247,7 +277,7 @@ def _fast_extract_y_female_runtime(
                                 and _is_positive_ascii_int(str_args[2])
                                 and not str_args[3].startswith("-")
                                 and Path(str_args[3]).is_file()
-                                and _has_bgzf_magic(Path(str_args[3]))
+                                and _is_bgzf_file(Path(str_args[3]))
                             ) or (
                                 is_samtools
                                 and str_args[0] == "index"
@@ -264,7 +294,7 @@ def _fast_extract_y_female_runtime(
                                     )
                                 )
                                 and Path(str_args[-1]).is_file()
-                                and _has_bgzf_magic(Path(str_args[-1]))
+                                and _is_bgzf_file(Path(str_args[-1]))
                             ):
                                 with _PYSAM_LOCK:
                                     prev = pysam.set_verbosity(0)

@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -24,7 +25,6 @@ from wgsextract_cli.core import native_pairhmm, native_support
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.native_pairhmm import cuda_pairhmm_java_options
 from wgsextract_cli.core.utils import UsageError, run_command
-from wgsextract_cli.main import main
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
@@ -83,12 +83,32 @@ def _same_cwd(cwd: Any) -> bool:
         return False
 
 
-def _has_bgzf_magic(path: Path) -> bool:
+def _is_bgzf_file(path: Path) -> bool:
     try:
-        with path.open("rb") as fh:
-            return fh.read(2) == b"\x1f\x8b"
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
     except OSError:
         return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1, si2, slen = (
+            extra[pos],
+            extra[pos + 1],
+            struct.unpack("<H", extra[pos + 2 : pos + 4])[0],
+        )
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
 
 
 def _is_positive_ascii_int(value: str) -> bool:
@@ -230,7 +250,7 @@ def _fast_gatk_cuda_runtime(
                             and str_args[:3] == ["quickcheck", "-v", "-u"]
                             and not str_args[3].startswith("-")
                             and Path(str_args[3]).is_file()
-                            and _has_bgzf_magic(Path(str_args[3]))
+                            and _is_bgzf_file(Path(str_args[3]))
                         ):
                             with _PYSAM_LOCK:
                                 prev = pysam.set_verbosity(0)
@@ -246,7 +266,7 @@ def _fast_gatk_cuda_runtime(
                             and not str_args[1].startswith("-")
                             and Path(str_args[1]).is_file()
                             and Path(f"{str_args[1]}.bai").is_file()
-                            and _has_bgzf_magic(Path(str_args[1]))
+                            and _is_bgzf_file(Path(str_args[1]))
                         ):
                             with _PYSAM_LOCK:
                                 prev = pysam.set_verbosity(0)
@@ -261,7 +281,7 @@ def _fast_gatk_cuda_runtime(
                             and str_args[0] == "view"
                             and not str_args[1].startswith("-")
                             and Path(str_args[1]).is_file()
-                            and _has_bgzf_magic(Path(str_args[1]))
+                            and _is_bgzf_file(Path(str_args[1]))
                         ):
                             with _PYSAM_LOCK:
                                 prev = pysam.set_verbosity(0)
@@ -280,7 +300,7 @@ def _fast_gatk_cuda_runtime(
                             and Path(str_args[6]).is_file()
                             and Path(str_args[7]).is_file()
                             and Path(f"{str_args[7]}.bai").is_file()
-                            and _has_bgzf_magic(Path(str_args[7]))
+                            and _is_bgzf_file(Path(str_args[7]))
                         ):
                             with _PYSAM_LOCK:
                                 prev = pysam.set_verbosity(0)
@@ -299,7 +319,7 @@ def _fast_gatk_cuda_runtime(
                             and not str_args[7].startswith("-")
                             and Path(str_args[6]).is_file()
                             and Path(str_args[7]).is_file()
-                            and _has_bgzf_magic(Path(str_args[7]))
+                            and _is_bgzf_file(Path(str_args[7]))
                         ):
                             with _PYSAM_LOCK:
                                 prev = pysam.set_verbosity(0)
@@ -456,7 +476,6 @@ def test_1131_flow_aware_ultima_rejects_cuda_without_running_caller(
     tmp_path: Path,
     cuda_jar: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     require_runnable("samtools")
     bindir = tmp_path / "bin"
@@ -504,27 +523,27 @@ def test_1131_flow_aware_ultima_rejects_cuda_without_running_caller(
         ],
         bam,
     )
+    from tests.fakes.in_process_cli import run_cli_in_process
+
     out = tmp_path / "out"
-    with pytest.raises(SystemExit) as done:
-        main(
-            [
-                "call",
-                "small",
-                "--caller",
-                "gatk",
-                "--input",
-                str(bam),
-                "--ref",
-                str(ref),
-                "--outdir",
-                str(out),
-                "--pair-hmm-cuda",
-                str(sidecar(cuda_jar)),
-                "--json",
-            ]
-        )
-    assert done.value.code != 0
-    captured = capsys.readouterr()
-    assert "flow likelihood model" in captured.err
+    code, _stdout, stderr = run_cli_in_process(
+        [
+            "call",
+            "small",
+            "--caller",
+            "gatk",
+            "--input",
+            str(bam),
+            "--ref",
+            str(ref),
+            "--outdir",
+            str(out),
+            "--pair-hmm-cuda",
+            str(sidecar(cuda_jar)),
+            "--json",
+        ]
+    )
+    assert code != 0
+    assert "flow likelihood model" in stderr
     assert not started.exists()
     assert not (out / "ultima_snp.indel.gatk.vcf.gz").exists()

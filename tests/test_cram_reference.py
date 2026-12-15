@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from wgsextract_cli.core.alignment.cram_reference import cram_reference_cache
@@ -206,33 +206,24 @@ def test_1591_legacy_native_url_fallback_obeys_mode(
     monkeypatch.setenv("NO_PROXY", "*")
     with serving(data=b"reference") as http:
         # Older HTSlib uses libcurl to follow the CRAM header's reference URL.
-        command = [curl, "-fsS", "--max-time", "5"]
         fallback = http.url_for("reference.fa")
         http.files["reads.cram"] = b"remote reads"
-        if os.name == "nt":
-            python_tool(
-                tmp_path,
-                "samtools",
-                "import subprocess, sys\n"
-                f"url = sys.argv[-1] if sys.argv[-1].startswith('http://') else {fallback!r}\n"
-                f"raise SystemExit(subprocess.call({command!r} + [url]))",
-            )
-        else:
-            fake = tmp_path / "samtools"
-            fake.write_bytes(
-                (
-                    "#!/bin/sh\n"
-                    'last=""\n'
-                    'for arg in "$@"; do last="$arg"; done\n'
-                    'case "$last" in\n'
-                    '  http://*) url="$last" ;;\n'
-                    f"  *) url={shlex.quote(fallback)} ;;\n"
-                    "esac\n"
-                    f'exec {shlex.quote(curl)} -fsS --max-time 5 "$url"\n'
-                ).encode()
-            )
-            fake.chmod(0o755)
         reads = http.url_for("reads.cram") if remote_input else "reads.cram"
+        fake = tmp_path / "samtools"
+        fake.write_bytes(
+            (
+                "#!/bin/sh\n"
+                f'if [ "$#" -ne 2 ] || [ "$1" != "view" ] || [ "$2" != {shlex.quote(reads)} ]; then\n'
+                "  exit 2\n"
+                "fi\n"
+                'case "$2" in\n'
+                '  http://*) url="$2" ;;\n'
+                f"  *) url={shlex.quote(fallback)} ;;\n"
+                "esac\n"
+                f'exec {shlex.quote(curl)} -fsS --max-time 5 "$url"\n'
+            ).encode()
+        )
+        fake.chmod(0o755)
         with network_options(mode, confirm_bulk):
             run = run_command(["samtools", "view", reads], True, check=False)
         if allowed:

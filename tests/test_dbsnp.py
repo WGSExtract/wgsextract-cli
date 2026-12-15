@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -24,6 +25,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import dbsnp
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.utils import run_command
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
@@ -92,12 +94,32 @@ def _same_cwd(cwd: Any) -> bool:
         return False
 
 
-def _has_bgzf_magic(path: Path) -> bool:
+def _is_bgzf_file(path: Path) -> bool:
     try:
-        with path.open("rb") as fh:
-            return fh.read(2) == b"\x1f\x8b"
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
     except OSError:
         return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1, si2, slen = (
+            extra[pos],
+            extra[pos + 1],
+            struct.unpack("<H", extra[pos + 2 : pos + 4])[0],
+        )
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
 
 
 @pytest.fixture
@@ -162,7 +184,7 @@ def _fast_dbsnp_runtime(
                                 and not target.startswith("-")
                                 and target_path.is_file()
                                 and Path(f"{target}.tbi").is_file()
-                                and _has_bgzf_magic(target_path)
+                                and _is_bgzf_file(target_path)
                             ):
                                 with _PYSAM_LOCK:
                                     prev = pysam.set_verbosity(0)
@@ -187,7 +209,7 @@ def _fast_dbsnp_runtime(
                                 and region
                                 and target_path.is_file()
                                 and Path(f"{target}.tbi").is_file()
-                                and _has_bgzf_magic(target_path)
+                                and _is_bgzf_file(target_path)
                             ):
                                 with _PYSAM_LOCK:
                                     prev = pysam.set_verbosity(0)
@@ -278,13 +300,11 @@ def _dbsnp_bgzf_fixture(
                             finally:
                                 pysam.set_verbosity(prev)
                     else:
+                        bgzip = get_tool_path("bgzip") or "bgzip"
+                        tabix = get_tool_path("tabix") or "tabix"
                         with stage_gz.open("wb") as out_fh:
-                            subprocess.run(
-                                ["bgzip", "-c", str(raw)], stdout=out_fh, check=True
-                            )
-                        subprocess.run(
-                            ["tabix", "-f", "-p", "vcf", str(stage_gz)], check=True
-                        )
+                            run_command([bgzip, "-c", str(raw)], stdout=out_fh)
+                        run_command([tabix, "-f", "-p", "vcf", str(stage_gz)])
                     stage_tbi = Path(f"{stage_gz}.tbi")
                     os.replace(stage_gz, gz)
                     os.replace(stage_tbi, tbi)

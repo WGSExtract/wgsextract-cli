@@ -12,7 +12,6 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
 )
-from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.skipif(
     sys.platform not in ("linux", "win32")
@@ -89,11 +88,12 @@ def test_1120_inference_requires_an_explicit_optional_install(
 @pytest.mark.parametrize(
     ("group", "input_field"), [("ref", "checkpoint"), ("vcf", "model")]
 )
-def test_1120_onnx_help_exposes_typed_inputs(
-    group: str, input_field: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    main(["help", group, "clair3-onnx", "--json"])
-    (command,) = json.loads(capsys.readouterr().out)["commands"]
+def test_1120_onnx_help_exposes_typed_inputs(group: str, input_field: str) -> None:
+    from tests.fakes.in_process_cli import run_cli_in_process
+
+    code, stdout, _stderr = run_cli_in_process(["help", group, "clair3-onnx", "--json"])
+    assert code == 0
+    (command,) = json.loads(stdout)["commands"]
     schema = command["input_schema"]
     assert input_field in schema["required"]
     assert schema["properties"][input_field]["x-cli-flag"] == f"--{input_field}"
