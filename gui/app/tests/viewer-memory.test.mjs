@@ -108,6 +108,7 @@ test("#1158: cancellation cannot launch Chromium after a delayed ownership snaps
   mkdirSync(path.join(root, "out"), { recursive: true });
   const output = mkdtempSync(path.join(root, "out/m-launch-"));
   const script = path.join(output, "launcher.mjs");
+  const launchAttemptFile = path.join(output, "launch-attempted");
   const pidFile = path.join(output, "browser-pid");
   // OS boundary: delay delivery of the initial ownership snapshot while a browser launch is pending;
   // subsequent post-SIGKILL exit polls do not need the artificial delay.
@@ -125,6 +126,7 @@ fi
     import { writeFileSync } from "node:fs";
     process.on("SIGTERM", () => {});
     setTimeout(async () => {
+      writeFileSync(${JSON.stringify(launchAttemptFile)}, "1");
       const browser = await chromium.launch({ executablePath: ${JSON.stringify(systemChromium)}, headless: true });
       const cdp = await browser.newBrowserCDPSession();
       const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
@@ -141,6 +143,7 @@ fi
       cwd: root, timeout: 10000, signal: controller.signal,
       onOutput: text => { if (text.includes("verifier-ready")) controller.abort(); },
     }), /cancelled or timed out/);
+    assert.equal(existsSync(launchAttemptFile), false, "Frozen verifier must not reach chromium.launch() outside the snapshot.");
     assert.equal(existsSync(pidFile), false, "Frozen verifier must not launch a browser outside the snapshot.");
     passed = true;
   } finally {

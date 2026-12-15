@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
@@ -47,14 +47,13 @@ const parsedTomlCache = new Map();
 
 async function readOptionalStrings(filePath) {
   try {
-    const info = await stat(filePath);
-    const stamp = `${info.mtimeMs}:${info.size}`;
+    const raw = await readFile(filePath, "utf8");
     const cached = parsedTomlCache.get(filePath);
-    if (cached && cached.stamp === stamp) {
+    if (cached && cached.raw === raw) {
       return cached.table;
     }
-    const table = parseTomlStrings(await readFile(filePath, "utf8"));
-    parsedTomlCache.set(filePath, { stamp, table });
+    const table = parseTomlStrings(raw);
+    parsedTomlCache.set(filePath, { raw, table });
     return table;
   } catch {
     return {};

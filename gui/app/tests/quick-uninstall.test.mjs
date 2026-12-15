@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { describe } from "node:test";
@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import { findExecutableOnPath } from "./support/path-lookup.mjs";
 
 const packageScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../tools/packaging/windows/package_tauri.ps1");
-const pwsh = ["pwsh", "powershell.exe"].map((shell) => findExecutableOnPath(shell)).find(Boolean);
+const pwsh = ["pwsh", "powershell.exe"]
+  .map((shell) => findExecutableOnPath(shell, { directExec: true }))
+  .find(Boolean);
 
 // Generates the release's quick-uninstall script with package_tauri.ps1's own function and runs it whole.
 // Get-CimInstance is stubbed out everywhere so the script finds no processes to stop. On Windows the real
@@ -36,14 +38,41 @@ function Start-Process {
     [pscustomobject]@{ ExitCode = 0 }
 }
 $quick = New-QuickUninstallScript -InstallerName "WGSExtract_1.0.0_x64-setup.exe" -AppName "WGSExtract" -AppVersion "1.0.0" -AppIdentifier "test.quick.uninstall"
+$expectedHome = [System.IO.Path]::GetFullPath($env:TEST_EXPECTED_HOME).TrimEnd('\\', '/')
+$resolvedHome = [System.IO.Path]::GetFullPath($HOME).TrimEnd('\\', '/')
+if (-not [string]::Equals($resolvedHome, $expectedHome, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Refusing to run quick uninstall: PowerShell HOME ($resolvedHome) does not match fixture root ($expectedHome)."
+}
 & ([scriptblock]::Create($quick.contents))
 `;
+
+function homeEnvForRoot(root) {
+  const driveMatch = /^([A-Za-z]:)(.*)$/.exec(root);
+  return {
+    HOME: root,
+    USERPROFILE: root,
+    HOMEDRIVE: driveMatch ? driveMatch[1] : "",
+    HOMEPATH: driveMatch ? (driveMatch[2] || "\\") : root,
+    TEST_EXPECTED_HOME: root,
+  };
+}
 
 /** Runs the quick uninstall with a home, app data and Apps entries all under root. */
 function runQuickUninstall(root, env = {}) {
   return new Promise((resolve) => {
     execFile(pwsh, ["-NoProfile", "-NonInteractive", "-Command", runner], {
-      env: { ...process.env, PACKAGE_SCRIPT: packageScript, HOME: root, LOCALAPPDATA: path.join(root, "LocalAppData"), XDG_DATA_HOME: path.join(root, "data"), APPDATA: path.join(root, "Roaming"), PUBLIC: path.join(root, "Public"), TEST_REGISTERED_INSTALL: "", TEST_UNINSTALL_LOG: path.join(root, "uninstallers.log"), ...env },
+      env: {
+        ...process.env,
+        PACKAGE_SCRIPT: packageScript,
+        ...homeEnvForRoot(root),
+        LOCALAPPDATA: path.join(root, "LocalAppData"),
+        XDG_DATA_HOME: path.join(root, "data"),
+        APPDATA: path.join(root, "Roaming"),
+        PUBLIC: path.join(root, "Public"),
+        TEST_REGISTERED_INSTALL: "",
+        TEST_UNINSTALL_LOG: path.join(root, "uninstallers.log"),
+        ...env,
+      },
     }, (error, stdout, stderr) => resolve({ error, output: `${stdout}${stderr}` }));
   });
 }
@@ -95,6 +124,46 @@ describe("quick uninstall", { concurrency: true }, () => {
     assert.ok(existsSync(path.join(oldWorkspace, ".bundle-workspace")));
     for (const removed of [notWorkspace, path.join(appData, "settings.json"), path.join(appData, "EBWebView"), path.join(localAppData, "WGSExtract")]) {
       assert.equal(existsSync(removed), false, removed);
+    }
+  });
+
+  test("findExecutableOnPath excludes Windows batch shims for directExec and resolves empty POSIX PATH entries", async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-path-lookup-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const shimDir = path.join(root, "shim");
+    const binDir = path.join(root, "bin");
+    await mkdir(shimDir, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    await writeFile(path.join(shimDir, "pwsh.cmd"), "@echo off\r\n");
+    await writeFile(path.join(binDir, "pwsh.exe"), "");
+
+    const winEnv = { PATH: `${shimDir};${binDir}`, PATHEXT: ".CMD;.BAT;.EXE;.COM" };
+    assert.equal(
+      findExecutableOnPath("pwsh", { env: winEnv, platform: "win32", directExec: true }),
+      path.resolve(binDir, "pwsh.exe"),
+    );
+    assert.equal(
+      findExecutableOnPath("pwsh.cmd", { env: winEnv, platform: "win32", directExec: true }),
+      null,
+    );
+    assert.equal(
+      findExecutableOnPath("pwsh", { env: winEnv, platform: "win32", directExec: false }),
+      path.resolve(shimDir, "pwsh.cmd"),
+    );
+
+    if (process.platform !== "win32") {
+      const cwdTool = path.join(root, "local-tool");
+      await writeFile(cwdTool, "#!/bin/sh\n");
+      await chmod(cwdTool, 0o644);
+      assert.equal(
+        findExecutableOnPath("local-tool", { env: { PATH: `:${binDir}` }, cwd: root, platform: "linux" }),
+        null,
+        "non-executable file in empty POSIX PATH entry must not match",
+      );
+      await chmod(cwdTool, 0o755);
+      const resolved = findExecutableOnPath("local-tool", { env: { PATH: `:${binDir}` }, cwd: root, platform: "linux" });
+      assert.equal(resolved, path.resolve(root, "local-tool"));
+      assert.equal(path.isAbsolute(resolved), true);
     }
   });
 });

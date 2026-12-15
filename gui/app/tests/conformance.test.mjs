@@ -4,7 +4,8 @@ import path from "node:path";
 import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { conditionMatches, disabledReason, displayCommand, hydrateRows, isActionVisible, isSectionVisible, missingPlaceholders } from "../dist/shared/rendering.js";
 import { readsLastResultDocument } from "../dist/shared/last-result-documents.js";
@@ -703,4 +704,29 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   ]) {
     assert.ok(!byId.has(dropped), `dropped format should not appear in GUI: ${dropped}`);
   }
+});
+
+test("manifest-fixture TOML cache reloads a same-size, same-timestamp edit", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-toml-cache-"));
+  t.after(() => rm(bundleRoot, { recursive: true, force: true }));
+  const stringsDir = path.join(bundleRoot, "strings");
+  await mkdir(stringsDir, { recursive: true });
+  await writeFile(path.join(bundleRoot, "manifest.json"), JSON.stringify({
+    id: "toml-cache-regression",
+    displayName: "bundle.title",
+    summary: "Fixture",
+    pages: [],
+  }));
+  const stringsFile = path.join(stringsDir, "strings.en.toml");
+  await writeFile(stringsFile, '"bundle.title" = "Old"\n', "utf8");
+  const initialStat = await stat(stringsFile);
+
+  const first = await loadLocalizedBundle("en", repoRoot, bundleRoot);
+  assert.equal(first.manifest.displayName, "Old");
+
+  await writeFile(stringsFile, '"bundle.title" = "New"\n', "utf8");
+  await utimes(stringsFile, initialStat.atime, initialStat.mtime);
+
+  const second = await loadLocalizedBundle("en", repoRoot, bundleRoot);
+  assert.equal(second.manifest.displayName, "New");
 });
