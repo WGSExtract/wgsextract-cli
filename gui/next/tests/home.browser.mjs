@@ -20,13 +20,29 @@ const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-async function advancePoll(page, getCount, stepMs = 5_000) {
+async function advancePoll(
+  page,
+  getCount,
+  urlPattern,
+  expectedIntervalMs = 5_000,
+  maxBudgetMs = expectedIntervalMs + 1_000
+) {
   const before = getCount();
-  for (let attempt = 0; attempt < 6 && getCount() === before; attempt++) {
-    await page.clock.fastForward(stepMs);
-    if (getCount() === before) {
+  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
       await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(1_000, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
     }
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await response;
+  } catch (error) {
+    void response.catch(() => undefined);
+    throw error;
   }
 }
 
@@ -845,7 +861,7 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   jobs[0].status = "succeeded";
   jobs[1].status = "failed";
   jobs[1].error = { message: "Positions are out of order." };
-  await advancePoll(page, () => jobsPolls);
+  await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
   await page.getByText("Batch results · 1 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
   const failure = page.getByRole("listitem").filter({ hasText: "Positions are out of order." });
   await failure.getByRole("button", { name: "Review fix" }).click();
@@ -1028,7 +1044,7 @@ test(
       created: "2026-01-01",
       finished: "2099-01-01",
     });
-    await advancePoll(page, () => jobsPolls);
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await quick.click();
     await sheet.getByText("second.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
     await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
@@ -1048,14 +1064,14 @@ test(
 
     replaced = true;
     jobs.find(({ id }) => id === attempts[1].id).status = "succeeded";
-    await advancePoll(page, () => jobsPolls);
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await page.getByText("All files", { exact: true }).click();
     await page.getByRole("row").filter({ hasText: "replacement.vcf.gz" }).waitFor();
     await page.getByText("People", { exact: true }).click();
     const original = jobs.find(({ id }) => id === attempts[0].id);
     original.status = "failed";
     original.error = { message: "The old copy had unsorted positions." };
-    await advancePoll(page, () => jobsPolls);
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await page.getByText("The old copy had unsorted positions.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     await quick.waitFor();
     assert.equal(streams, 0);
@@ -2102,13 +2118,25 @@ test(
 );
 
 const fileCleanups = [];
+const fileAbort = new AbortController();
 let sharedRealEditsHarnessPromise;
 let activeRealEditsState = null;
 
 after(async () => {
-  for (const cleanup of fileCleanups.splice(0).reverse()) {
-    await cleanup();
+  fileAbort.abort();
+  if (sharedRealEditsHarnessPromise) {
+    await sharedRealEditsHarnessPromise.catch(() => undefined);
   }
+  const errors = [];
+  for (const cleanup of fileCleanups.splice(0).reverse()) {
+    try {
+      await cleanup();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Shared real-edits test harness cleanup failed");
 });
 
 function createRealFixtureState({
@@ -2362,6 +2390,7 @@ async function handleRealFixtureRequest(state, token, request, response) {
 }
 
 async function ensureSharedRealEditsHarness() {
+  if (fileAbort.signal.aborted) throw new Error("Shared real-edits test harness teardown in progress");
   if (!sharedRealEditsHarnessPromise) {
     sharedRealEditsHarnessPromise = (async () => {
       const token = randomBytes(32).toString("hex");
@@ -2395,19 +2424,21 @@ async function ensureSharedRealEditsHarness() {
         { mode: 0o600 }
       );
       activeRealEditsState = createRealFixtureState();
-      const fileAbort = new AbortController();
       const fileScope = {
         signal: fileAbort.signal,
         after: (fn) => fileCleanups.push(fn),
       };
-      const url = await startPreview(
-        fileScope,
-        ["--api", "real", "--server-json", discovery, "--library-edits"],
-        {},
-        { reuse: false }
-      );
-      activeRealEditsState = null;
-      return { url };
+      try {
+        const url = await startPreview(
+          fileScope,
+          ["--api", "real", "--server-json", discovery, "--library-edits"],
+          {},
+          { reuse: false }
+        );
+        return { url };
+      } finally {
+        activeRealEditsState = null;
+      }
     })();
   }
   return sharedRealEditsHarnessPromise;
@@ -2510,7 +2541,7 @@ test(
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
-    await advancePoll(page, getDiskReads, 5_000);
+    await advancePoll(page, getDiskReads, `${url}/v1/disks`, 5_000);
     await page
       .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }) // locator-guard: dynamic — composed fixture disk measurements
       .waitFor();
@@ -3729,7 +3760,7 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
   await row.getByText("1 file needs a fix", { exact: true }).waitFor();
   assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
   indexed = true;
-  await advancePoll(page, () => jobsPolls);
+  await advancePoll(page, () => jobsPolls, /\/v1\/jobs\?detail=1$/);
   await row.getByText("Ready", { exact: true }).waitFor();
 });
 

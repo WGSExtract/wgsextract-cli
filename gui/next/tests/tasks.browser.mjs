@@ -189,13 +189,23 @@ const gordonSlug = `gordon-mcdonald-${slugFor(gordon.id)}`;
 const cramSlug = `gordon-cram-${slugFor("file-cram")}`;
 const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 
-async function triggerJobsPoll(page, getPollCount) {
+async function triggerJobsPoll(page, getPollCount, urlPattern = /\/api\/next\/jobs(?:\?.*)?$/, maxBudgetMs = 6_000) {
   const before = getPollCount();
-  for (let attempt = 0; attempt < 6 && getPollCount() === before; attempt++) {
-    await page.clock.fastForward(5_000);
-    if (getPollCount() === before) {
+  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getPollCount() === before && advanced < maxBudgetMs) {
       await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getPollCount() > before) break;
+      const step = Math.min(1_000, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
     }
+    assert.ok(getPollCount() > before, `Expected jobs poll within ${maxBudgetMs}ms of fake time`);
+    await response;
+  } catch (error) {
+    void response.catch(() => undefined);
+    throw error;
   }
 }
 

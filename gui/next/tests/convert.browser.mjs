@@ -19,13 +19,24 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
-async function advancePoll(page, getCount, stepMs) {
+async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
   const before = getCount();
-  for (let attempt = 0; attempt < 10 && getCount() === before; attempt++) {
-    await page.clock.fastForward(stepMs);
-    if (getCount() === before) {
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const response = urlPattern ? page.waitForResponse(urlPattern, { timeout: 5_000 }) : null;
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
       await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(500, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
     }
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    if (response) await response;
+  } catch (error) {
+    void response?.catch(() => undefined);
+    throw error;
   }
 }
 
@@ -522,7 +533,7 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
   await page.getByRole("link", { name: "Library", exact: true }).click();
   assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await advancePoll(page, () => jobReads, 2_000);
+  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
   await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
@@ -706,7 +717,7 @@ async function conversionFollowUps(t, options = {}) {
   const verifyButton = page.getByRole("button", { name: "Verify conversion", exact: true });
   assert.equal(await verifyButton.count(), 0);
   converted = true;
-  await advancePoll(page, () => jobReads, 2_000);
+  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
   await verifyButton.click();
   await page.getByText("Comparing every alignment record…").waitFor();
   assert.equal(
@@ -716,7 +727,7 @@ async function conversionFollowUps(t, options = {}) {
   const moveButton = page.getByRole("button", { name: "Move original to the recoverable folder", exact: true });
   assert.equal(await moveButton.count(), 0);
   verifyFinished = true;
-  await advancePoll(page, () => jobReads, 1_000);
+  await advancePoll(page, () => jobReads, 1_000, /\/v1\/jobs\/[^/]+$/);
   await page.getByText("The files passed verification.").waitFor();
   const dialog = page.getByRole("dialog");
   return {
@@ -882,7 +893,7 @@ test(
     assert.equal(await convert.isDisabled(), true);
 
     // Without touching any inputs, automatic backoff retries and enables Run once 200 returns.
-    await advancePoll(page, () => cramAttempts, 2_000);
+    await advancePoll(page, () => cramAttempts, 2_000, /\/v1\/estimate$/);
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramAttempts, 2);
     assert.equal(await checkAgain.count(), 0);
