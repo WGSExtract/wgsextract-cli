@@ -124,6 +124,7 @@ def test_2606_p10_managed_binary_paths_honors_live_catalog_patches_and_cold_impo
     # patches to managed_binary_catalog.managed_binary and MANAGED_BINARIES.
     monkeypatch.setattr(managed_binary_catalog, "managed_binary", lambda _tool: None)
     monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
+    monkeypatch.setattr(pixi_tools, "_resolve_pixi_command", lambda: None)
     assert "samtools" not in managed_binary_catalog.MANAGED_BINARIES
     baseline_install = pixi_tools.pixi_install_command("samtools")
     assert baseline_install is not None and "install" in baseline_install
