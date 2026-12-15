@@ -955,6 +955,7 @@
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}
+        {people}
         close={batchReview.close}
         submit={batchReview.submit}
       />{/if}

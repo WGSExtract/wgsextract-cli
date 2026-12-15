@@ -103,6 +103,14 @@
 
 <style>
   pre {
+    margin: 8px 0 10px;
+    max-block-size: 16rem;
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

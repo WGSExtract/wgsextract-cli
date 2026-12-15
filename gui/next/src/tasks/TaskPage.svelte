@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronLeft } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import AllOptions from "../guided/AllOptions.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
@@ -132,7 +133,10 @@
           <ChevronLeft size={16} aria-hidden="true" />{t.backToTasks}
         </a>
       {/if}
-      <h1 id={headingId} tabindex="-1">{heading}</h1>
+      <div class="task-heading-title">
+        {#if person}<Avatar {person} size={64} class="task-avatar" />{/if}
+        <h1 id={headingId} tabindex="-1">{heading}</h1>
+      </div>
       {#if description}<p>{description}</p>{/if}
       {@render actions?.()}
     </div>
@@ -214,6 +218,17 @@
 {/if}
 
 <style>
+  .task-heading-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .task-heading-title :global(.task-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
   .task-parts ul {
     display: flex;
     flex-wrap: wrap;

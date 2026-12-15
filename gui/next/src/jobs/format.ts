@@ -13,6 +13,13 @@ export function time(value: string | number, includeDate = false) {
       );
 }
 
+export function jobTimestamp(job: { finished?: string; started?: string; created?: string }): string | undefined {
+  for (const candidate of [job.finished, job.started, job.created]) {
+    if (candidate && Number.isFinite(Date.parse(candidate))) return candidate;
+  }
+  return undefined;
+}
+
 export function duration(seconds: number) {
   const unit = seconds >= 3600 ? "hour" : seconds >= 60 ? "minute" : "second";
   return unitValue(seconds / (unit === "hour" ? 3600 : unit === "minute" ? 60 : 1), unit);

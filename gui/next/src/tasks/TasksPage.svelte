@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronRight, Search, Users } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
   import HealthGate from "./HealthGate.svelte";
@@ -21,7 +22,10 @@
 
 <header class="heading">
   <div>
-    <h1>{person ? t.forPerson(person.name) : text.allTools}</h1>
+    <div class="tasks-heading-title">
+      {#if person}<Avatar {person} size={64} class="tasks-avatar" />{/if}
+      <h1>{person ? t.forPerson(person.name) : text.allTools}</h1>
+    </div>
     <p>{person ? t.personIntro : t.intro}</p>
   </div>
 </header>
@@ -80,6 +84,17 @@
 {/if}
 
 <style>
+  .tasks-heading-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tasks-heading-title :global(.tasks-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
   .task-search {
     display: flex;
     align-items: center;

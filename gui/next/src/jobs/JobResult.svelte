@@ -309,7 +309,16 @@
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
         {:else if job.op !== moveOp || remote()}
-          <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+          {@const headingTimestamp = [job.finished, job.started, job.created].find((entry) =>
+            Boolean(entry && Number.isFinite(Date.parse(entry)))
+          )}
+          <p>
+            {statusLabel[job.status]}{headingTimestamp ? " · " : ""}{#if headingTimestamp}<time
+                datetime={headingTimestamp}
+              >
+                {time(headingTimestamp, true)}
+              </time>{/if}
+          </p>
         {/if}
       {/if}
     </div>

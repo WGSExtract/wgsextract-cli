@@ -32,7 +32,7 @@ export function originLabel(job: { origin?: JobOrigin }, name?: string) {
         ? message("next.jobs.origin.batchPosition", { position: origin.position, total: origin.total })
         : message("next.jobs.origin.batch");
     case "person": {
-      const person = origin.people?.[0] ?? name;
+      const person = name ?? origin.people?.[0];
       return person ? message("next.jobs.origin.namedPerson", { person }) : message("next.jobs.origin.person");
     }
     case "tools":

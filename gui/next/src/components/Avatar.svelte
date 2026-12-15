@@ -98,6 +98,10 @@
 </span>
 
 <style>
+  .avatar {
+    position: relative;
+    overflow: hidden;
+  }
   .avatar-img {
     position: absolute;
     inset: 0;
