@@ -776,6 +776,7 @@ func (s *Server) handleNativeV1RunOp(
 		Kind:                 sub.Kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 card,
 		ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 		ApprovedOnlineOnly:   approvedOnlineOnly,
@@ -1004,6 +1005,7 @@ func (s *Server) handleNativeAnalysisBatch(
 			Params:             member.Params,
 			WriteFolders:       member.WriteFolders,
 			BatchMember:        true,
+			IsolatedOutdir:     member.IsolatedOutdir,
 			ApprovedOnlineOnly: memberApprovedOnlineOnly[i],
 			Origin: &jobs.JobOrigin{
 				Surface:  "batch",
@@ -1301,6 +1303,9 @@ func snapshotToPreflightJobMap(snap *jobs.JobSnapshot) map[string]any {
 	}
 	if view.Started != "" {
 		m["started"] = view.Started
+	}
+	if snap.IsolatedOutdir() {
+		m["isolated_outdir"] = true
 	}
 	if view.Lane != "" {
 		m["lane"] = view.Lane

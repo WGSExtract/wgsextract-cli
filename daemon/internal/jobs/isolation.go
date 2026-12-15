@@ -3,7 +3,6 @@ package jobs
 import (
 	"crypto/rand"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -17,16 +16,6 @@ var alwaysIsolatedRunOps = map[string]struct{}{
 	"lineage/y":           {},
 	"lineage/mt":          {},
 	"lineage/y-str":       {},
-}
-
-var autoIsolatedRunPrefixes = []string{
-	"ancestry",
-	"batch",
-	"convert",
-	"dfasta",
-	"hirisplex",
-	"relate",
-	"yfull",
 }
 
 // IsAlwaysIsolatedRunOp reports whether op always needs an isolated per-run
@@ -45,21 +34,6 @@ func NeedsPreGeneratedJobID(op string, origin *JobOrigin) bool {
 	if origin != nil {
 		switch origin.Surface {
 		case "guided", "batch", "person":
-			return true
-		}
-	}
-	return false
-}
-
-// HasAutoIsolatedOutdir reports whether outdir ends in a server-generated
-// <prefix>-<origJobID> directory segment for origJobID.
-func HasAutoIsolatedOutdir(origJobID, outdir string) bool {
-	if origJobID == "" || outdir == "" {
-		return false
-	}
-	base := filepath.Base(filepath.Clean(outdir))
-	for _, prefix := range autoIsolatedRunPrefixes {
-		if base == prefix+"-"+origJobID {
 			return true
 		}
 	}

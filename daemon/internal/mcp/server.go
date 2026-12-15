@@ -1190,6 +1190,7 @@ func (h *Handler) runTool(
 				Kind:                 sub.Kind,
 				Params:               sub.Params,
 				WriteFolders:         sub.WriteFolders,
+				IsolatedOutdir:       sub.IsolatedOutdir,
 				Card:                 card,
 				ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 				ApprovedOnlineOnly:   approvedKeys,

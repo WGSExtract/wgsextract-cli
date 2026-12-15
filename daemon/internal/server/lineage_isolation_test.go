@@ -53,17 +53,6 @@ func TestNeedsPreGeneratedJobIDForIsolatedOpsAndSurfaces(t *testing.T) {
 	if jobs.NeedsPreGeneratedJobID("info/calculate-coverage", &jobs.JobOrigin{Surface: "tools"}) {
 		t.Fatal("expected info/calculate-coverage on tools surface not to force pre-generated job ID")
 	}
-
-	origID := "11111111-2222-4333-8444-555555555555"
-	if !jobs.HasAutoIsolatedOutdir(origID, filepath.Join("/ws/output", "ancestry-"+origID)) {
-		t.Fatal("expected HasAutoIsolatedOutdir to recognize ancestry-<id>")
-	}
-	if !jobs.HasAutoIsolatedOutdir(origID, filepath.Join("/ws/output", "batch-"+origID)) {
-		t.Fatal("expected HasAutoIsolatedOutdir to recognize batch-<id>")
-	}
-	if jobs.HasAutoIsolatedOutdir(origID, "/ws/custom-output") {
-		t.Fatal("expected HasAutoIsolatedOutdir to return false for custom caller outdir")
-	}
 }
 
 func TestGenerateUUIDv4MatchesRequireUUIDv4(t *testing.T) {
@@ -131,11 +120,12 @@ func (s *stubIsolationPreflight) PreparePublicDownload(_ context.Context, body m
 		Review: false,
 		Plan:   plan,
 		Submission: &jobs.PreparedSubmission{
-			Op:           "lineage/mt",
-			Kind:         jobs.KindJob,
-			Params:       map[string]any{"input": filepath.Join(s.root(), "sample.vcf.gz"), "outdir": outdir},
-			Outdir:       outdir,
-			WriteFolders: []string{outdir},
+			Op:             "lineage/mt",
+			Kind:           jobs.KindJob,
+			Params:         map[string]any{"input": filepath.Join(s.root(), "sample.vcf.gz"), "outdir": outdir},
+			Outdir:         outdir,
+			IsolatedOutdir: true,
+			WriteFolders:   []string{outdir},
 		},
 	}, nil
 }
@@ -153,12 +143,14 @@ func (s *stubIsolationPreflight) PrepareRerun(_ context.Context, req jobs.Prepar
 	if req.JobID != "" {
 		outdir = filepath.Join(s.root(), "ancestry-"+req.JobID)
 	}
+	wasIsolated, _ := req.Job["isolated_outdir"].(bool)
 	return &jobs.PreparedSubmission{
-		Op:           "lineage/y",
-		Kind:         jobs.KindJob,
-		Params:       map[string]any{"input": filepath.Join(s.root(), "byron.vcf.gz"), "outdir": outdir},
-		Outdir:       outdir,
-		WriteFolders: []string{outdir},
+		Op:             "lineage/y",
+		Kind:           jobs.KindJob,
+		Params:         map[string]any{"input": filepath.Join(s.root(), "byron.vcf.gz"), "outdir": outdir},
+		Outdir:         outdir,
+		IsolatedOutdir: wasIsolated || req.JobID != "",
+		WriteFolders:   []string{outdir},
 	}, nil
 }
 
@@ -318,14 +310,22 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 		t.Fatal(err)
 	}
 	origSnap, err := mgr.Submit(jobs.SubmitRequest{
-		ID:     origID,
-		Op:     "lineage/y",
-		Kind:   jobs.KindJob,
-		Params: map[string]any{"input": filepath.Join(tmp, "byron.vcf.gz"), "outdir": origOutdir},
-		Origin: &jobs.JobOrigin{Surface: "person", People: []string{"Byron"}},
+		ID:             origID,
+		Op:             "lineage/y",
+		Kind:           jobs.KindJob,
+		Params:         map[string]any{"input": filepath.Join(tmp, "byron.vcf.gz"), "outdir": origOutdir},
+		IsolatedOutdir: true,
+		Origin:         &jobs.JobOrigin{Surface: "person", People: []string{"Byron"}},
 	})
 	if err != nil {
 		t.Fatalf("Submit orig: %v", err)
+	}
+	if !origSnap.IsolatedOutdir() {
+		t.Fatal("expected origSnap.IsolatedOutdir() == true")
+	}
+	origJobMap := snapshotToPreflightJobMap(origSnap)
+	if iso, _ := origJobMap["isolated_outdir"].(bool); !iso {
+		t.Fatalf("expected snapshotToPreflightJobMap to propagate isolated_outdir=true, got %+v", origJobMap)
 	}
 
 	srv := &Server{
@@ -339,11 +339,12 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 	}
 	srv.workspace = ws
 
-	// 1. Fresh rerun (Resume: false) pre-generates a fresh UUIDv4 and submits with that exact ID.
+	// 1. Fresh rerun (Resume: false) pre-generates a fresh UUIDv4, submits with that exact ID,
+	//    and persists IsolatedOutdir=true on the rerun record.
 	recFresh := httptest.NewRecorder()
 	reqFresh := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+origID+"/rerun", nil)
-	srv.dispatchNativeRerun(recFresh, reqFresh, context.Background(), ws, origSnap, nil, stub, jobs.PrepareRerunRequest{
-		Job:     map[string]any{"id": origID, "op": "lineage/y", "status": "succeeded"},
+	srv.dispatchNativeRerun(recFresh, reqFresh, context.Background(), ws, origSnap, origJobMap, stub, jobs.PrepareRerunRequest{
+		Job:     origJobMap,
 		Resume:  false,
 		Offline: true,
 		Context: jobs.PreflightContext{Allowed: []string{tmp}, DefaultOutdir: outRoot},
@@ -366,12 +367,17 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 	if freshResp.ID != prepFreshID || freshResp.ID == origID {
 		t.Fatalf("expected submitted fresh rerun ID %q to match prepared %q and differ from %q", freshResp.ID, prepFreshID, origID)
 	}
+	freshSnap, err := mgr.Get(freshResp.ID)
+	if err != nil || !freshSnap.IsolatedOutdir() {
+		t.Fatalf("expected fresh rerun snapshot to persist IsolatedOutdir=true, got snap=%v err=%v", freshSnap, err)
+	}
 
-	// 2. Step-resume (Resume: true) leaves req.JobID empty so original outdir is kept.
+	// 2. Step-resume (Resume: true) leaves req.JobID empty so original outdir is kept,
+	//    AND carries IsolatedOutdir=true forward onto the resumed record so a later fresh rerun isolates!
 	recResume := httptest.NewRecorder()
 	reqResume := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+origID+"/rerun?resume=1", nil)
-	srv.dispatchNativeRerun(recResume, reqResume, context.Background(), ws, origSnap, nil, stub, jobs.PrepareRerunRequest{
-		Job:     map[string]any{"id": origID, "op": "lineage/y", "status": "interrupted"},
+	srv.dispatchNativeRerun(recResume, reqResume, context.Background(), ws, origSnap, origJobMap, stub, jobs.PrepareRerunRequest{
+		Job:     origJobMap,
 		Resume:  true,
 		Offline: true,
 		Context: jobs.PreflightContext{Allowed: []string{tmp}, DefaultOutdir: outRoot},
@@ -379,10 +385,101 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 	if recResume.Code != http.StatusAccepted {
 		t.Fatalf("resume rerun failed: %d %s", recResume.Code, recResume.Body.String())
 	}
+	var resumeResp struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(recResume.Body.Bytes(), &resumeResp); err != nil {
+		t.Fatal(err)
+	}
 	stub.mu.Lock()
 	prepResumeID := stub.prepareRerunJobIDs[1]
 	stub.mu.Unlock()
 	if prepResumeID != "" {
 		t.Fatalf("expected empty JobID on step-resume PrepareRerun, got %q", prepResumeID)
+	}
+	resumedSnap, err := mgr.Get(resumeResp.ID)
+	if err != nil || !resumedSnap.IsolatedOutdir() {
+		t.Fatalf("expected resumed snapshot to carry IsolatedOutdir=true, got snap=%v err=%v", resumedSnap, err)
+	}
+}
+
+func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	outRoot := filepath.Join(tmp, "out")
+	if err := os.MkdirAll(outRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := &stubIsolationPreflight{outRoot: outRoot}
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir: t.TempDir(),
+		Allowed:  []string{tmp},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv := &Server{
+		cfg: Config{
+			CLIOnly:              true,
+			EffectiveNetworkMode: func() string { return "full" },
+			MaxBodyBytes:         defaultMaxJSONBodyBytes,
+		},
+		preflight: stub,
+	}
+	ws := workspaceSnapshot{
+		generation:    1,
+		ctx:           context.Background(),
+		nativeJobs:    mgr,
+		admissionGate: make(chan struct{}, 1),
+	}
+	srv.workspace = ws
+
+	// 1. Review via POST /v1/downloads passes empty jobID ("") to PreparePublicDownload.
+	reviewBody := `{"kind":"analysis","id":"lineage/mt","options":{"input":"` + filepath.Join(tmp, "sample.vcf.gz") + `"}}`
+	reviewReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(reviewBody))
+	reviewReq.Header.Set("Content-Type", "application/json")
+	reviewRec := httptest.NewRecorder()
+	srv.handleNativeV1Downloads(reviewRec, reviewReq, ws, mgr, stub)
+	if reviewRec.Code != http.StatusOK {
+		t.Fatalf("POST /v1/downloads review failed: %d %s", reviewRec.Code, reviewRec.Body.String())
+	}
+	var reviewResp struct {
+		Plan string `json:"plan"`
+	}
+	if err := json.Unmarshal(reviewRec.Body.Bytes(), &reviewResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Consented launch via POST /v1/downloads passes the exact X-WGSE-Job-ID UUID to PreparePublicDownload.
+	launchID := "44444444-4444-4444-8444-444444444444"
+	launchPayload, _ := json.Marshal(map[string]any{
+		"kind":                 "analysis",
+		"id":                   "lineage/mt",
+		"options":              map[string]any{"input": filepath.Join(tmp, "sample.vcf.gz")},
+		"plan":                 reviewResp.Plan,
+		"network":              "full",
+		"allow_large_download": false,
+	})
+	launchReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(string(launchPayload)))
+	launchReq.Header.Set("Content-Type", "application/json")
+	launchReq.Header.Set("X-WGSE-Job-ID", launchID)
+	launchRec := httptest.NewRecorder()
+	srv.handleNativeV1Downloads(launchRec, launchReq, ws, mgr, stub)
+	if launchRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /v1/downloads launch failed: %d %s", launchRec.Code, launchRec.Body.String())
+	}
+
+	stub.mu.Lock()
+	gotIDs := append([]string(nil), stub.publicDownloadIDs...)
+	stub.mu.Unlock()
+	if len(gotIDs) != 2 || gotIDs[0] != "" || gotIDs[1] != launchID {
+		t.Fatalf("expected PreparePublicDownload IDs [\"\", %q], got %v", launchID, gotIDs)
+	}
+	admitted, err := mgr.Get(launchID)
+	if err != nil || admitted == nil || !admitted.IsolatedOutdir() {
+		t.Fatalf("expected admitted /v1/downloads job %q with IsolatedOutdir=true, got %v err=%v", launchID, admitted, err)
 	}
 }

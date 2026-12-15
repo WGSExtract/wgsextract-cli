@@ -85,6 +85,7 @@ type SubmitRequest struct {
 	Card                 *bool
 	RerunOf              string
 	BatchMember          bool
+	IsolatedOutdir       bool
 	ApprovedDownloadPlan *string
 	ApprovedOnlineOnly   []string
 	ConversionEvidence   map[string]any
@@ -758,11 +759,12 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		Params:      params,
 		Status:      StatusQueued,
 		Created:     JobTimestamp(m.now()),
-		Card:        cloneBoolPtr(req.Card),
-		ServerPID:   os.Getpid(),
-		BatchMember: req.BatchMember,
-		Origin:      req.Origin.Clone(),
-		RerunOf:     rerunOf,
+		Card:           cloneBoolPtr(req.Card),
+		ServerPID:      os.Getpid(),
+		BatchMember:    req.BatchMember,
+		IsolatedOutdir: req.IsolatedOutdir,
+		Origin:         req.Origin.Clone(),
+		RerunOf:        rerunOf,
 	}
 
 	if err := m.history.SaveAdmitted(rec); err != nil {
@@ -960,10 +962,11 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 			Params:      params,
 			Status:      StatusQueued,
 			Created:     createdAt,
-			Card:        cloneBoolPtr(req.Card),
-			ServerPID:   os.Getpid(),
-			BatchMember: true,
-			Origin:      req.Origin.Clone(),
+			Card:           cloneBoolPtr(req.Card),
+			ServerPID:      os.Getpid(),
+			BatchMember:    true,
+			IsolatedOutdir: req.IsolatedOutdir,
+			Origin:         req.Origin.Clone(),
 		}
 		if err := m.history.SaveAdmitted(rec); err != nil {
 			return nil, err

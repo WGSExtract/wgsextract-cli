@@ -472,6 +472,7 @@ def _serialize_submission(
     ctx: PreflightContext,
     *,
     approved_download_plan: str | None = None,
+    isolated_outdir: bool | None = None,
 ) -> dict[str, Any]:
     write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
     payload: dict[str, Any] = {
@@ -497,6 +498,8 @@ def _serialize_submission(
         "online_only_digest": sub.online_only_digest or "",
         "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
     }
+    if sub.isolated_outdir if isolated_outdir is None else isolated_outdir:
+        payload["isolated_outdir"] = True
     if approved_download_plan is not None:
         payload["approved_download_plan"] = approved_download_plan
     return payload
@@ -974,17 +977,21 @@ def _handle_prepare_rerun(
     if offline:
         values["network"] = "off"
 
+    raw_job = _object_field(req, "job")
+    was_isolated = bool(raw_job.get("isolated_outdir"))
     rerun_job_id = _optional_str(req, "job_id")
-    if not resume and not snap.is_download and rerun_job_id:
+    rerun_isolated = was_isolated
+    if not resume and not snap.is_download and was_isolated and rerun_job_id:
         saved_outdir = values.get("outdir")
         if isinstance(saved_outdir, str) and (
-            isolated := job_paths.auto_isolated_outdir_root(
-                op.name, snap.id, saved_outdir
+            isolated := job_paths.isolated_outdir_parent_and_prefix(
+                op.name, saved_outdir
             )
         ):
             root, prefix = isolated
             job_paths.require_uuid4(rerun_job_id)
             values["outdir"] = str(root / f"{prefix}-{rerun_job_id}")
+            rerun_isolated = True
 
     original = params_from_json(op, values)
     if guard is None:
@@ -1000,11 +1007,22 @@ def _handle_prepare_rerun(
         rerun=True,
         default_outdir=ctx.default_outdir,
         allow_online_only=allow_online_only,
-        isolated_job_id=rerun_job_id if not resume and not snap.is_download else None,
+        isolated_job_id=(
+            rerun_job_id
+            if not resume and not snap.is_download and not values.get("outdir")
+            else None
+        ),
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
-    return _serialize_submission(op, original, sub, ctx, approved_download_plan=plan)
+    return _serialize_submission(
+        op,
+        original,
+        sub,
+        ctx,
+        approved_download_plan=plan,
+        isolated_outdir=bool(rerun_isolated or sub.isolated_outdir),
+    )
 
 
 def _handle_prepare_alternate_output(

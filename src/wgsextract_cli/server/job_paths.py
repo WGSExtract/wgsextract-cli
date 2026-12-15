@@ -94,12 +94,13 @@ ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
 }
 
 
-def auto_isolated_outdir_root(
-    op_name: str, orig_job_id: str, outdir: str
+def isolated_outdir_parent_and_prefix(
+    op_name: str, outdir: str
 ) -> tuple[Path, str] | None:
-    """If ``outdir`` is the server-generated ``<root>/<prefix>-<orig_job_id>``
-    directory for ``op_name``, return ``(root, prefix)``; otherwise ``None``."""
-    if not orig_job_id or not outdir:
+    """Given an ``outdir`` already recorded as server-isolated (``isolated_outdir=True``),
+    return ``(root, prefix)`` so a fresh rerun can allocate ``root / f"{prefix}-{new_id}"``
+    even when the job being rerun was itself a step-resume of an earlier job ID."""
+    if not outdir:
         return None
     prefixes = {
         "batch",
@@ -114,8 +115,8 @@ def auto_isolated_outdir_root(
     }
     path = Path(outdir)
     name = path.name
-    for prefix in prefixes:
-        if name == f"{prefix}-{orig_job_id}" and path.parent != path:
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        if name.startswith(f"{prefix}-") and path.parent != path:
             return path.parent, prefix
     return None
 
@@ -174,6 +175,7 @@ class Submission:
     # disclosed by name: approving runs it anyway.
     unconfirmed_references: tuple[Path, ...] = ()
     unconfirmed_annotations: tuple[Path, ...] = ()
+    isolated_outdir: bool = False
 
     @property
     def online_only_digest(self) -> str | None:
@@ -281,6 +283,7 @@ def prepare_submission(
         prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
     else:
         prefix = None
+    isolated_outdir = False
     if (
         job_id
         and prefix
@@ -289,6 +292,7 @@ def prepare_submission(
     ):
         require_uuid4(job_id)
         values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
+        isolated_outdir = True
     output_issue: Diagnostic | None = None
     if (
         inferred_lab_default
@@ -451,6 +455,7 @@ def prepare_submission(
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
+        isolated_outdir=isolated_outdir,
     )
 
 

@@ -1517,10 +1517,11 @@ def test_prepare_and_estimate_isolate_lineage_and_fixed_filename_ops_across_surf
     expected_dir = str((out_root / f"{expected_prefix}-{job_id}").resolve())
     assert prep["data"]["outdir"] == expected_dir
     assert prep["data"]["params"]["outdir"] == expected_dir
+    assert prep["data"].get("isolated_outdir") is True
 
-    # Explicit outdir must remain untouched for CLI/API backwards compatibility.
-    explicit_out = tmp_path / "custom-out"
-    explicit_out.mkdir()
+    # Explicit outdir must remain untouched (even if named like an isolated dir).
+    explicit_out = tmp_path / "chosen" / f"{expected_prefix}-{job_id}"
+    explicit_out.mkdir(parents=True)
     explicit = plan_helper.handle_request(
         {
             "action": "prepare",
@@ -1533,6 +1534,7 @@ def test_prepare_and_estimate_isolate_lineage_and_fixed_filename_ops_across_surf
     )
     assert explicit["ok"] is True, explicit
     assert explicit["data"]["outdir"] == str(explicit_out.resolve())
+    assert not explicit["data"].get("isolated_outdir")
 
 
 def test_prepare_analysis_batch_isolates_members_when_outdir_omitted(
@@ -1802,7 +1804,7 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
         "network": "off",
     }
 
-    # 1. Fresh rerun of an auto-isolated job allocates a new isolated folder.
+    # 1. Fresh rerun of a defaulted (isolated_outdir=True) job allocates a new isolated folder.
     fresh = plan_helper.handle_request(
         {
             "action": "prepare_rerun",
@@ -1813,6 +1815,7 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
                 "id": orig_id,
                 "op": "lineage/y",
                 "status": "succeeded",
+                "isolated_outdir": True,
                 "params": {"input": str(sample), "outdir": str(orig_isolated)},
             },
             "context": ctx,
@@ -1821,10 +1824,12 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
     assert fresh["ok"] is True, fresh
     assert fresh["data"]["outdir"] == str((out_root / f"ancestry-{new_id}").resolve())
     assert fresh["data"]["outdir"] != str(orig_isolated.resolve())
+    assert fresh["data"].get("isolated_outdir") is True
 
-    # 2. Fresh rerun of an explicit caller-chosen outdir preserves that exact folder.
-    explicit_dir = tmp_path / "my-chosen-dir"
-    explicit_dir.mkdir()
+    # 2. Fresh rerun of an explicit caller-chosen outdir preserves that exact folder verbatim,
+    #    even when the folder basename literally matches ancestry-<orig_id>!
+    explicit_dir = tmp_path / "chosen" / f"ancestry-{orig_id}"
+    explicit_dir.mkdir(parents=True)
     explicit = plan_helper.handle_request(
         {
             "action": "prepare_rerun",
@@ -1842,8 +1847,10 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
     )
     assert explicit["ok"] is True, explicit
     assert explicit["data"]["outdir"] == str(explicit_dir.resolve())
+    assert not explicit["data"].get("isolated_outdir")
 
-    # 3. Genuine step-resume (resume=True) keeps the original isolated directory.
+    # 3. Genuine step-resume (resume=True) keeps the original isolated directory AND carries
+    #    isolated_outdir=True forward so a subsequent fresh rerun allocates a new directory.
     resumable_dir = out_root / f"batch-{orig_id}"
     resumable_dir.mkdir()
     bam = tmp_path / "byron.bam"
@@ -1860,6 +1867,7 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
                 "id": orig_id,
                 "op": "reads/realign",
                 "status": "interrupted",
+                "isolated_outdir": True,
                 "params": {
                     "input": str(bam),
                     "ref": str(ref),
@@ -1873,3 +1881,30 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
     )
     assert resumed["ok"] is True, resumed
     assert resumed["data"]["outdir"] == str(resumable_dir.resolve())
+    assert resumed["data"].get("isolated_outdir") is True
+
+    # 4. A later fresh rerun of that step-resumed job (whose ID is new_id, while its outdir
+    #    is still batch-<orig_id>) allocates a fresh isolated directory batch-<third_id>.
+    third_id = "33333333-3333-4333-8333-333333333333"
+    fresh_after_resume = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job_id": third_id,
+            "resume": False,
+            "offline": True,
+            "job": {
+                "id": new_id,
+                "op": "reads/realign",
+                "status": "succeeded",
+                "isolated_outdir": resumed["data"]["isolated_outdir"],
+                "params": resumed["data"]["params"],
+            },
+            "context": ctx,
+        }
+    )
+    assert fresh_after_resume["ok"] is True, fresh_after_resume
+    assert fresh_after_resume["data"]["outdir"] == str(
+        (out_root / f"batch-{third_id}").resolve()
+    )
+    assert fresh_after_resume["data"]["outdir"] != str(resumable_dir.resolve())
+    assert fresh_after_resume["data"].get("isolated_outdir") is True

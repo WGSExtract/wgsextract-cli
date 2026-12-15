@@ -167,6 +167,7 @@ type PreparedSubmission struct {
 	Kind                     Kind                 `json:"kind"`
 	Params                   map[string]any       `json:"params"`
 	Outdir                   string               `json:"outdir"`
+	IsolatedOutdir           bool                 `json:"isolated_outdir,omitempty"`
 	WriteFolders             []string             `json:"write_folders"`
 	Diagnostic               *PreflightDiagnostic `json:"diagnostic,omitempty"`
 	OnlineOnlyFiles          []string             `json:"online_only_files,omitempty"`

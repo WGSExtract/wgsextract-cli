@@ -538,6 +538,7 @@ func (s *Server) handleNativeV1Downloads(
 			Kind:                 subKind,
 			Params:               res.Submission.Params,
 			WriteFolders:         res.Submission.WriteFolders,
+			IsolatedOutdir:       res.Submission.IsolatedOutdir,
 			ApprovedDownloadPlan: res.Submission.ApprovedDownloadPlan,
 			Origin:               origin,
 			HeldWorkspaceLease:   wsLease,

@@ -627,18 +627,14 @@ func (s *Server) dispatchNativeRerun(
 	}()
 
 	var rerunJobID string
-	if !req.Resume {
-		origOutdir, _ := origSnap.Params()["outdir"].(string)
-		if jobs.NeedsPreGeneratedJobID(origSnap.Op(), origSnap.Origin()) ||
-			jobs.HasAutoIsolatedOutdir(origSnap.ID(), origOutdir) {
-			genID, gerr := jobs.GenerateUUIDv4()
-			if gerr != nil {
-				writeJobsError(w, gerr, jobServerErrorShape)
-				return
-			}
-			rerunJobID = genID
-			req.JobID = rerunJobID
+	if !req.Resume && (origSnap.IsolatedOutdir() || jobs.NeedsPreGeneratedJobID(origSnap.Op(), origSnap.Origin())) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, jobServerErrorShape)
+			return
 		}
+		rerunJobID = genID
+		req.JobID = rerunJobID
 	}
 
 	sub, err := wf.PrepareRerun(ctx, req)
@@ -680,6 +676,7 @@ func (s *Server) dispatchNativeRerun(
 		Kind:                 kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 origSnap.Card(),
 		RerunOf:              origSnap.ID(),
 		ApprovedDownloadPlan: approvedPlan,

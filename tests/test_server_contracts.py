@@ -587,6 +587,34 @@ def test_person_page_lineage_y_for_two_people_preserves_both_saved_results(
         assert rerun_report != byron_report
         assert byron_report.read_bytes() == byron_bytes
 
+        # Explicit caller-chosen outdir (even if named ancestry-<id>) is preserved verbatim on fresh rerun.
+        explicit_id = str(uuid4())
+        chosen_dir = tmp_path / "chosen" / f"ancestry-{explicit_id}"
+        chosen_dir.mkdir(parents=True)
+        status, explicit_job = client.request(
+            "POST",
+            "/ops/lineage/y?wait=30&full=1",
+            {
+                "input": byron_input,
+                "outdir": str(chosen_dir),
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+            headers={"X-WGSE-Job-ID": explicit_id},
+        )
+        assert status == 200 and explicit_job["status"] == "succeeded", explicit_job
+        status, explicit_rerun_started = client.request(
+            "POST", f"/jobs/{explicit_id}/rerun", {"resume": False}
+        )
+        assert status == 202, explicit_rerun_started
+        status, explicit_rerun = client.request(
+            "GET", f"/jobs/{explicit_rerun_started['id']}?wait=30&full=1"
+        )
+        assert status == 200 and explicit_rerun["status"] == "succeeded", explicit_rerun
+        assert Path(explicit_rerun["params"]["outdir"]) == chosen_dir
+
 
 @needs_htslib
 def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
