@@ -14,7 +14,7 @@ from typing import IO, Any
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api._runtime import execute
 from wgsextract_cli.api._specs._server_bam import (
@@ -65,16 +65,16 @@ def _write_indexed_fasta(path: Path, contig: str, bases: str) -> Path:
 
 
 def _write_bam(lines: list[str], bam_path: Path, *, index: bool = True) -> Path:
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     pysam_mod = _optional_pysam()
     if pysam_mod is None:
         if index:
-            return Path(sam_to_bam(lines, bam_path))
-        sam = bam_path.with_suffix(".sam")
-        sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+            run_command(["samtools", "sort", "-o", str(bam_path), str(sam)])
+            run_command(["samtools", "index", str(bam_path)])
+            return bam_path
         run_command(["samtools", "view", "-bh", "-o", str(bam_path), str(sam)])
         return bam_path
-    sam = bam_path.with_suffix(".sam")
-    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     with (
         pysam_mod.AlignmentFile(str(sam), "r") as src,
         pysam_mod.AlignmentFile(str(bam_path), "wb", template=src) as dst,
@@ -674,23 +674,27 @@ def test_2641_samtools_without_checksum_subcommand_falls_back_to_python_decoder(
         root,
         "samtools-1-21",
         (
-            "import os, subprocess, sys\n"
-            "if len(sys.argv) > 1 and sys.argv[1] == 'checksum':\n"
+            "import subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args == ['checksum', '-h']:\n"
             "    sys.stderr.write(\"[main] unrecognized command 'checksum'\\n\")\n"
             "    sys.exit(1)\n"
-            f"res = subprocess.run([{real_samtools!r}, *sys.argv[1:]])\n"
-            "sys.exit(res.returncode)\n"
+            "if len(args) >= 2 and args[0] == 'view' and args[1] == '-u':\n"
+            f"    res = subprocess.run([{real_samtools!r}, *args])\n"
+            "    sys.exit(res.returncode)\n"
+            "sys.stderr.write(f'unexpected samtools invocation: {args!r}\\n')\n"
+            "sys.exit(2)\n"
         ),
         shell_body=(
-            'if [ "$#" -lt 1 ]; then\n'
-            "  printf 'missing samtools subcommand\\n' >&2\n"
-            "  exit 2\n"
-            "fi\n"
-            'if [ "$1" = "checksum" ]; then\n'
+            'if [ "$#" -eq 2 ] && [ "$1" = "checksum" ] && [ "$2" = "-h" ]; then\n'
             "  printf \"[main] unrecognized command 'checksum'\\n\" >&2\n"
             "  exit 1\n"
             "fi\n"
-            f'exec {shlex.quote(real_samtools)} "$@"\n'
+            'if [ "$#" -ge 2 ] && [ "$1" = "view" ] && [ "$2" = "-u" ]; then\n'
+            f'  exec {shlex.quote(real_samtools)} "$@"\n'
+            "fi\n"
+            "printf 'unexpected samtools invocation: %s\\n' \"$*\" >&2\n"
+            "exit 2\n"
         ),
     )
 
@@ -871,10 +875,47 @@ def test_2641_stream_checksum_aborts_immediately_on_broken_pipe(
     sample = root / "sample.bam"
     sample.write_bytes(b"X" * payload_size)
 
+    expected_args = [
+        "checksum",
+        "-PCMc",
+        "-OO",
+        "-b",
+        "0xfff",
+        "-f",
+        "0",
+        "-F",
+        "0",
+        "-t",
+        "*",
+        "-T",
+        "-v",
+        "-",
+    ]
+    shell_validate = (
+        'if [ "$#" -ne 14 ]'
+        ' || [ "$1" != "checksum" ]'
+        ' || [ "$2" != "-PCMc" ]'
+        ' || [ "$3" != "-OO" ]'
+        ' || [ "$4" != "-b" ]'
+        ' || [ "$5" != "0xfff" ]'
+        ' || [ "$6" != "-f" ]'
+        ' || [ "$7" != "0" ]'
+        ' || [ "$8" != "-F" ]'
+        ' || [ "$9" != "0" ]'
+        ' || [ "${10}" != "-t" ]'
+        ' || [ "${11}" != "*" ]'
+        ' || [ "${12}" != "-T" ]'
+        ' || [ "${13}" != "-v" ]'
+        ' || [ "${14}" != "-" ]; then\n'
+        "  printf 'unexpected samtools invocation: %s\\n' \"$*\" >&2\n"
+        "  exit 2\n"
+        "fi\n"
+    )
     if exit_code == 1:
         body = (
             "import sys\n"
-            "if len(sys.argv) < 2 or sys.argv[1] != 'checksum':\n"
+            f"if sys.argv[1:] != {expected_args!r}:\n"
+            "    sys.stderr.write(f'unexpected samtools invocation: {sys.argv[1:]!r}\\n')\n"
             "    sys.exit(2)\n"
             "sys.stdin.close()\n"
             "sys.stderr.write('synthetic checksum failure\\n')\n"
@@ -882,18 +923,16 @@ def test_2641_stream_checksum_aborts_immediately_on_broken_pipe(
             "sys.exit(1)\n"
         )
         shell_body = (
-            'if [ "$1" != "checksum" ]; then\n'
-            "  printf 'unexpected samtools subcommand: %s\\n' \"$1\" >&2\n"
-            "  exit 2\n"
-            "fi\n"
-            "exec 0<&-\n"
-            "printf 'synthetic checksum failure\\n' >&2\n"
-            "exit 1\n"
+            shell_validate
+            + "exec 0<&-\n"
+            + "printf 'synthetic checksum failure\\n' >&2\n"
+            + "exit 1\n"
         )
     else:
         body = (
             "import sys\n"
-            "if len(sys.argv) < 2 or sys.argv[1] != 'checksum':\n"
+            f"if sys.argv[1:] != {expected_args!r}:\n"
+            "    sys.stderr.write(f'unexpected samtools invocation: {sys.argv[1:]!r}\\n')\n"
             "    sys.exit(2)\n"
             "sys.stdin.close()\n"
             "sys.stdout.write('all\\tall\\t0\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\n')\n"
@@ -901,13 +940,10 @@ def test_2641_stream_checksum_aborts_immediately_on_broken_pipe(
             "sys.exit(0)\n"
         )
         shell_body = (
-            'if [ "$1" != "checksum" ]; then\n'
-            "  printf 'unexpected samtools subcommand: %s\\n' \"$1\" >&2\n"
-            "  exit 2\n"
-            "fi\n"
-            "exec 0<&-\n"
-            "printf 'all\\tall\\t0\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\n'\n"
-            "exit 0\n"
+            shell_validate
+            + "exec 0<&-\n"
+            + "printf 'all\\tall\\t0\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\t1\\n'\n"
+            + "exit 0\n"
         )
     fake_tool = _write_fake_tool(
         root, f"fake_samtools_{exit_code}", body, shell_body=shell_body

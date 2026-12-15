@@ -14,10 +14,12 @@ import time
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from scripts.longrun import LongRun
+if TYPE_CHECKING:
+    from scripts.longrun import LongRun
 
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(
@@ -37,6 +39,8 @@ def coord(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _run_in_process(
     root: Path, action: Callable[[LongRun], None]
 ) -> subprocess.CompletedProcess[str]:
+    from scripts.longrun import LongRun
+
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     returncode = 0
@@ -385,11 +389,11 @@ def test_1638_failed_stage_leader_cannot_leave_worker_running(
         'while [ ! -s "$1" ]; do sleep 0.002; done\n'
         f"{end_leader}"
     )
-    result = _run_in_process(
+    result = _driver(
         root,
-        lambda run: run.stage(
-            "benchmark", ["/bin/sh", "-c", command, "leader", str(ready)]
-        ),
+        "    run.stage('benchmark', ['/bin/sh', '-c', sys.argv[2], 'leader', sys.argv[3]])\n",
+        command,
+        str(ready),
     )
     log = root / "benchmark" / "stage.log"
     pid = int(log.read_text(encoding="utf-8").splitlines()[-1])

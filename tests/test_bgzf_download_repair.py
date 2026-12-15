@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import random
+import shutil
 import ssl
 import subprocess
 from collections.abc import Iterator
@@ -80,7 +81,7 @@ def test_1722_threaded_bgzf_preserves_bytes_and_fasta_index(
 
 
 @pytest.fixture(scope="module")
-def _shared_bgzf_panel(tmp_path_factory: pytest.TempPathFactory) -> Panel:
+def _shared_bgzf_panel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     cache_dir = shared_basetemp_cache(tmp_path_factory, "bgzf_download_repair")
     panel_path = cache_dir / "panel.bgz"
     if not panel_path.is_file():
@@ -101,14 +102,15 @@ def _shared_bgzf_panel(tmp_path_factory: pytest.TempPathFactory) -> Panel:
                     staging.replace(panel_path)
                 finally:
                     staging.unlink(missing_ok=True)
-    data = panel_path.read_bytes()
-    return data, _parse_bgzf_blocks(data)
+    return panel_path
 
 
 @pytest.fixture
-def bgzf_panel(_shared_bgzf_panel: Panel) -> Panel:
-    data, blocks = _shared_bgzf_panel
-    return data, list(blocks)
+def bgzf_panel(_shared_bgzf_panel: Path, tmp_path: Path) -> Panel:
+    local_panel = tmp_path / "bgzf-panel.bgz"
+    shutil.copy2(_shared_bgzf_panel, local_panel)
+    data = local_panel.read_bytes()
+    return data, _parse_bgzf_blocks(data)
 
 
 @pytest.fixture

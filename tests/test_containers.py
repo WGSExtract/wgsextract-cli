@@ -20,6 +20,10 @@ from .fake_tools import FakeDocker, require_bare_name_fakes
 # `events` reports an OOM kill once it is running; `kill` stops it.
 FAKE_DOCKER = """#!/bin/sh
 state="$(dirname "$0")"
+check_pid() {
+  case "$1" in ""|*[!0-9]*) exit 2;; esac
+  if [ "$1" -lt 2 ] || [ "$1" -gt 2147483647 ]; then exit 2; fi
+}
 case "$1" in
   run)
     while [ "$1" != "--name" ]; do shift; done
@@ -33,10 +37,10 @@ case "$1" in
   events)
     [ -e "$state/no-oom" ] && exec sleep 60
     if [ -e "$state/oom-on-shutdown" ]; then
-      sleep 60 & spid=$!
-      trap 'kill "$spid" 2>/dev/null; echo oom; exit 0' TERM
+      sleep 60 & sleep_pid=$!
+      trap 'check_pid "$sleep_pid"; kill "$sleep_pid" 2>/dev/null || true; wait "$sleep_pid" 2>/dev/null || true; echo oom; exit 0' TERM
       touch "$state/events-ready"
-      wait "$spid"
+      wait "$sleep_pid"
       exit 0
     fi
     while [ ! -e "$state/run.pid" ]; do sleep 0.005; done
@@ -46,8 +50,11 @@ case "$1" in
     [ -e "$state/running" ] || exit 1
     [ "$2" = "$(cat "$state/running")" ] || exit 1
     mv "$state/running" "$state/killed"
-    [ -e "$state/no-oom" ] || [ -e "$state/oom-on-shutdown" ] ||
-      kill "$(cat "$state/run.pid")" ;;
+    if [ ! -e "$state/no-oom" ] && [ ! -e "$state/oom-on-shutdown" ]; then
+      pid="$(cat "$state/run.pid")"
+      check_pid "$pid"
+      kill "$pid"
+    fi ;;
   rm)
     [ "$2" = "-f" ] && [ "$3" = "$(cat "$state/created")" ] || exit 1
     if [ -e "$state/refuse-removal" ]; then
