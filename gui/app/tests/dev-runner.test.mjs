@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -109,14 +109,21 @@ async function eventually(check, ms = 5000, pollMs = 50) {
   for (const end = Date.now() + ms; Date.now() < end && !check();) await pause(pollMs);
 }
 
+function bundleWatchTimings() {
+  const isDarwin = process.platform === "darwin";
+  const isWin32 = process.platform === "win32";
+  return {
+    debounceMs: isDarwin ? 400 : isWin32 ? 300 : 80,
+    initialSettleMs: isDarwin ? 1000 : isWin32 ? 100 : 30,
+    quietMs: isDarwin ? 1000 : isWin32 ? 500 : 180,
+    pollMs: isDarwin ? 50 : isWin32 ? 25 : 15,
+  };
+}
+
 test("a bundle edit restarts the development server once it settles", { timeout: 20000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dev-bundle-"));
   await mkdir(path.join(dir, "pages"));
-  const isDarwin = process.platform === "darwin";
-  const debounceMs = isDarwin ? 400 : 80;
-  const initialSettleMs = isDarwin ? 1000 : 30;
-  const quietMs = isDarwin ? 1000 : 180;
-  const pollMs = isDarwin ? 50 : 15;
+  const { debounceMs, initialSettleMs, quietMs, pollMs } = bundleWatchTimings();
   let changes = 0;
   const watcher = watchBundle(dir, () => { changes += 1; }, { debounceMs });
   try {
@@ -127,11 +134,46 @@ test("a bundle edit restarts the development server once it settles", { timeout:
     await pause(quietMs);
     assert.equal(changes, 0);
     // A page and its strings saved together are one restart, not two.
-    await writeFile(path.join(dir, "pages", "extract-vcf.json"), "{}");
-    await writeFile(path.join(dir, "strings.en.toml"), "");
+    await Promise.all([
+      writeFile(path.join(dir, "pages", "extract-vcf.json"), "{}"),
+      writeFile(path.join(dir, "strings.en.toml"), ""),
+    ]);
     await eventually(() => changes > 0, 5000, pollMs);
     await pause(quietMs);
     assert.equal(changes, 1);
+  } finally {
+    watcher.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2722: watchBundle ignores delayed duplicate and metadata-only notifications after an edit settles", { timeout: 20000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dev-bundle-dup-"));
+  const pageFile = path.join(dir, "pages", "extract-vcf.json");
+  await mkdir(path.join(dir, "pages"));
+  const { debounceMs, initialSettleMs, quietMs, pollMs } = bundleWatchTimings();
+  let changes = 0;
+  const watcher = watchBundle(dir, () => { changes += 1; }, { debounceMs });
+  try {
+    await pause(initialSettleMs);
+    changes = 0;
+    await writeFile(pageFile, "{}");
+    await eventually(() => changes > 0, 5000, pollMs);
+    assert.equal(changes, 1);
+
+    // Delayed metadata/duplicate fs.watch notifications and nested dotfiles must not trigger a second reload.
+    const later = new Date(Date.now() + 2000);
+    await utimes(pageFile, later, later);
+    await writeFile(pageFile, "{}");
+    await writeFile(path.join(dir, "pages", ".workspace-sync.json"), "{}");
+    await pause(quietMs);
+    assert.equal(changes, 1);
+
+    // A subsequent real content edit still triggers the next reload.
+    await writeFile(pageFile, '{"title":"Updated"}');
+    await eventually(() => changes > 1, 5000, pollMs);
+    await pause(quietMs);
+    assert.equal(changes, 2);
   } finally {
     watcher.close();
     await rm(dir, { recursive: true, force: true });

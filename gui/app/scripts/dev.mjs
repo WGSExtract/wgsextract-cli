@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { watch } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, readlinkSync, watch } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -27,19 +28,119 @@ export function uiArgument(argv) {
   return { ui, args };
 }
 
+const TRANSIENT_SNAPSHOT_ERRORS = new Set(["EBUSY", "EACCES", "EPERM"]);
+const MAX_SNAPSHOT_RETRIES = 5;
+
+function isIgnoredBundlePart(part) {
+  return part.startsWith(".") || part === "__pycache__";
+}
+
+function isIgnoredBundlePath(name) {
+  if (!name) return false;
+  return String(name).split(/[\\/]/).some(isIgnoredBundlePart);
+}
+
+/**
+ * Digest the bundle's non-ignored directory entries and file contents so delayed
+ * duplicate or metadata-only fs.watch notifications do not trigger extra reloads.
+ */
+function trySnapshotBundle(bundleDir) {
+  const hash = createHash("sha256");
+  const walk = (dir, relDir) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+    ));
+    for (const entry of entries) {
+      if (isIgnoredBundlePart(entry.name)) continue;
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        if (entry.isDirectory()) {
+          hash.update(`d\0${relPath}\n`);
+          walk(fullPath, relPath);
+        } else if (entry.isSymbolicLink()) {
+          hash.update(`l\0${relPath}\0${readlinkSync(fullPath)}\n`);
+        } else if (entry.isFile()) {
+          const bytes = readFileSync(fullPath);
+          hash.update(`f\0${relPath}\0${bytes.length}\0`);
+          hash.update(bytes);
+          hash.update("\n");
+        }
+      } catch (error) {
+        if (error && (error.code === "ENOENT" || error.code === "ENOTDIR")) continue;
+        throw error;
+      }
+    }
+  };
+  try {
+    walk(bundleDir, "");
+    return { status: "ok", digest: hash.digest("hex") };
+  } catch (error) {
+    if (error && error.code === "ENOENT") return { status: "missing" };
+    if (error && TRANSIENT_SNAPSHOT_ERRORS.has(error.code)) return { status: "retry" };
+    return { status: "error" };
+  }
+}
+
 /**
  * Call `onChange` once a burst of edits under the bundle folder settles. Dotfiles
  * and Python caches are not the bundle's content. Returns the watcher, to close.
  */
 export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
   let timer;
-  const watcher = watch(bundleDir, { recursive: true }, (_event, name) => {
-    const parts = String(name ?? "").split(/[\\/]/);
-    if (parts.some((part) => part.startsWith(".") || part === "__pycache__")) return;
+  let closed = false;
+  let retries = 0;
+  let lastSnapshot = null;
+
+  const flush = () => {
+    timer = undefined;
+    if (closed) return;
+    const result = trySnapshotBundle(bundleDir);
+    if (result.status === "retry") {
+      if (retries < MAX_SNAPSHOT_RETRIES) {
+        retries += 1;
+        timer = setTimeout(flush, debounceMs);
+        return;
+      }
+      retries = 0;
+      onChange();
+      return;
+    }
+    retries = 0;
+    if (result.status === "missing") return;
+    if (result.status === "ok") {
+      if (result.digest === lastSnapshot) return;
+      lastSnapshot = result.digest;
+    }
+    onChange();
+  };
+
+  const schedule = () => {
+    if (closed) return;
     clearTimeout(timer);
-    timer = setTimeout(onChange, debounceMs);
+    retries = 0;
+    timer = setTimeout(flush, debounceMs);
+  };
+
+  const watcher = watch(bundleDir, { recursive: true }, (_event, name) => {
+    if (isIgnoredBundlePath(name)) return;
+    schedule();
   });
-  watcher.on("close", () => clearTimeout(timer));
+
+  const initial = trySnapshotBundle(bundleDir);
+  if (initial.status === "ok") lastSnapshot = initial.digest;
+
+  const stopTimer = () => {
+    closed = true;
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  watcher.on("close", stopTimer);
+  const closeWatcher = watcher.close.bind(watcher);
+  watcher.close = () => {
+    stopTimer();
+    return closeWatcher();
+  };
   return watcher;
 }
 
