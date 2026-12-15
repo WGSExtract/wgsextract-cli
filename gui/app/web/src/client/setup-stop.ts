@@ -7,8 +7,10 @@ type SetupStopper = () => Promise<void> | undefined;
 
 let stopper: SetupStopper | null = null;
 
-export function registerSetupStopper(stop: SetupStopper) {
+export function registerSetupStopper(stop: SetupStopper | null): SetupStopper | null {
+    const previous = stopper;
     stopper = stop;
+    return previous;
 }
 
 export function stopRunningSetup() {

@@ -7,13 +7,11 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from tests.server_path_cases import _RecordingFlavour
-from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import folder_scope
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.folder_scope import (
     FolderScope,
     authorize_link_hop,
@@ -23,8 +21,12 @@ from wgsextract_cli.core.folder_scope import (
     is_unc_share_path,
     path_in_root,
 )
-from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server.path_guard import PathGuard, RequestError
+
+
+def _recording_flavour() -> Any:
+    from tests.server_path_cases import _RecordingFlavour
+
+    return _RecordingFlavour()
 
 
 @pytest.mark.parametrize(
@@ -88,7 +90,7 @@ def test_2654_malformed_or_server_only_unc_paths_are_disallowed(path: str) -> No
 
 
 def test_2654_explicitly_configured_unc_root_is_admitted_and_confined() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     root = r"\\server\share\genomes"
     scope = FolderScope([root], pathmod=flavour)
     assert flavour.opened == [root]
@@ -128,7 +130,7 @@ def test_2654_explicitly_configured_unc_root_is_admitted_and_confined() -> None:
 
 
 def test_2654_unc_share_root_without_subdir_confines_to_that_share() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope([r"\\server\dna\\"], pathmod=flavour)
     assert scope.allows(r"\\server\dna")
     assert scope.allows(r"\\server\dna\alice.bam")
@@ -138,7 +140,7 @@ def test_2654_unc_share_root_without_subdir_confines_to_that_share() -> None:
 
 
 def test_2654_unconfigured_unc_paths_stay_refused_without_probing() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope([r"C:\data"], pathmod=flavour)
     assert flavour.opened == [r"C:\data"]
     for refused in (
@@ -152,7 +154,7 @@ def test_2654_unconfigured_unc_paths_stay_refused_without_probing() -> None:
 
 
 def test_2654_disallowed_roots_are_ignored_without_probing() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope(
         [
             r"\\.\PhysicalDrive0",
@@ -171,7 +173,7 @@ def test_2654_disallowed_roots_are_ignored_without_probing() -> None:
 
 
 def test_2654_path_in_root_does_not_match_drive_relative_to_drive_root() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     assert not path_in_root("C:", r"C:\\", pathmod=flavour)
     assert path_in_root(r"C:\data\a.bam", r"C:\\", pathmod=flavour)
     assert path_in_root(r"\\server\share", r"\\server\share\\", pathmod=flavour)
@@ -180,6 +182,10 @@ def test_2654_path_in_root_does_not_match_drive_relative_to_drive_root() -> None
 def test_2654_serve_explicit_roots_admits_unc_share_and_refuses_device_or_server_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from wgsextract_cli.commands import serve as serve_cmd
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.utils import UsageError
+
     probed: list[str] = []
 
     def fake_is_dir(self: Path) -> bool:
@@ -207,6 +213,8 @@ def test_2654_serve_explicit_roots_admits_unc_share_and_refuses_device_or_server
 def test_2654_folder_scope_admits_intra_root_symlinks_and_refuses_escapes_loops_broken(
     tmp_path: Path,
 ) -> None:
+    from wgsextract_cli.server.path_guard import PathGuard, RequestError
+
     root = tmp_path / "root"
     real_dir = root / "real"
     real_dir.mkdir(parents=True)
@@ -402,6 +410,8 @@ def test_2654_folder_scope_fails_closed_when_approved_root_is_replaced_with_syml
 def test_2654_configured_mygenomes_root_refuses_unc_write_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from wgsextract_cli.commands import serve as serve_cmd
+
     monkeypatch.setattr(
         serve_cmd, "mygenomes_library", lambda: r"\\server\share\mygenomes"
     )

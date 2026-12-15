@@ -6,21 +6,31 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import struct
-from collections.abc import Callable, Iterator, Sequence
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
 from tests.online_only_helpers import _forbid_reads, _offline
+from tests.prepared_data import cacheable_tool
 from tests.server_helpers import _serve, estimate_adapter, review_download_plan
-from tests.test_pharmcat_resources import reference_archive
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     RefGeneMapParams,
@@ -66,6 +76,7 @@ from wgsextract_cli.core import (
     methylation_annotations,
     native_deepvariant,
     pharmcat_resources,
+    process_registry,
     read_scope,
     regulatory_data,
     ybrowse,
@@ -75,6 +86,7 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
 from wgsextract_cli.core.microarray import chm13, coordinates
 from wgsextract_cli.core.microarray.site_map import SiteMap
@@ -96,13 +108,495 @@ from wgsextract_cli.core.resource_mirrors import (
 from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.results import CommandResult, manifest_path_for
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.online_only_approval import online_only_digest
 from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 from wgsextract_cli.server.preflight import estimate
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+_CACHE_DIR: Path | None = None
+_REAL_SPAWN = process_registry.ProcessRegistry.spawn
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _is_real_bgzf(path: Path) -> bool:
+    """Check RFC 1952 gzip + FEXTRA + BGZF ``BC`` subfield (``slen == 2``)."""
+    try:
+        with path.open("rb") as fh:
+            hdr = fh.read(12)
+            if len(hdr) < 12 or hdr[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", hdr[10:12])[0]
+            extra = fh.read(xlen)
+            if len(extra) < xlen:
+                return False
+    except OSError:
+        return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si = extra[pos : pos + 2]
+        slen = struct.unpack("<H", extra[pos + 2 : pos + 4])[0]
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si == b"BC" and slen == 2:
+            return True
+        pos += slen
+    return False
+
+
+def _resolve_expected_tool(
+    exe: str, tool_name: str, *, path_env: str | None, cwd_differs: bool
+) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    has_sep = (
+        os.sep in exe or "/" in exe or (os.altsep is not None and os.altsep in exe)
+    )
+    if cwd_differs:
+        if has_sep:
+            if not Path(exe).is_absolute():
+                return None
+        elif not path_env or any(
+            not entry or not Path(entry).is_absolute()
+            for entry in path_env.split(os.pathsep)
+        ):
+            return None
+    try:
+        expected = Path(configured).resolve()
+        candidate = shutil.which(exe, path=path_env) if not has_sep else exe
+        if candidate and Path(candidate).resolve() == expected:
+            return expected
+    except OSError:
+        return None
+    return None
+
+
+def _resolve_arg_path(raw: str, base_cwd: Path) -> Path:
+    p = Path(raw)
+    return p if p.is_absolute() else base_cwd / p
+
+
+def _make_completed(
+    cmd: list[str],
+    returncode: int,
+    stdout_text: str,
+    stderr_text: str,
+    *,
+    stdout_target: Any,
+    stderr_target: Any,
+    text_mode: bool,
+) -> _CompletedProcess:
+    if stderr_target == subprocess.STDOUT:
+        stdout_text = stdout_text + stderr_text
+        stderr_text = ""
+        stderr_target = subprocess.DEVNULL
+    out_stream, out_data = _deliver_stream(
+        stdout_target, stdout_text, text=text_mode, fallback_stream=sys.stdout
+    )
+    err_stream, err_data = _deliver_stream(
+        stderr_target, stderr_text, text=text_mode, fallback_stream=sys.stderr
+    )
+    return _CompletedProcess(
+        cmd,
+        returncode,
+        out_stream,
+        err_stream,
+        stdout_data=out_data,
+        stderr_data=err_data,
+    )
+
+
+def _try_in_process_htslib(
+    cmd: list[str],
+    *,
+    base_cwd: Path,
+    cwd_differs: bool,
+    path_env: str | None,
+    stdout_target: Any,
+    stderr_target: Any,
+    stdin_target: Any,
+    text_mode: bool,
+    encoding: str | None,
+) -> _CompletedProcess | None:
+    pysam = _load_pysam()
+    if pysam is None or stdin_target not in (None, subprocess.DEVNULL):
+        return None
+    if encoding is not None and encoding.lower().replace("_", "-") not in (
+        "utf-8",
+        "utf8",
+        "ascii",
+    ):
+        return None
+    exe = cmd[0]
+    stem = Path(exe).stem.lower()
+    if stem == "tabix":
+        if (
+            _resolve_expected_tool(
+                exe, "tabix", path_env=path_env, cwd_differs=cwd_differs
+            )
+            is None
+        ):
+            return None
+        args = cmd[1:]
+        # tabix -l <file>
+        if len(args) == 2 and args[0] == "-l" and not args[1].startswith("-"):
+            target = _resolve_arg_path(args[1], base_cwd)
+            if not target.is_file() or not _is_real_bgzf(target):
+                return None
+            if not (Path(f"{target}.tbi").is_file() or Path(f"{target}.csi").is_file()):
+                return None
+            try:
+                with _PYSAM_LOCK, pysam.TabixFile(str(target)) as tf:
+                    out_text = "".join(f"{c}\n" for c in tf.contigs)
+            except (OSError, ValueError, pysam.SamtoolsError):
+                return None
+            return _make_completed(
+                cmd,
+                0,
+                out_text,
+                "",
+                stdout_target=stdout_target,
+                stderr_target=stderr_target,
+                text_mode=text_mode,
+            )
+        # tabix [-f] -p vcf <file>  OR  tabix [-f] -s1 -b2 -e2 <file>
+        force = False
+        idx = 0
+        if idx < len(args) and args[idx] == "-f":
+            force = True
+            idx += 1
+        rem = args[idx:]
+        is_vcf_idx = (
+            len(rem) == 3
+            and rem[0] == "-p"
+            and rem[1] == "vcf"
+            and not rem[2].startswith("-")
+        )
+        is_tsv_idx = (
+            len(rem) == 4
+            and rem[:3] == ["-s1", "-b2", "-e2"]
+            and not rem[3].startswith("-")
+        )
+        if is_vcf_idx or is_tsv_idx:
+            target = _resolve_arg_path(rem[-1], base_cwd)
+            if not target.is_file() or not _is_real_bgzf(target):
+                return None
+            out_tbi = Path(f"{target}.tbi")
+            if out_tbi.exists() and not force:
+                return None
+            staged_out: Path | None = None
+            try:
+                fd, tmp_name = tempfile.mkstemp(
+                    dir=str(target.parent), prefix=".wgse_tbi_", suffix=".tbi"
+                )
+                staged_out = Path(tmp_name)
+                os.close(fd)
+                with _PYSAM_LOCK:
+                    if is_vcf_idx:
+                        pysam.tabix_index(
+                            str(target),
+                            preset="vcf",
+                            force=True,
+                            index=str(staged_out),
+                        )
+                    else:
+                        pysam.tabix_index(
+                            str(target),
+                            seq_col=0,
+                            start_col=1,
+                            end_col=1,
+                            force=True,
+                            index=str(staged_out),
+                        )
+                os.replace(staged_out, out_tbi)
+                staged_out = None
+            except (OSError, ValueError, pysam.SamtoolsError):
+                return None
+            finally:
+                if staged_out is not None:
+                    staged_out.unlink(missing_ok=True)
+            return _make_completed(
+                cmd,
+                0,
+                "",
+                "",
+                stdout_target=stdout_target,
+                stderr_target=stderr_target,
+                text_mode=text_mode,
+            )
+        return None
+
+    if stem == "bcftools":
+        if (
+            _resolve_expected_tool(
+                exe, "bcftools", path_env=path_env, cwd_differs=cwd_differs
+            )
+            is None
+        ):
+            return None
+        args = cmd[1:]
+        # Only exact read-only query: bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\n' <vcf>
+        if (
+            len(args) == 4
+            and args[0] == "query"
+            and args[1] == "-f"
+            and args[2] == "%CHROM\t%POS\t%REF\t%ALT\n"
+            and not args[3].startswith("-")
+        ):
+            target = _resolve_arg_path(args[3], base_cwd)
+            if not target.is_file():
+                return None
+            try:
+                with _PYSAM_LOCK, pysam.VariantFile(str(target)) as vf:
+                    if len(vf.header.samples) != 1:
+                        return None
+                    lines = [
+                        f"{rec.chrom}\t{rec.pos}\t{rec.ref}\t"
+                        f"{','.join(rec.alts) if rec.alts else '.'}\n"
+                        for rec in vf
+                    ]
+            except (OSError, ValueError, pysam.SamtoolsError):
+                return None
+            return _make_completed(
+                cmd,
+                0,
+                "".join(lines),
+                "",
+                stdout_target=stdout_target,
+                stderr_target=stderr_target,
+                text_mode=text_mode,
+            )
+        return None
+
+    return None
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
+
+
+@pytest.fixture(autouse=True)
+def _fast_online_only_checksum_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    global _CACHE_DIR
+    _CACHE_DIR = _shared_basetemp_cache(tmp_path_factory, "online_only_checksums")
+
+    def _spawn_in_process(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Any,
+        *,
+        new_group: bool = True,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory is not None
+            or kwargs.get("shell")
+            or kwargs.get("executable") is not None
+            or not isinstance(command, Sequence)
+            or isinstance(command, (str, bytes))
+            or len(command) < 2
+            or not isinstance(command[0], str)
+        ):
+            return _REAL_SPAWN(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+        env = kwargs.get("env")
+        if env is not None:
+            if not isinstance(env, Mapping) or not isinstance(env.get("PATH"), str):
+                return _REAL_SPAWN(
+                    self, key, command, new_group=new_group, factory=factory, **kwargs
+                )
+            path_env: str | None = env["PATH"]
+        else:
+            path_env = os.environ.get("PATH")
+        proc_cwd = Path.cwd().resolve()
+        raw_cwd = kwargs.get("cwd")
+        if raw_cwd is not None:
+            cwd_path = Path(os.fspath(raw_cwd))
+            if not cwd_path.is_dir():
+                return _REAL_SPAWN(
+                    self, key, command, new_group=new_group, factory=factory, **kwargs
+                )
+            base_cwd = cwd_path.resolve()
+            cwd_differs = base_cwd != proc_cwd
+        else:
+            base_cwd = proc_cwd
+            cwd_differs = False
+        try:
+            cmd = [os.fspath(part) for part in command]
+        except TypeError:
+            return _REAL_SPAWN(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+        if not all(isinstance(part, str) for part in cmd):
+            return _REAL_SPAWN(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+        text_mode = bool(
+            kwargs.get("text")
+            or kwargs.get("universal_newlines")
+            or kwargs.get("encoding") is not None
+            or kwargs.get("errors") is not None
+        )
+        completed = _try_in_process_htslib(
+            cmd,
+            base_cwd=base_cwd,
+            cwd_differs=cwd_differs,
+            path_env=path_env,
+            stdout_target=kwargs.get("stdout"),
+            stderr_target=kwargs.get("stderr"),
+            stdin_target=kwargs.get("stdin"),
+            text_mode=text_mode,
+            encoding=kwargs.get("encoding"),
+        )
+        if completed is not None:
+            return completed
+        return _REAL_SPAWN(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn_in_process)
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=(_spawn_in_process,)
+    )
+
+
+def _bgzip_bytes(plain_bytes: bytes, dest: Path) -> None:
+    plain_lf = plain_bytes.replace(b"\r\n", b"\n")
+    pysam = _load_pysam()
+    if pysam is not None:
+        raw = dest.with_name(f".{dest.name}.{uuid4().hex}.plain")
+        try:
+            raw.write_bytes(plain_lf)
+            pysam.tabix_compress(str(raw), str(dest), force=True)
+        finally:
+            raw.unlink(missing_ok=True)
+        return
+    bgzip = get_tool_path("bgzip") or "bgzip"
+    raw = dest.with_name(f".{dest.name}.{uuid4().hex}.plain")
+    try:
+        raw.write_bytes(plain_lf)
+        with dest.open("wb") as stream:
+            run_command([bgzip, "-c", str(raw)], stdout=stream)
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+def _cached_bgzip_indexed(
+    plain_bytes: bytes,
+    target: Path,
+    *,
+    is_vcf: bool,
+    with_csi: bool = False,
+) -> Path:
+    """Create a BGZF-compressed VCF/TSV plus ``.tbi`` (and optional ``.csi``)."""
+    plain_lf = plain_bytes.replace(b"\r\n", b"\n")
+    cache_root = _CACHE_DIR
+    suffixes = (".tbi", ".csi") if with_csi else (".tbi",)
+
+    def _build_at(out_gz: Path) -> None:
+        pysam = _load_pysam()
+        if pysam is not None:
+            _bgzip_bytes(plain_lf, out_gz)
+            if is_vcf:
+                pysam.tabix_index(str(out_gz), preset="vcf", force=True)
+            else:
+                pysam.tabix_index(
+                    str(out_gz), seq_col=0, start_col=1, end_col=1, force=True
+                )
+            if with_csi:
+                pysam.tabix_index(
+                    str(out_gz),
+                    seq_col=0,
+                    start_col=1,
+                    end_col=1,
+                    csi=True,
+                    force=True,
+                )
+            return
+        plain_tmp = out_gz.with_name(f".{out_gz.name}.{uuid4().hex}.plain")
+        plain_tmp.write_bytes(plain_lf)
+        try:
+            if is_vcf:
+                bgzip_index(plain_tmp, out_gz)
+            else:
+                bgzip = get_tool_path("bgzip") or "bgzip"
+                tabix = get_tool_path("tabix") or "tabix"
+                with out_gz.open("wb") as stream:
+                    run_command([bgzip, "-c", str(plain_tmp)], stdout=stream)
+                run_command([tabix, "-s", "1", "-b", "2", "-e", "2", str(out_gz)])
+            if with_csi:
+                tabix = get_tool_path("tabix") or "tabix"
+                run_command([tabix, "-C", "-s", "1", "-b", "2", "-e", "2", str(out_gz)])
+        finally:
+            plain_tmp.unlink(missing_ok=True)
+
+    if cache_root is None:
+        _build_at(target)
+        return target
+
+    key_data = (
+        f"v1:{'vcf' if is_vcf else 'tsv'}:{'csi' if with_csi else 'tbi'}:".encode()
+        + plain_lf
+    )
+    digest = hashlib.sha256(key_data).hexdigest()[:16]
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    cached_gz = entry / ("payload.vcf.gz" if is_vcf else "payload.tsv.gz")
+    if not ready.is_file():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not ready.is_file():
+                staging = entry.with_name(f".{entry.name}.{uuid4().hex}.tmp")
+                staging.mkdir(parents=True, exist_ok=True)
+                try:
+                    staged_gz = staging / cached_gz.name
+                    _build_at(staged_gz)
+                    entry.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(staged_gz, cached_gz)
+                    for ext in suffixes:
+                        shutil.copy2(
+                            Path(f"{staged_gz}{ext}"), Path(f"{cached_gz}{ext}")
+                        )
+                    ready_tmp = entry / f".ready.{uuid4().hex}"
+                    ready_tmp.write_bytes(b"ok\n")
+                    os.replace(ready_tmp, ready)
+                finally:
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
+    shutil.copy2(cached_gz, target)
+    for ext in suffixes:
+        shutil.copy2(Path(f"{cached_gz}{ext}"), Path(f"{target}{ext}"))
+    return target
 
 
 def _verify_with_consent(
@@ -254,10 +748,9 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
             ["--allow-online-only", str(library)],
             ["--allow-online-only", str(tmp_path / table.name)],
         ):
-            with pytest.raises(SystemExit) as exit_info:
-                main([*approvals, *cmd])
-            assert exit_info.value.code == 2
-            message = json.loads(capsys.readouterr().out)["error"]["message"]
+            code, out, _ = run_cli_in_process([*approvals, *cmd])
+            assert code == 2
+            message = json.loads(out)["error"]["message"]
             assert "Make " in message and "available on this device first" in message
             assert "--allow-online-only PATH" in message
             assert {str(table), str(receipt)} <= {
@@ -268,36 +761,61 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
     table_path = str(table.relative_to(tmp_path))
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, {receipt})
-        with pytest.raises(SystemExit) as exit_info:
-            main([*cmd, f"--allow-online-only={table_path}"])
-        assert exit_info.value.code == 2
-        message = json.loads(capsys.readouterr().out)["error"]["message"]
+        code, out, _ = run_cli_in_process([*cmd, f"--allow-online-only={table_path}"])
+        assert code == 2
+        message = json.loads(out)["error"]["message"]
         assert str(receipt) in message
         assert str(table) not in {line.strip() for line in message.splitlines()}
         assert attempts == []
 
-    # Repeatable global options combine even when split across command levels.
-    main(["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"])
-    result = json.loads(capsys.readouterr().out)
+    # Repeatable global options combine even when split across command levels,
+    # and approval is scoped to one run — never leaked into context or config.
+    from wgsextract_cli.cli import dispatch as cli_dispatch
+
+    real_dispatch = cli_dispatch.dispatch_command
+    post_dispatch_state: list[tuple[frozenset[str], bool]] = []
+
+    def _spy_dispatch(*args: Any, **kwargs: Any) -> Any:
+        result_val = real_dispatch(*args, **kwargs)
+        post_dispatch_state.append(
+            (
+                execution_context.current().approved_online_only,
+                any("online" in key.lower() for key in settings),
+            )
+        )
+        return result_val
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli_dispatch, "dispatch_command", _spy_dispatch)
+        code, out, err = run_cli_in_process(
+            ["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"]
+        )
+    assert code == 0, err
+    result = json.loads(out)
     assert result["status"] == "ok"
     assert result["details"]["gtex_source"]["database_sha256"] == digest
+    assert post_dispatch_state == [(frozenset(), False)]
 
     # Approval is scoped to one run, never saved in config or process state.
-    with pytest.raises(SystemExit) as exit_info:
-        main(cmd)
-    assert exit_info.value.code == 2
+    code, _, _ = run_cli_in_process(cmd)
+    assert code == 2
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sample = bgzip_index(write_build_vcf(tmp_path / "sample.vcf"))
+    plain = write_build_vcf(tmp_path / "sample.vcf")
+    sample_path = _cached_bgzip_indexed(
+        plain.read_bytes(), tmp_path / "sample.vcf.gz", is_vcf=True
+    )
+    plain.unlink()
+    sample = str(sample_path)
     library = tmp_path / "reference"
     _write_gtex_track(gtex_data.path(str(library)))
     _offline(monkeypatch, Path(sample), Path(f"{sample}.tbi"))
 
-    main(
+    code, out, err = run_cli_in_process(
         [
             "annotate",
             "gtex",
@@ -313,7 +831,8 @@ def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
         ]
     )
 
-    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert code == 0, err
+    assert json.loads(out)["status"] == "ok"
     assert (tmp_path / "annotated" / "gtex_eqtl.tsv").is_file()
 
 
@@ -533,6 +1052,8 @@ def test_detailed_mask_requires_exact_approval(
 def test_ensure_pharmcat_reference_requires_exact_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.test_pharmcat_resources import reference_archive
+
     fasta = pharmcat_resources.REFERENCE_FASTA
     data = reference_archive(
         {
@@ -679,10 +1200,7 @@ def test_gnomad_sv_install_requires_exact_approval_of_retained_parts(
     _, part, stamp, _ = next(gnomad_sv.part_paths(root, cat))
     part.parent.mkdir(parents=True)
     row = b"chr1\t2\t3\tDEL\t2\t0.01\t0.02\tvariant\n"
-    plain = tmp_path / "source.tsv"
-    plain.write_bytes(row)
-    with part.open("wb") as out:
-        run_command(["bgzip", "-c", plain], stdout=out)
+    _bgzip_bytes(row, part)
     staged = part.read_bytes()
     stamp.write_text(source.sha256, encoding="ascii")
 
@@ -1478,19 +1996,17 @@ def _status_verification_files(
                     plain.read_text(encoding="ascii").replace("1\t2\t.", "1\t2\trs1"),
                     encoding="ascii",
                 )
-            bgzip_index(plain, target)
-        else:
-            plain.write_text("chr1\t1\t4\n", encoding="ascii")
-            with target.open("wb") as stream:
-                run_command(["bgzip", "-c", str(plain)], stdout=stream)
+            _cached_bgzip_indexed(plain.read_bytes(), target, is_vcf=True)
             plain.unlink()
-            run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(target)])
+        else:
+            _cached_bgzip_indexed(
+                b"chr1\t1\t4\n", target, is_vcf=False, with_csi=(kind == "phylop")
+            )
         if kind == "dbsnp":
             database = folder / f"dbsnp_common_{build}.rsid.sqlite"
             dbsnp.build_rsid_sqlite(target, database, build)
         if kind == "phylop":
             # Exercise both receipt types on the same payload.
-            run_command(["tabix", "-C", "-s", "1", "-b", "2", "-e", "2", str(target)])
             payloads.add(Path(f"{target}.csi"))
         payloads.update((target, Path(f"{target}.tbi")))
     # Exercise the index guard independently of any receipt.

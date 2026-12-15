@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
 import json
 import os
+import shutil
+import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -21,11 +27,14 @@ from tests.online_only_helpers import (
 )
 from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
-from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import config, execution_context
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.raw._io import iter_reference_fasta
 from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_region_vcf
@@ -36,6 +45,171 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_paths import online_only_input_paths
 from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import PathGuard, params_from_json
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
+
+
+def _bgzip_and_faidx(plain_bytes: bytes, dest: Path) -> None:
+    """Create a BGZF-compressed FASTA plus ``.fai`` and ``.gzi`` sidecars."""
+    plain_lf = plain_bytes.replace(b"\r\n", b"\n")
+    pysam = _load_pysam()
+    if pysam is not None:
+        raw = dest.with_name(f".{dest.name}.{uuid4().hex}.plain")
+        try:
+            raw.write_bytes(plain_lf)
+            pysam.tabix_compress(str(raw), str(dest), force=True)
+            pysam.faidx(str(dest))
+        finally:
+            raw.unlink(missing_ok=True)
+        return
+    bgzip = get_tool_path("bgzip") or "bgzip"
+    samtools = get_tool_path("samtools") or "samtools"
+    raw = dest.with_name(f".{dest.name}.{uuid4().hex}.plain")
+    try:
+        raw.write_bytes(plain_lf)
+        with dest.open("wb") as stream:
+            run_command([bgzip, "-c", str(raw)], stdout=stream)
+        run_command([samtools, "faidx", str(dest)])
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+def _cached_bgzf_faidx(
+    tmp_path_factory: pytest.TempPathFactory,
+    namespace: str,
+    plain_bytes: bytes,
+    dest: Path,
+) -> None:
+    """Build or copy a cached BGZF FASTA + ``.fai`` + ``.gzi`` bundle."""
+    plain_lf = plain_bytes.replace(b"\r\n", b"\n")
+    digest = hashlib.sha256(plain_lf).hexdigest()[:16]
+    cache_dir = _shared_basetemp_cache(tmp_path_factory, namespace) / digest
+    ready = cache_dir / ".ready"
+    cached_ref = cache_dir / "ref.fa.bgz"
+    cached_fai = Path(f"{cached_ref}.fai")
+    cached_gzi = Path(f"{cached_ref}.gzi")
+    if not ready.is_file():
+        cache_dir.parent.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(cache_dir) + ".lock"):
+            if not ready.is_file():
+                staging = cache_dir.with_name(f".{cache_dir.name}.{uuid4().hex}.tmp")
+                staging.mkdir(parents=True, exist_ok=True)
+                try:
+                    staged_ref = staging / "ref.fa.bgz"
+                    _bgzip_and_faidx(plain_lf, staged_ref)
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    for src, dst in (
+                        (staged_ref, cached_ref),
+                        (Path(f"{staged_ref}.fai"), cached_fai),
+                        (Path(f"{staged_ref}.gzi"), cached_gzi),
+                    ):
+                        shutil.copy2(src, dst)
+                    ready_tmp = cache_dir / f".ready.{uuid4().hex}"
+                    ready_tmp.write_bytes(b"ok\n")
+                    os.replace(ready_tmp, ready)
+                finally:
+                    try:
+                        shutil.rmtree(staging)
+                    except FileNotFoundError:
+                        pass
+    shutil.copy2(cached_ref, dest)
+    shutil.copy2(cached_fai, Path(f"{dest}.fai"))
+    shutil.copy2(cached_gzi, Path(f"{dest}.gzi"))
+
+
+def _query_ref_alt(vcf_path: Path, chrom: str, pos: int) -> str:
+    pysam = _load_pysam()
+    if pysam is not None:
+        with pysam.VariantFile(str(vcf_path)) as vf:
+            rows = [
+                f"{rec.ref}\t{','.join(rec.alts or ())}"
+                for rec in vf.fetch(chrom, pos - 1, pos)
+            ]
+        return "\n".join(rows)
+    bcftools = get_tool_path("bcftools") or "bcftools"
+    calls = run_command(
+        [
+            bcftools,
+            "query",
+            "-r",
+            f"{chrom}:{pos}-{pos}",
+            "-f",
+            "%REF\t%ALT\n",
+            str(vcf_path),
+        ],
+        capture_output=True,
+    )
+    return calls.stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def _fast_dfasta_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def _offline_native_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Any, Path, Path]]:
+    """Module-scoped native ``wgsextractd`` daemon shared across offline estimate tests."""
+    shared_root = tmp_path_factory.mktemp("dfasta_preflight_native_daemon")
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            client = stack.enter_context(
+                _serve(shared_root, [shared_root], network="off")
+            )
+        yield client, shared_root, shared_config
+
+
+def _remove_tree_if_present(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+
+
+@contextlib.contextmanager
+def _daemon_case(
+    daemon: tuple[Any, Path, Path],
+) -> Iterator[tuple[Any, Path, Path]]:
+    client, shared_root, shared_config = daemon
+    case_dir = shared_root / f"case_{uuid4().hex}"
+    with contextlib.ExitStack() as stack:
+        case_dir.mkdir()
+        stack.callback(_remove_tree_if_present, case_dir)
+        stack.callback(shared_config.write_text, "", encoding="utf-8")
+        shared_config.write_text("", encoding="utf-8")
+        yield client, case_dir, shared_config
 
 
 def _write_plain_dfna(
@@ -55,24 +229,25 @@ def _write_plain_dfna(
         + f"\n{seq}\n"
     )
     # The .fai offsets below count LF bytes, even on Windows.
-    path.write_text(header, encoding="utf-8", newline="\n")
+    path.write_bytes(header.encode("utf-8"))
     if make_fai:
         offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
-        Path(f"{path}.fai").write_text(
-            f"{chrom}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
-            encoding="utf-8",
-            newline="\n",
+        Path(f"{path}.fai").write_bytes(
+            f"{chrom}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n".encode()
         )
     return path
 
 
-def test_dfasta_preflight_ready_and_missing_index_warns(tmp_path: Path) -> None:
-    indexed = _write_plain_dfna(tmp_path / "indexed.dfna", make_fai=True)
-    unindexed = _write_plain_dfna(tmp_path / "unindexed.dfna", make_fai=False)
-    broken = tmp_path / "broken.dfna"
-    broken.write_text("not a fasta header\nACGT\n", encoding="utf-8")
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
+def test_dfasta_preflight_ready_and_missing_index_warns(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        indexed = _write_plain_dfna(case_dir / "indexed.dfna", make_fai=True)
+        unindexed = _write_plain_dfna(case_dir / "unindexed.dfna", make_fai=False)
+        broken = case_dir / "broken.dfna"
+        broken.write_bytes(b"not a fasta header\nACGT\n")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -103,17 +278,21 @@ def test_dfasta_preflight_ready_and_missing_index_warns(tmp_path: Path) -> None:
         assert codes.get("dfasta_header_unreadable") == "error"
 
 
-def test_dfasta_preflight_stale_index_and_plain_gzip(tmp_path: Path) -> None:
-    stale = _write_plain_dfna(tmp_path / "stale.dfna", make_fai=True)
-    fai = Path(f"{stale}.fai")
-    now = stale.stat().st_mtime
-    os.utime(fai, (now - 120, now - 120))
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
+def test_dfasta_preflight_stale_index_and_plain_gzip(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        stale = _write_plain_dfna(case_dir / "stale.dfna", make_fai=True)
+        fai = Path(f"{stale}.fai")
+        now = stale.stat().st_mtime
+        os.utime(fai, (now - 120, now - 120))
 
-    plain_gz = tmp_path / "plain.dfna.gz"
-    with gzip.open(plain_gz, "wt", encoding="utf-8") as stream:
-        stream.write(">chr1 [name=S1] [reference=GRCh38] [LN=8]\nACGTACGT\n")
+        plain_gz = case_dir / "plain.dfna.gz"
+        plain_gz.write_bytes(
+            gzip.compress(b">chr1 [name=S1] [reference=GRCh38] [LN=8]\nACGTACGT\n")
+        )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -137,12 +316,15 @@ def test_dfasta_preflight_stale_index_and_plain_gzip(tmp_path: Path) -> None:
         )
 
 
-def test_dfasta_preflight_build_mismatch_compare_and_phase(tmp_path: Path) -> None:
-    hg38_a = _write_plain_dfna(tmp_path / "child_38.dfna", reference="GRCh38")
-    hg38_b = _write_plain_dfna(tmp_path / "mom_38.dfna", reference="GRCh38")
-    hg19_b = _write_plain_dfna(tmp_path / "other_19.dfna", reference="GRCh37")
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
+def test_dfasta_preflight_build_mismatch_compare_and_phase(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        hg38_a = _write_plain_dfna(case_dir / "child_38.dfna", reference="GRCh38")
+        hg38_b = _write_plain_dfna(case_dir / "mom_38.dfna", reference="GRCh38")
+        hg19_b = _write_plain_dfna(case_dir / "other_19.dfna", reference="GRCh37")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         status, ok_cmp = client.request(
             "POST",
             "/estimate",
@@ -192,11 +374,14 @@ def test_dfasta_preflight_build_mismatch_compare_and_phase(tmp_path: Path) -> No
         )
 
 
-def test_dfasta_preflight_microarray_no_ref_and_relate_pair(tmp_path: Path) -> None:
-    s1 = _write_plain_dfna(tmp_path / "s1.dfna", reference="GRCh38", sample="S1")
-    s2 = _write_plain_dfna(tmp_path / "s2.dfna", reference="GRCh38", sample="S2")
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
+def test_dfasta_preflight_microarray_no_ref_and_relate_pair(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        s1 = _write_plain_dfna(case_dir / "s1.dfna", reference="GRCh38", sample="S1")
+        s2 = _write_plain_dfna(case_dir / "s2.dfna", reference="GRCh38", sample="S2")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         # Microarray export from dFASTA should not require a reference FASTA.
         status, micro = client.request(
             "POST",
@@ -319,7 +504,7 @@ def test_dfasta_discloses_header_selected_library_reference(
     )
     library = tmp_path / "ref"
     library.mkdir()
-    (library / "first.fa").write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
+    (library / "first.fa").write_bytes(b">chr1\nAAAAAAAAAA\n")
     (library / "hg38.fa").write_bytes(b">chr1\nACGTACGTAC\n")
     (library / "hg38.fa.fai").write_bytes(b"chr1\t10\t6\t10\t11\n")
     placeholder = library / offline_file
@@ -385,7 +570,7 @@ def test_relate_discloses_reference_for_each_dfasta_input(
     library.mkdir()
     refs = (library / "first.fa", library / "second.fa")
     for ref in refs:
-        ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+        ref.write_bytes(b">chr1\nACGTACGTAC\n")
     inputs = [
         _write_plain_dfna(tmp_path / f"sample{i}.dfna", reference=ref.stem)
         for i, ref in enumerate(refs)
@@ -412,8 +597,7 @@ def test_relate_does_not_decompress_unapproved_dfasta_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ref = tmp_path / "hg38.fa.gz"
-    with gzip.open(ref, "wt", encoding="utf-8") as stream:
-        stream.write(">chr1\nACGTACGTAC\n")
+    ref.write_bytes(gzip.compress(b">chr1\nACGTACGTAC\n"))
     source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
     _patch_cloud_stats(
         monkeypatch,
@@ -437,9 +621,9 @@ def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
     library = tmp_path / "ref"
     library.mkdir()
     other = library / "first.fa"
-    other.write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
+    other.write_bytes(b">chr1\nAAAAAAAAAA\n")
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     source = _write_plain_dfna(
         tmp_path / "sample.dfna",
         reference=ref.stem,
@@ -484,7 +668,7 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -512,7 +696,7 @@ def test_raw_info_and_compare_do_not_disclose_vcf_assets_for_cloud_dfasta(
     vcsi = Path(f"{source}.csi")
     vcsi.touch()
     ref = tmp_path / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -538,7 +722,7 @@ def test_extract_region_discloses_library_reference_for_dfasta_vcf(
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -560,7 +744,7 @@ def test_extract_dfasta_region_does_not_index_unapproved_reference(
 ) -> None:
     source = _write_plain_dfna(tmp_path / "sample.dfna")
     ref = tmp_path / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -663,7 +847,10 @@ def test_dfasta_reference_probe_limit_requires_approval(
 @needs_tools("bcftools", "bgzip", "samtools", "tabix")
 @pytest.mark.parametrize("bgzf", [False, True], ids=["plain", "bgzf"])
 def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bgzf: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    bgzf: bool,
 ) -> None:
     source = _write_plain_dfna(tmp_path / "sample.dfna", seq="TCGTACGTAC")
     library = tmp_path / "library"
@@ -675,13 +862,10 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
     decoy.write_bytes(b">chr1\nGGGGGGGGGG\n")
     plain = b">chr1\nACGTACGTAC\n"
     if bgzf:
-        uncompressed = tmp_path / "uncompressed.txt"
-        uncompressed.write_bytes(plain)
-        with ref.open("wb") as stream:
-            run_command(["bgzip", "-c", str(uncompressed)], stdout=stream)
+        _cached_bgzf_faidx(tmp_path_factory, "dfasta_preflight_bgzf", plain, ref)
     else:
         ref.write_bytes(plain)
-    run_command(["samtools", "faidx", str(ref)])
+        Path(f"{ref}.fai").write_bytes(b"chr1\t10\t6\t10\t11\n")
     fai, gzi = Path(f"{ref}.fai"), Path(f"{ref}.gzi")
     if not bgzf:
         # An unused sidecar is online-only both at admission and in the worker.
@@ -738,11 +922,7 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
     read_worker_access(trace).assert_disclosed(paths=[fai, gzi] if bgzf else [fai])
     # Query the indexed output; the alternate reference would call other alleles.
     output = tmp_path / "sample_autosomes_X.vcf.gz"
-    calls = run_command(
-        ["bcftools", "query", "-r", "chr1:1-1", "-f", "%REF\t%ALT\n", str(output)],
-        capture_output=True,
-    )
-    assert calls.stdout.strip() == "A\tT"
+    assert _query_ref_alt(output, "chr1", 1) == "A\tT"
 
 
 def test_raw_info_ignores_online_only_gzi_for_plain_dfasta(
@@ -791,13 +971,17 @@ def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
 @needs_tools("bgzip", "samtools")
 @pytest.mark.parametrize("filename", ["sample.dfna.gz", "sample.dfna", "sample.fa"])
 def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    filename: str,
 ) -> None:
     plain = _write_plain_dfna(tmp_path / "source.dfna", make_fai=False)
-    run_command(["bgzip", str(plain)])
     bgz = tmp_path / filename
-    Path(f"{plain}.gz").rename(bgz)
-    run_command(["samtools", "faidx", str(bgz)])
+    _cached_bgzf_faidx(
+        tmp_path_factory, "dfasta_preflight_bgzf", plain.read_bytes(), bgz
+    )
+    plain.unlink()
     fai, gzi = Path(f"{bgz}.fai"), Path(f"{bgz}.gzi")
     indexes = (fai, gzi)
     trace = tmp_path / "consent-access.json"
@@ -864,18 +1048,21 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
     "name", ["reference.fa", "reference"], ids=["fa", "suffixless"]
 )
 def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    name: str,
 ) -> None:
+    from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
+
     rcrs, _ = pinned_sequences()
     source = _write_plain_dfna(
         tmp_path / "sample.dfna", chrom="chrM", seq=rcrs, ref_md5=RCRS_MD5
     )
-    plain = tmp_path / "rcrs.fa"
-    plain.write_text(f">chrM\n{rcrs}\n", encoding="utf-8", newline="\n")
     ref = tmp_path / name
-    with ref.open("wb") as stream:
-        run_command(["bgzip", "-c", str(plain)], stdout=stream)
-    run_command(["samtools", "faidx", str(ref)])
+    _cached_bgzf_faidx(
+        tmp_path_factory, "dfasta_preflight_bgzf", f">chrM\n{rcrs}\n".encode(), ref
+    )
     gzi = Path(f"{ref}.gzi")
 
     with get_config_path().open("a", encoding="utf-8") as config:
@@ -924,11 +1111,14 @@ def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
     read_worker_access(trace).assert_disclosed(paths=[gzi])
 
 
-def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -> None:
-    corrupt = tmp_path / "corrupt.dfna.gz"
-    # Valid gzip magic header followed by corrupt DEFLATE stream bytes -> zlib.error.
-    corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xff\xff\x00\x00")
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
+def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(
+    _offline_native_daemon: tuple[Any, Path, Path],
+) -> None:
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        corrupt = case_dir / "corrupt.dfna.gz"
+        # Valid gzip magic header followed by corrupt DEFLATE stream bytes -> zlib.error.
+        corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xff\xff\x00\x00")
         status, report = client.request(
             "POST",
             "/estimate",
@@ -941,24 +1131,24 @@ def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -
         ), report
 
 
+@pytest.mark.xdist_group("dfasta_preflight_native_daemon")
 @needs_tools("samtools")
 def test_dfasta_preflight_selects_matching_header_reference_from_library(
-    tmp_path: Path,
+    _offline_native_daemon: tuple[Any, Path, Path],
 ) -> None:
-    # Put a wrong-build FASTA first alphabetically so naive default selection mismatches.
-    write_fasta(tmp_path / "first.fa", {"chr1": "A" * 100}, assembly="GRCh37")
-    write_fasta(tmp_path / "second.fa", {"chr1": "A" * 100}, assembly="CHM13v2.0")
-    source = tmp_path / "sample.dfna"
-    seq = "A" * 100
-    header = f">chr1 [name=S1] [reference=second] [LN={len(seq)}]\n{seq}\n"
-    source.write_text(header, encoding="utf-8")
-    offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
-    Path(f"{source}.fai").write_text(
-        f"chr1\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
-        encoding="utf-8",
-    )
+    with _daemon_case(_offline_native_daemon) as (client, case_dir, _):
+        # Put a wrong-build FASTA first alphabetically so naive default selection mismatches.
+        write_fasta(case_dir / "first.fa", {"chr1": "A" * 100}, assembly="GRCh37")
+        write_fasta(case_dir / "second.fa", {"chr1": "A" * 100}, assembly="CHM13v2.0")
+        source = case_dir / "sample.dfna"
+        seq = "A" * 100
+        header = f">chr1 [name=S1] [reference=second] [LN={len(seq)}]\n{seq}\n"
+        source.write_bytes(header.encode("utf-8"))
+        offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
+        Path(f"{source}.fai").write_bytes(
+            f"chr1\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n".encode()
+        )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, extra in (
             ("consensus/to-gvcf", {}),
             ("raw/info", {"verify_md5": True}),
@@ -968,7 +1158,7 @@ def test_dfasta_preflight_selects_matching_header_reference_from_library(
                 "/estimate",
                 {
                     "op": op,
-                    "params": {"input": str(source), "ref": str(tmp_path), **extra},
+                    "params": {"input": str(source), "ref": str(case_dir), **extra},
                 },
             )
             assert status == 200 and report["ready"], (op, report)
