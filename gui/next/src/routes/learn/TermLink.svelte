@@ -18,7 +18,11 @@
     const rect = link.getBoundingClientRect();
     const { offsetWidth, offsetHeight } = tooltip;
     const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - offsetWidth - 8));
-    const top = rect.bottom + offsetHeight < window.innerHeight - 8 ? rect.bottom : rect.top - offsetHeight;
+    const barHeight = __WGSE_DEV_BUILD__
+      ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
+      : 0;
+    const availableBottom = window.innerHeight - barHeight - 8;
+    const top = rect.bottom + offsetHeight < availableBottom ? rect.bottom : rect.top - offsetHeight;
     tooltip.style.left = `${left}px`;
     tooltip.style.top = `${Math.max(8, top)}px`;
   }

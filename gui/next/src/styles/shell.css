@@ -2,8 +2,13 @@
   box-sizing: border-box;
 }
 
+:root:has([data-testid="dev-build-bar"]) {
+  --dev-build-bar-height: 22px;
+}
+
 body {
   margin: 0;
+  padding-bottom: var(--dev-build-bar-height, 0px);
   overflow: hidden;
   background: var(--c-bg);
   color: var(--c-text);
@@ -49,7 +54,7 @@ button:disabled {
   display: grid;
   grid-template: 48px minmax(0, 1fr) / 236px minmax(0, 1fr);
   grid-template-areas: "side top" "side content";
-  height: 100dvh;
+  height: calc(100dvh - var(--dev-build-bar-height, 0px));
 }
 
 .sidebar {
@@ -457,7 +462,7 @@ ul.disk-note {
   inset: 0;
   inline-size: min(21rem, calc(100% - var(--sp-6)));
   max-inline-size: none;
-  block-size: 100%;
+  block-size: calc(100% - var(--dev-build-bar-height, 0px));
   max-block-size: none;
   margin: 0;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
