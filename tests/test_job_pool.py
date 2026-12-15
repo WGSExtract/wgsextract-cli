@@ -4,6 +4,7 @@ budget, as `call impute` runs GLIMPSE2's chunks (#1118)."""
 import concurrent.futures
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -11,10 +12,36 @@ import time
 
 import pytest
 
-from wgsextract_cli import api
 from wgsextract_cli.core import execution_context, job_pool
 from wgsextract_cli.core.job_pool import Job, run_jobs
-from wgsextract_cli.core.utils import popen, run_command
+
+
+def _blocking_stdin_command() -> list[str]:
+    if os.name != "nt":
+        cat = shutil.which("cat")
+        if cat:
+            return [cat]
+    return [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
+
+
+def _ready_sleep_command() -> list[str]:
+    if os.name != "nt":
+        sh = shutil.which("sh")
+        if sh and shutil.which("sleep"):
+            return [sh, "-c", "printf r; exec sleep 60"]
+    return [
+        sys.executable,
+        "-c",
+        "import sys, time; sys.stdout.write('r'); sys.stdout.flush(); time.sleep(60)",
+    ]
+
+
+def _echo_ok_command() -> list[str]:
+    if os.name != "nt":
+        echo = shutil.which("echo")
+        if echo:
+            return [echo, "ok"]
+    return [sys.executable, "-c", "print('ok')"]
 
 
 class _Tracker:
@@ -34,7 +61,7 @@ class _Tracker:
                 self.peak_jobs = max(self.peak_jobs, len(self.running))
                 self.peak_memory = max(self.peak_memory, self.memory)
                 self.events.append(f"start {name}")
-            time.sleep(0.005)
+            time.sleep(0.0005)
             with self.lock:
                 self.running.remove(name)
                 self.memory -= memory
@@ -90,6 +117,8 @@ def test_1118_a_group_follow_up_runs_once_its_jobs_have_finished():
 
 
 def test_1118_a_failed_job_stops_the_running_tools_and_queued_jobs():
+    from wgsextract_cli.core.utils import run_command
+
     ran: list[str] = []
     r_fd, w_fd = os.pipe()
     ready_read = os.fdopen(r_fd, "rb")
@@ -98,14 +127,7 @@ def test_1118_a_failed_job_stops_the_running_tools_and_queued_jobs():
     def long_tool() -> None:
         try:
             with ready_write:
-                run_command(
-                    [
-                        sys.executable,
-                        "-c",
-                        "import sys, time; sys.stdout.write('r'); sys.stdout.flush(); time.sleep(60)",
-                    ],
-                    stdout=ready_write,
-                )
+                run_command(_ready_sleep_command(), stdout=ready_write)
         finally:
             ran.append("tool ended")
 
@@ -131,15 +153,12 @@ def test_1118_a_failed_job_stops_the_running_tools_and_queued_jobs():
     assert ran == ["tool ended"]
     assert time.monotonic() - start < 30
     # Tools still start afterwards.
-    assert (
-        run_command(
-            [sys.executable, "-c", "print('ok')"], capture_output=True
-        ).stdout.strip()
-        == "ok"
-    )
+    assert run_command(_echo_ok_command(), capture_output=True).stdout.strip() == "ok"
 
 
 def test_1118_cancelling_starts_no_more_jobs():
+    from wgsextract_cli import api
+
     token = api.CancelToken()
     ran: list[str] = []
     jobs = [Job("cancels", token.cancel), Job("queued", lambda: ran.append("queued"))]
@@ -151,6 +170,8 @@ def test_1118_cancelling_starts_no_more_jobs():
 
 
 def test_1415_cancelling_during_submission_leaves_the_next_worker_idle():
+    from wgsextract_cli import api
+
     token = api.CancelToken()
     considering_next = threading.Event()
     cancelled = threading.Event()
@@ -184,6 +205,9 @@ def test_1415_cancelling_during_submission_leaves_the_next_worker_idle():
 
 
 def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
+    from wgsextract_cli import api
+    from wgsextract_cli.core.utils import popen
+
     token = api.CancelToken()
     started: queue.Queue[subprocess.Popen[bytes]] = queue.Queue()
     waiting = threading.Event()
@@ -192,11 +216,12 @@ def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
     def _observed_wait(
         fs, timeout=None, return_when=concurrent.futures.FIRST_COMPLETED
     ):
+        assert timeout == 0.5
         waiting.set()
-        return real_wait(fs, timeout=timeout, return_when=return_when)
+        return real_wait(fs, timeout=0.01, return_when=return_when)
 
     monkeypatch.setattr(job_pool, "wait", _observed_wait)
-    command = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
+    command = _blocking_stdin_command()
 
     def run_tool() -> None:
         with popen(command, stdin=subprocess.PIPE) as process:
@@ -231,6 +256,9 @@ def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
 
 
 def test_1415_cancelling_as_last_job_finishes_still_stops_its_tool():
+    from wgsextract_cli import api
+    from wgsextract_cli.core.utils import popen
+
     token = api.CancelToken()
     tools: list[subprocess.Popen[bytes]] = []
 
@@ -241,12 +269,7 @@ def test_1415_cancelling_as_last_job_finishes_still_stops_its_tool():
             return used - int(self)
 
     def start_tool() -> None:
-        tools.append(
-            popen(
-                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
-                stdin=subprocess.PIPE,
-            )
-        )
+        tools.append(popen(_blocking_stdin_command(), stdin=subprocess.PIPE))
 
     try:
         with execution_context.bound(cancel=token), pytest.raises(api.Cancelled):
@@ -694,6 +717,7 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
         Scheduler,
         explore_schedules,
     )
+    from wgsextract_cli import api
     from wgsextract_cli.core import process_registry
 
     saw_prevented_j2 = False
@@ -839,6 +863,7 @@ def test_2294_run_jobs_failure_racing_sibling_spawn_and_cancel_preserves_failure
         Scheduler,
         explore_schedules,
     )
+    from wgsextract_cli import api
     from wgsextract_cli.core import process_registry
 
     saw_failure_preserved = False

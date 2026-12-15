@@ -1,22 +1,56 @@
 """Native kernel gate; unlike optional tool tests, never skip missing GKL."""
 
+from __future__ import annotations
+
 import csv
 import runpy
 import sys
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import vcf_calls
-from tests.test_vcf_callers import genome as genome
-from wgsextract_cli.core.utils import run_command
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_GKL_TESTS_DIR = (
+    Path(__file__).resolve().parents[1] / "packaging/windows/recipes/gkl/tests"
+)
+
+
+@cache
+def _compare_jni_probe() -> tuple[
+    Callable[[Path, Path], dict[str, object]],
+    Path,
+    tuple[tuple[tuple[str, str], ...], ...],
+]:
+    probe = runpy.run_path(str(_GKL_TESTS_DIR / "compare_jni.py"))
+    baseline = _GKL_TESTS_DIR / "linux-avx2-golden.tsv"
+    frozen_rows = tuple(tuple(row.items()) for row in probe["rows"](baseline))
+    return probe["compare"], baseline, frozen_rows
+
+
+@pytest.fixture(scope="module")
+def genome(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """Lazily build the shared caller fixture so non-Windows runs skip test_vcf_callers import."""
+    from tests.htslib_helpers import require_runnable, snp_sample
+    from tests.test_vcf_callers import SNP, SNP2
+
+    require_runnable("samtools")
+    sample = snp_sample(tmp_path_factory.mktemp("callers"), snps=(SNP, SNP2))
+    sample.call = sample.calls[0]
+    return sample
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows kernel gate")
 def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     genome, tmp_path, capfd
 ):
+    from tests.cli_helpers import run_wgsextract
+    from tests.htslib_helpers import vcf_calls
+    from wgsextract_cli.core.utils import run_command
+
     output = tmp_path / "out"
     run_wgsextract(
         "call", "small", "--caller", "gatk", "--input", genome.bam, "--ref", genome.ref,
@@ -51,6 +85,8 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows launcher")
 def test_windows_gatk_accepts_launcher_java_options():
+    from wgsextract_cli.core.utils import run_command
+
     result = run_command(
         ["gatk", "--java-options", "-Xmx512m -XX:ActiveProcessorCount=1", "--version"],
         capture_output=True,
@@ -60,12 +96,8 @@ def test_windows_gatk_accepts_launcher_java_options():
 
 @pytest.mark.parametrize("regression", ["likelihood", "sw", "missing"])
 def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
-    directory = (
-        Path(__file__).resolve().parents[1] / "packaging/windows/recipes/gkl/tests"
-    )
-    probe = runpy.run_path(str(directory / "compare_jni.py"))
-    baseline = directory / "linux-avx2-golden.tsv"
-    records = probe["rows"](baseline)
+    compare_fn, baseline, frozen_rows = _compare_jni_probe()
+    records = [dict(row) for row in frozen_rows]
     if regression == "missing":
         records.pop()
     elif regression == "sw":
@@ -78,4 +110,4 @@ def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
         writer = csv.DictWriter(stream, fieldnames=list(records[0]), delimiter="\t")
         writer.writeheader()
         writer.writerows(records)
-    assert not probe["compare"](candidate, baseline)["pass"]
+    assert not compare_fn(candidate, baseline)["pass"]
