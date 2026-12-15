@@ -34,7 +34,7 @@ def retryable_http_status(code: int) -> bool:
 # Malformed URLs can contain spaces/quotes; do not expose their query tails.
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _SPLIT_USERINFO_URL_RE = re.compile(
-    r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/\x20\t<>]*[\x00-\x1f\x7f][^/\x20\t<>]*@[^\r\n<>]*"
+    r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/<>\r\n]*(?:[\x00-\x1f\x7f]+[^/<>\r\n]*)+@[^\s<>]*"
 )
 _URL_PATTERN = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\r\n<>]+?"
@@ -60,7 +60,8 @@ def redact_url(url: str) -> str:
 
 def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
     """Keep URL locations in diagnostics without credentials or signed queries."""
-    for source in sources:
+    source_list = tuple(sources)
+    for source in source_list:
         if _CONTROL_CHAR_RE.search(source):
             for variant in (source, repr(source)[1:-1]):
                 if variant:
@@ -68,7 +69,7 @@ def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
     text = _SPLIT_USERINFO_URL_RE.sub("<redacted-url>", text)
     text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
     # Client errors may echo a relative request path or credentials without a URL.
-    for source in sources:
+    for source in source_list:
         cleaned_source = _CONTROL_CHAR_RE.sub("", source)
         try:
             parsed = urllib.parse.urlsplit(cleaned_source)

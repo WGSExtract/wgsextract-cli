@@ -32,7 +32,11 @@ from wgsextract_cli.api._specs.examples import (
 )
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import redact_urls, report_transfer
+from wgsextract_cli.core.download_progress import (
+    redact_url,
+    redact_urls,
+    report_transfer,
+)
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     genome_config_stamp,
@@ -159,7 +163,8 @@ def _download_file(
         for path in _download_paths(destination):
             path.unlink(missing_ok=True)
     partial = _partial_path(destination)
-    logging.info("Downloading %s", redact_urls(source))
+    display_source = redact_url(source) if "://" in source else redact_urls(source)
+    logging.info("Downloading %s", display_source)
     if shared_http:
         if not download_file(
             source, str(destination), cancel_event=cancel_event(), use_cache=not force
@@ -174,7 +179,7 @@ def _download_file(
         _aspera_transfer(source, partial, key, destination)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(
-            f"Download failed for {redact_urls(source)}: "
+            f"Download failed for {display_source}: "
             f"{redact_urls(str(e), sources=(source,))}. "
             f"Re-run to resume from {partial}."
         ) from e

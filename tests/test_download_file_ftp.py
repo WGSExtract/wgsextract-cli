@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,6 +23,7 @@ from wgsextract_cli.core.download_progress import (
 from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library.catalog import PINNED_GENOME_SIZES
+from wgsextract_cli.core.ref_library.download_resume import read_source
 
 PR1_URL = "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz"
 PR1_SIZE = 894_597_914
@@ -55,11 +57,8 @@ class LoopbackFtpServer:
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
-                me = threading.current_thread()
                 with owner._lock:
                     owner.connections += 1
-                    owner._active_sockets.add(self.connection)
-                    owner._handler_threads.add(me)
                 owner.client_connected.set()
                 pasv_sock: socket.socket | None = None
                 rest_offset = 0
@@ -207,6 +206,19 @@ class LoopbackFtpServer:
             allow_reuse_address = True
             daemon_threads = True
 
+            def process_request(self, request: Any, client_address: Any) -> None:
+                # Register the accepted socket and handler thread in the accept
+                # loop BEFORE starting the thread so teardown can never miss it.
+                thread = threading.Thread(
+                    target=self.process_request_thread,
+                    args=(request, client_address),
+                    daemon=True,
+                )
+                with owner._lock:
+                    owner._active_sockets.add(request)
+                    owner._handler_threads.add(thread)
+                thread.start()
+
         self._server = ReusableTCPServer(("127.0.0.1", 0), Handler)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(
@@ -249,8 +261,12 @@ class LoopbackFtpServer:
         # 4. Join all handler threads cleanly before closing the server socket.
         for handler in handlers:
             handler.join(timeout=2.0)
+            assert not handler.is_alive(), (
+                f"FTP handler thread {handler.name} did not exit cleanly"
+            )
         self._server.server_close()
         self._thread.join(timeout=2.0)
+        assert not self._thread.is_alive(), "FTP server thread did not exit cleanly"
 
 
 @pytest.fixture
@@ -407,6 +423,90 @@ def test_ftp_same_length_replacement_with_new_mdtm_restarts_from_byte_zero(
 
     assert downloads.download_file(url, str(dest), use_cache=False)
     assert dest.read_bytes() == new_payload
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+
+def test_ftp_fractional_mdtm_same_second_distinguishes_revisions(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    old_payload = ftp_server.files["/pub/PR1.fa.gz"]
+    new_payload = bytes((i + 53) % 251 for i in range(len(old_payload)))
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    dest = tmp_path / "PR1.fa.gz"
+    ftp_server.chunk_size = 64 * 1024
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = "20260101000000.1"
+
+    cancel = threading.Event()
+    assert not downloads.download_file(
+        url,
+        str(dest),
+        progress_callback=lambda done, total, speed: cancel.set(),
+        cancel_event=cancel,
+        use_cache=False,
+    )
+
+    # Same second, different fractional digit (.1 -> .2): MUST NOT splice via REST.
+    ftp_server.files["/pub/PR1.fa.gz"] = new_payload
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = "20260101000000.2"
+    ftp_server.commands.clear()
+
+    assert downloads.download_file(url, str(dest), use_cache=False)
+    assert dest.read_bytes() == new_payload
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+
+def test_ftp_pin_only_append_clears_stale_mdtm_validator_before_appending(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    rev_a = ftp_server.files["/pub/PR1.fa.gz"]
+    rev_b = bytes((i + 71) % 251 for i in range(len(rev_a)))
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    dest = tmp_path / "PR1.fa.gz"
+    partial = tmp_path / "PR1.fa.gz.partial"
+    ftp_server.chunk_size = 64 * 1024
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = "20260101000000"
+
+    # 1. Start downloading Rev A and cancel after chunk 1 -> records Rev A's MDTM.
+    cancel_a = threading.Event()
+    assert not downloads.download_file(
+        url,
+        str(dest),
+        progress_callback=lambda done, total, speed: cancel_a.set(),
+        cancel_event=cancel_a,
+        use_cache=False,
+    )
+    recorded_a = read_source(partial)
+    assert recorded_a is not None and recorded_a[1].mdtm == "20260101000000"
+
+    # 2. Server stops answering MDTM and serves Rev B; an interrupted pin-only
+    #    append MUST clear Rev A's stale MDTM before appending bytes.
+    ftp_server.support_mdtm = False
+    ftp_server.files["/pub/PR1.fa.gz"] = rev_b
+    cancel_b = threading.Event()
+    assert not downloads.download_file(
+        url,
+        str(dest),
+        progress_callback=lambda done, total, speed: cancel_b.set(),
+        cancel_event=cancel_b,
+        expected_sha256=hashlib.sha256(rev_b).hexdigest(),
+        use_cache=False,
+    )
+    recorded_mixed = read_source(partial)
+    assert recorded_mixed is not None
+    assert recorded_mixed[1].mdtm == ""
+    assert recorded_mixed[1].last_modified == ""
+    assert recorded_mixed[1].validator == ""
+
+    # 3. Even if the server later advertises Rev A's original MDTM again, an
+    #    unpinned download MUST restart from byte 0 rather than trust the mixed
+    #    partial.
+    ftp_server.support_mdtm = True
+    ftp_server.files["/pub/PR1.fa.gz"] = rev_a
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = "20260101000000"
+    ftp_server.commands.clear()
+
+    assert downloads.download_file(url, str(dest), use_cache=False)
+    assert dest.read_bytes() == rev_a
     assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
 
 
@@ -661,12 +761,26 @@ def test_ftp_rejects_malformed_and_crlf_injection_urls_before_connecting(
     assert not dest.exists()
 
 
+@pytest.mark.parametrize(
+    ("raw_url", "secrets"),
+    [
+        (
+            "ftp://secretuser:top\r\nsecretpass@127.0.0.1:{port}/pub/PR1.fa.gz",
+            ("secretuser", "secretpass", "top\r\n"),
+        ),
+        (
+            "ftp://alice:two words\r\nrest@127.0.0.1:{port}/pub/PR1.fa.gz",
+            ("alice", "two words", "rest"),
+        ),
+    ],
+)
 def test_ftp_crlf_split_credentials_never_leak_in_errors_or_redaction(
-    ftp_server: LoopbackFtpServer, tmp_path: Path
+    ftp_server: LoopbackFtpServer,
+    tmp_path: Path,
+    raw_url: str,
+    secrets: tuple[str, ...],
 ) -> None:
-    url = (
-        f"ftp://secretuser:top\r\nsecretpass@127.0.0.1:{ftp_server.port}/pub/PR1.fa.gz"
-    )
+    url = raw_url.format(port=ftp_server.port)
     dest = tmp_path / "PR1.fa.gz"
 
     with pytest.raises(ValueError) as exc_info:
@@ -676,12 +790,24 @@ def test_ftp_crlf_split_credentials_never_leak_in_errors_or_redaction(
         str(exc_info.value),
         redact_url(url),
         redact_urls(url),
-        redact_urls(f"Downloading {url} -> {dest}", sources=(url,)),
+        redact_urls(f"Downloading {url} -> {dest}", sources=iter([url])),
     ):
-        assert "secretuser" not in text
-        assert "secretpass" not in text
-        assert "top\r\n" not in text
+        for secret in secrets:
+            assert secret not in text
     assert ftp_server.connections == 0
+
+
+def test_redact_urls_preserves_one_shot_sources_iterator() -> None:
+    url = "ftp://alice:two words\r\nrest@example.test/pub/file.fa.gz"
+    # A one-shot iterator must scrub both full control-bearing URLs and echoed
+    # credential pieces in the same call.
+    scrubbed = redact_urls(
+        f"URL={url} user=alice",
+        sources=iter([url]),
+    )
+    assert "alice" not in scrubbed
+    assert "two words" not in scrubbed
+    assert "rest" not in scrubbed
 
 
 def test_ftp_enforces_public_download_origins_without_touching_existing_partial(

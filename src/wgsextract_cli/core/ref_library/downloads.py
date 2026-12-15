@@ -16,9 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
-from datetime import datetime, timezone
 from email.message import Message
-from email.utils import format_datetime
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import Any, Protocol
@@ -97,7 +95,7 @@ DOWNLOAD_ATTEMPTS = _STORAGE_LIMITS.download_attempts
 _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
 _MAX_RELEASE_METADATA = 4 * 1024 * 1024
 _FTP_CANCEL_POLL_SECONDS = 0.1
-_FTP_MDTM_RE = re.compile(r"213\s+(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.\d+)?")
+_FTP_MDTM_REPLY_RE = re.compile(r"213\s+(\S+)")
 _CONNECT_PENDING_ERRNOS = frozenset(
     {
         errno.EINPROGRESS,
@@ -355,21 +353,16 @@ class _CancellableFTP(ftplib.FTP):
         super().close()
 
 
-def _ftp_mdtm_http_date(ftp: ftplib.FTP, remote_path: str) -> str:
-    """Query FTP MDTM (RFC 3659) and convert its UTC timestamp to HTTP-date."""
+def _ftp_mdtm_token(ftp: ftplib.FTP, remote_path: str) -> str:
+    """Query FTP MDTM (RFC 3659) and preserve full normalized fractional precision."""
     try:
         resp = ftp.sendcmd(f"MDTM {remote_path}")
     except (ftplib.error_perm, ftplib.error_reply):
         return ""
-    match = _FTP_MDTM_RE.fullmatch(resp.strip())
+    match = _FTP_MDTM_REPLY_RE.fullmatch(resp.strip())
     if not match:
         return ""
-    year, month, day, hour, minute, second = (int(part) for part in match.groups())
-    try:
-        dt = datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
-    except ValueError:
-        return ""
-    return format_datetime(dt, usegmt=True)
+    return segmented.normalize_ftp_mdtm(match.group(1))
 
 
 class _FtpSocketResponse:
@@ -1030,28 +1023,31 @@ def _ftp_download(
             total_size = None
         _ftp_check_cancel(cancel_event)
 
-        mdtm_date = _ftp_mdtm_http_date(ftp, target.remote_path)
+        mdtm_token = _ftp_mdtm_token(ftp, target.remote_path)
         _ftp_check_cancel(cancel_event)
-        served = segmented.Revision(size=total_size, last_modified=mdtm_date)
+        served = segmented.Revision(size=total_size, mdtm=mdtm_token)
 
         # Resume via REST only when an authoritative revision validator (MDTM
-        # matching the partial's recorded Last-Modified and SIZE) or an
+        # matching the partial's recorded normalized MDTM and SIZE) or an
         # independent whole-file SHA-256 guarantees we cannot splice bytes from
         # two same-length revisions. Never publish a full-length unconfirmed
         # partial without a fresh RETR + 226/250 confirmation.
         existing = partial_path.stat().st_size if partial_path.exists() else 0
-        can_resume = (
+        revision_matched = (
             total_size is not None
             and 0 < existing < total_size
-            and (
-                (bool(served.last_modified) and known.same_as(served))
-                or (
-                    expected_sha256 is not None
-                    and (known.size is None or known.size == total_size)
-                    and not known.conflicts(served)
-                )
-            )
+            and bool(served.mdtm)
+            and known.same_as(served)
         )
+        pin_authorized_resume = (
+            not revision_matched
+            and total_size is not None
+            and 0 < existing < total_size
+            and expected_sha256 is not None
+            and (known.size is None or known.size == total_size)
+            and not known.conflicts(served)
+        )
+        can_resume = revision_matched or pin_authorized_resume
         if existing > 0 and not can_resume:
             logging.info(
                 "%s: restarting FTP download from byte 0 (unconfirmed or "
@@ -1071,6 +1067,7 @@ def _ftp_download(
                     Path(dest).name,
                 )
                 initial_size = 0
+                pin_authorized_resume = False
                 data_sock = ftp.transfercmd(cmd)
         else:
             data_sock = ftp.transfercmd(cmd)
@@ -1103,6 +1100,11 @@ def _ftp_download(
             ):
                 if whole:
                     write_source(url, partial_path, served)
+                elif pin_authorized_resume:
+                    # A pin-only append may combine bytes from a different
+                    # revision; clear any recorded validator before appending
+                    # so a later unpinned attempt can never trust stale metadata.
+                    write_source(url, partial_path, segmented.Revision(size=total_size))
                 copy_response_to_file(
                     response,
                     f,
