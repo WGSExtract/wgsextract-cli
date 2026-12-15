@@ -25,6 +25,12 @@ from typing import (
 
 from wgsextract_cli.core import execution_context, live_status, stop
 from wgsextract_cli.core._managed_popen import ManagedPopen
+from wgsextract_cli.core._resource_budget import (
+    get_resource_defaults as _get_resource_defaults,
+)
+from wgsextract_cli.core._resource_budget import (
+    get_resource_threads as get_resource_threads,
+)
 from wgsextract_cli.core._run_log_state import active_run_log, record_command
 from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import (
@@ -48,12 +54,6 @@ from wgsextract_cli.core.process_registry import (
 )
 from wgsextract_cli.core.progress import Heartbeat, Worker, process_cpu_seconds
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
-from wgsextract_cli.core.resource_policy import (
-    get_resource_defaults as _get_resource_defaults,
-)
-from wgsextract_cli.core.resource_policy import (
-    get_resource_threads as get_resource_threads,
-)
 from wgsextract_cli.core.runtime import (
     default_thread_tuning_profile as default_thread_tuning_profile,
 )
@@ -123,11 +123,66 @@ def get_resource_defaults(
     )
 
 
+def _resolve_missing_executable(executable: str) -> str | None:
+    """Resolve an off-PATH bare tool name without statically pulling core.dependencies.
+
+    Uses ``core.dependencies.get_tool_path`` whenever ``core.dependencies`` is
+    loaded (CLI, API, server, and test sessions, honoring live patches and
+    configured overrides). In a cold standalone import of ``core.utils`` alone,
+    checks any already-loaded config overrides, unpacked managed binaries, and
+    Pixi tool environments.
+    """
+    deps_mod = sys.modules.get(f"{__package__}.dependencies")
+    get_tool = (
+        getattr(deps_mod, "get_tool_path", None) if deps_mod is not None else None
+    )
+    if callable(get_tool):
+        resolved = get_tool(executable)
+        return resolved if isinstance(resolved, str) else None
+
+    from wgsextract_cli.core import _managed_binary_paths, pixi_tools, runtime
+    from wgsextract_cli.core.tool_catalog import ENV_ONLY_TOOLS
+
+    cfg_mod = sys.modules.get(f"{__package__}.config")
+    loaded_settings = (
+        getattr(cfg_mod, "settings", None) if cfg_mod is not None else None
+    )
+    if executable in {"granite", "rgatk", "java17"} and loaded_settings is not None:
+        configured_exe = loaded_settings.get(f"{executable}_executable")
+        if isinstance(configured_exe, str) and configured_exe.strip():
+            candidate = Path(expand_path(configured_exe.strip()))
+            if candidate.is_file():
+                return str(candidate.resolve())
+    if executable not in ENV_ONLY_TOOLS and executable != "multiqc":
+        jar_dir: Path | None = None
+        if loaded_settings is not None:
+            configured = loaded_settings.get("jar_directory")
+            if isinstance(configured, str) and configured.strip():
+                jar_dir = Path(expand_path(configured.strip()))
+            elif (install := runtime.machine_install()) is not None:
+                jar_dir = install.data_root / "jartools"
+            else:
+                reflib = loaded_settings.get("reference_library")
+                if isinstance(reflib, str) and reflib.strip():
+                    jar_dir = Path(expand_path(reflib.strip()), "jartools")
+        if jar_dir is None:
+            if (install := runtime.machine_install()) is not None:
+                jar_dir = install.data_root / "jartools"
+            else:
+                jar_dir = runtime.app_data_root() / "jartools"
+        if managed := _managed_binary_paths.managed_executable_in(executable, jar_dir):
+            return managed
+    return pixi_tools._host_pixi_tool_command(executable)
+
+
 def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
     """Expand shell-style command strings and configured Pixi tool wrappers."""
     # Wrapper commands are built with each platform's quoting (list2cmdline on
     # Windows), so split them the same way; POSIX shlex drops Windows backslashes.
-    from wgsextract_cli.core.tool_commands import _tool_command_parts
+    from wgsextract_cli.core.tool_commands import (
+        _tool_command_parts,
+        windows_gatk_java_options,
+    )
 
     def split_wrapper_or_keep(value: str) -> list[str]:
         value = expand_path(value)
@@ -173,9 +228,7 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
             and Path(executable).name == executable
             and shutil.which(executable) is None
         ):
-            from wgsextract_cli.core.dependencies import get_tool_path
-
-            resolved = get_tool_path(executable)
+            resolved = _resolve_missing_executable(executable)
             if resolved:
                 if command_is_path(resolved):
                     cmd_list = [resolved] + cmd_list[1:]
@@ -183,8 +236,6 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
                     cmd_list = _tool_command_parts(resolved) + cmd_list[1:]
 
     if "--java-options" in cmd_list:
-        from wgsextract_cli.core.pixi_tools import windows_gatk_java_options
-
         try:
             cmd_list = windows_gatk_java_options(cmd_list)
         except ValueError as e:

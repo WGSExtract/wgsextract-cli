@@ -7,14 +7,24 @@ Isolated from ``core.managed_binaries``'s archive downloader/installer so
 
 from __future__ import annotations
 
-import platform
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import windows_arm64
-from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core._managed_binary_paths import (
+    MANAGED_BINARY_EXECUTABLES,
+    _host_platform_impl,
+)
+from wgsextract_cli.core._managed_binary_paths import (
+    _ensure_confined_tool_dir as _ensure_confined_tool_dir,
+)
+from wgsextract_cli.core._managed_binary_paths import (
+    _inside as _inside,
+)
+from wgsextract_cli.core._managed_binary_paths import (
+    _is_link as _is_link,
+)
+from wgsextract_cli.core._managed_jar_dir import managed_jar_dir
 from wgsextract_cli.policy import dorado_license_policy
 
 ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads
@@ -60,15 +70,16 @@ DORADO_LICENSE = License(
 _DORADO_CDN = "https://cdn.oxfordnanoportal.com/software/analysis/"
 
 
-def _dorado(platform_name: str, archive: str, sha256: str, size: str) -> ManagedBinary:
-    exe = "dorado.exe" if platform_name == "win64" else "dorado"
+def _dorado(
+    pixi_platform: str, platform_name: str, archive: str, sha256: str, size: str
+) -> ManagedBinary:
     return ManagedBinary(
         version="2.2.0",
         url=f"{_DORADO_CDN}dorado-2.2.0-{platform_name}.{archive}",
         sha256=sha256,
         size_label=size,
         unpack=f"dorado-2.2.0-{platform_name}/",
-        executable=f"release/bin/{exe}",
+        executable=MANAGED_BINARY_EXECUTABLES["dorado"][pixi_platform],
         license=DORADO_LICENSE if _DORADO_POLICY.requires_acceptance else None,
     )
 
@@ -76,15 +87,16 @@ def _dorado(platform_name: str, archive: str, sha256: str, size: str) -> Managed
 _RGATK_RELEASES = "https://github.com/teepean/rgatk/releases/download/v0.1.0/"
 
 
-def _rgatk(target: str, archive: str, sha256: str, size: str) -> ManagedBinary:
-    exe = "rgatk.exe" if archive == "zip" else "rgatk"
+def _rgatk(
+    pixi_platform: str, target: str, archive: str, sha256: str, size: str
+) -> ManagedBinary:
     return ManagedBinary(
         version="0.1.0",
         url=f"{_RGATK_RELEASES}rgatk-v0.1.0-{target}.{archive}",
         sha256=sha256,
         size_label=size,
         unpack=f"rgatk-v0.1.0-{target}/",
-        executable=f"release/{exe}",
+        executable=MANAGED_BINARY_EXECUTABLES["rgatk"][pixi_platform],
         large=False,
     )
 
@@ -104,18 +116,20 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
             sha256="0a7c1bff1d5a3a7a01a27f789c4fbd92f7631c7ed27fd376b8c36fe2cf6f3f48",
             size_label="~11 MB",
             unpack="plink2.exe",
-            executable="plink2.exe",
+            executable=MANAGED_BINARY_EXECUTABLES["plink2"]["win-64"],
             large=False,
         ),
     },
     "dorado": {
         "linux-64": _dorado(
+            "linux-64",
             "linux-x64",
             "tar.gz",
             "c2376701a48bc6227a9cb5ad1d0b9ada60b5f3c8760a657066131fdf0d9545c4",
             "~3.5 GB",
         ),
         "linux-aarch64": _dorado(
+            "linux-aarch64",
             "linux-arm64",
             "tar.gz",
             "5f2056d5d09562cc284b8340e0a0e13a317e2aa8476dc8f442f1a3136049dad5",
@@ -123,11 +137,13 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
         ),
         "osx-arm64": _dorado(
             "osx-arm64",
+            "osx-arm64",
             "zip",
             "6e5e0291353c9d82044541301803da33119a1a3b46595fcca24f87d7cf79f651",
             "~52 MB",
         ),
         "win-64": _dorado(
+            "win-64",
             "win64",
             "zip",
             "7db872d3333e25f76613a634b3c30085851167ece8dc81ecffad0d40ddecebd5",
@@ -136,36 +152,42 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
     },
     "rgatk": {
         "linux-64": _rgatk(
+            "linux-64",
             "x86_64-unknown-linux-gnu",
             "tar.gz",
             "c293153d353ed4c5de7552d62ca7a5c4f1ac900645a3bd1adb1f59e4f6b27890",
             "~3.2 MB",
         ),
         "linux-aarch64": _rgatk(
+            "linux-aarch64",
             "aarch64-unknown-linux-gnu",
             "tar.gz",
             "0c8df9c0a9d07788da6b11b98ecb151977e508c962b175f691779453ffd18b34",
             "~3.2 MB",
         ),
         "osx-arm64": _rgatk(
+            "osx-arm64",
             "aarch64-apple-darwin",
             "tar.gz",
             "656f2c626a45a7c56e0118293e05be9f185caa392cedeae9a77492114bd3a33f",
             "~3.0 MB",
         ),
         "osx-64": _rgatk(
+            "osx-64",
             "x86_64-apple-darwin",
             "tar.gz",
             "4fdb1e671baa8bc38e6fbed0de2ddc2423e194db5c385b23a3bd532bf0bdb667",
             "~3.1 MB",
         ),
         "win-64": _rgatk(
+            "win-64",
             "x86_64-pc-windows-msvc",
             "zip",
             "2f3d7d98dbda79ef4f1a50d3b47065685201bf444b1c1f0e984e8ad0cdda1431",
             "~8.8 MB",
         ),
         "win-arm64": _rgatk(
+            "win-arm64",
             "aarch64-pc-windows-msvc",
             "zip",
             "8880bda46a7d0b7237cdafccdf7ee1c26ad8c0e12bdb9d0f511023e7b15a6c27",
@@ -175,21 +197,7 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
 }
 
 
-def host_platform() -> str | None:
-    """This computer's Pixi platform name, where a managed release may apply."""
-    machine = platform.machine().lower()
-    if sys.platform == "win32":
-        native = windows_arm64.windows_native_machine()
-        if native == 0x8664:
-            return "win-64"
-        if native == windows_arm64.IMAGE_FILE_MACHINE_ARM64:
-            return "win-arm64"
-        return None
-    if sys.platform.startswith("linux"):
-        return {"x86_64": "linux-64", "aarch64": "linux-aarch64"}.get(machine)
-    if sys.platform == "darwin":
-        return {"arm64": "osx-arm64", "x86_64": "osx-64"}.get(machine)
-    return None
+host_platform = _host_platform_impl
 
 
 def managed_binary(tool: str) -> ManagedBinary | None:
@@ -228,47 +236,7 @@ def describe(tool: str, spec: ManagedBinary) -> str:
 def managed_binary_dir(tool: str) -> Path:
     """Folder ``deps install`` unpacks ``tool``'s release into:
     ``<managed_jar_dir()>/<tool>``."""
-    from wgsextract_cli.core.dependencies import managed_jar_dir
-
     return managed_jar_dir() / tool
-
-
-def _is_link(path: Path) -> bool:
-    from wgsextract_cli.core.paths import is_reparse_link
-
-    try:
-        return is_reparse_link(path.lstat())
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-
-
-def _inside(path: Path, folder: Path) -> bool:
-    try:
-        return path.resolve().is_relative_to(folder.resolve())
-    except (OSError, RuntimeError):
-        return False
-
-
-def _ensure_confined_tool_dir(folder: Path, *, create: bool = False) -> None:
-    """Refuse a symlinked/redirected managed tool directory before sweeping or writing."""
-    parent = folder.parent
-    if _is_link(parent):
-        raise WGSExtractError(
-            f"Refusing to manage tool directory inside a symbolic link: {parent}"
-        )
-    if create:
-        parent.mkdir(parents=True, exist_ok=True)
-    if _is_link(folder):
-        raise WGSExtractError(
-            f"Refusing to manage a symlinked tool directory: {folder}"
-        )
-    if create and not folder.exists():
-        folder.mkdir(exist_ok=True)
-    if folder.exists():
-        if not folder.is_dir() or not _inside(folder, parent):
-            raise WGSExtractError(
-                f"Managed tool directory resolves outside its parent: {folder}"
-            )
 
 
 def managed_executable(tool: str) -> str | None:
