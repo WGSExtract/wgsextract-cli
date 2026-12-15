@@ -990,20 +990,126 @@ def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
     from wgsextract_cli.commands import _analyze_results
 
     seen: list[list[str]] = []
+    captured: dict[str, object] = {}
 
     def fake_run(cmd: list[str], **_kwargs: object) -> object:
         seen.append(cmd)
+        if cmd[:3] == ["bcftools", "view", "-h"]:
+            return SimpleNamespace(
+                stdout=(
+                    '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="c">\n'
+                    '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="s">\n'
+                    '##INFO=<ID=CUSTOM_COL,Number=.,Type=String,Description="x">\n'
+                )
+            )
         return SimpleNamespace(stdout="")
 
-    monkeypatch.setattr(wf, "run_command", fake_run)
-    monkeypatch.setattr(
-        wf, "filter_structural_discoveries", lambda *_args, **_kwargs: None
+    def fake_label_vcf(
+        _ann: str,
+        _out: str,
+        _thresholds: object,
+        *,
+        include: str,
+        summary_columns: tuple[str, ...],
+        **_kwargs: object,
+    ) -> object:
+        captured["include"] = include
+        captured["summary_columns"] = summary_columns
+        return SimpleNamespace(records=0, carried=0, counts={"high": 0})
+
+    fake_vc = SimpleNamespace(
+        LABELS=("high",),
+        thresholds_from=lambda: SimpleNamespace(),
+        label_vcf=fake_label_vcf,
+        write_table=lambda *_args, **_kwargs: None,
+        record=lambda *_args, **_kwargs: None,
+        clinical_count=lambda _s: 0,
     )
-    monkeypatch.setattr(wf, "ensure_vcf_indexed", lambda _p: None)
+
+    monkeypatch.setattr(wf, "run_command", fake_run)
+    monkeypatch.setattr(wf, "variant_confidence", fake_vc)
+    monkeypatch.setattr(wf, "SPLICEAI_HIGH_EXPR", 'INFO/SpliceAI ~ "CUSTOM_SPLICE"')
+    monkeypatch.setattr(wf, "CLINVAR_PATHOGENIC_EXPR", 'INFO/CLNSIG ~ "CUSTOM_CLIN"')
+    monkeypatch.setattr(wf, "DISCOVERY_COLUMNS", ("CLNSIG", "CUSTOM_COL"))
 
     out_vcf = str(tmp_path / "out.vcf.gz")
     count = _analyze_results.run_discovery_filter(
-        str(tmp_path / "in.vcf.gz"), "sv", out_vcf
+        str(tmp_path / "in.vcf.gz"), "snp-indel", out_vcf
     )
     assert count == 0
-    assert seen and seen[0][:2] == ["bcftools", "view"]
+    assert seen and seen[0][:3] == ["bcftools", "view", "-h"]
+    assert captured["include"] == (
+        'INFO/CLNSIG ~ "CUSTOM_CLIN" || INFO/SpliceAI ~ "CUSTOM_SPLICE"'
+    )
+    assert captured["summary_columns"] == ("CLNSIG", "CUSTOM_COL")
+
+
+def test_2606_p7_run_vcf_workflow_honors_chain_monkeypatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.annotate import chain
+    from wgsextract_cli.core.steps import ResumePolicy, StepJournal
+
+    vcf = tmp_path / "sample.vcf.gz"
+    vcf.write_text("", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    job = wf.AnalyzeJob(
+        input=str(vcf),
+        outdir=str(out),
+        ref=None,
+        threads=1,
+        keep_awake=False,
+    )
+
+    # 1. Patching chain.skip_reason skips all annotations cleanly.
+    skip_calls: list[str] = []
+
+    def all_skipped(ann: str, _lib: object) -> str:
+        skip_calls.append(ann)
+        return "patched skip"
+
+    monkeypatch.setattr(chain, "skip_reason", all_skipped)
+    with StepJournal(out / "skip.steps.json", "analyze", ResumePolicy()) as journal:
+        result = wf.run_vcf_workflow(job, str(vcf), "snp-indel", str(out), journal)
+    assert result is None
+    assert "clinvar" in skip_calls
+
+    # 2. Patching chain.skip_reason, chain.dataset, and chain.vep_step_engine
+    #    reaches the annotate Step inputs and tools built by run_vcf_workflow.
+    fake_vep_cache = str(tmp_path / "patched-vep-cache")
+    dataset_calls: list[str] = []
+    engine_calls: list[object] = []
+    recorded_steps: list[object] = []
+
+    monkeypatch.setattr(
+        chain, "skip_reason", lambda ann, _lib: None if ann == "vep" else "skip"
+    )
+    monkeypatch.setattr(
+        chain,
+        "dataset",
+        lambda ann, _lib: (dataset_calls.append(ann), fake_vep_cache)[1],
+    )
+    monkeypatch.setattr(
+        chain,
+        "vep_step_engine",
+        lambda lib: (engine_calls.append(lib), SimpleNamespace(tool="patched-vep"))[1],
+    )
+    monkeypatch.setattr(
+        wf,
+        "run_step",
+        lambda _j, step, _action, **_kw: (
+            recorded_steps.append(step),
+            (SimpleNamespace(), {}),
+        )[1],
+    )
+    with StepJournal(
+        out / "plan.steps.json", "analyze", ResumePolicy(dry_run=True)
+    ) as journal:
+        wf.run_vcf_workflow(job, str(vcf), "snp-indel", str(out), journal)
+    assert dataset_calls == ["vep"]
+    assert len(engine_calls) == 1
+    assert recorded_steps and recorded_steps[0].inputs["dataset:vep"] == fake_vep_cache
+    assert "patched-vep" in recorded_steps[0].tools

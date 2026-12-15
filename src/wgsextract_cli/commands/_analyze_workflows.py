@@ -378,8 +378,23 @@ def run_vcf_workflow(
         vep_step_engine,
     )
 
+    chain_mod = sys.modules.get(f"{__package__}.annotate.chain")
+    skip_reason_fn = (
+        getattr(chain_mod, "skip_reason", skip_reason)
+        if chain_mod is not None
+        else skip_reason
+    )
+    dataset_fn = (
+        getattr(chain_mod, "dataset", dataset) if chain_mod is not None else dataset
+    )
+    vep_step_engine_fn = (
+        getattr(chain_mod, "vep_step_engine", vep_step_engine)
+        if chain_mod is not None
+        else vep_step_engine
+    )
+
     lib = ReferenceLibrary(job.ref, None, input_path=vcf_path)
-    available = [a for a in annotations if not skip_reason(a, lib)]
+    available = [a for a in annotations if not skip_reason_fn(a, lib)]
     if not available:
         anns = ",".join(annotations)
         # A discovery filter over unannotated variants would report a misleading 0.
@@ -419,7 +434,7 @@ def run_vcf_workflow(
     # cache directory) must redo the step.
     inputs = {"vcf": vcf_path}
     for ann in available:
-        if path := dataset(ann, lib):
+        if path := dataset_fn(ann, lib):
             if ann != "vep":
                 require_annotation_fingerprint_access(path)
             inputs[f"dataset:{ann}"] = path
@@ -435,7 +450,7 @@ def run_vcf_workflow(
         },
         tools=[
             "bcftools",
-            *([vep_step_engine(lib).tool] if "vep" in available else []),
+            *([vep_step_engine_fn(lib).tool] if "vep" in available else []),
         ],
     )
     annotated, _ = run_step(

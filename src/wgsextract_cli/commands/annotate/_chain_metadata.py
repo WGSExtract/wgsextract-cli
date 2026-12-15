@@ -36,7 +36,7 @@ _T = TypeVar("_T")
 
 def _chain_attr(name: str, default: _T) -> _T:
     """Honor monkeypatches applied to ``commands.annotate.chain`` when loaded."""
-    chain = sys.modules.get("wgsextract_cli.commands.annotate.chain")
+    chain = sys.modules.get(f"{__package__}.chain")
     if chain is not None and hasattr(chain, name):
         return cast(_T, getattr(chain, name))
     return default

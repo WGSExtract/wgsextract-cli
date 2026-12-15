@@ -8,18 +8,20 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, Any, TextIO
+from typing import IO, Any, TextIO, TypeVar, cast
 
 from wgsextract_cli.api._runtime import Cancelled, checkpoint
 from wgsextract_cli.core.process_registry import proc_registry, terminate_trees
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
+_T = TypeVar("_T")
 
-def _execution_attr(name: str, default: Any) -> Any:
+
+def _execution_attr(name: str, default: _T) -> _T:
     """Honor monkeypatches applied to ``commands.benchmark.execution`` when loaded."""
-    execution = sys.modules.get("wgsextract_cli.commands.benchmark.execution")
+    execution = sys.modules.get(f"{__package__}.execution")
     if execution is not None and hasattr(execution, name):
-        return getattr(execution, name)
+        return cast(_T, getattr(execution, name))
     return default
 
 

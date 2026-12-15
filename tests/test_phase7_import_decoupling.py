@@ -1,4 +1,4 @@
-"""Phase 7 (#2606): guard server_helpers and command-hub decoupling."""
+"""Phase 7 (#2606): guard server preflight/client and command-hub decoupling."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ci_select_tests import import_graph, select_tests
+
 ROOT = Path(__file__).resolve().parents[1]
-PKG = "wgsextract_cli"
-PKG_PREFIX = PKG + "."
-PACKAGE = ROOT / "src" / PKG
+PKG_PREFIX = "wgsextract_cli" + "."
 
 
 def _referenced_modules(path: Path) -> set[str]:
@@ -39,16 +39,21 @@ def _assert_no_prefix(path: Path, forbidden: tuple[str, ...]) -> None:
     assert not hits, f"{path.relative_to(ROOT)} references forbidden modules: {hits}"
 
 
-def test_2606_p7_server_helpers_stays_decoupled_from_worker_and_operations() -> None:
+def test_2606_p7_preflight_client_and_validation_stay_decoupled_from_worker_and_ops() -> (
+    None
+):
     _assert_no_prefix(
-        ROOT / "tests" / "server_helpers.py",
+        ROOT / "tests/server_preflight_client.py",
         (
             PKG_PREFIX + "server.worker",
             PKG_PREFIX + "server.operations",
+            PKG_PREFIX + "commands",
+            PKG_PREFIX + "cli",
+            PKG_PREFIX + "main",
         ),
     )
     _assert_no_prefix(
-        ROOT / "tests" / "server_contract_validation.py",
+        ROOT / "tests/server_contract_validation.py",
         (
             PKG_PREFIX + "server.worker",
             PKG_PREFIX + "server.operations",
@@ -59,13 +64,18 @@ def test_2606_p7_server_helpers_stays_decoupled_from_worker_and_operations() -> 
     )
 
 
-def test_2606_p7_command_leaf_helpers_stay_decoupled_from_cli_boundary() -> None:
+def test_2606_p7_worker_change_selects_native_daemon_server_tests() -> None:
+    selected = select_tests(["src/wgsextract_cli/server/worker.py"], repository=ROOT)
+    assert selected == "all" or {
+        "tests/test_server_queries.py",
+        "tests/test_server_lookups.py",
+        "tests/test_server_contracts.py",
+    }.issubset(selected)
+
+
+def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     _assert_no_prefix(
-        PACKAGE / "commands" / "annotate" / "_chain_metadata.py",
-        (PKG_PREFIX + "main", PKG_PREFIX + "cli"),
-    )
-    _assert_no_prefix(
-        PACKAGE / "commands" / "_analyze_results.py",
+        ROOT / "src/wgsextract_cli/commands/annotate/_chain_metadata.py",
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
@@ -73,7 +83,16 @@ def test_2606_p7_command_leaf_helpers_stay_decoupled_from_cli_boundary() -> None
         ),
     )
     _assert_no_prefix(
-        PACKAGE / "commands" / "_deps_status.py",
+        ROOT / "src/wgsextract_cli/commands/_analyze_results.py",
+        (
+            PKG_PREFIX + "main",
+            PKG_PREFIX + "cli",
+            PKG_PREFIX + "commands._analyze_workflows",
+            PKG_PREFIX + "commands.annotate.chain",
+        ),
+    )
+    _assert_no_prefix(
+        ROOT / "src/wgsextract_cli/commands/_deps_status.py",
         (
             PKG_PREFIX + "commands._readiness",
             PKG_PREFIX + "commands.ref.needs",
@@ -82,15 +101,45 @@ def test_2606_p7_command_leaf_helpers_stay_decoupled_from_cli_boundary() -> None
         ),
     )
     _assert_no_prefix(
-        PACKAGE / "commands" / "benchmark" / "_subprocess.py",
-        (PKG_PREFIX + "main", PKG_PREFIX + "cli"),
+        ROOT / "src/wgsextract_cli/commands/benchmark/_subprocess.py",
+        (
+            PKG_PREFIX + "main",
+            PKG_PREFIX + "cli",
+            PKG_PREFIX + "commands.benchmark.execution",
+        ),
+    )
+
+    graph = import_graph(ROOT)
+    assert PKG_PREFIX + "commands._analyze_workflows" not in graph.reaches(
+        PKG_PREFIX + "commands._analyze_results"
+    )
+    assert PKG_PREFIX + "main" not in graph.reaches(
+        PKG_PREFIX + "commands._analyze_results"
+    )
+    assert PKG_PREFIX + "commands.annotate.chain" not in graph.reaches(
+        PKG_PREFIX + "commands.annotate._chain_metadata"
+    )
+    assert PKG_PREFIX + "main" not in graph.reaches(
+        PKG_PREFIX + "commands.annotate._chain_metadata"
+    )
+    assert PKG_PREFIX + "commands.benchmark.execution" not in graph.reaches(
+        PKG_PREFIX + "commands.benchmark._subprocess"
+    )
+    assert PKG_PREFIX + "main" not in graph.reaches(
+        PKG_PREFIX + "commands.benchmark._subprocess"
+    )
+    assert PKG_PREFIX + "commands._readiness" not in graph.reaches(
+        PKG_PREFIX + "commands._deps_status"
+    )
+    assert PKG_PREFIX + "commands.ref.needs" not in graph.reaches(
+        PKG_PREFIX + "commands._deps_status"
     )
 
 
 def test_2606_p7_in_process_harness_requires_explicit_worker_command(
     tmp_path: Path,
 ) -> None:
-    from tests.server_helpers import _WorkerHarnessClient
+    from tests.server_preflight_client import _WorkerHarnessClient
 
     harness = _WorkerHarnessClient([tmp_path])
     try:

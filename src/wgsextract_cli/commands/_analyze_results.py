@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Sequence
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TypeVar, cast
 
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.artifacts import artifact_from_dict, finished_step
@@ -39,11 +39,14 @@ CLINVAR_PATHOGENIC_EXPR = (
 SPLICEAI_HIGH_EXPR = 'INFO/SpliceAI ~ "[|]0[.][89]" || INFO/SpliceAI ~ "[|]1[.]0"'
 
 
-def _workflows_attr(name: str, default: Any) -> Any:
+_T = TypeVar("_T")
+
+
+def _workflows_attr(name: str, default: _T) -> _T:
     """Honor monkeypatches applied to ``commands._analyze_workflows`` when loaded."""
-    workflows = sys.modules.get("wgsextract_cli.commands._analyze_workflows")
+    workflows = sys.modules.get(f"{__package__}._analyze_workflows")
     if workflows is not None and hasattr(workflows, name):
-        return getattr(workflows, name)
+        return cast(_T, getattr(workflows, name))
     return default
 
 
@@ -91,6 +94,9 @@ def run_discovery_filter(
     )
     vc = _workflows_attr("variant_confidence", variant_confidence)
     get_result = _workflows_attr("current_result", current_result)
+    clinvar_expr = _workflows_attr("CLINVAR_PATHOGENIC_EXPR", CLINVAR_PATHOGENIC_EXPR)
+    spliceai_expr = _workflows_attr("SPLICEAI_HIGH_EXPR", SPLICEAI_HIGH_EXPR)
+    discovery_columns = _workflows_attr("DISCOVERY_COLUMNS", DISCOVERY_COLUMNS)
 
     try:
         res_h = run_cmd(
@@ -118,13 +124,13 @@ def run_discovery_filter(
 
     # Pathogenic
     if has_info("CLNSIG"):
-        filters.append(CLINVAR_PATHOGENIC_EXPR)
+        filters.append(clinvar_expr)
 
     if v_type == "snp-indel":
         if has_info("REVEL"):
             filters.append("INFO/REVEL > 0.7")
         if has_info("SpliceAI"):
-            filters.append(SPLICEAI_HIGH_EXPR)
+            filters.append(spliceai_expr)
         if has_info("am_pathogenicity"):
             filters.append("INFO/am_pathogenicity > 0.7")
 
@@ -152,7 +158,7 @@ def run_discovery_filter(
         )
         return count
 
-    columns = tuple(tag for tag in DISCOVERY_COLUMNS if has_info(tag))
+    columns = tuple(tag for tag in discovery_columns if has_info(tag))
     try:
         summary = vc.label_vcf(
             ann_vcf,
@@ -172,7 +178,7 @@ def run_discovery_filter(
                 prefix=".wgse_evidence_", dir=Path(out_vcf).parent
             ) as work:
                 sites = (
-                    pathogenic_sites(clinvar, CLINVAR_PATHOGENIC_EXPR, reference, work)
+                    pathogenic_sites(clinvar, clinvar_expr, reference, work)
                     if clinvar and reference and has_info("CLNSIG")
                     else None
                 )

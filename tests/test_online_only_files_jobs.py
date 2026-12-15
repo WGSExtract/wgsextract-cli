@@ -23,7 +23,8 @@ from tests.online_only_helpers import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
-from tests.server_helpers import _serve, estimate_adapter
+from tests.server_preflight_client import _serve
+from tests.server_preflight_helpers import estimate_adapter
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
