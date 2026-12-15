@@ -95,6 +95,27 @@ _UNCHECKABLE_OWNERS = [
 ]
 
 
+class _FastFileLockTime:
+    """Module proxy for ``file_lock.time`` that advances its monotonic clock on
+    ``sleep`` without wall-clock delays in single-threaded timeout tests."""
+
+    def __init__(self) -> None:
+        self._now = time.monotonic()
+
+    def monotonic(self) -> float:
+        return self._now
+
+    def sleep(self, seconds: float) -> None:
+        self._now += max(0.0, float(seconds))
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(time, name)
+
+
+def _use_fast_lock_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_lock, "time", _FastFileLockTime())
+
+
 def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
     """A lock on ``target`` left ``age`` seconds ago by ``pid`` on ``host``."""
     lock = target.with_name(f".{target.name}.lock")
@@ -116,10 +137,11 @@ def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
     ids=["another-computer", "reused-pid"],
 )
 def test_2275_an_old_lock_whose_owner_may_be_alive_is_kept_and_named(
-    tmp_path: Path, owner: dict[str, object]
+    tmp_path: Path, owner: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A save suspended this long may still resume and publish, so age alone
     # never hands its lock to another save.
+    _use_fast_lock_clock(monkeypatch)
     target = tmp_path / "catalog.toml"
     host = str(owner["host"])
     lock = _leave_lock(target, host=host, pid=int(owner["pid"]), age=7200)
@@ -234,9 +256,13 @@ def _identified(
 )
 @pytest.mark.usefixtures("own_identity")
 def test_2335_a_shared_lock_whose_process_table_is_elsewhere_is_kept(
-    tmp_path: Path, machine_id: str | None, namespace: str
+    tmp_path: Path,
+    machine_id: str | None,
+    namespace: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A process ID missing here may be running there.
+    _use_fast_lock_clock(monkeypatch)
     target = tmp_path / "catalog.toml"
     lock = target.with_name(f".{target.name}.lock")
     owner = {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "left"}
@@ -353,6 +379,7 @@ def test_2354_a_lock_left_without_a_machine_id_is_kept_in_another_pid_namespace(
 ) -> None:
     # A container without a machine ID, sharing this computer's name and boot:
     # its process ID, gone here, may still be running there.
+    _use_fast_lock_clock(monkeypatch)
     target = tmp_path / "catalog.toml"
     lock = target.with_name(f".{target.name}.lock")
     owner = json.loads(file_lock._shared_lock_record())
@@ -450,10 +477,11 @@ def test_2646_builder_lock_from_previous_boot_is_reclaimed_even_on_access_denied
 
 
 def test_2646_same_boot_pid_reuse_detected_via_start_time_and_live_owner_kept(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import psutil
 
+    _use_fast_lock_clock(monkeypatch)
     target = tmp_path / "config.toml"
     lock = target.with_name(f".{target.name}.lock")
     parent_pid = os.getppid()
@@ -728,6 +756,7 @@ def test_2646_hidden_linux_pid_with_missing_procfs_and_eperm_preserves_lock(
     monkeypatch.setattr(Path, "read_text", fake_read_text)
     monkeypatch.setattr(os, "kill", fake_kill)
     monkeypatch.setattr(psutil, "Process", fake_process)
+    _use_fast_lock_clock(monkeypatch)
 
     # EPERM proves the hidden PID is live -> shared lock MUST be preserved.
     with pytest.raises(WGSExtractError, match="Timed out waiting"):
@@ -796,6 +825,7 @@ def test_2646_windows_shared_lock_creation_time_matching_and_reused_live_pid(
     monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: kernel32, raising=False)
     file_lock._process_identity.cache_clear()
     monkeypatch.setattr(psutil, "pid_exists", lambda pid: pid == peer_pid)
+    _use_fast_lock_clock(monkeypatch)
 
     try:
         # 1. Python writer publishes win_proc_creation_time for Node readers.
@@ -847,10 +877,11 @@ def test_2646_windows_shared_lock_creation_time_matching_and_reused_live_pid(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Real Windows GetProcessTimes")
 def test_2646_windows_real_get_process_times_matches_and_detects_reuse(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
 
+    _use_fast_lock_clock(monkeypatch)
     target = tmp_path / "config.toml"
     lock_path = target.with_name(f".{target.name}.lock")
     child = subprocess.Popen(
