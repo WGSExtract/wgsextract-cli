@@ -310,6 +310,7 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("daemon/go.mod", True),
         (".github/workflows/gui-dev-setup.yml", True),
         (".github/actions/setup-gui/action.yml", True),
+        (".github/actions/rust-cache/action.yml", True),
         ("gui/next/src/routes/library/model.ts", False),
         ("gui/app/web/src/server/action-runner.ts", False),
         ("gui/app/tests/conformance.test.mjs", False),

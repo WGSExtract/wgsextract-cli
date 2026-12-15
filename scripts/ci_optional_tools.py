@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import os
 import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 if __package__ in {None, ""}:
@@ -82,6 +85,57 @@ def require_executed(report: Path) -> None:
     print(f"{report}: {len(cases)} tests ran, zero skipped")
 
 
+def _pytest_prefix() -> list[str]:
+    """Use the active Python when it has pytest; otherwise resolve the dev env.
+
+    scripts/ci_certify.py runs this helper inside Pixi's default environment,
+    which omits pytest. Prefer the sibling dev interpreter directly to avoid
+    spawning nested `pixi run` wrappers when dev is already installed.
+    """
+    if importlib.util.find_spec("pytest") is not None:
+        return [sys.executable, "-m", "pytest"]
+    relative = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+    candidates: list[Path] = [ROOT / ".pixi" / "envs" / "dev" / relative]
+    for exe_path in (Path(sys.executable).resolve(), Path(sys.executable)):
+        for parent in exe_path.parents:
+            if parent.name == "envs":
+                candidate = parent / "dev" / relative
+                if candidate not in candidates:
+                    candidates.insert(0, candidate)
+                break
+    for candidate in candidates:
+        if candidate.is_file():
+            return [str(candidate), "-m", "pytest"]
+    return ["pixi", "run", "--no-install", "-e", "dev", "python", "-m", "pytest"]
+
+
+def _run_suite(
+    test: str, expression: str, out: Path, pytest_prefix: list[str]
+) -> tuple[str, Path, subprocess.CompletedProcess[str]]:
+    report = out / f"{Path(test).stem}.xml"
+    invocation = [
+        *pytest_prefix,
+        test,
+        "-p",
+        "no:randomly",
+        "-rs",
+        "-o",
+        "addopts=",
+        f"--basetemp={out / Path(test).stem}",
+        f"--junitxml={report}",
+    ]
+    if expression:
+        invocation += ["-k", expression]
+    completed = subprocess.run(
+        invocation,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return test, report, completed
+
+
 def main() -> None:
     from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -94,6 +148,8 @@ def main() -> None:
     tests = selected_suites(args.selection)
     for test in tests:
         (out / f"{Path(test).stem}.xml").unlink(missing_ok=True)
+    # Fail before launching any pytest process when a required binary is missing.
+    plans: list[tuple[str, str]] = []
     for test in tests:
         tool, expression = SUITES[test]
         command = get_tool_path(tool)
@@ -101,28 +157,40 @@ def main() -> None:
             raise ValueError(f"Required optional CI tool missing: {tool}")
         # VerifyBamID2's --version exits 255. Actual execution below validates
         # the binary and its shared libraries instead of a generic version flag.
-        print(f"Required {tool}: {shlex.split(command)[0]}")
-        report = out / f"{Path(test).stem}.xml"
-        invocation = [
-            "pixi",
-            "run",
-            "--no-install",
-            "-e",
-            "dev",
-            "pytest",
-            test,
-            "-p",
-            "no:randomly",
-            "-rs",
-            "-o",
-            "addopts=",
-            f"--basetemp={out / Path(test).stem}",
-            f"--junitxml={report}",
+        print(f"Required {tool}: {shlex.split(command)[0]}", flush=True)
+        plans.append((test, expression))
+    if not plans:
+        return
+    pytest_prefix = _pytest_prefix()
+    workers = min(len(plans), max(1, os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(_run_suite, test, expression, out, pytest_prefix)
+            for test, expression in plans
         ]
-        if expression:
-            invocation += ["-k", expression]
-        subprocess.run(invocation, check=True)
-        require_executed(report)
+        results = [future.result() for future in futures]
+    first_failure: subprocess.CompletedProcess[str] | None = None
+    for test, report, completed in results:
+        print(f"::group::{test}", flush=True)
+        if completed.stdout:
+            sys.stdout.write(completed.stdout)
+            sys.stdout.flush()
+        if completed.stderr:
+            sys.stderr.write(completed.stderr)
+            sys.stderr.flush()
+        print("::endgroup::", flush=True)
+        if completed.returncode != 0:
+            if first_failure is None:
+                first_failure = completed
+        else:
+            require_executed(report)
+    if first_failure is not None:
+        raise subprocess.CalledProcessError(
+            first_failure.returncode,
+            first_failure.args,
+            output=first_failure.stdout,
+            stderr=first_failure.stderr,
+        )
 
 
 if __name__ == "__main__":

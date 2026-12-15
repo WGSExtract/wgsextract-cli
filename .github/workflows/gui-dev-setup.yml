@@ -45,6 +45,7 @@ on:
       - "daemon/go.sum"
       - ".github/workflows/gui-dev-setup.yml"
       - ".github/actions/setup-gui/**"
+      - ".github/actions/rust-cache/**"
       - ".github/actions/apt-install/**"
       - "!**/*.md"
   schedule:
@@ -119,8 +120,6 @@ jobs:
             # shellcheck disable=SC2016
             "$SHELL" -ic 'uv run --locked python scripts/smoke-dev.py --node "$1"' _ "$hosted_node"
           fi
-          # Compile the real desktop shell on CI, not on the busy developer host.
-          "$SHELL" -ic 'npm --prefix app run tauri:prepare-daemon && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Bootstrap with system-only PATH (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
@@ -171,6 +170,41 @@ jobs:
             [Environment]::SetEnvironmentVariable("Path", $oldUserPath, "User")
           }
           exit 0
+      - name: Point Cargo cache at bootstrapped Rust toolchain (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          echo "$PWD/tmp/fresh-home/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$PWD/tmp/fresh-home/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$PWD/tmp/fresh-home/.rustup" >> "$GITHUB_ENV"
+      - name: Point Cargo cache at bootstrapped Rust toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $cargoBin = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".cargo\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+      - name: Verify exact main ref for Rust cache writer
+        id: rust-cache-writer
+        shell: bash
+        run: |
+          # Actions expression comparisons ignore case; require exact refs/heads/main
+          # and do not allow non-main measurement dispatches to write from setup runs.
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_EVENT_NAME" != "pull_request_target" ]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore trusted Rust cache for desktop shell compile
+        uses: ./.github/actions/rust-cache
+        with:
+          writer: ${{ steps.rust-cache-writer.outputs.trusted }}
+      - name: Compile the real desktop shell (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          hosted_go_dir=$(dirname "$(command -v go)")
+          export HOME="$PWD/tmp/fresh-home"
+          export PATH="$hosted_go_dir:$PWD/tmp/bootstrap-bin"
+          # Compile the real desktop shell on CI, not on the busy developer host.
+          "$SHELL" -ic 'npm --prefix app run tauri:prepare-daemon && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Check persisted PATH in a new Windows shell
         if: runner.os == 'Windows'
         shell: powershell
