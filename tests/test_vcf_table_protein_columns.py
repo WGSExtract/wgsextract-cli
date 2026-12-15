@@ -67,16 +67,20 @@ def _matches_resolved_tool(
     exe: object,
     expected: Path | None,
     *,
-    path_env: str | None = None,
+    env: object = None,
 ) -> bool:
     if not isinstance(exe, str) or expected is None:
         return False
     try:
-        candidate = (
-            shutil.which(exe, path=path_env)
-            if os.sep not in exe and "/" not in exe
-            else exe
-        )
+        if os.sep not in exe and "/" not in exe:
+            if not isinstance(env, Mapping):
+                return False
+            path_env = env.get("PATH")
+            if not isinstance(path_env, str):
+                return False
+            candidate = shutil.which(exe, path=path_env)
+        else:
+            candidate = exe
         return bool(candidate and Path(candidate).resolve() == expected)
     except OSError:
         return False
@@ -128,17 +132,19 @@ def _fast_vcf_protein_env(monkeypatch: pytest.MonkeyPatch) -> None:
             and same_cwd
             and compatible_stdin
         ):
-            path_env = env.get("PATH") if isinstance(env, Mapping) else None
-            if _matches_resolved_tool(
-                cmd_list[0], bcftools_expected, path_env=path_env
-            ):
+            if _matches_resolved_tool(cmd_list[0], bcftools_expected, env=env):
                 target = str(cmd_list[3])
                 if target != "-" and Path(target).is_file():
                     with _PYSAM_LOCK:
                         prev = _pysam.set_verbosity(0)
                         try:
                             with _pysam.VariantFile(target) as vf:
-                                body = str(vf.header) + "".join(str(rec) for rec in vf)
+                                if len(vf.header.samples) == 1:
+                                    body = str(vf.header) + "".join(
+                                        str(rec) for rec in vf
+                                    )
+                                else:
+                                    body = None
                         except (OSError, ValueError):
                             body = None
                         finally:
