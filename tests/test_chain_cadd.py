@@ -72,18 +72,18 @@ def _in_process_chain_cadd(
 
     def _spawn(
         self: process_registry.ProcessRegistry,
-        label: str,
-        args: Any,
+        key: str,
+        command: Any,
         **kwargs: Any,
     ) -> Any:
         if (
-            isinstance(args, (list, tuple))
-            and len(args) >= 3
-            and isinstance(args[0], str)
-            and args[0] == sys.executable
-            and args[1] == "-m"
-            and args[2] == "wgsextract_cli.main"
-            and all(isinstance(part, str) for part in args)
+            isinstance(command, (list, tuple))
+            and len(command) >= 3
+            and isinstance(command[0], str)
+            and command[0] == sys.executable
+            and command[1] == "-m"
+            and command[2] == "wgsextract_cli.main"
+            and all(isinstance(part, str) for part in command)
             and set(kwargs).issubset(_SUPPORTED_SPAWN_KEYS)
             and kwargs.get("stdout") is subprocess.PIPE
             and kwargs.get("stderr") is subprocess.PIPE
@@ -101,11 +101,19 @@ def _in_process_chain_cadd(
                     isinstance(k, str) and isinstance(v, str) for k, v in env.items()
                 )
             )
-            valid_cwd = cwd is None or (
-                isinstance(cwd, (str, os.PathLike)) and Path(cwd).is_dir()
-            )
+            if cwd is None:
+                valid_cwd = True
+            elif isinstance(cwd, (str, os.PathLike)):
+                raw_cwd = os.fspath(cwd)
+                valid_cwd = (
+                    isinstance(raw_cwd, str)
+                    and bool(raw_cwd)
+                    and Path(raw_cwd).is_dir()
+                )
+            else:
+                valid_cwd = False
             if valid_env and valid_cwd:
-                tokens = list(args[3:])
+                tokens = list(command[3:])
                 admitted_by = None
                 if tokens and tokens[0].startswith(WORKSPACE_LEASE_ARGUMENT):
                     admitted_by = tokens.pop(0)[len(WORKSPACE_LEASE_ARGUMENT) :]
@@ -116,7 +124,7 @@ def _in_process_chain_cadd(
                     admitted_by=admitted_by,
                 )
                 return _InProcessCliProcess(code, out, err)
-        return real_spawn(self, label, args, **kwargs)
+        return real_spawn(self, key, command, **kwargs)
 
     real_run_command = utils.run_command
 
