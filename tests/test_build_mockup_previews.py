@@ -3,11 +3,16 @@ mockups/* branches, one folder per branch, for the GitHub Pages previews."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+import scripts.build_mockup_previews as build_mockup_previews
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "build_mockup_previews.py"
 
@@ -16,36 +21,56 @@ def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
+def _fast_import_branches(
+    repo: Path, branches: list[tuple[str, dict[str, str], str | None]]
+) -> None:
+    stream = bytearray()
+    for index, (name, files, symlink) in enumerate(branches, start=1):
+        msg = name.encode("utf-8")
+        stream.extend(f"commit refs/heads/{name}\n".encode())
+        stream.extend(
+            f"committer t <t@example.com> {1700000000 + index} +0000\n".encode()
+        )
+        stream.extend(f"data {len(msg)}\n".encode() + msg + b"\n")
+        stream.extend(b"deleteall\n")
+        for path, text in files.items():
+            raw = text.encode("utf-8")
+            stream.extend(
+                f"M 100644 inline {path}\ndata {len(raw)}\n".encode() + raw + b"\n"
+            )
+        if symlink:
+            target = b"/etc/passwd"
+            stream.extend(
+                f"M 120000 inline {symlink}\ndata {len(target)}\n".encode()
+                + target
+                + b"\n"
+            )
+    subprocess.run(
+        ["git", "fast-import", "--quiet"],
+        cwd=repo,
+        input=bytes(stream),
+        check=True,
+        capture_output=True,
+    )
+
+
 def branch(
     repo: Path, name: str, files: dict[str, str], symlink: str | None = None
 ) -> None:
-    git(repo, "checkout", "--quiet", "--orphan", name)
-    git(repo, "rm", "-rf", "--quiet", "--ignore-unmatch", ".")
-    for path, text in files.items():
-        target = repo / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-    if symlink:
-        os.symlink("/etc/passwd", repo / symlink)
-    git(repo, "add", "-A")
-    git(repo, "commit", "--quiet", "-m", name)
+    _fast_import_branches(repo, [(name, files, symlink)])
 
 
 def main_only(tmp_path: Path) -> Path:
     repo = tmp_path / "remote"
     repo.mkdir()
     git(repo, "init", "--quiet", "-b", "main")
-    git(repo, "config", "user.email", "t@example.com")
-    git(repo, "config", "user.name", "t")
-    branch(repo, "main", {"README.md": "main"})
+    _fast_import_branches(repo, [("main", {"README.md": "main"}, None)])
     return repo
 
 
-@pytest.fixture
-def remote(tmp_path: Path) -> Path:
-    repo = main_only(tmp_path)
-    branch(
-        repo,
+_REMOTE_BRANCHES: list[tuple[str, dict[str, str], str | None]] = [
+    ("main", {"README.md": "main"}, None),
+    (
         "mockups/Randy's_Idea",
         {
             "gui/mockups/index.html": "<h1>idea</h1>",
@@ -59,12 +84,62 @@ def remote(tmp_path: Path) -> Path:
             "gui/mockups/run.sh": "rm -rf /",
             "src/other.txt": "not published",
         },
-        symlink="gui/mockups/leak.txt",
+        "gui/mockups/leak.txt",
+    ),
+    ("mockups/randy-s-idea", {"gui/mockups/index.html": "<h1>twin</h1>"}, None),
+    ("mockups/no-mockups", {"README.md": "nothing here"}, None),
+    ("feature/other", {"gui/mockups/index.html": "not a preview"}, None),
+]
+
+
+def _ensure_remote_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "build-mockup-previews")
+    template = cache_dir / "remote-bundle-v1"
+    complete = template / "complete"
+    if complete.is_file():
+        return template
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(template) + ".lock"):
+        if complete.is_file():
+            return template
+        staging = cache_dir / f"remote-bundle-v1.{os.getpid()}.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            repo = staging / "remote"
+            repo.mkdir()
+            git(repo, "init", "--quiet", "-b", "main")
+            _fast_import_branches(repo, _REMOTE_BRANCHES)
+            build(staging, repo)
+            (staging / "complete").touch()
+            if template.exists():
+                shutil.rmtree(template)
+            staging.rename(template)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return template
+
+
+@pytest.fixture
+def remote(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    template = _ensure_remote_bundle(tmp_path_factory)
+    dest = tmp_path / "remote"
+    shutil.copytree(
+        template / "remote", dest, symlinks=True, copy_function=shutil.copy2
     )
-    branch(repo, "mockups/randy-s-idea", {"gui/mockups/index.html": "<h1>twin</h1>"})
-    branch(repo, "mockups/no-mockups", {"README.md": "nothing here"})
-    branch(repo, "feature/other", {"gui/mockups/index.html": "not a preview"})
-    return repo
+    return dest
+
+
+@pytest.fixture
+def built_remote(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    template = _ensure_remote_bundle(tmp_path_factory)
+    dest = tmp_path / "site" / "preview"
+    shutil.copytree(
+        template / "site" / "preview", dest, symlinks=True, copy_function=shutil.copy2
+    )
+    return dest
 
 
 def build(tmp_path: Path, remote: Path) -> Path:
@@ -88,8 +163,8 @@ def build(tmp_path: Path, remote: Path) -> Path:
     return out
 
 
-def test_publishes_only_static_mockups_of_mockups_branches(tmp_path, remote):
-    out = build(tmp_path, remote)
+def test_publishes_only_static_mockups_of_mockups_branches(built_remote):
+    out = built_remote
     folders = sorted(p.name for p in out.iterdir() if p.is_dir())
     # Names are sanitized and made unique; other branches are ignored.
     assert folders == ["randy-s-idea", "randy-s-idea-2"]
@@ -120,17 +195,28 @@ def test_publishes_only_static_mockups_of_mockups_branches(tmp_path, remote):
     ) == ["c-home"]
 
 
-def test_index_lists_previews_and_escapes_branch_names(tmp_path, remote):
-    index = (build(tmp_path, remote) / "index.html").read_text(encoding="utf-8")
+def test_index_lists_previews_and_escapes_branch_names(built_remote):
+    index = (built_remote / "index.html").read_text(encoding="utf-8")
     assert "mockups/Randy&#x27;s_Idea" in index
     assert 'href="randy-s-idea/index.html"' in index
     assert "no-mockups" not in index
 
 
-def test_no_preview_branches_still_builds_an_empty_index(tmp_path):
+def test_no_preview_branches_still_builds_an_empty_index(tmp_path, monkeypatch):
     # The Pages deploy failed once the last mockups/* branch was deleted:
     # a shallow fetch that matches no branch exits non-zero.
-    out = build(tmp_path, main_only(tmp_path))
+    repo = main_only(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    git(work, "init", "--quiet")
+    out = tmp_path / "site" / "preview"
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(SCRIPT), "--out", str(out), "--remote", f"file://{repo}"],
+    )
+    assert build_mockup_previews.main() == 0
     assert [p.name for p in out.iterdir()] == ["index.html"]
     assert "No <code>mockups/*</code> branches right now." in (
         out / "index.html"
