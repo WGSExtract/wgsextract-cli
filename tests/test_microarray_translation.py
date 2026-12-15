@@ -110,11 +110,13 @@ def _extract_last_template_rows(
         if len(matched_lines) == len(ids):
             subset = scratch / f".{fmt_name}_subset.txt"
             subset.write_bytes(b"\n".join(matched_lines) + b"\n")
-            return {
+            parsed = {
                 row[0]: row
                 for row in template_rows(fmt_name, str(subset))
                 if row[0] in ids
             }
+            if set(parsed) == ids:
+                return parsed
     return {row[0]: row for row in template_rows(fmt_name, str(body)) if row[0] in ids}
 
 
