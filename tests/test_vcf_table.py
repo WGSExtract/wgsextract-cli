@@ -1,63 +1,17 @@
 import contextlib
 import csv
 import json
-import os
-import shutil
 import sqlite3
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import needs_htslib, reference_for_vcf
-from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index_text,
-)
-from tests.vcf_pipeline_helpers import (
-    fast_run_wgsextract as run_wgsextract,
-)
-from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core import utils as core_utils
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, reference_for_vcf
 from wgsextract_cli.core.csq_alleles import vep_allele
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows
-
-
-def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_registry_terminate = process_registry.terminate_trees
-    real_utils_terminate = core_utils.terminate_trees
-
-    def _real_processes(processes: Sequence[Any]) -> list[Any]:
-        return [
-            proc
-            for proc in processes
-            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
-        ]
-
-    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
-        if real := _real_processes(processes):
-            real_registry_terminate(real)
-
-    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
-        if real := _real_processes(processes):
-            real_utils_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
-
-
-@pytest.fixture(autouse=True)
-def _fast_vcf_table_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_safe_terminate_trees(monkeypatch)
-    install_tool_version_cache(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
-
 
 CSQ = (
     "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|HGVSc|"
@@ -188,34 +142,11 @@ RECORDS = [
 ]
 
 
-@pytest.fixture(scope="session")
-def _annotated_vcf_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "vcf-table")
-    ready = cache_dir / "annotated"
-    sentinel = ready / ".complete"
-    if sentinel.is_file():
-        return ready
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with build_lock(str(cache_dir / "annotated.lock")):
-        if not sentinel.is_file():
-            staging = cache_dir / f"annotated.{os.getpid()}.staging"
-            if staging.exists():
-                shutil.rmtree(staging)
-            staging.mkdir(parents=True)
-            fast_bgzip_index_text(staging / "sample.vcf.gz", HEADER + "".join(RECORDS))
-            (staging / ".complete").write_text("ok", encoding="utf-8")
-            if ready.exists():
-                shutil.rmtree(ready)
-            staging.rename(ready)
-    return ready
-
-
 @pytest.fixture
-def annotated_vcf(tmp_path: Path, _annotated_vcf_template: Path) -> str:
-    dest = tmp_path / "sample.vcf.gz"
-    shutil.copy2(_annotated_vcf_template / "sample.vcf.gz", dest)
-    shutil.copy2(_annotated_vcf_template / "sample.vcf.gz.tbi", Path(f"{dest}.tbi"))
-    return str(dest)
+def annotated_vcf(tmp_path: Path) -> str:
+    plain = tmp_path / "sample.vcf"
+    plain.write_text(HEADER + "".join(RECORDS), encoding="utf-8")
+    return bgzip_index(plain)
 
 
 def _tsv(path: Path) -> dict[tuple[str, str], dict[str, str]]:
@@ -595,7 +526,8 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
         '##FORMAT=<ID=AF,Type=Float,Description="Fraction, including REF",Number=R>\n'
         "##FORMAT=<ID=GT,",
     )
-    sample_text = (
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
         header + "chr1\t100\t.\tA\tG,T\t.\tPASS\t"
         "GNOMAD_POPMAX_AF=0.125,.;GNOMAD_NHOMALT=0,.;"
         f"CSQ={csq_g},{csq_mane},{csq_t}\tGT:AD:PS:VAF\t1|2:10,2,8:100:0.4,0.4\n"
@@ -604,14 +536,11 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
         "\tGT:AD:PS:VAF:AF\t1/2:.,2,8:100:0.25,.:0.125,0.375,0.5\n"
         "chr1\t300\t.\tA\tT\t.\tPASS\t"
         f"CSQ={csq_reg}\tGT:AD:PS:AF\t0|1:10,0:.:0.5,0.5\n"
-        "chr1\t400\t.\tA\tT\t.\tPASS\tAF=0.25\tGT:AD\t0/1:0,0\n"
+        "chr1\t400\t.\tA\tT\t.\tPASS\tAF=0.25\tGT:AD\t0/1:0,0\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    args = (
-        "vcf",
-        "export",
-        "--vcf-input",
-        fast_bgzip_index_text(tmp_path / "sample.vcf.gz", sample_text),
-    )
+    args = ("vcf", "export", "--vcf-input", bgzip_index(sample))
     for fmt in ("tsv", "parquet"):
         run_wgsextract(*args, "--outdir", str(tmp_path / fmt), "--format", fmt)
     columns = "pos alt phase_set alt_fraction transcript_id gnomad_popmax_af gnomad_nhomalt".split()
@@ -648,17 +577,20 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
 def test_1289_split_annotation_preserves_original_allele_fraction(
     tmp_path, with_reference
 ):
+    plain = tmp_path / "sample.vcf"
     header = HEADER.replace("248956422", "1000").replace(
         "##FORMAT=<ID=GT,",
         '##FORMAT=<ID=VAF,Number=A,Type=Float,Description="Variant fraction">\n'
         "##FORMAT=<ID=GT,",
     )
-    sample = fast_bgzip_index_text(
-        tmp_path / "sample.vcf.gz",
+    plain.write_text(
         header
         + "chr1\t100\t.\tC\tG,T\t.\tPASS\t.\tGT:AD:VAF\t1|2:10,2,8:.,.\n"
         + "chr1\t200\t.\tC\tG,T\t.\tPASS\t.\tGT:AD:VAF\t1|2:10,2,.:0.05,0.4\n",
+        encoding="utf-8",
+        newline="\n",
     )
+    sample = bgzip_index(plain)
     resource = tmp_path / "gnomad.tsv"
     resource.write_text("chr1\t100\tC\tG\t0.05\n", encoding="utf-8", newline="\n")
     outdir = tmp_path / "out"
@@ -752,8 +684,8 @@ ACMG_HEADER = HEADER.replace(
 
 @needs_htslib
 def test_629_acmg_classes_become_research_only_columns(tmp_path):
-    vcf = fast_bgzip_index_text(
-        tmp_path / "acmg_annotated.vcf.gz",
+    plain = tmp_path / "acmg_annotated.vcf"
+    plain.write_text(
         ACMG_HEADER
         + _record(
             "chr1", "100", ".", "C", "T,G", "50", "PASS",
@@ -761,13 +693,13 @@ def test_629_acmg_classes_become_research_only_columns(tmp_path):
             "ACMG_TRANSCRIPT=ENST1,ENST1",
             "GT:DP:GQ", "1/2:30:99",
         )
-        + _record("chr1", "200", ".", "A", "G", "50", "PASS", ".", "GT", "0/1"),
+        + _record("chr1", "200", ".", "A", "G", "50", "PASS", ".", "GT", "0/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
     result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "export", "--vcf-input", vcf, "--outdir", str(out)
+            "vcf", "export", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
         )  # fmt: skip
 
     rows = _tsv(out / "acmg_annotated_variants.tsv")
@@ -812,8 +744,8 @@ def test_1354_vep_1000_genomes_frequencies_never_pass_for_gnomad(tmp_path):
     header = HEADER.replace(f"Format: {CSQ}", f"Format: {VEP_RS_CSQ}").replace(
         "##INFO=<ID=GNOMAD_AF", "##INFO=<ID=OTHER_AF"
     )
-    vcf = fast_bgzip_index_text(
-        tmp_path / "vep.vcf.gz",
+    plain = tmp_path / "vep.vcf"
+    plain.write_text(
         header
         + _record("chr1", "100", "rs1", "A", "G", "50", "PASS",
                   "CSQ=G|missense_variant|MODERATE|GENEA|0.0755|0.3|||0.3",
@@ -821,13 +753,13 @@ def test_1354_vep_1000_genomes_frequencies_never_pass_for_gnomad(tmp_path):
         # Two co-located known variants: VEP joins their frequencies with '&'.
         + _record("chr1", "200", "rs2", "C", "T", "50", "PASS",
                   "CSQ=T|intron_variant|MODIFIER|GENEB|0.0002&0.4|0.5|||0.0004&0.6",
-                  "GT", "1/1"),
+                  "GT", "1/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
     result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "export", "--vcf-input", vcf, "--outdir", str(out)
+            "vcf", "export", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
         )  # fmt: skip
 
     rows = _tsv(out / "vep_variants.tsv")

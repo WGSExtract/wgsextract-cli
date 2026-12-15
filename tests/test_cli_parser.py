@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 import tomllib
 
-from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import config
@@ -33,7 +32,7 @@ def _config(text: str) -> Path:
 
 
 def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
-    return parser.parse_args(*cached_lazy_parser(), argv)
+    return parser.parse_args(*parser.build_parser(lazy=True), argv)
 
 
 def test_2082_child_cli_inherits_explicit_working_copy_options(tmp_path, monkeypatch):
@@ -122,7 +121,7 @@ def test_shared_flags_and_typed_options_are_explicit():
 def test_parse_args_reads_sys_argv_by_default(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["wgsextract", "info", "--outdir", "o"])
 
-    args, explicit = parser.parse_args(*cached_eager_parser())
+    args, explicit = parser.parse_args(*parser.build_parser())
 
     assert (args.command, args.outdir, explicit) == ("info", "o", {"outdir"})
 
@@ -458,31 +457,27 @@ def _required_args(command: argparse.ArgumentParser) -> list[str]:
 
 
 # The tree's shape doesn't depend on the config, so it can be read at collection.
-with config.settings_suspended():
-    COMMAND_PATHS = [path for path, _ in _commands(cached_eager_parser()[0])]
+COMMAND_PATHS = [path for path, _ in _commands(parser.build_parser()[0])]
 
 
 @pytest.fixture(scope="module")
 def _shared_parser() -> tuple[
     tuple[argparse.ArgumentParser, argparse.ArgumentParser],
-    dict[tuple[str, ...], list[str]],
+    dict[tuple[str, ...], argparse.ArgumentParser],
 ]:
     from wgsextract_cli.core.config import settings_suspended
 
     with settings_suspended():
-        built = cached_eager_parser()
-        required_by_path = {
-            path: _required_args(cmd) for path, cmd in _commands(built[0])
-        }
-    return built, required_by_path
+        built = parser.build_parser()
+    return built, dict(_commands(built[0]))
 
 
 @pytest.mark.parametrize("path", COMMAND_PATHS, ids=" ".join)
 def test_global_options_parse_the_same_before_or_after_the_command(
     path, _shared_parser
 ):
-    built, required_by_path = _shared_parser
-    required = required_by_path[path]
+    built, commands_by_path = _shared_parser
+    required = _required_args(commands_by_path[path])
     before, explicit = parser.parse_args(*built, [*GLOBALS, *path, *required])
     assert before.input == "in.bam" and before.parent_pid == 7
     for split in range(1, len(path) + 1):
@@ -585,7 +580,7 @@ def test_2195_server_allow_removals_setting_defaults_false_and_validates_bool(ca
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(lazy):
-    built = parser.build_parser(lazy=True) if lazy else cached_eager_parser()
+    built = parser.build_parser(lazy=lazy)
     args, explicit = parser.parse_args(
         *built,
         [
@@ -637,7 +632,7 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
         argparse.ArgumentParser, "_parse_optional", eager_py311_parse_optional
     )
 
-    built = cached_eager_parser()
+    built = parser.build_parser(lazy=False)
     args, explicit = parser.parse_args(
         *built,
         [
@@ -773,7 +768,7 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
     monkeypatch, capsys, shape
 ):
     observed = _simulate_argparse_parse_optional_shape(monkeypatch, shape)
-    built = cached_eager_parser()
+    built = parser.build_parser(lazy=False)
 
     # Genuine ambiguity at the root parser exits with status 2 instead of
     # failing to unpack the deferred option result.

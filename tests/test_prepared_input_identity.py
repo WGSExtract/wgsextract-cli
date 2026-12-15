@@ -5,15 +5,11 @@ import gzip
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.test_pharmcat import SNPS, _release, _view
@@ -26,164 +22,17 @@ from tests.test_temp_directory import (
     _wgsextract,
 )
 from tests.test_trio_vcfs import _vcf
-from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = needs_tools("bcftools", "bgzip", "tabix", "samtools")
 
-_pysam: Any
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
-
-def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_registry_terminate = process_registry.terminate_trees
-    real_utils_terminate = core_utils.terminate_trees
-
-    def _real_processes(processes: Sequence[Any]) -> list[Any]:
-        return [
-            proc
-            for proc in processes
-            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
-        ]
-
-    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
-        if real := _real_processes(processes):
-            real_registry_terminate(real)
-
-    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
-        if real := _real_processes(processes):
-            real_utils_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
-    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
-
-
-@pytest.fixture(autouse=True)
-def _fast_prepared_input_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_safe_terminate_trees(monkeypatch)
-    install_tool_version_cache(monkeypatch)
-    install_cached_build_parser(monkeypatch)
-    install_fast_htslib_queries(monkeypatch)
-
-
-@pytest.fixture(scope="session")
-def _prepared_assets(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "prepared-input-identity")
-    ready = cache_dir / "assets"
-    sentinel = ready / ".complete"
-    if sentinel.is_file():
-        return ready
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with build_lock(str(cache_dir / "assets.lock")):
-        if not sentinel.is_file():
-            staging = cache_dir / f"assets.{os.getpid()}.staging"
-            if staging.exists():
-                shutil.rmtree(staging)
-            staging.mkdir(parents=True)
-            write_fasta(staging / "ref_1k.fa", {"chr1": "A" * 1000})
-            write_fasta(staging / "ref_100k.fa", {"chr1": "T" * 100_000})
-            trio_dir = staging / "trio"
-            trio_dir.mkdir()
-            child = Path(_vcf(trio_dir / "child.vcf.gz", ["500 dn T A 0/1:50"]))
-            with gzip.open(child, "rb") as stream:
-                (trio_dir / "child.vcf").write_bytes(stream.read())
-            child.unlink()
-            Path(f"{child}.tbi").unlink()
-            _vcf(
-                trio_dir / "mother.vcf.gz",
-                ["100 . T <*> 0/0:40|END=1000"],
-                header='##ALT=<ID=*,Description="Any other allele">\n',
-            )
-            _vcf(trio_dir / "father.vcf.gz", ["500 . T . 0/0:50"])
-            (staging / ".complete").write_text("ok", encoding="utf-8")
-            if ready.exists():
-                shutil.rmtree(ready)
-            staging.rename(ready)
-    return ready
-
-
-def _copy_fasta(template_dir: Path, name: str, dest: Path) -> Path:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(template_dir / name, dest)
-    shutil.copy2(template_dir / f"{name}.fai", Path(f"{dest}.fai"))
-    return dest
-
-
-def _query_ids(vcf_path: Path) -> list[str]:
-    if _pysam is not None:
-        with _pysam.VariantFile(str(vcf_path)) as vf:
-            return [rec.id or "." for rec in vf]
-    return run_command(
-        ["bcftools", "query", "-f", "%ID\n", str(vcf_path)], capture_output=True
-    ).stdout.split()
-
-
-def _query_id_and_gts(vcf_path: Path) -> list[str]:
-    if _pysam is not None:
-        tokens: list[str] = []
-        with _pysam.VariantFile(str(vcf_path)) as vf:
-            for rec in vf:
-                tokens.append(rec.id or ".")
-                for sample in rec.samples.values():
-                    gt = sample.get("GT")
-                    sep = "|" if sample.phased else "/"
-                    tokens.append(
-                        sep.join("." if a is None else str(a) for a in gt)
-                        if gt
-                        else "."
-                    )
-        return tokens
-    return run_command(
-        ["bcftools", "query", "-f", "%ID[ %GT]\n", str(vcf_path)],
-        capture_output=True,
-    ).stdout.split()
-
-
-def _query_gnomad_af(vcf_path: Path, chrom: str, pos: int) -> str:
-    if _pysam is not None:
-        with _pysam.VariantFile(str(vcf_path)) as vf:
-            values: list[str] = []
-            for rec in vf.fetch(chrom, pos - 1, pos):
-                af = rec.info.get("GNOMAD_AF")
-                if isinstance(af, tuple):
-                    values.append(
-                        ",".join("." if v is None else f"{v:g}" for v in af)
-                        if af
-                        else "."
-                    )
-                elif af is None:
-                    values.append(".")
-                else:
-                    values.append(f"{af:g}")
-            return "\n".join(values)
-    return run_command(
-        [
-            "bcftools",
-            "query",
-            "-r",
-            f"{chrom}:{pos}-{pos}",
-            "-f",
-            "%GNOMAD_AF\n",
-            str(vcf_path),
-        ],
-        capture_output=True,
-    ).stdout.strip()
-
 
 @pytest.mark.parametrize("literal_exists", [False, True])
 def test_1093_api_annotation_expands_tilde_before_creating_input_scratch(
-    tmp_path, monkeypatch, _prepared_assets, literal_exists
+    tmp_path, monkeypatch, literal_exists
 ):
     home = tmp_path / "home"
     home.mkdir()
@@ -195,7 +44,7 @@ def test_1093_api_annotation_expands_tilde_before_creating_input_scratch(
         literal.mkdir(parents=True)
     source = _plain_vcf(tmp_path / "lab" / "sample.vcf")
     resource = _plain_vcf(tmp_path / "resources" / "gnomad.vcf", frequency=True)
-    ref = _copy_fasta(_prepared_assets, "ref_1k.fa", tmp_path / "ref.fa")
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 1000})
     with _python_writes(monkeypatch) as written:
         result = api.annotate.gnomad(
             api.AnnotateGnomadParams(
@@ -278,7 +127,11 @@ def test_1093_plain_vcf_copy_uses_owned_output_fallback_and_leaves_inputs_untouc
         "filtered.vcf.gz.tbi",
         "manifests",
     ]
-    assert _query_ids(output / "filtered.vcf.gz") == ["c"]
+    queried = run_command(
+        ["bcftools", "query", "-f", "%ID\n", str(output / "filtered.vcf.gz")],
+        capture_output=True,
+    )
+    assert queried.stdout.split() == ["c"]
     assert any(name.endswith("s.vcf.gz") for name in seen[scratch]) is configured_temp
     assert (
         any(name.endswith("s.vcf.gz") for name in seen[output]) is not configured_temp
@@ -423,42 +276,42 @@ def test_1093_annotation_manifest_keeps_the_supplied_plain_resource_path(
 
 @pytest.mark.parametrize("reference_source", ["adjacent", "manifest"])
 def test_1093_plain_proband_keeps_adjacent_gvcf_reference_evidence(
-    tmp_path, capsys, _prepared_assets, reference_source
+    tmp_path, capsys, reference_source
 ):
     lab = tmp_path / "lab"
     lab.mkdir()
     library = tmp_path / "library"
     library.mkdir()
     ref_folder = lab if reference_source == "adjacent" else tmp_path / "reference"
-    ref = _copy_fasta(_prepared_assets, "ref_100k.fa", ref_folder / "ref.fa")
+    ref = write_fasta(ref_folder / "ref.fa", {"chr1": "T" * 100_000})
     if reference_source == "manifest":
         (lab / "manifest.json").write_text(
             json.dumps({"files": {"ref": str(ref)}}), encoding="utf-8"
         )
-    trio_src = _prepared_assets / "trio"
-    plain = lab / "child.vcf"
-    shutil.copy2(trio_src / "child.vcf", plain)
-    for name in (
-        "mother.vcf.gz",
-        "mother.vcf.gz.tbi",
-        "father.vcf.gz",
-        "father.vcf.gz.tbi",
-    ):
-        shutil.copy2(trio_src / name, lab / name)
-    mother = str(lab / "mother.vcf.gz")
-    father = str(lab / "father.vcf.gz")
+    child = Path(_vcf(lab / "child.vcf.gz", ["500 dn T A 0/1:50"]))
+    plain = child.with_suffix("")
+    with gzip.open(child, "rb") as stream:
+        plain.write_bytes(stream.read())
+    child.unlink()
+    Path(str(child) + ".tbi").unlink()
+    mother = _vcf(
+        lab / "mother.vcf.gz",
+        ["100 . T <*> 0/0:40|END=1000"],
+        header='##ALT=<ID=*,Description="Any other allele">\n',
+    )
+    father = _vcf(lab / "father.vcf.gz", ["500 . T . 0/0:50"])
     result = _wgsextract(
         capsys, "vcf", "trio", "--proband", str(plain),
         "--mother", mother, "--father", father, "--mode", "denovo",
         "--outdir", str(tmp_path / "out"), "--ref", str(library),
     )  # fmt: skip
     assert result["status"] == "ok", result["error"]
-    assert _query_id_and_gts(tmp_path / "out" / "trio_denovo.vcf.gz") == [
-        "dn",
-        "0/1",
-        "0/0",
-        "0/0",
-    ]
+    queried = run_command(
+        ["bcftools", "query", "-f", "%ID[ %GT]\n",
+         str(tmp_path / "out" / "trio_denovo.vcf.gz")],
+        capture_output=True,
+    )  # fmt: skip
+    assert queried.stdout.split() == ["dn", "0/1", "0/0", "0/0"]
     assert not any(w["code"] == "gvcf_reference_missing" for w in result["warnings"])
     assert not Path(str(plain) + ".gz").exists()
 
@@ -466,7 +319,7 @@ def test_1093_plain_proband_keeps_adjacent_gvcf_reference_evidence(
 @pytest.mark.parametrize("use_tmp", [False, True], ids=["output-fallback", "tmp-dir"])
 @pytest.mark.parametrize("resource_format", ["vcf", "tsv"])
 def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
-    tmp_path, capsys, monkeypatch, _prepared_assets, use_tmp, resource_format
+    tmp_path, capsys, monkeypatch, use_tmp, resource_format
 ):
     source = _plain_vcf(tmp_path / "lab" / "sample.vcf")
     annotation = _plain_vcf(tmp_path / "resources" / "gnomad.vcf", frequency=True)
@@ -476,7 +329,7 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
         annotation.write_text(
             "#CHROM\tPOS\tREF\tALT\tAF\nchr1\t10\tA\tG\t0.25\n", encoding="utf-8"
         )
-    ref = _copy_fasta(_prepared_assets, "ref_1k.fa", tmp_path / "reference" / "ref.fa")
+    ref = write_fasta(tmp_path / "reference" / "ref.fa", {"chr1": "A" * 1000})
     scratch, output = tmp_path / "scratch", tmp_path / "out"
     scratch.mkdir()
     options = ["--tmp-dir", str(scratch)] if use_tmp else []
@@ -499,9 +352,12 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
         )  # fmt: skip
         assert result["status"] == "ok", result["error"]
         assert result["metrics"]["annotation_normalization_cache_hit"] is cached
-        assert (
-            _query_gnomad_af(output / "gnomad_annotated.vcf.gz", "chr1", 10) == "0.25"
-        )
+        queried = run_command(
+            ["bcftools", "query", "-r", "chr1:10-10", "-f", "%GNOMAD_AF\n",
+             str(output / "gnomad_annotated.vcf.gz")],
+            capture_output=True,
+        )  # fmt: skip
+        assert queried.stdout.strip() == "0.25"
         assert list(scratch.iterdir()) == []
         assert sorted(p.name for p in output.iterdir()) == [
             "gnomad_annotated.vcf.gz",

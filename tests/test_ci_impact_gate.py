@@ -33,42 +33,30 @@ from scripts.ci_impact_shadow import GateDecision
 CI_POLICY = True
 
 
-@pytest.fixture(scope="module")
-def _git_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Empty initialized git repo template reused to skip repeated git init/config."""
-    root = tmp_path_factory.mktemp("ci-impact-gate-git-template")
-    for args in (
-        ("init", "-qb", "main"),
-        ("config", "user.email", "test@example.test"),
-        ("config", "user.name", "Test"),
-        ("config", "commit.gpgsign", "false"),
-    ):
-        subprocess.check_output(
-            ["git", "-c", "core.hooksPath=", *args],
-            cwd=root,
-            text=True,
-            encoding="utf-8",
-        )
-    return root / ".git"
-
-
-def _init_repo(dest: Path, git_template: Path) -> None:
-    shutil.copytree(git_template, dest / ".git")
-
-
 @pytest.mark.parametrize("full_dispatch", [False, True])
 def test_1464_replay_uses_only_comparable_full_main_passes(
-    tmp_path: Path, _git_template: Path, full_dispatch: bool
+    tmp_path: Path, full_dispatch: bool
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=", *args],
+            [
+                "git",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.test",
+                *args,
+            ],
             cwd=tmp_path,
             text=True,
             encoding="utf-8",
         ).strip()
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
     for label in ("scheduled", "manual", "failed"):
         git("commit", "--allow-empty", "-qm", label)
     head, manual, scheduled = git("rev-list", "HEAD").splitlines()
@@ -149,11 +137,7 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
     ],
 )
 def test_symbol_gate_preserves_historical_contracts_and_fallback(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    _git_template: Path,
-    path: str,
-    expected: set[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, expected: set[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -164,7 +148,10 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
             encoding="utf-8",
         ).strip()
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
     test_files = expected | {"tests/test_legacy.py"}
     Path("tests").mkdir()
     for test in test_files:
@@ -307,11 +294,7 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
     ],
 )
 def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    _git_template: Path,
-    drift: str,
-    mode: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift: str, mode: str
 ) -> None:
     # Run 45252205057 tested e69ea2587 (PR #1470) against 64c2c6924,
     # with a 7f81a036c map exported by nightly run 45233258080. Model its PR
@@ -334,7 +317,10 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         git("commit", "-qm", "Tree under test")
         return git("rev-parse", "HEAD")
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
     source = "src/wgsextract_cli/core"
     module = f"{source}/native_aligners.py"
     launcher = "tests/fake_tool_launchers.py"
@@ -506,9 +492,7 @@ def test_backstop_replays_only_the_failed_parameter_and_collection_module(
     }
 
 
-def test_replay_reuses_tools_and_runs_historical_source(
-    tmp_path: Path, _git_template: Path
-) -> None:
+def test_replay_reuses_tools_and_runs_historical_source(tmp_path: Path) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
             ["git", "-c", "core.hooksPath=/dev/null", *args],
@@ -517,7 +501,10 @@ def test_replay_reuses_tools_and_runs_historical_source(
             encoding="utf-8",
         ).strip()
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
     for filename in ("pixi.lock", "pixi.toml", "pyproject.toml"):
         (tmp_path / filename).touch()
     workspace = tmp_path / "out"
@@ -653,7 +640,7 @@ def test_1929_nightly_accepts_linux_receipt_after_a_failed_windows_job_rerun(
 
 
 def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _git_template: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
@@ -665,7 +652,10 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
             encoding="utf-8",
         ).strip()
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
 
     (tmp_path / ".github").mkdir()
     shutil.copy2(
@@ -862,7 +852,6 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
     clean_env["PYTHONPATH"] = os.pathsep.join(
         [str(tmp_path / "src" / "wgsextract_cli"), str(repo_root), str(tmp_path)]
     )
-    clean_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     # The lean ci-policy env installs coverage without pytest-cov, so drive
     # coverage contexts in-process while loading scripts.ci_impact_observations.
     runner = """
@@ -988,7 +977,7 @@ sys.exit(status)
 
 
 def test_2292_symbol_gate_activates_for_gui_plus_src_pr_and_keeps_gui_contracts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _git_template: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
@@ -1003,7 +992,10 @@ def test_2292_symbol_gate_activates_for_gui_plus_src_pr_and_keeps_gui_contracts(
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text, encoding="utf-8")
 
-    _init_repo(tmp_path, _git_template)
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
 
     def repo_path(*parts: str) -> str:
         return "/".join(parts)

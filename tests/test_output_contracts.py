@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,118 +21,11 @@ from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = "src/wgsextract_cli/assets/schemas"
 RESULT = f"{SCHEMAS}/wgsextract.result.1.schema.json"
-
-
-def _has_git_dir(path: Path) -> bool:
-    return any((parent / ".git").exists() for parent in (path, *path.parents))
-
-
-def _serialize_baselines(
-    result: tuple[dict[str, dict[str, Any]], list[Finding]],
-) -> str:
-    payload = {
-        "baselines": result[0],
-        "problems": [
-            [f.level, f.code, f.document, f.path, f.release, f.message]
-            for f in result[1]
-        ],
-    }
-    return json.dumps(payload, separators=(",", ":"))
-
-
-def _deserialize_baselines(
-    text: str,
-) -> tuple[dict[str, dict[str, Any]], list[Finding]]:
-    payload = json.loads(text)
-    return payload["baselines"], [Finding(*row) for row in payload["problems"]]
-
-
-def _read_cached_baselines_text(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-        _deserialize_baselines(text)
-        return text
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _write_cached_baselines_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _cache_pure_contract_work(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[None]:
-    """Memoize pure schema flattening, immutable checkout baselines, and
-    non-git temp-repo baseline loads within this test session only, always
-    returning freshly deserialized independent copies to each caller."""
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "output-contracts")
-    orig_flatten = baselines.flatten
-    orig_effective = baselines.effective_baselines
-    orig_git = baselines.git
-    flatten_cache: dict[str, str] = {}
-    root_baselines_cache: list[str] = []
-    nongit_baselines_cache: dict[tuple[tuple[str, bytes], ...], str] = {}
-
-    def cached_flatten(schema: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-        key = json.dumps(schema, sort_keys=True, separators=(",", ":"))
-        cached = flatten_cache.get(key)
-        if cached is None:
-            cached = json.dumps(orig_flatten(schema), separators=(",", ":"))
-            flatten_cache[key] = cached
-        return json.loads(cached)
-
-    def cached_effective(
-        root: Path, base: str | None
-    ) -> tuple[dict[str, dict[str, Any]], list[Finding]]:
-        if base is None and root == ROOT:
-            if not root_baselines_cache:
-                disk = cache_dir / "root-effective.json"
-                text = _read_cached_baselines_text(disk)
-                if text is None:
-                    text = _serialize_baselines(orig_effective(root, None))
-                    _write_cached_baselines_text(disk, text)
-                root_baselines_cache.append(text)
-            return _deserialize_baselines(root_baselines_cache[0])
-        if base is None and not _has_git_dir(root):
-            key = tuple(baselines.worktree_baselines(root).items())
-            text = nongit_baselines_cache.get(key)
-            if text is None:
-                digest = hashlib.sha256(
-                    b"\0".join(name.encode() + b"\0" + data for name, data in key)
-                ).hexdigest()[:16]
-                disk = cache_dir / f"nongit-{digest}.json"
-                text = _read_cached_baselines_text(disk)
-                if text is None:
-                    text = _serialize_baselines(orig_effective(root, None))
-                    _write_cached_baselines_text(disk, text)
-                nongit_baselines_cache[key] = text
-            return _deserialize_baselines(text)
-        return orig_effective(root, base)
-
-    def fast_git(root: Path, *args: str) -> bytes | None:
-        if root != ROOT and not _has_git_dir(root):
-            return None
-        return orig_git(root, *args)
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(baselines, "flatten", cached_flatten)
-        mp.setattr(baselines, "effective_baselines", cached_effective)
-        mp.setattr(contracts, "effective_baselines", cached_effective)
-        mp.setattr(baselines, "git", fast_git)
-        yield
 
 
 @pytest.fixture(scope="module")
