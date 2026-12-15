@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +8,9 @@ import { launchBrowser } from "./browser.mjs";
 import { buildProductionPicker } from "./production-picker-build.mjs";
 
 const SUITE_CONCURRENCY = Math.min(5, Math.max(2, availableParallelism()));
+const MAX_POSIX_PID = 0x7fffffff;
+const DAEMON_TERM_WAIT_MS = 5_000;
+const DAEMON_KILL_WAIT_MS = 5_000;
 
 let production;
 let sharedBrowser;
@@ -23,6 +25,14 @@ const connectionConfig = "config.toml";
 const rootName = "picker-fixtures";
 const jobId = "20261204-000000-000001";
 const fullLog = "Complete job log\nSecond line\n";
+
+async function runConcurrent(promises, message = "Concurrent operations failed") {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, message);
+  return results.map((result) => result.value);
+}
 
 const manifestPayload = JSON.stringify({
   id: "wgs-extract",
@@ -52,41 +62,170 @@ const pickedBundleManifestPayload = JSON.stringify({
   ],
 });
 
-// Stop daemon.child cleanly with a cleared/unreffed fallback timer before daemon.close()
-// so wgsextractd-bin.mjs does not leave an un-cleared 5s SIGKILL timeout keeping the process alive.
-async function stopDaemon(daemon) {
-  const child = daemon.child;
+function assertValidDaemonPid(pid) {
+  if (!Number.isInteger(pid) || pid < 2 || pid > MAX_POSIX_PID) {
+    throw new RangeError(`Refusing to signal wgsextractd with invalid PID: ${String(pid)}`);
+  }
+}
+
+function isRunning(child) {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+function startChildExitWait(child, timeoutMs) {
+  if (!isRunning(child)) {
+    return { promise: Promise.resolve(true), cancel() {} };
+  }
+  let settled = false;
+  let timer;
+  let onExit;
+  let onError;
+  let settleResolve;
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (onExit) child.off("exit", onExit);
+    if (onError) child.off("error", onError);
+  };
+  const promise = new Promise((resolve, reject) => {
+    settleResolve = resolve;
+    onExit = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(true);
+    };
+    onError = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    child.once("exit", onExit);
+    child.once("error", onError);
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(!isRunning(child));
+    }, timeoutMs);
+    timer.unref?.();
+    if (!isRunning(child)) {
+      onExit();
+    }
+  });
+  void promise.catch(() => undefined);
+  return {
+    promise,
+    cancel() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      settleResolve(false);
+    },
+  };
+}
+
+function sendChildSignal(child, signal, pid) {
+  assertValidDaemonPid(pid);
   try {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit").catch(() => undefined);
-      let timer;
-      try {
-        child.kill("SIGTERM");
-        await Promise.race([
-          exited,
-          new Promise((resolve) => {
-            timer = setTimeout(() => {
-              if (child.exitCode === null && child.signalCode === null) {
-                try {
-                  child.kill("SIGKILL");
-                } catch {
-                  // Process already exited.
-                }
-              }
-              resolve();
-            }, 5_000);
-            timer.unref?.();
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
+    const signaled = child.kill(signal);
+    if (!signaled && isRunning(child)) {
+      return new Error(`Failed to send ${signal} to wgsextractd (pid=${pid})`);
+    }
+    return null;
+  } catch (error) {
+    if (error?.code === "ESRCH" && !isRunning(child)) {
+      return null;
+    }
+    return error;
+  }
+}
+
+// Stop daemon.child cleanly with a guarded PID and cleared/unreffed bounded exit waiters
+// before calling daemon.close() (portDir cleanup only after confirmed process exit).
+async function stopDaemon(daemon) {
+  const child = daemon?.child;
+  if (!child) {
+    throw new RangeError("Refusing to stop wgsextractd without a child process handle");
+  }
+  const errors = [];
+  if (isRunning(child)) {
+    const pid = child.pid;
+    assertValidDaemonPid(pid);
+
+    const termWait = startChildExitWait(child, DAEMON_TERM_WAIT_MS);
+    try {
+      const termSignalError = sendChildSignal(child, "SIGTERM", pid);
+      if (termSignalError) {
+        errors.push(termSignalError);
+        termWait.cancel();
       }
-      if (child.exitCode === null && child.signalCode === null) {
-        await exited;
+      try {
+        await termWait.promise;
+      } catch (error) {
+        errors.push(error);
+      }
+    } finally {
+      termWait.cancel();
+    }
+
+    if (isRunning(child)) {
+      const killPid = child.pid;
+      assertValidDaemonPid(killPid);
+      const killWait = startChildExitWait(child, DAEMON_KILL_WAIT_MS);
+      try {
+        const killSignalError = sendChildSignal(child, "SIGKILL", killPid);
+        if (killSignalError) {
+          errors.push(killSignalError);
+          killWait.cancel();
+        }
+        let exitedOnKill = false;
+        try {
+          exitedOnKill = await killWait.promise;
+        } catch (error) {
+          errors.push(error);
+        }
+        if (!killSignalError && !exitedOnKill && isRunning(child)) {
+          errors.push(
+            new Error(`wgsextractd (pid=${killPid}) did not exit within ${DAEMON_KILL_WAIT_MS}ms of SIGKILL`)
+          );
+        }
+      } finally {
+        killWait.cancel();
       }
     }
-  } finally {
-    await daemon.close();
+  }
+
+  // Only invoke daemon.close() after confirmed process exit so wgsextractd-bin.mjs
+  // cannot signal an unguarded PID or schedule its un-cleared 5s SIGKILL timeout.
+  if (isRunning(child)) {
+    if (errors.length === 0) {
+      errors.push(
+        new Error(`Refusing to call daemon.close() while wgsextractd (pid=${String(child.pid)}) is still running`)
+      );
+    }
+  } else {
+    try {
+      await daemon.close();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new globalThis.AggregateError(errors, "Failed to stop wgsextractd cleanly");
+  }
+}
+
+// Write valid manifest.json first, then Manifest.json with exclusive create so
+// case-insensitive filesystems (macOS/Windows) keep valid manifest.json intact.
+async function writePickedManifestFixture(fixture) {
+  await writeFile(path.join(fixture, pickedManifest), pickedBundleManifestPayload);
+  try {
+    await writeFile(path.join(fixture, alternateManifest), "{}", { flag: "wx" });
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
   }
 }
 
@@ -109,12 +248,15 @@ async function withPickerPage(fn) {
     const workspaceDir = path.join(realTemp, "workspace");
     const jobsDir = path.join(workspaceDir, "server", "jobs");
     const fixture = path.join(realTemp, rootName);
-    await Promise.all([
-      mkdir(appSupportDir, { recursive: true }),
-      mkdir(bundleRoot, { recursive: true }),
-      mkdir(jobsDir, { recursive: true }),
-      mkdir(fixture, { recursive: true }),
-    ]);
+    await runConcurrent(
+      [
+        mkdir(appSupportDir, { recursive: true }),
+        mkdir(bundleRoot, { recursive: true }),
+        mkdir(jobsDir, { recursive: true }),
+        mkdir(fixture, { recursive: true }),
+      ],
+      "Picker fixture directory setup failed"
+    );
 
     const outputPath = path.join(fixture, outputName);
     const configPath = path.join(workspaceDir, "config.toml");
@@ -136,20 +278,22 @@ async function withPickerPage(fn) {
       },
     };
 
-    await Promise.all([
-      writeFile(settingsFile, JSON.stringify({ networkConsent: "deferred" })),
-      writeFile(path.join(bundleRoot, "manifest.json"), manifestPayload),
-      writeFile(path.join(fixture, pickedManifest), pickedBundleManifestPayload),
-      writeFile(path.join(fixture, alternateManifest), "{}"),
-      writeFile(
-        path.join(fixture, connectionConfig),
-        'url = "http://127.0.0.1:8080/v1"\ntoken = "fixture-remote-connection-token-not-secret"\n'
-      ),
-      writeFile(outputPath, "<h1>Saved artifact</h1>"),
-      writeFile(configPath, `server_allowed_paths = [${JSON.stringify(fixture)}]\n`),
-      writeFile(path.join(jobsDir, `${jobId}.json`), JSON.stringify(jobRecord), { mode: 0o600 }),
-      writeFile(path.join(jobsDir, `${jobId}.log`), fullLog, { mode: 0o600 }),
-    ]);
+    await runConcurrent(
+      [
+        writeFile(settingsFile, JSON.stringify({ networkConsent: "deferred" })),
+        writeFile(path.join(bundleRoot, "manifest.json"), manifestPayload),
+        writePickedManifestFixture(fixture),
+        writeFile(
+          path.join(fixture, connectionConfig),
+          'url = "http://127.0.0.1:8080/v1"\ntoken = "fixture-remote-connection-token-not-secret"\n'
+        ),
+        writeFile(outputPath, "<h1>Saved artifact</h1>"),
+        writeFile(configPath, `server_allowed_paths = [${JSON.stringify(fixture)}]\n`),
+        writeFile(path.join(jobsDir, `${jobId}.json`), JSON.stringify(jobRecord), { mode: 0o600 }),
+        writeFile(path.join(jobsDir, `${jobId}.log`), fullLog, { mode: 0o600 }),
+      ],
+      "Picker fixture file writes failed"
+    );
 
     daemon = await startWgsextractdFn({
       binary: daemonBinary,
@@ -284,10 +428,13 @@ describe("web-path-picker", { concurrency: SUITE_CONCURRENCY }, () => {
       }
       production = buildResult.value;
       sharedBrowser = browserResult.value;
-      const [{ startWgsextractd, ensureWgsextractd }, { appSupportDirectoryFor }] = await Promise.all([
-        import(pathToFileURL(path.join(production.sourceAppRoot, "scripts/wgsextractd-bin.mjs")).href),
-        import(pathToFileURL(path.join(production.sourceAppRoot, "scripts/offline-verification-settings.mjs")).href),
-      ]);
+      const [{ startWgsextractd, ensureWgsextractd }, { appSupportDirectoryFor }] = await runConcurrent(
+        [
+          import(pathToFileURL(path.join(production.sourceAppRoot, "scripts/wgsextractd-bin.mjs")).href),
+          import(pathToFileURL(path.join(production.sourceAppRoot, "scripts/offline-verification-settings.mjs")).href),
+        ],
+        "Picker daemon helper imports failed"
+      );
       startWgsextractdFn = startWgsextractd;
       appSupportDirectoryForFn = appSupportDirectoryFor;
       daemonBinary = ensureWgsextractd();
