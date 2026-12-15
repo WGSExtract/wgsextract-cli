@@ -32,9 +32,10 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_bugfix_gui import (  # noqa: E402
-    GUI_TEST_ROOT,
+    GUI_TEST_ROOTS,
     GuiTestDiff,
     changed_gui_cases,
+    is_app_test_file,
     is_gui_test_file,
     prepare_gui,
     run_gui_tests,
@@ -118,14 +119,15 @@ def changed_paths(repo: Path, parent_sha: str, head_sha: str) -> list[str]:
 def _is_test_entry(rel_path: str) -> bool:
     parts = PurePosixPath(rel_path).parts
     return ".." not in parts and (
-        parts[:1] == ("tests",) or parts[:3] == GUI_TEST_ROOT.parts
+        parts[:1] == ("tests",)
+        or any(parts[: len(root.parts)] == root.parts for root in GUI_TEST_ROOTS)
     )
 
 
 def changed_tests_entries(
     repo: Path, parent_sha: str, head_sha: str
 ) -> list[tuple[str, str]]:
-    """Return changed files under the Python and New UI test directories."""
+    """Return changed files under the Python and GUI test directories."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -135,7 +137,7 @@ def changed_tests_entries(
         head_sha,
         "--",
         "tests",
-        str(GUI_TEST_ROOT),
+        *(str(root) for root in GUI_TEST_ROOTS),
         cwd=repo,
     )
     if not raw:
@@ -831,7 +833,7 @@ def _gui_rename_sources(
     head_sha: str,
     gui_targets: Sequence[str],
 ) -> list[str]:
-    """Return parent paths renamed into `gui_targets` (including from outside `gui/next/tests`)."""
+    """Return parent paths renamed into `gui_targets` (including from outside GUI test dirs)."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -977,7 +979,7 @@ def _run_verification_with_head(
     if failure is not None:
         return failure
     python_targets = [path for path in targets if path.startswith("tests/")]
-    gui_targets = [path for path in targets if path.startswith(f"{GUI_TEST_ROOT}/")]
+    gui_targets = [path for path in targets if is_gui_test_file(path)]
 
     python_head: ReplayRunResult | None = None
     python_parent: ReplayRunResult | None = None
@@ -1224,9 +1226,10 @@ def main(argv: list[str] | None = None) -> int:
                             any(path.startswith("tests/") for path in targets)
                         ).lower(),
                         "gui": str(
-                            any(
-                                path.startswith(f"{GUI_TEST_ROOT}/") for path in targets
-                            )
+                            any(is_gui_test_file(path) for path in targets)
+                        ).lower(),
+                        "app": str(
+                            any(is_app_test_file(path) for path in targets)
                         ).lower(),
                         "browser": str(
                             any(path.endswith(".browser.mjs") for path in targets)

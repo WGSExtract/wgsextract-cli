@@ -554,6 +554,7 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
     assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
         "python": "false",
         "gui": "true",
+        "app": "false",
         "browser": "true",
     }
 
@@ -2817,8 +2818,9 @@ def test_2290_cli_verify_and_classify_outputs(
     assert bugfix_main(preflight) == 0
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
-    assert "no test under tests/ or gui/next/tests/ changed" in summary.read_text(
-        encoding="utf-8"
+    assert (
+        "no test under tests/, gui/next/tests/, or gui/app/tests/ changed"
+        in summary.read_text(encoding="utf-8")
     )
 
 
@@ -2927,7 +2929,7 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     )
     assert (
         setup["./.github/actions/setup-pixi"]["if"]
-        == "steps.bugfix-targets.outputs.python != 'false'"
+        == "steps.bugfix-targets.outputs.python != 'false' || steps.bugfix-targets.outputs.app == 'true'"
     )
     chromium = next(
         step for step in replay["steps"] if step.get("name") == "Restore Chromium"
@@ -3621,3 +3623,278 @@ def test_2709_pytest_config_path_matches_pytest_precedence_and_table_checks(
     fallback = config_path_fn(prec, basetemp)
     assert fallback.parent == basetemp.parent
     assert fallback.name == f"{basetemp.name}-empty.ini"
+
+
+def test_2290_preflight_selects_changed_gui_app_test_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    app = "/".join(("gui", "app"))
+    tests = f"{app}/tests/"
+    _write_files(
+        repo, {tests + "removed.test.mjs": "", tests + "unchanged.test.mjs": ""}
+    )
+    parent = _commit(repo, "existing desktop app tests")
+    _write_files(
+        repo,
+        {
+            tests + "added.test.mjs": "// new ESM test\n",
+            tests + "added.test.js": "// new JS test\n",
+            tests + "added.test.ts": "// new TS test\n",
+            tests + "removed.test.mjs": None,
+            tests + "example-bundle.mjs": "// fixture helper\n",
+            tests + "support/nested.test.mjs": "// nested helper not discovered\n",
+            f"{app}/scripts/dev.test.mjs": "// outside the test directory\n",
+        },
+    )
+    head = _commit(repo, "change desktop app tests")
+
+    _, targets, failure = plan_changed_tests(repo, parent, head, repo, [2722])
+    assert failure is None
+    assert targets == [
+        tests + "added.test.js",
+        tests + "added.test.mjs",
+        tests + "added.test.ts",
+    ]
+
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert (
+        bugfix_main(
+            [
+                "preflight",
+                "--repo",
+                str(repo),
+                "--base",
+                parent,
+                "--head",
+                head,
+                "--bug-issues",
+                "[2722]",
+            ]
+        )
+        == 0
+    )
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "python": "false",
+        "gui": "true",
+        "app": "true",
+        "browser": "false",
+    }
+
+
+@pytest.mark.parametrize(
+    ("suffix", "test_change", "want"),
+    [
+        pytest.param(
+            ".test.mjs",
+            'test("#2722: deduplicates watch events", () => {\n'
+            '  assert.ok(process.env.XDG_DATA_HOME?.includes("wgsextract-gui-app-replay-"));\n'
+            "  assert.equal(watchCount(), 1);\n"
+            "});",
+            "red-green",
+            id="added-app-mjs-red-green",
+        ),
+        pytest.param(
+            ".test.mjs",
+            'test("existing context", () => assert.equal(watchCount(), 1, "strengthened"));',
+            "red-green",
+            id="edited-app-mjs-red-green",
+        ),
+        pytest.param(
+            ".test.ts",
+            'test("typed app regression", () => { const expected: number = 1; assert.equal(watchCount(), expected); });',
+            "red-green",
+            id="added-app-ts-red-green",
+        ),
+        pytest.param(
+            ".test.mjs",
+            'test("weak assertion", () => assert.ok(watchCount() >= 1));',
+            "green-green",
+            id="green-on-parent-fails-closed",
+        ),
+        pytest.param(
+            ".test.mjs",
+            'test("missing export", async () => await import(`../scripts/${watchCount()}.mjs`));',
+            "red-green-collection",
+            id="runtime-import-error-fails-closed",
+        ),
+    ],
+)
+def test_2290_fixture_repo_replays_changed_gui_app_tests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    suffix: str,
+    test_change: str,
+    want: str,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    gui_next = "/".join(("gui", "next"))
+    gui_app = "/".join(("gui", "app"))
+    source = f"{gui_app}/scripts/dev.mjs"
+    test = f"{gui_app}/tests/dev-runner{suffix}"
+    imports = (
+        'import test from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { watchCount } from "../scripts/dev.mjs";\n'
+    )
+    untouched = 'test("untouched sibling", () => { throw new Error("must be filtered out"); });\n'
+    context = 'test("existing context", () => assert.ok(watchCount() >= 1));\n'
+    _write_files(
+        repo,
+        {
+            f"{gui_next}/package.json": '{"type":"module"}',
+            f"{gui_app}/package.json": '{"type":"module"}',
+            source: "export function watchCount() { return 2; }\n",
+            f"{gui_app}/scripts/1.mjs": "export const ok = true;\n",
+            f"{gui_app}/tests/unchanged.test.mjs": "throw new Error('must not run');\n",
+            test: imports + untouched + context,
+            ".gitignore": "node_modules/\n",
+        },
+    )
+    parent = _commit(repo, "desktop app with bug and existing test")
+    replaced_context = "" if "existing context" in test_change else context
+    _write_files(
+        repo,
+        {
+            source: "export function watchCount() { return 1; }\n",
+            test: imports + untouched + replaced_context + test_change + "\n",
+        },
+    )
+    head = _commit(repo, "fix desktop app script and update test")
+
+    def seed_parser(tree: Path, _targets: list[str]) -> None:
+        _write_files(
+            tree, {f"{gui_next}/node_modules/typescript/index.js": typescript_entry}
+        )
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", seed_parser)
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2722])
+    assert verdict.targets == (test,)
+    assert verdict.classification == want, verdict.summary
+    if want == "red-green":
+        assert verdict.passed, verdict.summary
+        assert len(verdict.red_tests) == 1
+        assert verdict.red_tests[0].startswith(f"{test}.")
+    else:
+        assert not verdict.passed
+        assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def test_2290_prepare_gui_installs_and_builds_app_only_for_app_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "tree"
+    gui_next = "/".join(("gui", "next"))
+    gui_app = "/".join(("gui", "app"))
+    _write_files(
+        tree,
+        {
+            f"{gui_next}/package.json": '{"type":"module"}',
+            f"{gui_next}/package-lock.json": '{"lockfileVersion":3}',
+            f"{gui_app}/package.json": json.dumps(
+                {"type": "module", "scripts": {"build": "node scripts/build.mjs"}}
+            ),
+            f"{gui_app}/package-lock.json": '{"lockfileVersion":3}',
+        },
+    )
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_setup(
+        command: list[str],
+        cwd: Path,
+        *,
+        input_text: str | None = None,
+        env: dict[str, str] | None = None,
+    ) -> str:
+        del input_text, env
+        calls.append((command, cwd))
+        if command == ["npm", "ci", "--ignore-scripts"] and cwd == tree / gui_next:
+            (cwd / "node_modules" / "typescript").mkdir(parents=True, exist_ok=True)
+        return "{}" if "ci_bugfix_node_cases.mjs" in " ".join(command) else ""
+
+    monkeypatch.setattr(ci_bugfix_gui, "_setup", fake_setup)
+
+    # gui/next-only targets never install or build gui/app.
+    ci_bugfix_gui.prepare_gui(tree, [f"{gui_next}/tests/value.test.ts"])
+    assert calls == [(["npm", "ci", "--ignore-scripts"], tree / gui_next)]
+
+    # gui/app-only targets install and build gui/app without touching gui/next until AST diffing.
+    calls.clear()
+    shutil.rmtree(tree / gui_next / "node_modules", ignore_errors=True)
+    ci_bugfix_gui.prepare_gui(tree, [f"{gui_app}/tests/dev-runner.test.mjs"])
+    assert calls == [
+        (["npm", "ci", "--ignore-scripts"], tree / gui_app),
+        (["npm", "run", "build"], tree / gui_app),
+    ]
+
+    # changed_gui_cases installs gui/next's TypeScript 5 parser once when missing on HEAD.
+    calls.clear()
+    ci_bugfix_gui.changed_gui_cases(
+        tree,
+        [{"file": f"{gui_app}/tests/dev-runner.test.mjs", "before": "", "after": ""}],
+    )
+    assert calls == [
+        (["npm", "ci", "--ignore-scripts"], tree / gui_next),
+        (
+            ["node", str(ci_bugfix_gui.SCRIPTS / "ci_bugfix_node_cases.mjs")],
+            tree / gui_next,
+        ),
+    ]
+
+
+def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    gui_next = "/".join(("gui", "next"))
+    gui_app = "/".join(("gui", "app"))
+    next_test = f"{gui_next}/tests/shared.test.mjs"
+    app_test = f"{gui_app}/tests/shared.test.mjs"
+    _write_files(
+        repo,
+        {
+            f"{gui_next}/package.json": '{"type":"module"}',
+            f"{gui_next}/tests/use-catalogues.mjs": "",
+            f"{gui_next}/src/val.mjs": "export const val = 1;\n",
+            f"{gui_app}/package.json": '{"type":"module"}',
+            f"{gui_app}/scripts/val.mjs": "export const val = 0;\n",
+            ".gitignore": "node_modules/\n",
+        },
+    )
+    parent = _commit(repo, "parent with app bug and green next module")
+    _write_files(
+        repo,
+        {
+            f"{gui_app}/scripts/val.mjs": "export const val = 1;\n",
+            next_test: (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { val } from "../src/val.mjs";\n'
+                'test("same title", () => assert.equal(val, 1));\n'
+            ),
+            app_test: (
+                'import test from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { val } from "../scripts/val.mjs";\n'
+                'test("same title", () => assert.equal(val, 1));\n'
+            ),
+        },
+    )
+    head = _commit(repo, "add same-named tests in gui/next and gui/app")
+
+    def seed_parser(tree: Path, _targets: list[str]) -> None:
+        _write_files(
+            tree, {f"{gui_next}/node_modules/typescript/index.js": typescript_entry}
+        )
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", seed_parser)
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2722])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (f"{app_test}.4:1::same title",)
+    assert _worktree_count(repo) == 1
