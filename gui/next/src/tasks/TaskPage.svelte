@@ -9,13 +9,18 @@
   import { toolIcon } from "../icons/wgse-icons.ts";
   import { untrack, type Snippet } from "svelte";
   import type { GenomeFile, Person } from "../library.ts";
-  import { provideTaskSourceNavigation, useLibraryCatalog } from "../library-catalog-context.ts";
+  import {
+    provideTaskSourceNavigation,
+    useLibraryCatalog,
+    type PreservedToolManualDrafts,
+  } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
   import { navigate } from "../router.ts";
   import { text } from "../strings.ts";
   import { allOperationsDisallowed } from "../use-type.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
-  import { fileInferenceKey, sourceFormats, sourcePath } from "../tools/context.ts";
+  import { describe } from "../tools/api.ts";
+  import { fileInferenceKey, primaryInputs, sourceFormats, sourcePath } from "../tools/context.ts";
   import type { TaskHeading } from "./guided-state.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
@@ -55,7 +60,7 @@
     guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading]>;
   } = $props();
   const headingId = $props.id();
-  const { useType } = desktopLocation();
+  const { remote, useType } = desktopLocation();
   const task = $derived(taskById(id));
   const parts = $derived(task ? taskParts(task) : []);
   const requested = $derived(forcedTool ?? query.get("tool"));
@@ -120,19 +125,56 @@
       : undefined
   );
   let headerPickerOpen = $state(false);
-  const primaryFieldNames = ["input", "vcf_input", "inputs", "vcf_inputs", "r1", "proband", "paths"] as const;
-  const taskAcceptedFormats = $derived(
-    new Set(
-      (active ? [active] : parts).flatMap((part) =>
-        part.ops.flatMap((op) =>
-          primaryFieldNames.flatMap((field) => sourceFormats(op, field).map((format) => format.toUpperCase()))
-        )
-      )
-    )
+  let reportedFormats = $state<readonly string[] | undefined>(undefined);
+  let probedFormats = $state<readonly string[] | undefined>(undefined);
+  let manualDraftsGetter: (() => PreservedToolManualDrafts | undefined) | undefined;
+  let pendingManualDrafts: PreservedToolManualDrafts | undefined;
+  let lastTaskId: string | undefined;
+
+  const headerOps = $derived(requestedOp ? [requestedOp] : active ? active.ops : []);
+
+  $effect(() => {
+    const currentTaskId = task?.id;
+    if (lastTaskId !== undefined && lastTaskId !== currentTaskId) {
+      pendingManualDrafts = undefined;
+    }
+    lastTaskId = currentTaskId;
+  });
+
+  $effect(() => {
+    const opsToProbe = headerOps;
+    const needed = (!guidedKind || linkedTool) && Boolean(person) && !remote() && reportedFormats === undefined;
+    if (!needed || opsToProbe.length === 0) {
+      if (!needed) probedFormats = undefined;
+      return;
+    }
+    const scope = new AbortController();
+    void Promise.allSettled(opsToProbe.map((op) => describe(op, scope.signal))).then((results) => {
+      if (scope.signal.aborted) return;
+      const formats: string[] = [];
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const desc = result.value;
+        for (const field of primaryInputs(desc.op, desc.params)) {
+          formats.push(...sourceFormats(desc.op, field.name));
+        }
+      }
+      probedFormats = formats;
+    });
+    return () => scope.abort();
+  });
+
+  const resolvedFormats = $derived(reportedFormats ?? probedFormats);
+  const taskAcceptedFormats = $derived(new Set((resolvedFormats ?? []).map((format) => format.toUpperCase())));
+  const canShowHeaderPicker = $derived(
+    !remote() &&
+      Boolean(person) &&
+      (catalog.people().length > 0 || catalog.unassigned().length > 0) &&
+      taskAcceptedFormats.size > 0
   );
 
   function acceptsForTask(file: GenomeFile) {
-    return taskAcceptedFormats.size === 0 || taskAcceptedFormats.has(file.tag.toUpperCase());
+    return taskAcceptedFormats.has(file.tag.toUpperCase());
   }
 
   function selectTaskSource(choice: LibrarySourceChoice) {
@@ -141,6 +183,7 @@
       navigate(taskHref(task.id, { person: choice.person, file: choice.file }));
       return;
     }
+    pendingManualDrafts = manualDraftsGetter?.();
     if (forcedTool === "gene" && !requestedOp) {
       navigate(geneHref({ person: choice.person, file: choice.file }));
       return;
@@ -162,6 +205,18 @@
     taskId: () => task?.id ?? id,
     unassignedFilePath: () => (unassignedFile ? sourcePath(unassignedFile) : undefined),
     selectSource: selectTaskSource,
+    setPrimaryFormats: (formats) => {
+      reportedFormats = formats;
+    },
+    registerManualDrafts: (getter) => {
+      manualDraftsGetter = getter;
+    },
+    consumeManualDrafts: (op, slug) => {
+      if (!pendingManualDrafts || pendingManualDrafts.op !== op || pendingManualDrafts.slug !== slug) return undefined;
+      const saved = { ...pendingManualDrafts.drafts };
+      pendingManualDrafts = undefined;
+      return saved;
+    },
   });
 
   function partHref(slug: string, op?: string, matrix = false) {
@@ -240,7 +295,7 @@
 {/snippet}
 
 {#snippet toolPersonSwitcher()}
-  {#if person && (catalog.people().length > 0 || catalog.unassigned().length > 0)}
+  {#if person && canShowHeaderPicker}
     <div class="task-person-bar">
       <span class="task-person-identity">
         <Avatar {person} size={64} class="task-person-avatar" />
@@ -283,7 +338,7 @@
   {@render toolArea()}
 {/if}
 
-{#if (!guidedKind || linkedTool) && person}
+{#if (!guidedKind || linkedTool) && person && canShowHeaderPicker}
   <LibrarySourcePickerDialog
     bind:open={headerPickerOpen}
     accepts={acceptsForTask}

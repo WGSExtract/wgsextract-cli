@@ -92,11 +92,34 @@ const fixtureLibrary = {
       size_gb: 0.9,
       status: "ready",
     },
+    {
+      id: "orphan-vcf",
+      name: "unassigned_hg38.vcf.gz",
+      path: "/data/unassigned_hg38.vcf.gz",
+      tag: "VCF",
+      build: "hg38",
+      size_gb: 1.0,
+      status: "ready",
+    },
   ],
 };
 
+const pgsOp = {
+  op: "health/pgs",
+  kind: "job",
+  params: {
+    properties: {
+      input: { type: "string", format: "path" },
+      build: { type: "string", enum: ["GRCh37", "GRCh38"] },
+      trait: { type: "string" },
+      scoring_file: { type: "string", format: "path" },
+    },
+    required: ["input", "build"],
+  },
+};
+
 test(
-  "task library source picker selects a person & file from /next/task/microarray and switches smoothly between people",
+  "task library source picker selects people, switches cleanly, and persists unassigned switches across reload",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
@@ -133,12 +156,11 @@ test(
     );
     await sourceRegion.getByText("byron.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
-    // 2. Clicking Change person or file… opens dialog with Byron highlighted at top, can show unavailable files, and switches to Ken McDonald.
+    // 2. Clicking Change person or file… supports Escape focus return, unavailable reasons, and switching to Ken.
     const changeBtn = sourceRegion.getByRole("button", { name: "Change person or file…" });
     await changeBtn.click();
     await dialog.waitFor();
 
-    // Escape closes dialog and restores focus to opener.
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await changeBtn.evaluate((el) => document.activeElement === el), true);
@@ -151,7 +173,6 @@ test(
     await disabledUnsorted.waitFor();
     assert.equal(await disabledUnsorted.isDisabled(), true);
 
-    // Pick Ken McDonald's ready alignment -> switches heading, summary, and route smoothly.
     await dialog.getByRole("button", { name: /person-aligned\.cram/ }).click();
     await page.getByRole("heading", { name: "Microarray files for Ken McDonald" }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.match(
@@ -160,6 +181,36 @@ test(
     );
     await sourceRegion.getByText("person-aligned.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
+    // 3. Switching from person -> unassigned A -> unassigned B updates the canonical URL and survives reload.
+    await sourceRegion.getByRole("button", { name: "Change person or file…" }).click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: /unassigned_t2t\.dfna\.gz/ }).click();
+    await page.waitForURL(
+      new RegExp(`/next/task/microarray/unassigned/unassigned-t2t-dfna-gz-${slugFor("orphan-dfasta")}`)
+    );
+    assert.equal(
+      await sourceRegion.getByRole("textbox", { name: "Made from" }).inputValue(),
+      "/data/unassigned_t2t.dfna.gz"
+    );
+
+    await sourceRegion.getByRole("button", { name: "Choose from Library…" }).click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: /unassigned_hg38\.vcf\.gz/ }).click();
+    await page.waitForURL(
+      new RegExp(`/next/task/microarray/unassigned/unassigned-hg38-vcf-gz-${slugFor("orphan-vcf")}`)
+    );
+    assert.equal(
+      await sourceRegion.getByRole("textbox", { name: "Made from" }).inputValue(),
+      "/data/unassigned_hg38.vcf.gz"
+    );
+
+    await page.reload();
+    await sourceRegion.getByText("unassigned_hg38.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    assert.equal(
+      await sourceRegion.getByRole("textbox", { name: "Made from" }).inputValue(),
+      "/data/unassigned_hg38.vcf.gz"
+    );
+
     // Check narrow mobile viewport has zero horizontal overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     await assertMainFits(page);
@@ -167,7 +218,7 @@ test(
 );
 
 test(
-  "ToolForm PathPicker exposes From Library… and auto-selects reference build on /next/task/pgs/<person>",
+  "ToolForm primary From Library… updates URL and job origin, excludes non-genome fields/FASTQ, and preserves manual overrides across switches",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -176,59 +227,242 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const pgsOp = {
-      op: "health/pgs",
-      kind: "job",
-      params: {
-        properties: {
-          input: { type: "string", format: "path" },
-          build: { type: "string", enum: ["GRCh37", "GRCh38"] },
-          trait: { type: "string" },
-        },
-        required: ["input", "build"],
-      },
-    };
+    const submittedOrigins = [];
+    await page.route(`${url}/api/next/settings*`, (route) =>
+      route.fulfill({ json: { remote: false, values: { use_type: "personal" } } })
+    );
     await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
     await page.route(`${url}/v1/ops`, (route) => route.fulfill({ json: { ops: [pgsOp] } }));
-    await page.route(`${url}/v1/ops/health/pgs`, (route) => route.fulfill({ json: pgsOp }));
+    await page.route(`${url}/v1/ops/health/pgs`, async (route) => {
+      if (route.request().method() === "POST") {
+        submittedOrigins.push({
+          origin: route.request().headers()["x-wgse-origin"],
+          params: route.request().postDataJSON(),
+        });
+        return route.fulfill({ status: 202, json: { id: "pgs-job-1", op: "health/pgs", status: "running" } });
+      }
+      return route.fulfill({ json: pgsOp });
+    });
     await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
-    await page.route(`${url}/v1/estimate*`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+    await page.route(`${url}/v1/estimate*`, (route) =>
+      route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
+    );
 
     // Arriving at /next/task/pgs/<byron> auto-prefills Byron's GRCh38 VCF and auto-selects GRCh38.
     await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}`);
     const buildGroup = page.getByRole("group", { name: "Reference build" });
     const grch38Radio = buildGroup.getByRole("radio", { name: "GRCh38", exact: true });
     const grch37Radio = buildGroup.getByRole("radio", { name: "GRCh37", exact: true });
-    await grch38Radio.waitFor();
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
     assert.equal(await grch38Radio.isChecked(), true);
 
-    // Open source options, click From Library… on PathPicker, and choose Ken's GRCh37 VCF.
+    // Non-genome path field (Local scoring file TSV) keeps Browse but hides From Library….
+    await page.getByText("Local file", { exact: true }).click();
+    assert.equal(
+      await page.getByRole("button", { name: "Browse for Local scoring file", exact: true }).count(), // locator-guard: dynamic — composed PathPicker aria-label
+      1
+    );
+    assert.equal(await page.getByRole("button", { name: /From Library.*Local scoring file/ }).count(), 0);
+    await page.getByText("Curated trait", { exact: true }).click();
+
+    // Header picker strictly uses active op primary formats (VCF/dFASTA) and NEVER offers FASTQ.
+    await page.getByRole("button", { name: "Change person or file…" }).click();
+    const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+    await headerDialog.waitFor();
+    assert.equal(await headerDialog.getByRole("button", { name: /ladan_R1\.fastq\.gz/ }).count(), 0);
+    await headerDialog.getByRole("checkbox", { name: /Show unavailable files/ }).check();
+    const fastqRow = headerDialog.getByRole("button", { name: /ladan_R1\.fastq\.gz/ });
+    await fastqRow.waitFor();
+    assert.equal(await fastqRow.isDisabled(), true);
+    await page.keyboard.press("Escape");
+    await headerDialog.waitFor({ state: "hidden" });
+
+    // Primary Input file From Library… immediately switches URL to Ken McDonald and auto-updates build to GRCh37.
     const sourceSection = page.getByRole("region", { name: "Source" });
     await sourceSection.getByRole("button", { name: "Change" }).click();
     await sourceSection.getByRole("button", { name: /From Library/ }).click();
 
-    const dialog = page.getByRole("dialog", { name: /Choose/ });
-    await dialog.waitFor();
-    await dialog.getByRole("button", { name: /ken_hg19\.vcf\.gz/ }).click();
+    const fieldDialog = page.getByRole("dialog", { name: /Choose/ });
+    await fieldDialog.waitFor();
+    await fieldDialog.getByRole("button", { name: /ken_hg19\.vcf\.gz/ }).click();
 
-    // Path is populated AND Reference build updates automatically to GRCh37.
-    assert.equal(await sourceSection.getByRole("textbox").inputValue(), "/data/ken_hg19.vcf.gz");
+    await page.waitForURL(
+      new RegExp(`/next/task/pgs/ken-mcdonald-${slugFor("ken-2")}/ken-hg19-vcf-gz-${slugFor("ken-vcf")}`)
+    );
+    await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
     assert.equal(await grch37Radio.isChecked(), true);
 
-    // Manually overriding build to GRCh38 is preserved when changing another field.
+    // Submitting attributes the job ONLY to Ken McDonald (never Byron).
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
+    const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
+    await runBtn.and(page.locator(":enabled")).click();
+    assert.equal(submittedOrigins.length, 1);
+    const originHeader = JSON.parse(decodeURIComponent(submittedOrigins[0].origin));
+    assert.deepEqual(originHeader.people, ["Ken McDonald"]);
+    assert.equal(submittedOrigins[0].params.build, "GRCh37");
+
+    // Manual override of Reference build survives switching back to Byron's GRCh38 VCF!
+    await page.goto(`${url}/next/task/pgs/${slugFor("ken-2")}/${slugFor("ken-vcf")}`);
+    await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
+    assert.equal(await grch37Radio.isChecked(), true);
     await buildGroup.getByText("GRCh38", { exact: true }).click();
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
     assert.equal(await grch38Radio.isChecked(), true);
 
-    // Switching person from the TaskPage header updates route, person identity, and auto-selected build cleanly.
+    // Switch via header picker to Byron's GRCh38 VCF, then back to Ken's GRCh37 VCF: manual GRCh38 override stays!
     await page.getByRole("button", { name: "Change person or file…" }).click();
-    const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+    await headerDialog.waitFor();
+    await headerDialog.getByRole("button", { name: /byron_calls\.vcf\.gz/ }).click();
+    await page.waitForURL(
+      new RegExp(`/next/task/pgs/byron-${slugFor("byron-1")}/byron-calls-vcf-gz-${slugFor("byron-vcf")}`)
+    );
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+    assert.equal(await grch38Radio.isChecked(), true);
+    assert.equal(await page.getByLabel("Trait", { exact: true }).inputValue(), "height"); // locator-guard: dynamic — PGS recipe field label
+
+    // Switch from Byron (with manual GRCh38 override) back to Ken (GRCh37 file): manual GRCh38 override STILL survives!
+    await page.getByRole("button", { name: "Change person or file…" }).click();
     await headerDialog.waitFor();
     await headerDialog.getByRole("button", { name: /ken_hg19\.vcf\.gz/ }).click();
     await page.waitForURL(
       new RegExp(`/next/task/pgs/ken-mcdonald-${slugFor("ken-2")}/ken-hg19-vcf-gz-${slugFor("ken-vcf")}`)
     );
-    await grch37Radio.waitFor();
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+    assert.equal(await grch38Radio.isChecked(), true);
+    assert.equal(await page.getByLabel("Trait", { exact: true }).inputValue(), "height"); // locator-guard: dynamic — PGS recipe field label
+  }
+);
+
+test(
+  "remote read-only sessions hide all Library picker launchers even with a populated catalog",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await page.route(`${url}/api/next/settings*`, (route) => route.fulfill({ json: { remote: true, values: {} } }));
+    await page.route(`${url}/api/next/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
+    await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
+    await page.route(`${url}/v1/ops`, (route) => route.fulfill({ json: { ops: [pgsOp] } }));
+    await page.route(`${url}/v1/ops/health/pgs`, (route) => route.fulfill({ json: pgsOp }));
+    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+
+    // Direct remote URL on guided task (without person)
+    await page.goto(`${url}/next/task/microarray`);
+    await page.getByRole("region", { name: "Source file" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Choose from Library…" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Change person or file…" }).count(), 0);
+
+    // Direct remote URL on guided task (with person)
+    await page.goto(`${url}/next/task/microarray/${slugFor("byron-1")}`);
+    await page.getByRole("heading", { name: "Microarray files for Byron" }).waitFor(); // locator-guard: dynamic — fixture person name
+    assert.equal(await page.getByRole("button", { name: "Change person or file…" }).count(), 0);
+    assert.equal(await page.locator("dialog.library-source-dialog").count(), 0);
+
+    // Direct remote URL on ToolForm task
+    await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}`);
+    const sourceSection = page.getByRole("region", { name: "Source" });
+    await sourceSection.waitFor();
+    await sourceSection.getByRole("button", { name: "Change" }).click();
+    assert.equal(await page.getByRole("button", { name: "Change person or file…" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /From Library/ }).count(), 0);
+    assert.equal(await page.locator("dialog.library-source-dialog").count(), 0);
+  }
+);
+
+test(
+  "Library metadata refresh invalidates an in-flight preflight estimate so Run never submits a stale build",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+
+    let libraryCalls = 0;
+    await page.route(`${url}/api/next/settings*`, (route) =>
+      route.fulfill({ json: { remote: false, values: { use_type: "personal" } } })
+    );
+    await page.route(`${url}/v1/library*`, (route) => {
+      libraryCalls += 1;
+      const updated = JSON.parse(JSON.stringify(fixtureLibrary));
+      const byronVcf = updated.people[0].files[1];
+      if (libraryCalls === 1) {
+        byronVcf.build = "hg38";
+        byronVcf.sex_refreshing = true;
+      } else {
+        byronVcf.build = "GRCh37";
+        byronVcf.sex_refreshing = false;
+      }
+      return route.fulfill({ json: updated });
+    });
+
+    const estimateBuilds = [];
+    let markFirstEstimateStarted;
+    let releaseFirstEstimate;
+    const firstEstimateStarted = new Promise((resolve) => {
+      markFirstEstimateStarted = resolve;
+    });
+    await page.route(`${url}/v1/estimate*`, async (route) => {
+      const { params } = route.request().postDataJSON();
+      estimateBuilds.push(params.build);
+      if (estimateBuilds.length === 1) {
+        markFirstEstimateStarted();
+        await new Promise((done) => {
+          releaseFirstEstimate = done;
+        });
+        try {
+          await route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
+        } catch {
+          // The in-flight estimate was aborted when the Library metadata refresh invalidated it.
+        }
+        return;
+      }
+      await route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
+    });
+
+    const submitted = [];
+    await page.route(`${url}/v1/ops`, (route) => route.fulfill({ json: { ops: [pgsOp] } }));
+    await page.route(`${url}/v1/ops/health/pgs`, (route) => {
+      if (route.request().method() === "POST") {
+        submitted.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "pgs-fresh-1", op: "health/pgs", status: "running" } });
+      }
+      return route.fulfill({ json: pgsOp });
+    });
+    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+
+    await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}`);
+    const buildGroup = page.getByRole("group", { name: "Reference build" });
+    const grch38Radio = buildGroup.getByRole("radio", { name: "GRCh38", exact: true });
+    const grch37Radio = buildGroup.getByRole("radio", { name: "GRCh37", exact: true });
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+    assert.equal(await grch38Radio.isChecked(), true);
+
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
+    await firstEstimateStarted;
+    assert.equal(estimateBuilds[0], "GRCh38");
+
+    // Wait for the background Library metadata refresh to arrive and update build to GRCh37 while estimate #1 is still in flight.
+    await page.waitForFunction(() => {
+      const checked = document.querySelector('#tool-field-build input[type="radio"]:checked');
+      return checked && checked.value === "GRCh37";
+    });
     assert.equal(await grch37Radio.isChecked(), true);
+
+    // Release the stale GRCh38 estimate response; it must NOT enable Run with GRCh38.
+    releaseFirstEstimate();
+
+    // Fresh GRCh37 estimate runs and enables Run with GRCh37.
+    const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
+    await runBtn.and(page.locator(":enabled")).click();
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].build, "GRCh37");
+    assert.ok(estimateBuilds.includes("GRCh37"), `Expected fresh GRCh37 estimate, saw ${estimateBuilds.join(", ")}`);
   }
 );

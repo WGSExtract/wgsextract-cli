@@ -77,6 +77,11 @@
 
   $effect(() => {
     if (!dialog) return;
+    if (remote()) {
+      if (dialog.open) dialog.close();
+      if (open) open = false;
+      return;
+    }
     if (open && !dialog.open) {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
       skipFocusRestore = false;

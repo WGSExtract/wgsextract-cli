@@ -4,6 +4,7 @@ import type { GenomeFile, Library, Person } from "../src/library.ts";
 import type { Draft, InputSchema } from "../src/tools/schema.ts";
 import {
   applyInferredProperties,
+  hasIncompatibleT2tVersion,
   inferBuildFromFilename,
   inferFileBuild,
   inferredToolProperties,
@@ -218,4 +219,86 @@ test("matchBuildChoice and matchSexChoice require unambiguous single matches", (
   assert.equal(matchBuildChoice("grch38", ["GRCh37", "GRCh38"]), "GRCh38");
   assert.equal(matchSexChoice("female", ["U", "M", "F"]), "F");
   assert.equal(inferFileBuild({ name: "plain.vcf", ref: "hs38DH" }), "grch38");
+});
+
+test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v2.0", () => {
+  for (const draft of [
+    "T2T CHM13 v1.1 Draft",
+    "CHM13v1.1",
+    "CHM13 v1.0",
+    "T2T-CHM13v1.0",
+    "T2T v0.9",
+    "t2tv11",
+    "T2T CHM13 Draft",
+  ]) {
+    assert.equal(hasIncompatibleT2tVersion(draft), true, `Expected ${draft} to be rejected`);
+    assert.equal(normalizeBuild(draft), undefined, `Expected normalizeBuild(${draft}) to be undefined`);
+  }
+
+  const lookupSchema: InputSchema = {
+    properties: {
+      input: { type: "string", format: "path" },
+      build: { type: "string", enum: ["GRCh37", "GRCh38", "CHM13v2.0"] },
+    },
+  };
+
+  // Explicit older draft build label returns no match for CHM13v2.0
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "lookup",
+      schema: lookupSchema,
+      file: {
+        id: "draft-11",
+        name: "draft.vcf.gz",
+        path: "/data/draft.vcf.gz",
+        tag: "VCF",
+        build: "T2T CHM13 v1.1 Draft",
+        size_gb: 1,
+        status: "ready",
+      },
+    }),
+    {}
+  );
+
+  // Generic T2T build with an older explicit ref metadata is also rejected
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "lookup",
+      schema: lookupSchema,
+      file: {
+        id: "draft-ref",
+        name: "draft_ref.vcf.gz",
+        path: "/data/draft_ref.vcf.gz",
+        tag: "VCF",
+        build: "T2T CHM13",
+        ref: "chm13v1.1",
+        size_gb: 1,
+        status: "ready",
+      },
+    }),
+    {}
+  );
+
+  // Filename with an older T2T draft version is rejected
+  assert.equal(inferBuildFromFilename("/data/sample_chm13_v1.1_calls.vcf.gz"), undefined);
+  assert.equal(inferBuildFromFilename("/data/sample_t2t_v0.9.vcf.gz"), undefined);
+
+  // Valid v2.0 labels and generic T2T without older ref still match CHM13v2.0 cleanly
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "lookup",
+      schema: lookupSchema,
+      file: {
+        id: "v20",
+        name: "v20.vcf.gz",
+        path: "/data/v20.vcf.gz",
+        tag: "VCF",
+        build: "T2T CHM13",
+        ref: "T2Tv20",
+        size_gb: 1,
+        status: "ready",
+      },
+    }),
+    { build: "CHM13v2.0" }
+  );
 });

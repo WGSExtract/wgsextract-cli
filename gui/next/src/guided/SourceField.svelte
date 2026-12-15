@@ -4,6 +4,7 @@
   import Avatar from "../components/Avatar.svelte";
   import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
   import { findLibrarySourceByPath, type LibrarySourceChoice } from "../components/library-source-picker.ts";
+  import { desktopLocation } from "../desktop-location.ts";
   import { useLibraryCatalog, useTaskSourceNavigation } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
   import type { GenomeFile, Person } from "../library.ts";
@@ -42,6 +43,7 @@
     children?: Snippet;
   } = $props();
   const labelId = $props.id();
+  const { remote } = desktopLocation();
   const catalog = useLibraryCatalog();
   const taskNav = useTaskSourceNavigation();
 
@@ -51,6 +53,7 @@
   const activePeople = $derived(people ?? catalog.people());
   const activeUnassigned = $derived(unassigned ?? catalog.unassigned());
   const hasLibraryEntries = $derived(activePeople.length > 0 || activeUnassigned.length > 0);
+  const canPickFromLibrary = $derived(!remote() && hasLibraryEntries);
   const candidates = $derived(
     (person?.files ?? []).filter(
       (file) => file.path && localPath(file.path) && file.status === "ready" && accepts(file.path)
@@ -75,13 +78,9 @@
     if (taskNav) {
       if (choice.person && person && choice.person.id === person.id) {
         input = choice.path;
-        taskNav.selectSource(choice);
-        return;
       }
-      if (choice.person || person) {
-        taskNav.selectSource(choice);
-        return;
-      }
+      taskNav.selectSource(choice);
+      return;
     }
     input = choice.path;
   }
@@ -111,7 +110,7 @@
           <strong>{person.name}</strong>
         </div>
       {/if}
-      {#if hasLibraryEntries}
+      {#if canPickFromLibrary}
         <button
           type="button"
           class="ui-button guided-source-picker-btn"
@@ -153,7 +152,7 @@
       </details>
     {/if}
   {:else}
-    {#if hasLibraryEntries}
+    {#if canPickFromLibrary}
       <div class="guided-source-library-bar">
         <button
           type="button"
@@ -167,6 +166,10 @@
         {#if matchedLibrarySource}
           <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
         {/if}
+      </div>
+    {:else if matchedLibrarySource}
+      <div class="guided-source-library-bar">
+        <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
       </div>
     {/if}
     <div class="guided-source">
@@ -185,7 +188,7 @@
   {@render children?.()}
 </section>
 
-{#if hasLibraryEntries}
+{#if canPickFromLibrary}
   <LibrarySourcePickerDialog
     bind:open={pickerOpen}
     people={activePeople}

@@ -1,6 +1,7 @@
 import { getContext, setContext } from "svelte";
 import type { GenomeFile, Person } from "./library.ts";
 import type { LibrarySourceChoice } from "./components/library-source-picker.ts";
+import type { Draft } from "./tools/schema.ts";
 
 const libraryCatalogKey = Symbol("library catalog");
 const taskSourceNavigationKey = Symbol("task source navigation");
@@ -11,10 +12,19 @@ export interface LibraryCatalogContext {
   loading: () => boolean;
 }
 
+export interface PreservedToolManualDrafts {
+  op: string;
+  slug: string;
+  drafts: Record<string, Draft>;
+}
+
 export interface TaskSourceNavigationContext {
   taskId: () => string;
   unassignedFilePath: () => string | undefined;
   selectSource: (choice: LibrarySourceChoice) => void;
+  setPrimaryFormats: (formats: readonly string[] | undefined) => void;
+  registerManualDrafts: (getter: (() => PreservedToolManualDrafts | undefined) | undefined) => void;
+  consumeManualDrafts: (op: string, slug: string) => Record<string, Draft> | undefined;
 }
 
 const emptyCatalog: LibraryCatalogContext = {

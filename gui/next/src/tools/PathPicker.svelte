@@ -26,6 +26,7 @@
     formats,
     matchesPath,
     choose,
+    onChooseLibrary,
   }: {
     label: string;
     mode: "file" | "folder" | "file-or-folder" | "output";
@@ -38,6 +39,7 @@
     formats: readonly string[];
     matchesPath?: (path: string) => boolean;
     choose: (path: string, output?: { folder: Location; filename: string }) => void;
+    onChooseLibrary?: (choice: LibrarySourceChoice) => void;
   } = $props();
   const catalog = useLibraryCatalog();
   let libraryOpen = $state(false);
@@ -73,10 +75,13 @@
   );
 
   const acceptedFormats = $derived(new Set(formats.map((format) => format.toUpperCase())));
+  const hasLibraryFilter = $derived(acceptedFormats.size > 0 || Boolean(matchesPath));
   const canPickFromLibrary = $derived(
     showButton &&
       allowLibrary &&
+      !remote() &&
       !reference &&
+      hasLibraryFilter &&
       (mode === "file" || mode === "file-or-folder") &&
       (catalog.people().length > 0 || catalog.unassigned().length > 0)
   );
@@ -87,6 +92,11 @@
     if (!path) return false;
     if (acceptedFormats.size > 0 && !acceptedFormats.has(file.tag.toUpperCase())) return false;
     return !matchesPath || matchesPath(path);
+  }
+
+  function handleLibrarySelect(choice: LibrarySourceChoice) {
+    if (onChooseLibrary) onChooseLibrary(choice);
+    else choose(choice.path);
   }
 
   $effect(() => () => active?.abort());
@@ -205,7 +215,7 @@
     allowNeedsFix
     {selectedPath}
     title={message("next.ui.tools.pathPicker.choose-value1", { value1: label.toLowerCase() })}
-    onSelect={(choice: LibrarySourceChoice) => choose(choice.path)}
+    onSelect={handleLibrarySelect}
     onBrowseDisk={!remote() ? () => open() : undefined}
   />
 {/if}

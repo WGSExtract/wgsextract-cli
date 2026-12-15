@@ -48,12 +48,23 @@ const EXACT_T2T = new Set([
 ]);
 
 const FILENAME_BUILD_TOKEN_RE =
-  /(?:^|[._\-\s])(grch38|hg38|hs38(?:dh|d1(?:v0)?)?|b38|grch37|hg19|hg37|hs37(?:d5)?|b37|t2t(?:[-_.\s]?chm13(?:v2(?:\.0)?)?)?|chm13(?:v2(?:\.0)?)?)(?=$|[._\-\s])/gi;
+  /(?:^|[._\-\s])(grch38|hg38|hs38(?:dh|d1(?:v0)?)?|b38|grch37|hg19|hg37|hs37(?:d5)?|b37|t2t(?:[-_.\s]?chm13)?(?:[-_.\s]?v?\d+(?:\.\d+)?)?|chm13(?:[-_.\s]?v?\d+(?:\.\d+)?)?)(?=$|[._\-\s])/gi;
+
+const INCOMPATIBLE_T2T_VERSION_RE =
+  /(?:(?:t2t|chm13)[\s._-]*(?:chm13[\s._-]*)?(?:v(?:0(?:\.\d+)?|1(?:\.\d+)?|10|11)(?![0-9])|draft(?![a-z0-9]))|(?:^|[\s._-])(?:t2t|chm13)(?:$|[\s._-]).*(?:^|[\s._-])(?:v(?:0(?:\.\d+)?|1(?:\.\d+)?)(?![0-9])|draft(?![a-z0-9])))/i;
+
+export function hasIncompatibleT2tVersion(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!key) return false;
+  if (!/(?:t2t|chm13)/.test(key)) return false;
+  return INCOMPATIBLE_T2T_VERSION_RE.test(key);
+}
 
 export function normalizeBuild(raw: string | null | undefined): CanonicalBuild | undefined {
   if (!raw) return undefined;
   const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
-  if (!key) return undefined;
+  if (!key || hasIncompatibleT2tVersion(key)) return undefined;
   if (EXACT_GRCH38.has(key)) return "grch38";
   if (EXACT_GRCH37.has(key)) return "grch37";
   if (EXACT_T2T.has(key)) return "t2t";
@@ -70,8 +81,10 @@ export function inferBuildFromFilename(path: string | null | undefined): Canonic
   const trimmed = path.trim();
   if (!trimmed) return undefined;
   const basename = trimmed.split(/[/\\]/).at(-1) ?? trimmed;
+  if (hasIncompatibleT2tVersion(basename)) return undefined;
   const matches = new Set<CanonicalBuild>();
   for (const match of basename.matchAll(FILENAME_BUILD_TOKEN_RE)) {
+    if (hasIncompatibleT2tVersion(match[1])) return undefined;
     const normalized = normalizeBuild(match[1]);
     if (normalized) matches.add(normalized);
   }
@@ -82,9 +95,11 @@ export function inferFileBuild(
   file?: Pick<GenomeFile, "build" | "ref" | "name" | "path" | "location">,
   path?: string
 ): CanonicalBuild | undefined {
+  // Check specific reference metadata before mapping generic T2T labels to v2.0.
+  if (hasIncompatibleT2tVersion(file?.ref) || hasIncompatibleT2tVersion(file?.build)) return undefined;
   return (
-    normalizeBuild(file?.build) ??
     normalizeBuild(file?.ref) ??
+    normalizeBuild(file?.build) ??
     inferBuildFromFilename(path ?? file?.location ?? file?.path ?? file?.name)
   );
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
   import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { activeLocale, message } from "../locale.ts";
@@ -21,6 +22,7 @@
     error,
     disabled,
     update,
+    onChooseLibrary,
   }: {
     field: PresentedField;
     idPrefix?: string;
@@ -31,6 +33,7 @@
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
+    onChooseLibrary?: (choice: LibrarySourceChoice) => void;
   } = $props();
   const { useType } = desktopLocation();
   const id = $derived(`${idPrefix}tool-field-${field.name}`);
@@ -215,6 +218,7 @@
         formats={sourceFormats(op, field.name)}
         disabled={disabled || (type === "array" && lines.length >= (schema.maxItems ?? Infinity))}
         {choose}
+        {onChooseLibrary}
       />
     {/if}
     {#if field.presentation?.reorder && type === "array" && schema.items?.type === "string" && !custom}
