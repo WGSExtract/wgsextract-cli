@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
@@ -14,9 +14,12 @@
   import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import {
+    createLinkedTimeoutSignal,
     fetchPersonPhotoBlob,
     isHeicMediaType,
+    MAX_PHOTO_BYTES,
     PHOTO_ACCEPT,
+    photoCacheKey,
     removePersonPhoto,
     uploadPersonPhoto,
   } from "../../person-photo.ts";
@@ -219,18 +222,37 @@
   );
   const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
+  interface PhotoCropSession {
+    readonly id: number;
+    readonly personId: string;
+    readonly personName: string;
+    readonly photo: DecodedCropPhoto;
+    readonly avatarKey?: string;
+    readonly opener?: HTMLElement;
+  }
+
   let photoInput = $state<HTMLInputElement>();
+  let choosePhotoButton = $state<HTMLButtonElement>();
   const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
   let photoDisplayed = $state(false);
-  let cropSession = $state<{ personId: string; personName: string; photo: DecodedCropPhoto } | null>(null);
+  let cropSession = $state<PhotoCropSession | null>(null);
   let mounted = true;
+  let photoRequestGeneration = 0;
+  let nextCropSessionId = 0;
+  let activeLoadController: AbortController | null = null;
+  const photoEditable = $derived(Boolean(edit) && !remote());
+  const currentAvatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar) : null);
   const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
-  const canAdjustPhoto = $derived(Boolean(edit) && !remote() && Boolean(person.avatar) && photoDisplayed);
+  const canAdjustPhoto = $derived(photoEditable && Boolean(person.avatar) && photoDisplayed);
 
-  function closeCropSession() {
+  function closeCropSession(target?: PhotoCropSession) {
+    if (target && cropSession?.id !== target.id) {
+      target.photo.revoke();
+      return;
+    }
     const active = cropSession;
     cropSession = null;
     active?.photo.revoke();
@@ -238,15 +260,33 @@
 
   onDestroy(() => {
     mounted = false;
+    photoRequestGeneration += 1;
+    activeLoadController?.abort();
+    activeLoadController = null;
     closeCropSession();
   });
 
   $effect(() => {
     const currentId = person.id;
+    const editable = photoEditable;
+    photoRequestGeneration += 1;
+    activeLoadController?.abort();
+    activeLoadController = null;
     photoError = "";
-    if (cropSession && cropSession.personId !== currentId) {
-      closeCropSession();
-    }
+    untrack(() => {
+      if (cropSession && (cropSession.personId !== currentId || !editable)) {
+        closeCropSession();
+      }
+    });
+  });
+
+  $effect(() => {
+    const liveKey = currentAvatarKey;
+    untrack(() => {
+      if (cropSession?.avatarKey && cropSession.avatarKey !== liveKey) {
+        closeCropSession();
+      }
+    });
   });
 
   function photoErrorMessage(error: unknown, action: "upload" | "remove"): string {
@@ -278,12 +318,18 @@
     event.currentTarget.value = "";
     const personId = person.id;
     const personName = person.name;
-    if (!file || photoBusyByPerson.has(personId)) return;
+    if (!file || !photoEditable || photoBusyByPerson.has(personId)) return;
     photoError = "";
+    if (file.size > MAX_PHOTO_BYTES) {
+      photoError = message("next.personPhoto.tooLarge");
+      return;
+    }
     if (isLikelySvgFile(file) || file.size === 0) {
       await uploadPhotoDirectly(personId, file);
       return;
     }
+    const opener = choosePhotoButton;
+    const generation = ++photoRequestGeneration;
     photoBusyByPerson.set(personId, "load");
     let decoded: DecodedCropPhoto | null;
     try {
@@ -291,30 +337,52 @@
     } finally {
       photoBusyByPerson.delete(personId);
     }
-    if (!mounted || person.id !== personId) {
+    if (!mounted || generation !== photoRequestGeneration || !photoEditable || person.id !== personId) {
       decoded?.revoke();
       return;
     }
     if (decoded) {
       closeCropSession();
-      cropSession = { personId, personName, photo: decoded };
+      cropSession = { id: ++nextCropSessionId, personId, personName, photo: decoded, opener };
       return;
     }
     // Fall back to direct upload when the browser cannot decode the image (e.g. HEIC on Linux/Chromium).
     await uploadPhotoDirectly(personId, file);
   }
 
-  async function onAdjustPhoto() {
+  async function onAdjustPhoto(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     const avatar = person.avatar;
     const personId = person.id;
     const personName = person.name;
-    if (!avatar || remote() || photoBusyByPerson.has(personId)) return;
+    if (!avatar || !photoEditable || photoBusyByPerson.has(personId)) return;
+    const opener = event.currentTarget;
+    const expectedAvatarKey = photoCacheKey(personId, avatar);
+    const generation = ++photoRequestGeneration;
+    activeLoadController?.abort();
+    const controller = new AbortController();
+    activeLoadController = controller;
+    const linked = createLinkedTimeoutSignal(controller.signal, 15_000);
     photoBusyByPerson.set(personId, "load");
     photoError = "";
     try {
-      const blob = await fetchPersonPhotoBlob(personId, avatar, false, AbortSignal.timeout(15_000));
+      const blob = await fetchPersonPhotoBlob(personId, avatar, false, linked.signal);
+      if (
+        !mounted ||
+        generation !== photoRequestGeneration ||
+        !photoEditable ||
+        person.id !== personId ||
+        currentAvatarKey !== expectedAvatarKey
+      ) {
+        return;
+      }
       const decoded = await decodePhotoForCrop(blob, avatar.path || "person_photo.png");
-      if (!mounted || person.id !== personId) {
+      if (
+        !mounted ||
+        generation !== photoRequestGeneration ||
+        !photoEditable ||
+        person.id !== personId ||
+        currentAvatarKey !== expectedAvatarKey
+      ) {
         decoded?.revoke();
         return;
       }
@@ -323,27 +391,46 @@
         return;
       }
       closeCropSession();
-      cropSession = { personId, personName, photo: decoded };
+      cropSession = {
+        id: ++nextCropSessionId,
+        personId,
+        personName,
+        photo: decoded,
+        avatarKey: expectedAvatarKey,
+        opener,
+      };
     } catch {
-      if (mounted && person.id === personId) photoError = message("next.personPhoto.loadFailed");
+      if (mounted && generation === photoRequestGeneration && person.id === personId && !controller.signal.aborted) {
+        photoError = message("next.personPhoto.loadFailed");
+      }
     } finally {
+      linked.cleanup();
+      if (activeLoadController === controller) activeLoadController = null;
       photoBusyByPerson.delete(personId);
     }
   }
 
-  async function onSaveCroppedPhoto(file: File, signal: AbortSignal) {
-    const personId = cropSession?.personId ?? person.id;
+  async function onSaveCroppedPhoto(session: PhotoCropSession, file: File, signal: AbortSignal) {
+    if (
+      !mounted ||
+      !photoEditable ||
+      person.id !== session.personId ||
+      cropSession?.id !== session.id ||
+      (session.avatarKey !== undefined && currentAvatarKey !== session.avatarKey)
+    ) {
+      closeCropSession(session);
+      throw new LibraryError(409, "stale_photo");
+    }
+    const personId = session.personId;
+    const linked = createLinkedTimeoutSignal(signal, 30_000);
     photoBusyByPerson.set(personId, "upload");
     photoError = "";
     try {
-      const uploadSignal =
-        typeof AbortSignal.any === "function"
-          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-          : AbortSignal.timeout(30_000);
-      await uploadPersonPhoto(personId, file, uploadSignal);
-      closeCropSession();
+      await uploadPersonPhoto(personId, file, linked.signal);
+      closeCropSession(session);
       refreshLibrary?.();
     } finally {
+      linked.cleanup();
       photoBusyByPerson.delete(personId);
     }
   }
@@ -381,6 +468,7 @@
       <div class="person-photo-actions">
         <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
         <button
+          bind:this={choosePhotoButton}
           type="button"
           class="ui-button person-photo-trigger"
           data-kind="quiet"
@@ -600,13 +688,15 @@
   {/if}
 </div>
 
-{#if cropSession && cropSession.personId === person.id}
-  {#key cropSession.photo.objectUrl}
+{#if cropSession && cropSession.personId === person.id && photoEditable}
+  {@const activeSession = cropSession}
+  {#key activeSession.id}
     <PersonPhotoCropDialog
-      photo={cropSession.photo}
-      personName={cropSession.personName}
-      onSave={onSaveCroppedPhoto}
-      onCancel={closeCropSession}
+      photo={activeSession.photo}
+      personName={activeSession.personName}
+      returnFocusTo={activeSession.opener}
+      onSave={(file: File, signal: AbortSignal) => onSaveCroppedPhoto(activeSession, file, signal)}
+      onCancel={() => closeCropSession(activeSession)}
       formatError={(error) => photoErrorMessage(error, "upload")}
     />
   {/key}

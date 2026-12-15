@@ -12,6 +12,7 @@
     MAX_CROP_ZOOM,
     MIN_CROP_ZOOM,
     panCrop,
+    pinchCrop,
     renderCroppedPhotoFile,
     rescaleCropState,
     zoomCropAt,
@@ -29,12 +30,14 @@
   let {
     photo,
     personName,
+    returnFocusTo,
     onSave,
     onCancel,
     formatError,
   }: {
     photo: DecodedCropPhoto;
     personName: string;
+    returnFocusTo?: HTMLElement;
     onSave: (file: File, signal: AbortSignal) => Promise<void>;
     onCancel: () => void;
     formatError?: (error: unknown) => string;
@@ -71,20 +74,31 @@
   const canReset = $derived(!saving && !isDefaultCrop(cropState));
 
   function updateStageMeasurement(nextSize: number) {
-    if (!Number.isFinite(nextSize) || nextSize <= 0 || Math.abs(nextSize - stageSize) < 0.5) return;
+    if (!Number.isFinite(nextSize) || nextSize <= 0 || nextSize === stageSize) return;
     const prevDiameter = stageSize * CROP_CIRCLE_RATIO;
     const nextDiameter = nextSize * CROP_CIRCLE_RATIO;
     stageSize = nextSize;
     cropState = rescaleCropState(cropState, prevDiameter, nextDiameter, imageDims);
   }
 
+  function restoreOpenerFocus(target: HTMLElement | undefined) {
+    if (!target) return;
+    void tick().then(() => {
+      if (!target.isConnected) return;
+      if (target instanceof HTMLButtonElement && target.disabled) return;
+      if (target.hasAttribute("disabled")) return;
+      target.focus();
+    });
+  }
+
   onMount(() => {
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    opener = returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
     if (dialog && !dialog.open) {
       dialog.showModal();
     }
-    if (stageEl && stageEl.clientWidth > 0) {
-      updateStageMeasurement(stageEl.clientWidth);
+    if (stageEl) {
+      const initialWidth = stageEl.getBoundingClientRect().width || stageEl.clientWidth;
+      if (initialWidth > 0) updateStageMeasurement(initialWidth);
     }
     const observer =
       typeof ResizeObserver !== "undefined" && stageEl
@@ -104,7 +118,7 @@
       scope.abort();
       photo.revoke();
       if (dialog?.open) dialog.close();
-      if (opener?.isConnected) opener.focus();
+      restoreOpenerFocus(opener);
     };
   });
 
@@ -195,19 +209,20 @@
     if (!pair) return;
     const dist = distanceBetween(pair[0], pair[1]);
     const mid = midpointBetween(pair[0], pair[1]);
-    let nextState = cropState;
-    if (prevPinchMidpoint) {
-      nextState = panCrop(nextState, mid.x - prevPinchMidpoint.x, mid.y - prevPinchMidpoint.y, imageDims, cropDiameter);
-    }
-    if (prevPinchDistance && prevPinchDistance > 0 && dist > 0) {
+    if (prevPinchMidpoint && prevPinchDistance && prevPinchDistance > 0 && dist > 0) {
       const rect = event.currentTarget.getBoundingClientRect();
-      const focal: CropPoint = {
-        x: mid.x - (rect.left + rect.width / 2),
-        y: mid.y - (rect.top + rect.height / 2),
-      };
-      nextState = zoomCropAt(nextState, nextState.zoom * (dist / prevPinchDistance), focal, imageDims, cropDiameter);
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      cropState = pinchCrop(
+        cropState,
+        { x: prevPinchMidpoint.x - centerX, y: prevPinchMidpoint.y - centerY },
+        { x: mid.x - centerX, y: mid.y - centerY },
+        prevPinchDistance,
+        dist,
+        imageDims,
+        cropDiameter
+      );
     }
-    cropState = nextState;
     prevPinchDistance = dist;
     prevPinchMidpoint = mid;
   }
@@ -498,7 +513,7 @@
     aspect-ratio: 1;
     overflow: hidden;
     border-radius: var(--r-md);
-    border: 1px solid var(--c-border-strong);
+    box-shadow: 0 0 0 1px var(--c-border-strong);
     background-color: #101522;
     background-image:
       linear-gradient(45deg, rgb(255 255 255 / 0.06) 25%, transparent 25%),

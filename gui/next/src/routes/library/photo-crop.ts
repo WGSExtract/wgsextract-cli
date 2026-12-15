@@ -155,6 +155,42 @@ export function zoomCropAt(
   );
 }
 
+/**
+ * Combine a 2-pointer pinch midpoint shift (`prevMid -> nextMid`, relative to crop center)
+ * with zoom scaling (`nextDistance / prevDistance`) and clamp ONCE at the final zoom.
+ * That avoids prematurely clamping midpoint translation at the previous (smaller) zoom level.
+ */
+export function pinchCrop(
+  state: CropState,
+  prevMid: CropPoint,
+  nextMid: CropPoint,
+  prevDistance: number,
+  nextDistance: number,
+  image: CropImageDimensions,
+  cropDiameter: number
+): CropState {
+  const current = clampCropState(state, image, cropDiameter);
+  const validZoom =
+    Number.isFinite(prevDistance) && Number.isFinite(nextDistance) && prevDistance > 0 && nextDistance > 0;
+  const targetZoom = validZoom
+    ? clamp(current.zoom * (nextDistance / prevDistance), MIN_CROP_ZOOM, MAX_CROP_ZOOM)
+    : current.zoom;
+  const ratio = targetZoom / current.zoom;
+  const pmx = Number.isFinite(prevMid.x) ? prevMid.x : 0;
+  const pmy = Number.isFinite(prevMid.y) ? prevMid.y : 0;
+  const nmx = Number.isFinite(nextMid.x) ? nextMid.x : pmx;
+  const nmy = Number.isFinite(nextMid.y) ? nextMid.y : pmy;
+  return clampCropState(
+    {
+      zoom: targetZoom,
+      offsetX: nmx - (pmx - current.offsetX) * ratio,
+      offsetY: nmy - (pmy - current.offsetY) * ratio,
+    },
+    image,
+    cropDiameter
+  );
+}
+
 /** Preserve the same relative crop when the stage resizes from `fromDiameter` to `toDiameter`. */
 export function rescaleCropState(
   state: CropState,
@@ -218,13 +254,13 @@ export function computeSourceRect(image: CropImageDimensions, cropDiameter: numb
   };
 }
 
-/** Output square pixel dimension, capped at `maxOutputSize` without upscaling low-resolution sources. */
+/** Output square pixel dimension, capped at `maxOutputSize` without upscaling fractional or low-resolution sources. */
 export function computeCropOutputSize(sourceRect: CropSourceRect, maxOutputSize = DEFAULT_CROP_OUTPUT_SIZE): number {
   const sourceSide = Math.min(sourceRect.sw, sourceRect.sh);
   if (!Number.isFinite(sourceSide) || sourceSide <= 0) return 1;
   const cap =
-    Number.isFinite(maxOutputSize) && maxOutputSize > 0 ? Math.round(maxOutputSize) : DEFAULT_CROP_OUTPUT_SIZE;
-  return Math.max(1, Math.min(cap, Math.round(sourceSide)));
+    Number.isFinite(maxOutputSize) && maxOutputSize > 0 ? Math.floor(maxOutputSize) : DEFAULT_CROP_OUTPUT_SIZE;
+  return Math.max(1, Math.min(cap, Math.floor(sourceSide)));
 }
 
 export function isDefaultCrop(state: CropState): boolean {
@@ -241,47 +277,126 @@ export function isLikelySvgFile(file: Pick<File, "name" | "type">): boolean {
   return file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
 }
 
+function bytesMatchAscii(bytes: Uint8Array, offset: number, ascii: string): boolean {
+  if (offset < 0 || offset + ascii.length > bytes.length) return false;
+  for (let i = 0; i < ascii.length; i += 1) {
+    if (bytes[offset + i] !== ascii.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+/** Inspect header bytes to detect GIFs, animated WebPs (VP8X animation flag), and APNGs (acTL before IDAT). */
+export function isAnimatedImageHeader(bytes: Uint8Array, mediaType: string, fileName: string): boolean {
+  if (mediaType === "image/gif" || /\.gif$/i.test(fileName)) return true;
+  if (bytesMatchAscii(bytes, 0, "GIF87a") || bytesMatchAscii(bytes, 0, "GIF89a")) return true;
+  // Animated WebP: RIFF....WEBPVP8X with bit 1 (0x02) set in the feature flags byte at offset 20.
+  if (
+    bytes.length >= 21 &&
+    bytesMatchAscii(bytes, 0, "RIFF") &&
+    bytesMatchAscii(bytes, 8, "WEBPVP8X") &&
+    ((bytes[20] ?? 0) & 0x02) !== 0
+  ) {
+    return true;
+  }
+  // APNG: PNG signature followed by an `acTL` chunk before `IDAT`.
+  if (bytes.length >= 16 && bytes[0] === 0x89 && bytesMatchAscii(bytes, 1, "PNG")) {
+    let offset = 8;
+    while (offset + 8 <= bytes.length) {
+      const length =
+        (((bytes[offset] ?? 0) << 24) |
+          ((bytes[offset + 1] ?? 0) << 16) |
+          ((bytes[offset + 2] ?? 0) << 8) |
+          (bytes[offset + 3] ?? 0)) >>>
+        0;
+      if (bytesMatchAscii(bytes, offset + 4, "acTL")) return true;
+      if (bytesMatchAscii(bytes, offset + 4, "IDAT") || bytesMatchAscii(bytes, offset + 4, "IEND")) break;
+      offset += 12 + length;
+    }
+  }
+  return false;
+}
+
+function loadImageUrl(objectUrl: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null);
+    img.onerror = () => resolve(null);
+    img.src = objectUrl;
+  });
+}
+
+async function freezeFirstFrame(
+  img: HTMLImageElement
+): Promise<{ readonly image: HTMLImageElement; readonly objectUrl: string } | null> {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0);
+  const blob = await exportCanvasBlob(canvas, "image/png");
+  if (!blob || blob.size === 0) return null;
+  const frozenUrl = URL.createObjectURL(blob);
+  const frozenImg = await loadImageUrl(frozenUrl);
+  if (!frozenImg) {
+    URL.revokeObjectURL(frozenUrl);
+    return null;
+  }
+  return { image: frozenImg, objectUrl: frozenUrl };
+}
+
 /**
  * Decode a local image `Blob` into an `HTMLImageElement` backed by an object URL.
- * Returns `null` (and revokes the URL immediately) when the browser cannot decode the format (e.g. HEIC on Linux).
+ * Animated formats (GIF, animated WebP, APNG) are frozen to their first frame so the preview matches canvas export.
+ * Returns `null` (and revokes any created URL immediately) when the browser cannot decode the format (e.g. HEIC on Linux).
  */
-export function decodePhotoForCrop(blob: Blob, fileName: string): Promise<DecodedCropPhoto | null> {
+export async function decodePhotoForCrop(blob: Blob, fileName: string): Promise<DecodedCropPhoto | null> {
   if (typeof Image === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
-    return Promise.resolve(null);
+    return null;
   }
-  const objectUrl = URL.createObjectURL(blob);
+  let animated = blob.type === "image/gif" || /\.gif$/i.test(fileName);
+  if (!animated && typeof blob.slice === "function") {
+    try {
+      const header = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
+      animated = isAnimatedImageHeader(header, blob.type, fileName);
+    } catch {
+      // Ignore header inspection failures and proceed with normal decode.
+    }
+  }
+
+  let objectUrl = URL.createObjectURL(blob);
+  let img = await loadImageUrl(objectUrl);
+  if (!img) {
+    URL.revokeObjectURL(objectUrl);
+    return null;
+  }
+
+  if (animated) {
+    const frozen = await freezeFirstFrame(img);
+    if (frozen) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = frozen.objectUrl;
+      img = frozen.image;
+    }
+  }
+
   let revoked = false;
   const revoke = () => {
     if (revoked) return;
     revoked = true;
     URL.revokeObjectURL(objectUrl);
   };
-
-  return new Promise<DecodedCropPhoto | null>((resolve) => {
-    const img = new Image();
-    img.decoding = "async";
-    const fail = () => {
-      revoke();
-      resolve(null);
-    };
-    img.onload = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        resolve({
-          image: img,
-          objectUrl,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-          sourceType: blob.type,
-          fileName,
-          revoke,
-        });
-      } else {
-        fail();
-      }
-    };
-    img.onerror = fail;
-    img.src = objectUrl;
-  });
+  return {
+    image: img,
+    objectUrl,
+    width: img.naturalWidth,
+    height: img.naturalHeight,
+    sourceType: blob.type,
+    fileName,
+    revoke,
+  };
 }
 
 function canvasHasTransparency(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {

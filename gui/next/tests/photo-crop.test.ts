@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createLinkedTimeoutSignal } from "../src/person-photo.ts";
 import {
   clampCropState,
   computeCropOutputSize,
@@ -9,12 +10,14 @@ import {
   croppedFileName,
   DEFAULT_CROP_OUTPUT_SIZE,
   INITIAL_CROP_STATE,
+  isAnimatedImageHeader,
   isDefaultCrop,
   isLikelySvgFile,
   MAX_CROP_ZOOM,
   maxPanOffsets,
   MIN_CROP_ZOOM,
   panCrop,
+  pinchCrop,
   rescaleCropState,
   zoomCropAt,
   type CropImageDimensions,
@@ -185,11 +188,59 @@ test("#2732: rescaleCropState preserves the exact source crop when the stage res
   assertNear(after.sh, before.sh, 1e-6);
 });
 
-test("#2732: output size, filenames, default state, and SVG detection behave cleanly", () => {
+test("#2732: pinchCrop combines midpoint pan + zoom before clamping once at final zoom, and supports continued 1-finger drag", () => {
+  const square: CropImageDimensions = { width: 1000, height: 1000 };
+  const cropDiameter = 200;
+
+  // Starting at 1x on a square image, maxPanOffsets is (0, 0).
+  // Pinching out to 2x while translating midpoint by (+30, -20) must preserve the midpoint shift
+  // instead of clamping translation to (0, 0) at 1x before zooming.
+  const prevMid = { x: 20, y: 10 };
+  const nextMid = { x: 50, y: -10 };
+  const pinched = pinchCrop(INITIAL_CROP_STATE, prevMid, nextMid, 100, 200, square, cropDiameter);
+  assertNear(pinched.zoom, 2, 1e-6);
+  // Expected: nextMid - (prevMid - 0) * 2 = (50 - 40, -10 - 20) = (10, -30), well inside +-100 at 2x.
+  assertNear(pinched.offsetX, 10, 1e-6);
+  assertNear(pinched.offsetY, -30, 1e-6);
+
+  // Verify the exact source pixel under prevMid at 1x moved directly under nextMid at 2x.
+  const scale1 = coverScale(square, cropDiameter) * 1;
+  const scale2 = coverScale(square, cropDiameter) * pinched.zoom;
+  assertNear(
+    square.width / 2 + (nextMid.x - pinched.offsetX) / scale2,
+    square.width / 2 + (prevMid.x - INITIAL_CROP_STATE.offsetX) / scale1,
+    1e-6
+  );
+  assertNear(
+    square.height / 2 + (nextMid.y - pinched.offsetY) / scale2,
+    square.height / 2 + (prevMid.y - INITIAL_CROP_STATE.offsetY) / scale1,
+    1e-6
+  );
+
+  // After lifting one finger, continuing with a 1-finger drag pans smoothly from the pinched state.
+  const dragged = panCrop(pinched, 25, -15, square, cropDiameter);
+  assertNear(dragged.zoom, 2, 1e-6);
+  assertNear(dragged.offsetX, 35, 1e-6);
+  assertNear(dragged.offsetY, -45, 1e-6);
+
+  // Extreme pinch + translation still clamps cleanly at final zoom without exposing gaps.
+  const extreme = pinchCrop(INITIAL_CROP_STATE, { x: 0, y: 0 }, { x: 500, y: -500 }, 50, 100, square, cropDiameter);
+  assertNear(extreme.zoom, 2, 1e-6);
+  assertNear(extreme.offsetX, 100, 1e-6);
+  assertNear(extreme.offsetY, -100, 1e-6);
+});
+
+test("#2732: output size floors fractional source sizes (7px at 4x -> 1px), and detects animated headers", () => {
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 1600, sh: 1600 }), DEFAULT_CROP_OUTPUT_SIZE);
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 320, sh: 320 }), 320);
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 48, sh: 48 }), 48);
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 1200, sh: 1200 }, 256), 256);
+
+  // 7x7 image zoomed 4x -> sourceSide = 1.75 -> floored to 1 (never upscaled to 2).
+  const tinyRect = computeSourceRect({ width: 7, height: 7 }, 268.8, { zoom: 4, offsetX: 0, offsetY: 0 });
+  assertNear(tinyRect.sw, 1.75, 1e-6);
+  assert.equal(computeCropOutputSize(tinyRect), 1);
+  assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 3.9, sh: 3.9 }), 3);
 
   assert.equal(isDefaultCrop(INITIAL_CROP_STATE), true);
   assert.equal(isDefaultCrop({ zoom: 1.1, offsetX: 0, offsetY: 0 }), false);
@@ -202,4 +253,48 @@ test("#2732: output size, filenames, default state, and SVG detection behave cle
   assert.equal(isLikelySvgFile({ name: "vector.svg", type: "" }), true);
   assert.equal(isLikelySvgFile({ name: "photo.png", type: "image/svg+xml" }), true);
   assert.equal(isLikelySvgFile({ name: "photo.png", type: "image/png" }), false);
+
+  // Animated header detection: GIF, animated WebP (VP8X + 0x02), APNG (acTL before IDAT), vs static PNG/WebP/JPEG.
+  assert.equal(isAnimatedImageHeader(new Uint8Array(), "image/gif", "anim.gif"), true);
+  assert.equal(isAnimatedImageHeader(new TextEncoder().encode("GIF89a"), "", "anim.bin"), true);
+  const animWebp = new Uint8Array(24);
+  animWebp.set(new TextEncoder().encode("RIFF"), 0);
+  animWebp.set(new TextEncoder().encode("WEBPVP8X"), 8);
+  animWebp[20] = 0x02;
+  assert.equal(isAnimatedImageHeader(animWebp, "image/webp", "anim.webp"), true);
+  animWebp[20] = 0x10; // alpha only, not animated
+  assert.equal(isAnimatedImageHeader(animWebp, "image/webp", "static.webp"), false);
+  const apng = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x61, 0x63, 0x54, 0x4c,
+  ]);
+  assert.equal(isAnimatedImageHeader(apng, "image/png", "anim.png"), true);
+  const staticPng = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x04, 0x49, 0x44, 0x41, 0x54,
+  ]);
+  assert.equal(isAnimatedImageHeader(staticPng, "image/png", "static.png"), false);
+});
+
+test("#2732: createLinkedTimeoutSignal forwards caller abort even when AbortSignal.any is unavailable", (t) => {
+  const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
+  t.after(() => {
+    if (originalAny) Object.defineProperty(AbortSignal, "any", originalAny);
+  });
+
+  const parent = new AbortController();
+  const linked = createLinkedTimeoutSignal(parent.signal, 30_000);
+  assert.equal(linked.signal.aborted, false);
+  const reason = new Error("dialog closed");
+  parent.abort(reason);
+  assert.equal(linked.signal.aborted, true);
+  assert.equal(linked.signal.reason, reason);
+  linked.cleanup();
+
+  // Already-aborted parent aborts immediately without leaking a timer.
+  const preAborted = new AbortController();
+  preAborted.abort("already-stopped");
+  const linkedPre = createLinkedTimeoutSignal(preAborted.signal, 30_000);
+  assert.equal(linkedPre.signal.aborted, true);
+  assert.equal(linkedPre.signal.reason, "already-stopped");
+  linkedPre.cleanup();
 });

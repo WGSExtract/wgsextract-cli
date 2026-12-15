@@ -6,6 +6,27 @@ import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const adaId = "a".repeat(32);
+const graceId = "b".repeat(32);
+
+/** Minimal valid 2-frame animated 1x1 GIF89a (frame 1 red, frame 2 blue). */
+const animatedTwoFrameGif = Buffer.from([
+  // Header: GIF89a
+  0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+  // Logical Screen Descriptor: 1x1, GCT with 2 entries
+  0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
+  // Global Color Table: index 0 = red (225,40,40), index 1 = blue (35,95,225)
+  0xe1, 0x28, 0x28, 0x23, 0x5f, 0xe1,
+  // NETSCAPE2.0 looping extension
+  0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00,
+  // Frame 1 GCE (delay 20ms) + Image Descriptor (1x1 color 0 = red)
+  0x21, 0xf9, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+  0x02, 0x44, 0x01, 0x00,
+  // Frame 2 GCE (delay 20ms) + Image Descriptor (1x1 color 1 = blue)
+  0x21, 0xf9, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+  0x02, 0x4c, 0x01, 0x00,
+  // Trailer
+  0x3b,
+]);
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -132,6 +153,8 @@ test(
     const [url, browser] = await Promise.all([startPreview(t), openBrowser(t)]);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     let page;
+    let delayedAdjustGet = null;
+    let delayedAdjustStarted = null;
     try {
       let currentAvatar = null;
       let currentPhotoBytes = null;
@@ -142,9 +165,11 @@ test(
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
         const created = new Set();
+        let createCount = 0;
         const origCreate = URL.createObjectURL.bind(URL);
         const origRevoke = URL.revokeObjectURL.bind(URL);
         URL.createObjectURL = (obj) => {
+          createCount += 1;
           const out = origCreate(obj);
           created.add(out);
           return out;
@@ -154,6 +179,7 @@ test(
           return origRevoke(u);
         };
         globalThis.__ACTIVE_BLOB_URLS__ = () => [...created];
+        globalThis.__BLOB_CREATE_COUNT__ = () => createCount;
       });
       await page.route("**/api/next/settings", (route) =>
         route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
@@ -173,6 +199,12 @@ test(
                 ...(currentAvatar ? { avatar: currentAvatar } : {}),
                 files: [],
               },
+              {
+                id: graceId,
+                name: "Grace Hopper",
+                folder: "My Genomes/Grace",
+                files: [],
+              },
             ],
             unassigned: [],
             unlisted: [],
@@ -186,16 +218,27 @@ test(
             await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "No photo" } } });
             return;
           }
-          fetchedSizes.push(new URL(route.request().url()).searchParams.get("size") ?? "full");
-          await route.fulfill({
-            status: 200,
-            headers: {
-              "content-type": currentAvatar.media_type,
-              "x-content-type-options": "nosniff",
-              etag: `"${currentAvatar.etag}"`,
-            },
-            body: currentPhotoBytes,
-          });
+          const sizeParam = new URL(route.request().url()).searchParams.get("size") ?? "full";
+          fetchedSizes.push(sizeParam);
+          if (sizeParam === "full" && delayedAdjustGet) {
+            const gate = delayedAdjustGet;
+            const started = delayedAdjustStarted;
+            delayedAdjustGet = null;
+            delayedAdjustStarted = null;
+            started?.resolve();
+            await gate.promise;
+          }
+          await route
+            .fulfill({
+              status: 200,
+              headers: {
+                "content-type": currentAvatar.media_type,
+                "x-content-type-options": "nosniff",
+                etag: `"${currentAvatar.etag}"`,
+              },
+              body: currentPhotoBytes,
+            })
+            .catch(() => undefined);
           return;
         }
         if (method === "POST") {
@@ -226,6 +269,30 @@ test(
       const dialog = page.locator("dialog.photo-crop-dialog");
       const stage = dialog.locator(".crop-stage");
       const zoomSlider = dialog.getByLabel("Zoom", { exact: true });
+
+      // 0. Oversized (> 20 MiB) photo selection fails immediately without creating a blob URL, decoding, or POSTing.
+      const blobCreatesBeforeOversized = await page.evaluate(() => globalThis.__BLOB_CREATE_COUNT__());
+      await page.evaluate(() => {
+        const input = document.querySelector("header.person-heading input[type=file]");
+        const dt = new globalThis.DataTransfer();
+        dt.items.add(
+          new globalThis.File([new Uint8Array(20 * 1024 * 1024 + 1)], "oversized.png", { type: "image/png" })
+        );
+        input.files = dt.files;
+        input.dispatchEvent(new globalThis.Event("change", { bubbles: true }));
+      });
+      await page.locator("header.person-heading .person-photo-error[role=alert]").waitFor();
+      assert.match(
+        (await page.locator("header.person-heading .person-photo-error[role=alert]").textContent()) ?? "",
+        /20 MB/
+      );
+      assert.equal(await dialog.count(), 0, "oversized file must not open the crop dialog");
+      assert.equal(uploads.length, 0, "oversized file must not send POST");
+      assert.equal(
+        await page.evaluate(() => globalThis.__BLOB_CREATE_COUNT__()),
+        blobCreatesBeforeOversized,
+        "oversized file must not create a preview blob URL"
+      );
 
       // 1. Choosing a rectangular PNG opens the circular crop editor dialog without uploading yet.
       await fileInput.setInputFiles({ name: "wide.png", mimeType: "image/png", buffer: widePng });
@@ -298,20 +365,50 @@ test(
       await page.locator("header.person-heading img.avatar-img.ready").waitFor();
       const adjustButton = page.getByRole("button", { name: "Adjust photo" });
       await adjustButton.waitFor();
+
+      // 4a. Delayed-GET regression: navigating A -> B -> A while Adjust photo GET is in-flight must NOT reopen a stale dialog.
+      const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
+      const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
+      const adjustGate = Promise.withResolvers();
+      const adjustStarted = Promise.withResolvers();
+      delayedAdjustGet = adjustGate;
+      delayedAdjustStarted = adjustStarted;
+      await adjustButton.click();
+      await adjustStarted.promise;
+      await sidebarGrace.click();
+      await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
+      await sidebarAda.click();
+      await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+      adjustGate.resolve();
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)))
+      );
+      assert.equal(await dialog.count(), 0, "stale delayed Adjust photo GET after A->B->A must not open crop dialog");
+
+      // 4b. Clicking Adjust photo and cancelling restores focus back to the Adjust photo trigger button.
+      await adjustButton.waitFor();
       await adjustButton.click();
       await dialog.waitFor({ state: "visible" });
       assert.ok(fetchedSizes.includes("full"), "Adjust photo fetches full-resolution avatar blob");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Adjust photo");
 
-      // Zoom in with mouse wheel and + button, then pan with keyboard arrow keys and save.
+      // 4c. Re-open Adjust photo, zoom with mouse wheel (waiting for readout/slider update) and +, pan with keyboard, then save.
+      await adjustButton.click();
+      await dialog.waitFor({ state: "visible" });
       const recropBox = await stage.boundingBox();
       assert.ok(recropBox, "re-crop stage must have a bounding box");
       await page.mouse.move(recropBox.x + recropBox.width / 2, recropBox.y + recropBox.height / 2);
       await page.mouse.wheel(0, -160);
-      assert.notEqual(
-        (await dialog.locator(".crop-zoom-readout").textContent())?.trim(),
-        "1.0×",
-        "mouse wheel zooms the crop stage"
-      );
+      await page.waitForFunction(() => {
+        const readout = document.querySelector("dialog.photo-crop-dialog .crop-zoom-readout");
+        const slider = document.querySelector("dialog.photo-crop-dialog .crop-zoom-slider");
+        return (
+          readout !== null && readout.textContent?.trim() !== "1.0×" && slider !== null && Number(slider.value) > 1
+        );
+      });
       await dialog.getByRole("button", { name: "Zoom in" }).click();
       await stage.focus();
       await page.keyboard.press("Shift+ArrowLeft");
@@ -319,21 +416,42 @@ test(
       await dialog.waitFor({ state: "hidden" });
       assert.equal(uploads.length, 2, "re-cropping existing avatar uploads a new cropped photo");
 
-      // 5. Transparent PNG preserves PNG alpha output instead of flattening to JPEG.
+      // 5. Animated GIF freezes to its first frame (red) for both preview and exported crop.
+      await fileInput.setInputFiles({ name: "animated.gif", mimeType: "image/gif", buffer: animatedTwoFrameGif });
+      await dialog.waitFor({ state: "visible" });
+      const gifPreviewUrl = await dialog.locator("img.crop-image").getAttribute("src");
+      assert.ok(gifPreviewUrl?.startsWith("blob:"), "frozen GIF preview uses blob URL");
+      const previewBlobType = await page.evaluate(
+        async (u) => (await fetch(u)).blob().then((b) => b.type),
+        gifPreviewUrl
+      );
+      assert.equal(previewBlobType, "image/png", "animated GIF preview is frozen to static PNG first frame");
+      await dialog.getByRole("button", { name: "Save photo" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(uploads.length, 3);
+      const gifStats = await decodeImageStats(page, uploads[2].bytes, uploads[2].contentType);
+      assert.ok(
+        gifStats.centerRgb[0] > 180 && gifStats.centerRgb[2] < 90,
+        `expected frozen first-frame red pixel, got rgb(${gifStats.centerRgb.join(", ")})`
+      );
+
+      // 6. Transparent PNG preserves PNG alpha output instead of flattening to JPEG.
       await fileInput.setInputFiles({ name: "alpha.png", mimeType: "image/png", buffer: transparentPng(120) });
       await dialog.waitFor({ state: "visible" });
       await dialog.getByRole("button", { name: "Save photo" }).click();
       await dialog.waitFor({ state: "hidden" });
-      assert.equal(uploads.length, 3);
-      assert.equal(uploads[2].contentType, "image/png", "transparent PNG stays image/png");
+      assert.equal(uploads.length, 4);
+      assert.equal(uploads[3].contentType, "image/png", "transparent PNG stays image/png");
 
-      // 6. Undecodable HEIC falls back cleanly to direct upload without opening the crop dialog.
+      // 7. Undecodable HEIC falls back cleanly to direct upload without opening the crop dialog.
       await fileInput.setInputFiles({ name: "iphone.heic", mimeType: "image/heic", buffer: fakeHeic });
       await page.locator("header.person-heading .person-photo-note").waitFor();
       assert.equal(await dialog.count(), 0, "undecodable HEIC must bypass the crop dialog");
-      assert.equal(uploads.length, 4, "HEIC fallback uploads directly");
-      assert.equal(Buffer.compare(uploads[3].bytes, fakeHeic), 0, "HEIC fallback sends original bytes unmodified");
+      assert.equal(uploads.length, 5, "HEIC fallback uploads directly");
+      assert.equal(Buffer.compare(uploads[4].bytes, fakeHeic), 0, "HEIC fallback sends original bytes unmodified");
     } finally {
+      delayedAdjustGet?.resolve();
+      delayedAdjustStarted?.resolve();
       if (page && !page.isClosed()) await page.close();
       await context.close();
     }
