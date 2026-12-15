@@ -19,7 +19,6 @@ import pytest
 
 from tests.ancestry_helpers import build, reads_bam
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_ybrowse import mini_snapshot
@@ -61,7 +60,6 @@ def _fast_probes(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
-    install_fast_htslib_queries(monkeypatch)
 
 
 @pytest.fixture(scope="module")

@@ -16,7 +16,6 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_cli import run_cli_in_process
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
@@ -50,17 +49,17 @@ _PYSAM_FAIDX_LOCK = threading.Lock()
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
-def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> Any | None:
     """Serve exact 3-arg ``samtools faidx <fasta>`` indexing calls via pysam."""
     if _pysam is None:
-        return
+        return None
     configured = get_tool_path("samtools")
     if not configured or not cacheable_tool(configured):
-        return
+        return None
     try:
         samtools_expected = Path(configured).resolve()
     except OSError:
-        return
+        return None
     prev_spawn = process_registry.ProcessRegistry.spawn
 
     def _spawn(
@@ -79,22 +78,15 @@ def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> None:
             env = kwargs.get("env")
             same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
             compatible_stdin = stdin in (None, subprocess.DEVNULL)
-            if env is None:
-                path_env: str | None = None
-                env_ok = True
-            elif isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
-                path_env = env["PATH"]
-                env_ok = True
-            else:
-                path_env = None
-                env_ok = False
             if (
                 same_cwd
                 and compatible_stdin
-                and env_ok
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
                 and sub == "faidx"
                 and isinstance(target_arg, (str, os.PathLike))
             ):
+                path_env = env["PATH"]
                 target = str(target_arg)
                 if target and not target.startswith("-"):
                     try:
@@ -146,15 +138,19 @@ def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> None:
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
 
 
 @pytest.fixture(autouse=True)
 def _fast_dfasta_tools(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    install_session_probe_cache(monkeypatch, tmp_path_factory)
-    install_fast_htslib_queries(monkeypatch)
-    _install_fast_samtools_faidx(monkeypatch)
+    hook = _install_fast_samtools_faidx(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
 
 
 def _run_cli(*args: str) -> None:

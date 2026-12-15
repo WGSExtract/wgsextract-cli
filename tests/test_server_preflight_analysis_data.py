@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import pytest
 
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
@@ -48,7 +47,6 @@ def _fast_analysis_data_probes(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
-    install_fast_htslib_queries(monkeypatch)
 
 
 def _indexed_bam(
