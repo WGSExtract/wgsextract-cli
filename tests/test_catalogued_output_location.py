@@ -50,9 +50,11 @@ def _remove_tree(path: Path) -> None:
 
 def _clear_dir(directory: Path) -> None:
     """Remove all entries inside a shared output directory without suppressing errors."""
-    if not directory.is_dir():
+    try:
+        entries = list(directory.iterdir())
+    except FileNotFoundError:
         return
-    for item in directory.iterdir():
+    for item in entries:
         if item.is_dir() and not item.is_symlink():
             _remove_tree(item)
         else:
