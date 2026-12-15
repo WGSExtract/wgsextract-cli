@@ -57,6 +57,7 @@ async function openCard(source: Promise<ResultCard>, labels: Labels, bundle: Bun
 }
 
 export function closeResultCard() {
+    request += 1;
     open?.close();
 }
 

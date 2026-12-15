@@ -32,6 +32,7 @@ export function showNetworkConsent(onChoice: (acceptedHere: boolean) => void) {
     async function choose(consent: "accepted" | "deferred") {
         if (saving) return;
         saving = true;
+        settingsGeneration += 1;
         dialog.setAttribute("aria-busy", "true");
         buttons.forEach((button) => { button.disabled = true; });
         let recordedChoice: boolean;
@@ -96,14 +97,16 @@ export async function confirmSetupDownload(signal: AbortSignal) {
 
 let savingSettings = false;
 let settingsVisible = false;
-export async function fetchNetworkSettings() {
-    return api<NetworkSettings>("/api/network-settings");
+let settingsGeneration = 0;
+export async function fetchNetworkSettings(signal?: AbortSignal) {
+    return api<NetworkSettings>("/api/network-settings", signal ? { signal } : {});
 }
 
 async function refreshConnectionCost() {
     const previous = state.networkSettings;
+    const generation = ++settingsGeneration;
     const fresh = await fetchNetworkSettings().catch(() => undefined);
-    if (!fresh || savingSettings || state.networkSettings !== previous) return;
+    if (!fresh || savingSettings || generation !== settingsGeneration || state.networkSettings !== previous) return;
     if (fresh.detectedCost !== previous.detectedCost || fresh.mode !== previous.mode || fresh.consent !== previous.consent ||
         fresh.allowUpdateChecks !== previous.allowUpdateChecks) {
         state.networkSettings = fresh;
@@ -140,6 +143,7 @@ export function bindNetworkSettings(root: HTMLElement) {
         const key = input.dataset.networkSetting;
         if (key !== "mode" && key !== "allowUpdateChecks") return;
         savingSettings = true;
+        settingsGeneration += 1;
         syncNetworkSettingsControls(root);
         const value = input instanceof HTMLInputElement ? input.checked : input.value;
         try {

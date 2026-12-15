@@ -165,9 +165,11 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}) {
 }
 
 async function runUpdateCheck(options: UpdateCheckOptions) {
+    if (state.update.status === "downloading" || state.update.status === "installing") return;
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
     if (!freshSettings || (options.requireEnabled && !freshSettings.allowUpdateChecks)
         || !networkAllowed(freshSettings, options.activity ?? "external")) return;
+    if (state.update.status === "downloading" || state.update.status === "installing") return;
     const tauri = tauriAPI();
     if (!tauri) {
         state.update.supported = false;
@@ -237,12 +239,15 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
 
 export async function downloadUpdate(acceptedBy = "user") {
     const activity = acceptedBy === "auto" ? "startup-download" : "external";
-    if (state.update.updateRid == null || state.update.bytesRid != null || state.update.status === "downloading") return;
+    const requestedRid = state.update.updateRid;
+    if (requestedRid == null || state.update.bytesRid != null
+        || ["checking", "downloading", "installing"].includes(state.update.status)) return;
     // The connection can change while the update check (or auto-install delay) runs.
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
     if (!freshSettings || !networkAllowed(freshSettings, activity)) return;
     const tauri = tauriAPI();
-    if (!tauri || state.update.updateRid == null || state.update.status === "downloading") {
+    if (!tauri || state.update.updateRid !== requestedRid
+        || ["checking", "downloading", "installing"].includes(state.update.status)) {
         return;
     }
     // If a previous download already completed, skip re-downloading to avoid
@@ -259,14 +264,20 @@ export async function downloadUpdate(acceptedBy = "user") {
     scheduleRender();
     try {
         const result = await tauri.core.invoke<UpdateDownloadResponse>("gfc_update_download", {
-            updateRid: state.update.updateRid,
+            updateRid: requestedRid,
             acceptedBy,
         });
+        if (state.update.updateRid !== requestedRid) {
+            return;
+        }
         state.update.bytesRid = result.bytesRid;
         state.update.status = "downloaded";
         state.update.percent = 100;
         return true;
     } catch (error) {
+        if (state.update.updateRid !== requestedRid) {
+            return;
+        }
         state.update.status = "error";
         state.update.failure = "download";
         state.update.errorDetail = updateErrorDetail(error);
@@ -278,7 +289,9 @@ export async function downloadUpdate(acceptedBy = "user") {
 
 export async function installUpdate() {
     const tauri = tauriAPI();
-    if (!tauri || state.update.status === "installing" || state.update.updateRid == null || state.update.bytesRid == null) {
+    const { updateRid, bytesRid } = state.update;
+    if (!tauri || ["checking", "downloading", "installing"].includes(state.update.status)
+        || updateRid == null || bytesRid == null) {
         return;
     }
     state.update.status = "installing";
@@ -288,11 +301,17 @@ export async function installUpdate() {
     try {
         const stoppingSetup = stopRunningSetup();
         if (stoppingSetup) await stoppingSetup;
+        if (state.update.updateRid !== updateRid || state.update.bytesRid !== bytesRid) {
+            return;
+        }
         await tauri.core.invoke("gfc_update_install", {
-            updateRid: state.update.updateRid,
-            bytesRid: state.update.bytesRid,
+            updateRid,
+            bytesRid,
         });
     } catch (error) {
+        if (state.update.updateRid !== updateRid || state.update.bytesRid !== bytesRid) {
+            return;
+        }
         state.update.status = "error";
         state.update.failure = "install";
         state.update.errorDetail = updateErrorDetail(error);
