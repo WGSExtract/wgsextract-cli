@@ -7,12 +7,17 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.chromosomes import chromosome_aliases, match_chromosome_name
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.working_copies import (
+    min_max_regions,
+    working_alignment_slice,
+)
 
 from .counter import TractReads, collect
 from .panel import Marker, Tract, markers, provenance, tracts
@@ -271,11 +276,35 @@ def read_alignments(
         encoding="utf-8",
         newline="\n",
     )
-    command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
-    if reference and path.suffix.lower() == ".cram":
-        command += ["-T", str(reference)]
-    command.append(str(path))
-    out = run_command(command, capture_output=True).stdout
+    slice_regions = (
+        min_max_regions(
+            [
+                *((contig, s + 1) for s, _ in rows),
+                *((contig, e) for _, e in rows),
+            ],
+            padding=1000,
+        )
+        if rows
+        else [contig]
+    )
+    with ExitStack() as copies:
+        reads_path = Path(
+            working_alignment_slice(
+                copies,
+                str(path),
+                slice_regions,
+                reference=str(reference) if reference else None,
+                access="sampled",
+                scope_fraction=0.02,
+                disk=[(str(work), 16 * 1024 * 1024)],
+                indexed=True,
+            )
+        )
+        command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
+        if reference and reads_path.suffix.lower() == ".cram":
+            command += ["-T", str(reference)]
+        command.append(str(reads_path))
+        out = run_command(command, capture_output=True).stdout
     reads = []
     for line in out.splitlines():
         fields = line.split("\t", 10)
