@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import atexit
-import importlib
 import json
 import os
-import py_compile
 import shutil
 import signal
 import subprocess
@@ -19,7 +17,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import ci_bugfix_gui, ci_bugfix_red_green
+from scripts import ci_bugfix_gui
 from scripts.ci_bugfix_red_green import (
     DEFAULT_TIMEOUT_SECONDS,
     plan_changed_tests,
@@ -136,6 +134,8 @@ def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) ->
 def test_2290_run_pytest_parallel_selection_and_fallbacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import importlib
+
     tree = tmp_path / "tree"
     tree.mkdir()
     commands: list[list[str]] = []
@@ -2189,19 +2189,15 @@ def test_2290_fixture_repo_skipped_tests_on_runner_fail(
     )
 
 
-def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in (
+def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for _k in (
         "PYTEST_XDIST_WORKER",
         "PYTEST_XDIST_WORKER_COUNT",
         "PYTEST_XDIST_TESTRUNUID",
     ):
-        monkeypatch.delenv(key, raising=False)
-
-
-def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     # Subcase A: 5 distinct files with 1 collection error + 1 assertion red -> red-green via xdist.
@@ -2300,7 +2296,14 @@ def test_2290_fixture_repo_parallel_multi_file_red_green_and_collection(
 def test_2290_fixture_repo_parallel_falls_back_to_serial_without_xdist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+    import importlib
+
+    for _k in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
     orig_import_module = importlib.import_module
@@ -2354,7 +2357,12 @@ def test_2290_fixture_repo_parallel_falls_back_to_serial_without_xdist(
 def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+    for _k in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
@@ -2475,7 +2483,12 @@ def test_2290_fixture_repo_parallel_crashed_parent_worker_is_parent_error(
 def test_2290_fixture_repo_parallel_respects_pytest_addopts_and_repo_addopts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+    for _k in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
     def build_serial_assert_files() -> dict[str, str | None]:
@@ -2571,7 +2584,12 @@ def test_2290_fixture_repo_parallel_respects_pytest_addopts_and_repo_addopts(
 def test_2290_fixture_repo_parallel_broken_xdist_autoload_falls_back_with_no_xdist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+    for _k in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
@@ -2624,6 +2642,8 @@ def test_2290_fixture_repo_parallel_broken_xdist_autoload_falls_back_with_no_xdi
     assert _worktree_count(repo) == 1
 
     # Path B: failed _python_has_xdist probe ALSO disables xdist autoload with -p no:xdist.
+    import importlib
+
     orig_import_module = importlib.import_module
     monkeypatch.setattr(
         importlib,
@@ -2652,7 +2672,12 @@ def test_2290_fixture_repo_parallel_broken_xdist_autoload_falls_back_with_no_xdi
 def test_2290_fixture_repo_parallel_collection_mismatch_falls_back_to_serial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _clear_outer_xdist_env(monkeypatch)
+    for _k in (
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+    ):
+        monkeypatch.delenv(_k, raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 2)
 
@@ -3263,6 +3288,7 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+
     # Mirror CI's --basetemp=out/pytest-tmp layout: an ancestor checkout with its
     # own pyproject.toml and shadowing sources sits above the fixture repo.
     outer = tmp_path / "outer-checkout"
@@ -3337,6 +3363,8 @@ def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
 def test_2709_verify_red_green_ignores_stale_same_size_pyc_without_mutating_tree(
     tmp_path: Path,
 ) -> None:
+    import py_compile
+
     repo, _ = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
@@ -3419,6 +3447,7 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+
     tree = tmp_path / "tree"
     _write_files(tree, {"tests/test_sample.py": "def test_sample():\n    pass\n"})
     junit_xml = (
@@ -3519,6 +3548,8 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
 def test_2709_pytest_config_path_matches_pytest_precedence_and_table_checks(
     tmp_path: Path,
 ) -> None:
+    from scripts import ci_bugfix_red_green
+
     config_path_fn = getattr(ci_bugfix_red_green, "_pytest_config_path", None)
     assert config_path_fn is not None
     basetemp = tmp_path / "bt" / "run"
