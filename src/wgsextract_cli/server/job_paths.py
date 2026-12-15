@@ -93,6 +93,33 @@ ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
     "lineage/y-str": "ancestry",
 }
 
+
+def auto_isolated_outdir_root(
+    op_name: str, orig_job_id: str, outdir: str
+) -> tuple[Path, str] | None:
+    """If ``outdir`` is the server-generated ``<root>/<prefix>-<orig_job_id>``
+    directory for ``op_name``, return ``(root, prefix)``; otherwise ``None``."""
+    if not orig_job_id or not outdir:
+        return None
+    prefixes = {
+        "batch",
+        *(
+            p
+            for p in (
+                _GUIDED_RUN_PREFIXES.get(op_name),
+                ALWAYS_ISOLATED_RUN_PREFIXES.get(op_name),
+            )
+            if p
+        ),
+    }
+    path = Path(outdir)
+    name = path.name
+    for prefix in prefixes:
+        if name == f"{prefix}-{orig_job_id}" and path.parent != path:
+            return path.parent, prefix
+    return None
+
+
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
 # Main data inputs, not reference assets, output paths, or auxiliary options.

@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -36,42 +34,6 @@ var allowedOriginSurfaces = map[string]struct{}{
 	"guided":     {},
 	"references": {},
 	"batch":      {},
-}
-
-// Operations that write fixed (non-sample-stemmed) report filenames inside outdir
-// or produce per-person saved report artifacts verified by /v1/jobs?source=... .
-// Matches ALWAYS_ISOLATED_RUN_PREFIXES in src/wgsextract_cli/server/job_paths.py.
-var alwaysIsolatedRunOps = map[string]struct{}{
-	"ancestry/admixture":  {},
-	"ancestry/relate":     {},
-	"extract/hirisplex-s": {},
-	"lineage/y":           {},
-	"lineage/mt":          {},
-	"lineage/y-str":       {},
-}
-
-func needsPreGeneratedJobID(opName string, origin *jobs.JobOrigin) bool {
-	if _, ok := alwaysIsolatedRunOps[opName]; ok {
-		return true
-	}
-	if origin != nil {
-		switch origin.Surface {
-		case "guided", "batch", "person":
-			return true
-		}
-	}
-	return false
-}
-
-func generateUUIDv4() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
 var configuredDataRootKeys = []struct {
@@ -584,6 +546,14 @@ func (s *Server) handleNativeV1Estimate(
 		writeJobsError(w, err, true)
 		return
 	}
+	if estJobID == "" && jobs.NeedsPreGeneratedJobID(opName, estOrigin) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, true)
+			return
+		}
+		estJobID = genID
+	}
 
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	est, err := preflight.Estimate(r.Context(), jobs.EstimateRequest{
@@ -699,8 +669,8 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}()
 
-	if jobID == "" && needsPreGeneratedJobID(opName, origin) {
-		genID, gerr := generateUUIDv4()
+	if jobID == "" && jobs.NeedsPreGeneratedJobID(opName, origin) {
+		genID, gerr := jobs.GenerateUUIDv4()
 		if gerr != nil {
 			writeJobsError(w, gerr, true)
 			return

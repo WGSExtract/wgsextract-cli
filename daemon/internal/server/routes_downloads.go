@@ -324,7 +324,7 @@ func (s *Server) handleNativeV1Downloads(
 		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		pctx.Network = "off"
 		pctx.AllowLargeDownload = false
-		res, supported, err := jobs.PreparePublicDownload(callCtx, preflight, helperBody, pctx)
+		res, supported, err := jobs.PreparePublicDownload(callCtx, preflight, helperBody, "", pctx)
 		if !supported {
 			writeHTTPError(w, &auth.HTTPError{
 				Status:  http.StatusServiceUnavailable,
@@ -474,7 +474,7 @@ func (s *Server) handleNativeV1Downloads(
 		pctx.Network = currentPolicy
 		pctx.AllowLargeDownload = allowLargeDownload
 
-		res, supported, err := jobs.PreparePublicDownload(callCtx, preflight, helperBody, pctx)
+		res, supported, err := jobs.PreparePublicDownload(callCtx, preflight, helperBody, jobID, pctx)
 		if !supported {
 			writeHTTPError(w, &auth.HTTPError{
 				Status:  http.StatusServiceUnavailable,

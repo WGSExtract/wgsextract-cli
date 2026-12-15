@@ -66,7 +66,7 @@ func (s *stubParityPreflight) PrepareSubmission(_ context.Context, req jobs.Prep
 	}, nil
 }
 
-func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[string]any, _ jobs.PreflightContext) (*jobs.PublicDownloadResult, error) {
+func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[string]any, _ string, _ jobs.PreflightContext) (*jobs.PublicDownloadResult, error) {
 	s.mu.Lock()
 	s.downloadCalls = append(s.downloadCalls, body)
 	err := s.downloadErr

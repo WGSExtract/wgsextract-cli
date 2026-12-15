@@ -6,11 +6,18 @@ import { resolveUseTypeState, type UseTypeState } from "./use-type.ts";
 
 export const desktopWebview = () => isTauriRuntime();
 
+function isIPv4Loopback(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts[0] !== "127") return false;
+  return parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+}
+
 export function isLocalDesktopHost(hostname?: string): boolean {
-  const host = (hostname ?? (typeof window !== "undefined" ? window.location?.hostname : "") ?? "")
-    .trim()
-    .toLowerCase();
-  return host === "" || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  const raw = hostname !== undefined ? hostname : typeof window !== "undefined" ? window.location?.hostname : undefined;
+  if (typeof raw !== "string") return false;
+  const host = raw.trim().toLowerCase();
+  if (!host) return false;
+  return host === "localhost" || host === "::1" || host === "[::1]" || isIPv4Loopback(host);
 }
 
 const locationKey = Symbol("desktop location");

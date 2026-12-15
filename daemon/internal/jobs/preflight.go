@@ -246,6 +246,7 @@ type RerunPlanRequest struct {
 // PrepareRerunRequest carries inputs for prepare_rerun.
 type PrepareRerunRequest struct {
 	Job                map[string]any   `json:"job"`
+	JobID              string           `json:"job_id,omitempty"`
 	Resume             bool             `json:"resume,omitempty"`
 	Offline            bool             `json:"offline,omitempty"`
 	Download           bool             `json:"download,omitempty"`
@@ -284,7 +285,7 @@ type PublicDownloadResult struct {
 // PublicDownloadEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for guarded public download review and consented launch (POST /v1/downloads).
 type PublicDownloadEvaluator interface {
-	PreparePublicDownload(ctx context.Context, body map[string]any, pctx PreflightContext) (*PublicDownloadResult, error)
+	PreparePublicDownload(ctx context.Context, body map[string]any, jobID string, pctx PreflightContext) (*PublicDownloadResult, error)
 }
 
 type preflightUnwrapper interface {
@@ -312,6 +313,7 @@ func PreparePublicDownload(
 	ctx context.Context,
 	eval PreflightEvaluator,
 	body map[string]any,
+	jobID string,
 	pctx PreflightContext,
 ) (*PublicDownloadResult, bool, error) {
 	if eval == nil {
@@ -328,14 +330,14 @@ func PreparePublicDownload(
 			return nil, true, err
 		}
 		defer release()
-		res, err := dl.PreparePublicDownload(ctx, body, pctx)
+		res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
 		return res, true, err
 	}
 	dl, ok := eval.(PublicDownloadEvaluator)
 	if !ok {
 		return nil, false, nil
 	}
-	res, err := dl.PreparePublicDownload(ctx, body, pctx)
+	res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
 	return res, true, err
 }
 
@@ -1931,6 +1933,7 @@ func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req Prepare
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:             "prepare_rerun",
 		Job:                req.Job,
+		JobID:              req.JobID,
 		Resume:             req.Resume,
 		Offline:            req.Offline,
 		Download:           req.Download,
@@ -1982,11 +1985,13 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	ctx context.Context,
 	body map[string]any,
+	jobID string,
 	pctx PreflightContext,
 ) (*PublicDownloadResult, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:  "prepare_public_download",
 		Body:    body,
+		JobID:   jobID,
 		Context: pctx,
 	})
 	if err != nil {

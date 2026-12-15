@@ -529,6 +529,64 @@ def test_person_page_lineage_y_for_two_people_preserves_both_saved_results(
             for row in ken_saved["jobs"]
         ), ken_saved
 
+        # Headerless /estimate for an always-isolated op previews an isolated child directory
+        # and preserves explicit outdir when given.
+        status, est = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/y",
+                "params": {
+                    "input": byron_input,
+                    "download": False,
+                    "tree_file": str(tables / "tree.json"),
+                    "pos_file": str(tables / "hg38/new_positions.txt"),
+                    "no_ref_inference": True,
+                },
+            },
+        )
+        assert status == 200 and est["ready"] is True, est
+        est_outdir = Path(est["params"]["outdir"])
+        assert est_outdir.parent == output and est_outdir.name.startswith("ancestry-")
+
+        explicit_out = tmp_path / "explicit-y"
+        explicit_out.mkdir()
+        status, est_explicit = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/y",
+                "params": {
+                    "input": byron_input,
+                    "outdir": str(explicit_out),
+                    "download": False,
+                    "tree_file": str(tables / "tree.json"),
+                    "pos_file": str(tables / "hg38/new_positions.txt"),
+                    "no_ref_inference": True,
+                },
+            },
+        )
+        assert status == 200 and est_explicit["ready"] is True, est_explicit
+        assert Path(est_explicit["params"]["outdir"]) == explicit_out
+
+        # Fresh rerun of Byron's job gets a new isolated folder and leaves Byron's original report untouched.
+        status, rerun_started = client.request(
+            "POST", f"/jobs/{byron_id}/rerun", {"resume": False}
+        )
+        assert status == 202, rerun_started
+        rerun_id = rerun_started["id"]
+        assert rerun_id != byron_id
+        status, rerun_job = client.request("GET", f"/jobs/{rerun_id}?wait=30&full=1")
+        assert status == 200 and rerun_job["status"] == "succeeded", rerun_job
+        rerun_report = next(
+            Path(item["path"])
+            for item in rerun_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert rerun_report.parent == output / f"ancestry-{rerun_id}" / "yleaf"
+        assert rerun_report != byron_report
+        assert byron_report.read_bytes() == byron_bytes
+
 
 @needs_htslib
 def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
@@ -1228,7 +1286,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         )
         assert status == 200 and estimate["ready"], estimate
         validate(estimate, "Estimate")
-        assert estimate["params"][destination_field] == str(destination)
+        if op == "lineage/y":
+            est_out = Path(estimate["params"][destination_field])
+            assert est_out.parent == destination and est_out.name.startswith(
+                "ancestry-"
+            )
+        else:
+            assert estimate["params"][destination_field] == str(destination)
         assert estimate["params"]["network"] == "off"
         assert estimate["params"]["allow_large_download"] is False
         assert estimate["working_copy_mode"] == "never"
@@ -1237,7 +1301,17 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
         status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
         assert status == 200, job
-        assert estimate["params"] == job["params"]
+        if op == "lineage/y":
+            job_out = Path(job["params"][destination_field])
+            assert (
+                job_out.parent == destination
+                and job_out.name == f"ancestry-{job['id']}"
+            )
+            assert {k: v for k, v in estimate["params"].items() if k != "outdir"} == {
+                k: v for k, v in job["params"].items() if k != "outdir"
+            }
+        else:
+            assert estimate["params"] == job["params"]
         if op in {"reads/extract", "consensus/dfasta"}:
             assert job["status"] == "succeeded", job
             assert job["result"]["outputs"]

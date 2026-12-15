@@ -63,13 +63,27 @@ test("canNativeOpen allows desktop-openable documents, reports, tables, and imag
   }
 });
 
-test("isLocalDesktopHost allows loopback hosts and rejects Tailscale/LAN/remote hosts", () => {
-  for (const host of ["localhost", "LOCALHOST", "127.0.0.1", "::1", "[::1]", ""]) {
+test("isLocalDesktopHost allows loopback hosts (including 127.0.0.0/8) and rejects remote/invalid/empty hosts", () => {
+  for (const host of ["localhost", "LOCALHOST", "127.0.0.1", "127.0.0.2", "127.255.255.254", "::1", "[::1]"]) {
     assert.equal(isLocalDesktopHost(host), true, `expected loopback host ${JSON.stringify(host)} to be local`);
   }
-  for (const host of ["genome-host.example.test", "192.168.1.5", "10.0.0.12", "wgse.example.com"]) {
-    assert.equal(isLocalDesktopHost(host), false, `expected remote host ${JSON.stringify(host)} not to be local`);
+  for (const host of [
+    "",
+    "   ",
+    "127.999.0.1",
+    "127.0.0",
+    "127.0.0.1.1",
+    "127.01.0.1",
+    "128.0.0.1",
+    "genome-host.example.test",
+    "192.168.1.5",
+    "10.0.0.12",
+    "wgse.example.com",
+  ]) {
+    assert.equal(isLocalDesktopHost(host), false, `expected host ${JSON.stringify(host)} not to be local`);
   }
+  // Without window (SSR/Node), isLocalDesktopHost() fails closed to false.
+  assert.equal(isLocalDesktopHost(), false);
 });
 
 test("resolveArtifactActions hides host Open/Show-in-folder over Tailscale and keeps Download/View primary", () => {

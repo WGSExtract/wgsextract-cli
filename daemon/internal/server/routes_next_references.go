@@ -1039,7 +1039,7 @@ func (s *Server) reviewPublicDownloadPlan(ctx context.Context, ws workspaceSnaps
 		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		pctx.Network = "off"
 		pctx.AllowLargeDownload = false
-		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, selector, pctx)
+		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, selector, "", pctx)
 		if !supported {
 			return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Downloads need a newer CLI.", Code: "upstream_unavailable"}
 		}
@@ -1091,7 +1091,7 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 		if al, ok := launchBody["allow_large_download"].(bool); ok {
 			pctx.AllowLargeDownload = al
 		}
-		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, launchBody, pctx)
+		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, launchBody, jobID, pctx)
 		if !supported {
 			return "", &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Downloads need a newer CLI.", Code: "upstream_unavailable"}
 		}
