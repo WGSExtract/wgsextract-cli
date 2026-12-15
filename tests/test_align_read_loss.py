@@ -943,7 +943,8 @@ def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
 
     fifo = tmp_path / "missed_hup.fq"
     os.mkfifo(fifo)
-    payload = b"@r1\nACGT\n+\nIIII\n"
+    first = b"@r1\nACGT\n"
+    second = b"+\nIIII\n"
 
     class _MissedHangupSelector:
         def __init__(self) -> None:
@@ -957,8 +958,12 @@ def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
             self._calls += 1
             if self._calls == 1:
                 return [(object(), 1)]
-            # Simulate macOS kqueue/poll returning no event after writer closes.
-            return []
+            if self._calls == 2:
+                # Simulate macOS kqueue/poll returning no event after writer closes.
+                return []
+            raise AssertionError(
+                "stage_read_input spun on select() after missed hangup instead of polling read()"
+            )
 
         def close(self) -> None:
             return None
@@ -971,7 +976,7 @@ def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
 
     class _ChunkedSource:
         def __init__(self) -> None:
-            self._chunks: list[bytes | None] = [payload, None, b""]
+            self._chunks: list[bytes | None] = [first, None, second, b""]
 
         def read(self, size: int = -1) -> bytes | None:
             del size
@@ -1006,4 +1011,4 @@ def test_stage_read_input_detects_fifo_eof_when_selector_misses_hangup(
 
     with ExitStack() as stack:
         staged = fastq_mod.stage_read_input(str(fifo), str(tmp_path), stack)
-        assert Path(staged).read_bytes() == payload
+        assert Path(staged).read_bytes() == first + second
