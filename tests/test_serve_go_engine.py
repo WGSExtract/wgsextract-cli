@@ -30,17 +30,26 @@ from wgsextract_cli.core.utils import UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 DAEMON_DIR = ROOT / "daemon"
-# Capture host Go cache locations before pytest's session home isolation runs so
-# ``go build`` stays offline and reuses the warm build/module cache (<1s).
-_GO_ENV_KEYS = (
-    "HOME",
-    "USERPROFILE",
-    "XDG_CACHE_HOME",
-    "GOPATH",
-    "GOMODCACHE",
-    "GOCACHE",
-)
-_HOST_GO_ENV: dict[str, str | None] = {key: os.environ.get(key) for key in _GO_ENV_KEYS}
+
+
+def _detect_readonly_gomodcache() -> str | None:
+    explicit = os.environ.get("GOMODCACHE")
+    if explicit:
+        return explicit
+    gopath = os.environ.get("GOPATH")
+    if gopath:
+        return str(Path(gopath.split(os.pathsep)[0]) / "pkg" / "mod")
+    host_home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if host_home:
+        candidate = Path(host_home) / "go" / "pkg" / "mod"
+        if candidate.is_dir():
+            return str(candidate)
+    return None
+
+
+# Capture only the read-only module cache path before pytest isolates HOME;
+# build outputs always write into the run-scoped GOCACHE under tmp_path_factory.
+_READONLY_GOMODCACHE: str | None = _detect_readonly_gomodcache()
 _PREPARED_DAEMON_ENV = "WGSEXTRACTD_BIN"
 
 
@@ -185,12 +194,16 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
         if ready_marker.is_file() and dest.is_file():
             return dest
         staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
-        build_env = {**os.environ, "CGO_ENABLED": "0", "GOPROXY": "off"}
-        for key, value in _HOST_GO_ENV.items():
-            if value is None:
-                build_env.pop(key, None)
-            else:
-                build_env[key] = value
+        gocache = cache_dir / "gocache"
+        gocache.mkdir(parents=True, exist_ok=True)
+        build_env = {
+            **os.environ,
+            "CGO_ENABLED": "0",
+            "GOPROXY": "off",
+            "GOCACHE": str(gocache),
+        }
+        if _READONLY_GOMODCACHE:
+            build_env["GOMODCACHE"] = _READONLY_GOMODCACHE
         result = subprocess.run(
             [go_bin, "build", "-o", str(staged), "./cmd/wgsextractd"],
             cwd=DAEMON_DIR,

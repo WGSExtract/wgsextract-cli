@@ -3,58 +3,19 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 import pytest
 
-from tests import server_helpers
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.server_helpers import _choice, _inventory, _serve
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.library_mygenomes import canonical_dir, canonical_file
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _shared_wgsextractd_binary(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[None]:
-    """Share one compiled ``wgsextractd`` binary across xdist workers for this run."""
-    orig_ensure = server_helpers.ensure_wgsextractd_binary
-    cache_dir = shared_basetemp_cache(tmp_path_factory, "shared-library-wgsextractd")
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
-    cached_bin = cache_dir / binary_name
-    ready_marker = cache_dir / ".ready"
-
-    def _cached_ensure() -> Path:
-        if os.environ.get("WGSE_DAEMON_BIN") or os.environ.get("WGSEXTRACTD_BIN"):
-            return orig_ensure()
-        if not ready_marker.is_file() or not cached_bin.is_file():
-            with build_lock(str(cache_dir / ".build.lock")):
-                if not ready_marker.is_file() or not cached_bin.is_file():
-                    built = orig_ensure()
-                    staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
-                    shutil.copy2(built, staged)
-                    staged.replace(cached_bin)
-                    ready_marker.write_bytes(b"ok\n")
-        return cached_bin
-
-    server_helpers.ensure_wgsextractd_binary = _cached_ensure  # type: ignore[assignment]
-    try:
-        yield
-    finally:
-        server_helpers.ensure_wgsextractd_binary = orig_ensure  # type: ignore[assignment]
 
 
 def _cli(*argv: str) -> tuple[int, dict[str, Any]]:

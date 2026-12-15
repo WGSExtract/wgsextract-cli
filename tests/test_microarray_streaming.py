@@ -289,6 +289,7 @@ def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(
             '  ann_file=""\n'
             "  pos_count=0\n"
             "  stdin_pos=0\n"
+            "  a_count=0\n"
             '  expect=""\n'
             "  first=1\n"
             '  for arg in "$@"; do\n'
@@ -304,6 +305,8 @@ def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(
             '        expect="val"\n'
             "        ;;\n"
             "      -a)\n"
+            '        if [ "$a_count" -ne 0 ]; then exit 2; fi\n'
+            "        a_count=1\n"
             '        expect="a"\n'
             "        ;;\n"
             "      -Oz|-Ov|-Ob|-Ou)\n"
@@ -322,8 +325,8 @@ def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(
             "        ;;\n"
             "    esac\n"
             "  done\n"
-            '  if [ -n "$expect" ]; then exit 2; fi\n'
-            '  if [ -n "$ann_file" ] && [ -f "$ann_file" ] && { [ "$pos_count" -eq 0 ] || [ "$stdin_pos" -eq 1 ]; }; then\n'
+            '  if [ -n "$expect" ] || [ "$a_count" -ne 1 ] || [ ! -f "$ann_file" ]; then exit 2; fi\n'
+            '  if [ "$pos_count" -eq 0 ] || [ "$stdin_pos" -eq 1 ]; then\n'
             '    if [ -n "$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d " \\n")" ]; then\n'
             '      : > "$PIDS/annotate-$$"\n'
             "      exec sleep 120\n"
