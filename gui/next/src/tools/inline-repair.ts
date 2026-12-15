@@ -1,8 +1,9 @@
-import { JobRequestError, type JobsApi } from "../jobs/api.ts";
+import { JobRequestError, type JobsApi, type OnlineOnlyApproval } from "../jobs/api.ts";
 import type { SubmissionOrigin } from "../jobs/origin.ts";
-import { message } from "../locale.ts";
+import { formatList, message } from "../locale.ts";
 import type { RepairHint } from "../repair.ts";
-import { ApiError, lookupJob, start } from "./api.ts";
+import { text } from "../strings.ts";
+import { ApiError, lookupJob, start, type Estimate } from "./api.ts";
 import { isTerminalDownloadStatus } from "./public-data.ts";
 
 const INLINE_REPAIR_OPS = new Set<RepairHint["op"]>([
@@ -69,13 +70,42 @@ export function forgetActiveRepair(key: string, id: string): void {
   if (activeRepairs.get(key)?.id === id) activeRepairs.delete(key);
 }
 
+export interface RepairOnlineOnly {
+  name: string;
+  references: string[];
+  digest?: string;
+  changed?: boolean;
+}
+
+export function repairOnlineOnlyFromEstimate(
+  plan: Pick<Estimate, "diagnostics" | "online_only_digest" | "online_only_references">,
+  fallbackName: string,
+  changed = false
+): RepairOnlineOnly | undefined {
+  const issues = plan.diagnostics.filter((item) => item.code === "input_online_only");
+  const references = plan.online_only_references ?? [];
+  if (!issues.length && !(plan.online_only_digest && references.length)) return undefined;
+  const names = [
+    ...new Set(
+      issues.map((issue) => (issue.path ? issue.path.split(/[/\\]/).at(-1) || issue.path : "")).filter(Boolean)
+    ),
+  ];
+  return {
+    name: names.length ? formatList(names) : fallbackName,
+    references: [...references],
+    digest: plan.online_only_digest,
+    ...(changed ? { changed: true } : {}),
+  };
+}
+
 /** Reserve the repair job ID before POST and reconcile its receipt independently
  *  of component unmount so switching away and back never starts a duplicate job. */
 export function submitRepairOnce(
   key: string,
   repair: RepairHint,
   id: string,
-  origin: SubmissionOrigin
+  origin: SubmissionOrigin,
+  onlineOnly?: OnlineOnlyApproval
 ): Promise<RepairStartOutcome> {
   const existing = inflightRepairs.get(key);
   if (existing) return existing;
@@ -91,7 +121,7 @@ export function submitRepairOnce(
   reserveActiveRepair(key, id);
   const promise: Promise<RepairStartOutcome> = (async () => {
     try {
-      const receipt = await start(repair.op, repair.params, id, AbortSignal.timeout(30_000), origin);
+      const receipt = await start(repair.op, repair.params, id, AbortSignal.timeout(30_000), origin, onlineOnly);
       const startedId = receipt?.id || id;
       rememberActiveRepair(key, startedId, false);
       return { kind: "started" as const, id: startedId };
@@ -115,6 +145,13 @@ export function submitRepairOnce(
 
   inflightRepairs.set(key, promise);
   return promise;
+}
+
+export function inlineRepairQueuedMessage(repair: RepairHint): string {
+  if (repair.op === "reads/index" || repair.op === "vcf/index") return text.indexSubmitted;
+  if (repair.op === "vcf/sort") return message("next.library.repair.sortQueued");
+  if (repair.op === "vcf/compress") return message("next.library.repair.copyQueued");
+  return message("next.library.repair.runQueued");
 }
 
 export function inlineRepairLabel(repair: RepairHint, code?: string): string {
@@ -180,7 +217,12 @@ export async function waitForRepairJob(
   signal: AbortSignal,
   api?: JobsApi,
   pollMs = 600,
-  options?: { retryMs?: number; onTransientError?: () => void; onRecovered?: () => void }
+  options?: {
+    retryMs?: number;
+    onStatus?: (status: string) => void;
+    onTransientError?: () => void;
+    onRecovered?: () => void;
+  }
 ): Promise<"succeeded" | "failed" | "cancelled"> {
   let hadTransientError = false;
   while (true) {
@@ -192,6 +234,7 @@ export async function waitForRepairJob(
         hadTransientError = false;
         options?.onRecovered?.();
       }
+      options?.onStatus?.(job.status);
       if (isTerminalDownloadStatus(job.status)) {
         return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
       }

@@ -1,8 +1,10 @@
 import type { BatchEligibility, BatchItem, BatchPlan } from "../../batch/plan.ts";
+import { localPath } from "../../guided/operations.ts";
 import type { GenomeFile, Person } from "../../library.ts";
 import { message } from "../../locale.ts";
+import type { RepairHint } from "../../repair.ts";
 import { text } from "../../strings.ts";
-import { fileIssue } from "./model.ts";
+import { fileIssue, isAlignment, isVariant } from "./model.ts";
 
 const indexRecipes = {
   BAM: { op: "reads/index", creates: "next.library.repair.bam", coordinate: true },
@@ -56,6 +58,48 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
     params: hint?.op === recipe.op ? hint.params : { input: file.location },
     creates: message("next.library.repair.newIndex", { index: message(recipe.creates) }),
   };
+}
+
+export function showReviewAddIndex(file: GenomeFile): boolean {
+  const readiness = file.readiness;
+  return Boolean(
+    (readiness?.index === "missing" ||
+      readiness?.index === "stale" ||
+      readiness?.quick_compress ||
+      readiness?.quick_sort) &&
+    !readiness.variant_problem &&
+    !readiness.index_blocker &&
+    !readiness.repairs?.some(({ op }) => op === "reads/sort")
+  );
+}
+
+/**
+ * Executable repairs shown inline inside Library Review fix.
+ * When a variant file hits an index blocker (such as an existing compressed `.vcf.gz`
+ * sibling that must not be replaced), offer an inline `vcf/sort` (`new_copy: true`)
+ * repair so the user can queue non-overwriting sorted copies without leaving the dialog.
+ */
+export function fixReviewRepairs(file: GenomeFile): RepairHint[] {
+  const readiness = file.readiness;
+  if (!readiness || readiness.variant_problem) return [];
+  const handledByAddIndex = showReviewAddIndex(file);
+  const direct =
+    readiness.repairs?.filter(
+      ({ op, params }) =>
+        op === "reads/sort" ||
+        op === "ref/index" ||
+        ((op === "vcf/compress" || op === "vcf/sort") && (!handledByAddIndex || !params.new_copy))
+    ) ?? [];
+  if (direct.length > 0 || handledByAddIndex || !readiness.index_blocker) return direct;
+  const path = file.location;
+  if (!path || !localPath(path)) return [];
+  if (isVariant(file)) {
+    return [{ op: "vcf/sort", path, params: { input: path, new_copy: true } }];
+  }
+  if (isAlignment(file) && readiness.coordinate_sorted === false) {
+    return [{ op: "reads/sort", path, params: { input: path } }];
+  }
+  return [];
 }
 
 export function possibleSources(file: GenomeFile, person?: string) {
