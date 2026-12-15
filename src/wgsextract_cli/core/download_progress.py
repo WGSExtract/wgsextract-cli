@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+import ipaddress
 import logging
 import math
 import re
@@ -30,14 +32,23 @@ def retryable_http_status(code: int) -> bool:
 
 
 # Malformed URLs can contain spaces/quotes; do not expose their query tails.
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_SPLIT_USERINFO_URL_RE = re.compile(
+    r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/\x20\t<>]*[\x00-\x1f\x7f][^/\x20\t<>]*@[^\r\n<>]*"
+)
 _URL_PATTERN = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\r\n<>]+?"
     r"(?=\b[a-zA-Z][a-zA-Z0-9+.-]*://|[\r\n<>]|$)"
+)
+_SAFE_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$"
 )
 
 
 def redact_url(url: str) -> str:
     """Display a known URL's location without credentials or signed queries."""
+    if _CONTROL_CHAR_RE.search(url):
+        return "<redacted-url>"
     try:
         parsed = urllib.parse.urlsplit(url)
         return urllib.parse.urlunsplit(
@@ -49,11 +60,18 @@ def redact_url(url: str) -> str:
 
 def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
     """Keep URL locations in diagnostics without credentials or signed queries."""
+    for source in sources:
+        if _CONTROL_CHAR_RE.search(source):
+            for variant in (source, repr(source)[1:-1]):
+                if variant:
+                    text = text.replace(variant, "<redacted-url>")
+    text = _SPLIT_USERINFO_URL_RE.sub("<redacted-url>", text)
     text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
     # Client errors may echo a relative request path or credentials without a URL.
     for source in sources:
+        cleaned_source = _CONTROL_CHAR_RE.sub("", source)
         try:
-            parsed = urllib.parse.urlsplit(source)
+            parsed = urllib.parse.urlsplit(cleaned_source)
             if parsed.scheme not in {"http", "https", "ftp"}:
                 continue
             parts = [parsed.username, parsed.password, parsed.query, parsed.fragment]
@@ -234,11 +252,119 @@ def require_http_url(url: str, label: str = "download URL") -> None:
 
 def require_download_url(url: str, label: str = "download URL") -> None:
     """Allow only supported network download URL schemes (HTTP, HTTPS, FTP)."""
+    if _CONTROL_CHAR_RE.search(url):
+        raise ValueError(f"Invalid {label}: control characters are not allowed.")
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in {"http", "https", "ftp"}:
         raise ValueError(
             f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
         )
+
+
+@dataclasses.dataclass(frozen=True)
+class FtpTarget:
+    """Validated passive FTP download target and canonical origin."""
+
+    host: str
+    port: int
+    remote_path: str
+    username: str | None
+    password: str | None
+    origin: str
+
+
+def parse_ftp_url(url: str, *, allow_credentials: bool = True) -> FtpTarget:
+    """Validate an FTP URL strictly to prevent command injection and origin drift.
+
+    Shared by both ``downloads.py`` and ``job_rerun_plan.py`` so authority,
+    port, and origin parsing match everywhere.
+    """
+    if _CONTROL_CHAR_RE.search(url):
+        raise ValueError(
+            "Invalid FTP download URL: control characters are not allowed."
+        )
+    if "?" in url or "#" in url:
+        raise ValueError(
+            "Invalid FTP download URL: query and fragment delimiters are not allowed."
+        )
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "ftp":
+        raise ValueError(
+            f"Unsupported download URL scheme '{parsed.scheme}' for {redact_urls(url)!r}"
+        )
+
+    raw_netloc = parsed.netloc
+    if "@" in raw_netloc:
+        if not allow_credentials:
+            raise ValueError("Invalid FTP download URL: credentials are not allowed.")
+        userinfo, _, host_port = raw_netloc.rpartition("@")
+        if "@" in userinfo:
+            raise ValueError("Invalid FTP download URL: invalid credentials.")
+    else:
+        host_port = raw_netloc
+
+    raw_user = parsed.username
+    raw_pass = parsed.password
+    if not allow_credentials and (raw_user is not None or raw_pass is not None):
+        raise ValueError("Invalid FTP download URL: credentials are not allowed.")
+    username = urllib.parse.unquote(raw_user) if raw_user is not None else None
+    password = urllib.parse.unquote(raw_pass) if raw_pass is not None else None
+    for piece in (raw_user, raw_pass, username, password):
+        if piece is not None and _CONTROL_CHAR_RE.search(piece):
+            raise ValueError("Invalid FTP download URL: invalid credentials.")
+
+    hostname = (parsed.hostname or "").lower()
+    if not hostname or "%" in hostname:
+        raise ValueError("Invalid FTP download URL: missing or invalid host.")
+    try:
+        addr = ipaddress.ip_address(hostname)
+    except ValueError:
+        if len(hostname) > 253 or not _SAFE_HOSTNAME_RE.fullmatch(hostname):
+            raise ValueError(
+                "Invalid FTP download URL: missing or invalid host."
+            ) from None
+        canonical_host = hostname
+        expected_raw_host = hostname
+        connect_host = hostname
+    else:
+        if getattr(addr, "scope_id", None):
+            raise ValueError(
+                "Invalid FTP download URL: IPv6 scope IDs are not allowed."
+            )
+        canonical_host = (
+            f"[{addr.compressed}]" if addr.version == 6 else addr.compressed
+        )
+        expected_raw_host = f"[{hostname}]" if addr.version == 6 else hostname
+        connect_host = addr.compressed
+
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid FTP download URL: invalid port.") from exc
+    if explicit_port is not None and not 1 <= explicit_port <= 65535:
+        raise ValueError("Invalid FTP download URL: port out of range.")
+    port_suffix = f":{explicit_port}" if explicit_port is not None else ""
+    if host_port.lower() != f"{expected_raw_host}{port_suffix}":
+        raise ValueError("Invalid FTP download URL: malformed authority or port.")
+
+    raw_path = parsed.path
+    remote_path = urllib.parse.unquote(raw_path)
+    if (
+        not remote_path
+        or remote_path == "/"
+        or _CONTROL_CHAR_RE.search(raw_path)
+        or _CONTROL_CHAR_RE.search(remote_path)
+    ):
+        raise ValueError("Invalid FTP download URL: missing or invalid path.")
+
+    return FtpTarget(
+        host=connect_host,
+        port=explicit_port if explicit_port is not None else 21,
+        remote_path=remote_path,
+        username=username,
+        password=password,
+        origin=f"ftp://{canonical_host}{port_suffix}",
+    )
 
 
 class PercentProgressLogger:

@@ -14,6 +14,11 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core import download_progress, execution_context, operation_signals
+from wgsextract_cli.core.download_progress import (
+    parse_ftp_url,
+    redact_url,
+    redact_urls,
+)
 from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library.catalog import PINNED_GENOME_SIZES
@@ -27,29 +32,40 @@ class LoopbackFtpServer:
 
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = dict(files)
+        self.mtimes: dict[str, str] = dict.fromkeys(files, "20260101000000")
         self.support_rest = True
         self.support_size = True
+        self.support_mdtm = True
+        self.reported_sizes: dict[str, int] = {}
         self.truncate_to: int | None = None
         self.completion_reply = "226 Transfer complete"
         self.temp_failures = 0
         self.chunk_size = 64 * 1024
+        self.banner_gate: threading.Event | None = None
+        self.client_connected = threading.Event()
         self.pause_after_first_chunk: threading.Event | None = None
         self.first_chunk_sent = threading.Event()
         self._lock = threading.Lock()
         self.commands: list[tuple[str, str]] = []
         self.connections = 0
         self._active_sockets: set[socket.socket] = set()
+        self._handler_threads: set[threading.Thread] = set()
 
         owner = self
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
+                me = threading.current_thread()
                 with owner._lock:
                     owner.connections += 1
                     owner._active_sockets.add(self.connection)
+                    owner._handler_threads.add(me)
+                owner.client_connected.set()
                 pasv_sock: socket.socket | None = None
                 rest_offset = 0
                 try:
+                    if owner.banner_gate is not None:
+                        owner.banner_gate.wait(timeout=5.0)
                     self._send("220 Loopback FTP ready")
                     for raw_line in self.rfile:
                         line = raw_line.decode("ascii", errors="replace").strip()
@@ -70,7 +86,17 @@ class LoopbackFtpServer:
                             if not owner.support_size:
                                 self._send("502 SIZE not implemented")
                             elif arg in owner.files:
-                                self._send(f"213 {len(owner.files[arg])}")
+                                advertised = owner.reported_sizes.get(
+                                    arg, len(owner.files[arg])
+                                )
+                                self._send(f"213 {advertised}")
+                            else:
+                                self._send("550 File not found")
+                        elif cmd_upper == "MDTM":
+                            if not owner.support_mdtm:
+                                self._send("502 MDTM not implemented")
+                            elif arg in owner.files and arg in owner.mtimes:
+                                self._send(f"213 {owner.mtimes[arg]}")
                             else:
                                 self._send("550 File not found")
                         elif cmd_upper == "PASV":
@@ -202,17 +228,27 @@ class LoopbackFtpServer:
         return f"ftp://127.0.0.1:{self.port}{path}"
 
     def close(self) -> None:
+        # 1. Stop accepting new connections first.
+        self._server.shutdown()
+        # 2. Release any paused handlers.
+        if self.banner_gate is not None:
+            self.banner_gate.set()
         if self.pause_after_first_chunk is not None:
             self.pause_after_first_chunk.set()
+        # 3. Close all active client, passive, and data sockets.
         with self._lock:
             sockets = list(self._active_sockets)
             self._active_sockets.clear()
+            handlers = list(self._handler_threads)
+            self._handler_threads.clear()
         for sock in sockets:
             with suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
             with suppress(OSError):
                 sock.close()
-        self._server.shutdown()
+        # 4. Join all handler threads cleanly before closing the server socket.
+        for handler in handlers:
+            handler.join(timeout=2.0)
         self._server.server_close()
         self._thread.join(timeout=2.0)
 
@@ -267,6 +303,7 @@ def test_ftp_full_passive_binary_download_reports_live_speed(
     assert ("TYPE", "I") in ftp_server.commands
     assert any(cmd in {"PASV", "EPSV"} for cmd, _ in ftp_server.commands)
     assert ("SIZE", "/pub/PR1.fa.gz") in ftp_server.commands
+    assert ("MDTM", "/pub/PR1.fa.gz") in ftp_server.commands
     assert ("RETR", "/pub/PR1.fa.gz") in ftp_server.commands
     assert callbacks
     assert callbacks[-1][:2] == (len(payload), len(payload))
@@ -302,7 +339,7 @@ def test_ftp_resumes_from_partial_via_rest(
     assert 0 < len(kept) < len(payload)
     assert payload.startswith(kept)
 
-    # Second run resumes from the exact offset via REST <offset>.
+    # Second run sees matching MDTM + SIZE and resumes via REST <offset>.
     ftp_server.commands.clear()
     assert downloads.download_file(url, str(dest), use_cache=False)
 
@@ -342,6 +379,88 @@ def test_ftp_falls_back_to_byte_zero_when_rest_is_refused(
     assert ("RETR", "/pub/PR1.fa.gz") in ftp_server.commands
 
 
+def test_ftp_same_length_replacement_with_new_mdtm_restarts_from_byte_zero(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    old_payload = ftp_server.files["/pub/PR1.fa.gz"]
+    new_payload = bytes((i + 17) % 251 for i in range(len(old_payload)))
+    assert len(new_payload) == len(old_payload)
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    dest = tmp_path / "PR1.fa.gz"
+    partial = tmp_path / "PR1.fa.gz.partial"
+
+    cancel = threading.Event()
+    ftp_server.chunk_size = 64 * 1024
+    assert not downloads.download_file(
+        url,
+        str(dest),
+        progress_callback=lambda done, total, speed: cancel.set(),
+        cancel_event=cancel,
+        use_cache=False,
+    )
+    assert 0 < len(partial.read_bytes()) < len(old_payload)
+
+    # Replace file with a same-length revision and newer MDTM.
+    ftp_server.files["/pub/PR1.fa.gz"] = new_payload
+    ftp_server.mtimes["/pub/PR1.fa.gz"] = "20260201000000"
+    ftp_server.commands.clear()
+
+    assert downloads.download_file(url, str(dest), use_cache=False)
+    assert dest.read_bytes() == new_payload
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+
+def test_ftp_without_mdtm_restarts_unpinned_and_resumes_with_expected_sha256(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    old_payload = ftp_server.files["/pub/PR1.fa.gz"]
+    new_payload = bytes((i + 31) % 251 for i in range(len(old_payload)))
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    ftp_server.support_mdtm = False
+    ftp_server.chunk_size = 64 * 1024
+
+    # 1. Without MDTM or expected_sha256, resume is refused so same-length
+    #    replacements can never be spliced.
+    dest_unpinned = tmp_path / "unpinned.fa.gz"
+    cancel = threading.Event()
+    assert not downloads.download_file(
+        url,
+        str(dest_unpinned),
+        progress_callback=lambda done, total, speed: cancel.set(),
+        cancel_event=cancel,
+        use_cache=False,
+    )
+    ftp_server.files["/pub/PR1.fa.gz"] = new_payload
+    ftp_server.commands.clear()
+    assert downloads.download_file(url, str(dest_unpinned), use_cache=False)
+    assert dest_unpinned.read_bytes() == new_payload
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+    # 2. With an independent expected_sha256 pin, REST resume is allowed because
+    #    commit() verifies the whole-file digest before publication.
+    dest_pinned = tmp_path / "pinned.fa.gz"
+    expected_sha = hashlib.sha256(new_payload).hexdigest()
+    cancel2 = threading.Event()
+    assert not downloads.download_file(
+        url,
+        str(dest_pinned),
+        progress_callback=lambda done, total, speed: cancel2.set(),
+        cancel_event=cancel2,
+        expected_sha256=expected_sha,
+        use_cache=False,
+    )
+    kept_len = len((tmp_path / "pinned.fa.gz.partial").read_bytes())
+    ftp_server.commands.clear()
+    assert downloads.download_file(
+        url,
+        str(dest_pinned),
+        expected_sha256=expected_sha,
+        use_cache=False,
+    )
+    assert dest_pinned.read_bytes() == new_payload
+    assert ("REST", str(kept_len)) in ftp_server.commands
+
+
 def test_ftp_cancellation_mid_transfer_aborts_promptly_without_publishing(
     ftp_server: LoopbackFtpServer, tmp_path: Path
 ) -> None:
@@ -378,6 +497,47 @@ def test_ftp_cancellation_mid_transfer_aborts_promptly_without_publishing(
     assert not dest.exists()
 
 
+@pytest.mark.parametrize("cancel_kind", ["token", "event"])
+def test_ftp_cancellation_during_withheld_greeting_banner(
+    ftp_server: LoopbackFtpServer, tmp_path: Path, cancel_kind: str
+) -> None:
+    dest = tmp_path / "PR1.fa.gz"
+    banner_gate = threading.Event()
+    ftp_server.banner_gate = banner_gate
+    cancel_obj: operation_signals.CancelToken | threading.Event = (
+        operation_signals.CancelToken() if cancel_kind == "token" else threading.Event()
+    )
+
+    outcome: list[bool] = []
+
+    def run() -> None:
+        outcome.append(
+            downloads.download_file(
+                ftp_server.url_for("/pub/PR1.fa.gz"),
+                str(dest),
+                cancel_event=cancel_obj,
+                use_cache=False,
+            )
+        )
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        assert ftp_server.client_connected.wait(timeout=5.0)
+        if isinstance(cancel_obj, operation_signals.CancelToken):
+            cancel_obj.cancel()
+        else:
+            cancel_obj.set()
+        worker.join(timeout=3.0)
+        assert not worker.is_alive()
+    finally:
+        banner_gate.set()
+        worker.join(timeout=2.0)
+
+    assert outcome == [False]
+    assert not dest.exists()
+
+
 def test_ftp_truncated_transfer_fails_closed_without_publishing(
     ftp_server: LoopbackFtpServer,
     tmp_path: Path,
@@ -395,13 +555,13 @@ def test_ftp_truncated_transfer_fails_closed_without_publishing(
     assert not dest.exists()
 
 
-def test_ftp_non_226_completion_fails_closed_without_publishing(
+def test_ftp_non_226_completion_fails_closed_across_retries(
     ftp_server: LoopbackFtpServer,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dest = tmp_path / "PR1.fa.gz"
-    monkeypatch.setattr(downloads, "DOWNLOAD_ATTEMPTS", 1)
+    monkeypatch.setattr(downloads, "DOWNLOAD_ATTEMPTS", 2)
     ftp_server.completion_reply = "426 Connection closed; transfer aborted"
 
     assert not downloads.download_file(
@@ -410,6 +570,37 @@ def test_ftp_non_226_completion_fails_closed_without_publishing(
         use_cache=False,
     )
     assert not dest.exists()
+    retr_calls = [cmd for cmd, _ in ftp_server.commands if cmd == "RETR"]
+    assert len(retr_calls) == 2
+    assert not any(cmd == "REST" for cmd, _ in ftp_server.commands)
+
+
+def test_ftp_oversized_transfer_aborts_before_writing_excess_bytes(
+    ftp_server: LoopbackFtpServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dest = tmp_path / "PR1.fa.gz"
+    partial = tmp_path / "PR1.fa.gz.partial"
+    advertised_size = 4096
+    ftp_server.files["/pub/oversized.fa.gz"] = b"A" * (128 * 1024)
+    ftp_server.mtimes["/pub/oversized.fa.gz"] = "20260101000000"
+    ftp_server.reported_sizes["/pub/oversized.fa.gz"] = advertised_size
+    ftp_server.chunk_size = 2048
+    monkeypatch.setattr(downloads, "DOWNLOAD_ATTEMPTS", 2)
+
+    observed_done: list[int] = []
+    ok = downloads.download_file(
+        ftp_server.url_for("/pub/oversized.fa.gz"),
+        str(dest),
+        progress_callback=lambda done, total, speed: observed_done.append(done),
+        use_cache=False,
+    )
+
+    assert not ok
+    assert not dest.exists()
+    assert not partial.exists()
+    assert all(done <= advertised_size for done in observed_done)
 
 
 def test_ftp_retries_transient_4xx_error_and_succeeds(
@@ -442,6 +633,14 @@ def test_ftp_retries_transient_4xx_error_and_succeeds(
         "ftp:///pub/PR1.fa.gz",
         "ftp://127.0.0.1:{port}/",
         "ftp://127.0.0.1:{port}",
+        "ftp://%3127.0.0.1:{port}/pub/PR1.fa.gz",
+        "ftp://[fe80::1%25eth0]:{port}/pub/PR1.fa.gz",
+        "ftp://[fe80::1%eth0]:{port}/pub/PR1.fa.gz",
+        "ftp://127.0.0.1:/pub/PR1.fa.gz",
+        "ftp://127.0.0.1:021/pub/PR1.fa.gz",
+        "ftp://127.0.0.1:{port}/pub/PR1.fa.gz?",
+        "ftp://127.0.0.1:{port}/pub/PR1.fa.gz#",
+        "ftp://127.0.0.1:{port}/pub/PR1.fa.gz?x=1",
     ],
 )
 def test_ftp_rejects_malformed_and_crlf_injection_urls_before_connecting(
@@ -452,19 +651,51 @@ def test_ftp_rejects_malformed_and_crlf_injection_urls_before_connecting(
     dest = tmp_path / "PR1.fa.gz"
     url = bad_url.format(port=ftp_server.port)
 
-    with pytest.raises(ValueError, match="Invalid FTP download URL"):
+    with pytest.raises(ValueError, match=r"Invalid (?:FTP )?download URL"):
         downloads.download_file(url, str(dest), use_cache=False)
+
+    with pytest.raises(ValueError, match="Invalid FTP download URL"):
+        parse_ftp_url(url, allow_credentials=False)
 
     assert ftp_server.connections == 0
     assert not dest.exists()
 
 
-def test_ftp_enforces_public_download_origins(
+def test_ftp_crlf_split_credentials_never_leak_in_errors_or_redaction(
+    ftp_server: LoopbackFtpServer, tmp_path: Path
+) -> None:
+    url = (
+        f"ftp://secretuser:top\r\nsecretpass@127.0.0.1:{ftp_server.port}/pub/PR1.fa.gz"
+    )
+    dest = tmp_path / "PR1.fa.gz"
+
+    with pytest.raises(ValueError) as exc_info:
+        downloads.download_file(url, str(dest), use_cache=False)
+
+    for text in (
+        str(exc_info.value),
+        redact_url(url),
+        redact_urls(url),
+        redact_urls(f"Downloading {url} -> {dest}", sources=(url,)),
+    ):
+        assert "secretuser" not in text
+        assert "secretpass" not in text
+        assert "top\r\n" not in text
+    assert ftp_server.connections == 0
+
+
+def test_ftp_enforces_public_download_origins_without_touching_existing_partial(
     ftp_server: LoopbackFtpServer, tmp_path: Path
 ) -> None:
     dest = tmp_path / "PR1.fa.gz"
-    url = ftp_server.url_for("/pub/PR1.fa.gz")
+    partial = tmp_path / "PR1.fa.gz.partial"
+    source = tmp_path / "PR1.fa.gz.partial.source"
+    sentinel_partial = b"pre-existing-partial-from-other-source"
+    sentinel_source = b'{"url_sha256":"0000000000000000","size":999}\n'
+    partial.write_bytes(sentinel_partial)
+    source.write_bytes(sentinel_source)
 
+    url = ftp_server.url_for("/pub/PR1.fa.gz")
     with execution_context.bound(
         public_http_origins=frozenset({"ftp://other.example"})
     ):
@@ -473,8 +704,19 @@ def test_ftp_enforces_public_download_origins(
 
     assert ftp_server.connections == 0
     assert not dest.exists()
+    assert partial.read_bytes() == sentinel_partial
+    assert source.read_bytes() == sentinel_source
 
     approved = f"ftp://127.0.0.1:{ftp_server.port}"
+    cred_url = f"ftp://user:pass@127.0.0.1:{ftp_server.port}/pub/PR1.fa.gz"
+    with execution_context.bound(public_http_origins=frozenset({approved})):
+        with pytest.raises(NetworkRestricted, match="embedded URL credentials"):
+            downloads.download_file(cred_url, str(dest), use_cache=False)
+
+    assert ftp_server.connections == 0
+    assert partial.read_bytes() == sentinel_partial
+    assert source.read_bytes() == sentinel_source
+
     with execution_context.bound(public_http_origins=frozenset({approved})):
         assert downloads.download_file(url, str(dest), use_cache=False)
     assert dest.read_bytes() == ftp_server.files["/pub/PR1.fa.gz"]
