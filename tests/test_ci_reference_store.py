@@ -17,14 +17,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts import ci_certify_inputs
+from scripts import ci_certify_inputs, ci_reference_store
 from scripts.ci_certify_inputs import check_reference_bytes, validate_reference
 from scripts.ci_certify_setup import prepare_reference
 from scripts.ci_reference_store import ReferenceStore, fingerprint
 from wgsextract_cli.core import constants
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.ref_library import catalog
 
@@ -64,30 +64,105 @@ def _build_fixture_bgzf_fasta() -> tuple[bytes, bytes, bytes]:
     return fasta, fai, gzi
 
 
-@pytest.fixture
-def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReferenceStore:
-    def git(*args: str) -> None:
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+@pytest.fixture(scope="module")
+def _reference_store_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str, str]:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
 
-    git("init", "-b", "main", "primary")
-    git(
-        "-C",
-        "primary",
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Prepare worktrees",
+    cache_root = shared_basetemp_cache(tmp_path_factory, "ci-reference-store-template")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    ready = cache_root / ".ready"
+    if not ready.is_file():
+        with build_lock(str(cache_root / ".build.lock")):
+            if not ready.is_file():
+                for name in ("primary", "first", "second", "assets"):
+                    target = cache_root / name
+                    if target.exists():
+                        shutil.rmtree(target)
+
+                def git(*args: str) -> None:
+                    subprocess.run(
+                        ["git", *args],
+                        cwd=cache_root,
+                        check=True,
+                        capture_output=True,
+                    )
+
+                git("init", "--template=", "-b", "main", "primary")
+                git(
+                    "-C",
+                    "primary",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "Prepare worktrees",
+                )
+                for name in ("first", "second"):
+                    git(
+                        "-C",
+                        "primary",
+                        "worktree",
+                        "add",
+                        "-b",
+                        name,
+                        str(cache_root / name),
+                    )
+                exclude = cache_root / "primary/.git/info/exclude"
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                exclude.write_bytes(b"/reference\n")
+
+                assets = cache_root / "assets"
+                assets.mkdir()
+                fasta, fai, gzi = _build_fixture_bgzf_fasta()
+                data = b"fixture\n"
+                archive = assets / constants.BOOTSTRAP_FILENAME
+                with tarfile.open(archive, "w:gz") as stream:
+                    item = tarfile.TarInfo("reference/support.txt")
+                    item.size = len(data)
+                    stream.addfile(item, io.BytesIO(data))
+                (assets / "support.txt").write_bytes(data)
+                (assets / "hs38.fa.gz").write_bytes(fasta)
+                (assets / "hs38.fa.gz.fai").write_bytes(fai)
+                (assets / "hs38.fa.gz.gzi").write_bytes(gzi)
+                meta = {
+                    "fasta_sha256": hashlib.sha256(fasta).hexdigest(),
+                    "data_sha256": hashlib.sha256(data).hexdigest(),
+                    "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                }
+                (assets / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+                ready.write_bytes(b"ok\n")
+
+    meta = json.loads((cache_root / "assets/meta.json").read_text(encoding="utf-8"))
+    return (
+        cache_root,
+        meta["fasta_sha256"],
+        meta["data_sha256"],
+        meta["archive_sha256"],
     )
+
+
+@pytest.fixture
+def shared_reference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _reference_store_template: tuple[Path, str, str, str],
+) -> ReferenceStore:
+    template, fasta_sha256, data_sha256, archive_sha256 = _reference_store_template
+    for name in ("primary", "first", "second"):
+        shutil.copytree(template / name, tmp_path / name)
     for name in ("first", "second"):
-        git("-C", "primary", "worktree", "add", "-b", name, str(tmp_path / name))
-    (tmp_path / "primary/.git/info/exclude").write_text(
-        "/reference\n", encoding="utf-8"
-    )
-    fasta, fai, gzi = _build_fixture_bgzf_fasta()
+        (tmp_path / "primary/.git/worktrees" / name / "gitdir").write_bytes(
+            f"{tmp_path / name / '.git'}\n".encode()
+        )
+        (tmp_path / name / ".git").write_bytes(
+            f"gitdir: {tmp_path / 'primary/.git/worktrees' / name}\n".encode()
+        )
+
     monkeypatch.setattr(
         catalog,
         "get_available_genomes",
@@ -95,33 +170,39 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
             {
                 "code": "hs38",
                 "final": "hs38.fa.gz",
-                "sha256": hashlib.sha256(fasta).hexdigest(),
+                "sha256": fasta_sha256,
             }
         ],
     )
-    data = b"fixture\n"
     monkeypatch.setattr(
         targets,
         "HG19_TO_HG38_CHAIN",
-        replace(targets.HG19_TO_HG38_CHAIN, sha256=hashlib.sha256(data).hexdigest()),
+        replace(targets.HG19_TO_HG38_CHAIN, sha256=data_sha256),
     )
-    archive = tmp_path / constants.BOOTSTRAP_FILENAME
-    with tarfile.open(archive, "w:gz") as stream:
-        item = tarfile.TarInfo("reference/support.txt")
-        item.size = len(data)
-        stream.addfile(item, io.BytesIO(data))
-    monkeypatch.setattr(
-        constants, "BOOTSTRAP_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()
-    )
+    monkeypatch.setattr(constants, "BOOTSTRAP_SHA256", archive_sha256)
 
+    assets = template / "assets"
     store = ReferenceStore.for_checkout(tmp_path / "first")
+    real_registered_worktrees = ci_reference_store.registered_worktrees
+    known_trees = {tree.resolve() for tree in store.trees}
+
+    def _cached_worktrees(checkout: Path) -> list[Path]:
+        if checkout.resolve() in known_trees:
+            return list(store.trees)
+        return real_registered_worktrees(checkout)
+
+    monkeypatch.setattr(ci_reference_store, "registered_worktrees", _cached_worktrees)
     (store.library / "genomes").mkdir(parents=True)
-    archive.rename(store.version / constants.BOOTSTRAP_FILENAME)
-    (store.library / "support.txt").write_bytes(data)
-    (store.library / targets.HG19_TO_HG38_CHAIN.name).write_bytes(data)
-    (store.library / "genomes/hs38.fa.gz").write_bytes(fasta)
-    (store.library / "genomes/hs38.fa.gz.fai").write_bytes(fai)
-    (store.library / "genomes/hs38.fa.gz.gzi").write_bytes(gzi)
+    shutil.copy2(
+        assets / constants.BOOTSTRAP_FILENAME,
+        store.version / constants.BOOTSTRAP_FILENAME,
+    )
+    shutil.copy2(assets / "support.txt", store.library / "support.txt")
+    shutil.copy2(
+        assets / "support.txt", store.library / targets.HG19_TO_HG38_CHAIN.name
+    )
+    for filename in ("hs38.fa.gz", "hs38.fa.gz.fai", "hs38.fa.gz.gzi"):
+        shutil.copy2(assets / filename, store.library / "genomes" / filename)
     store.record_verified(
         check_reference_bytes(store.library, store.version, shared=True)
     )
