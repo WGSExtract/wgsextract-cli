@@ -2,21 +2,76 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import random
+import shutil
+import subprocess
+import sys
+import threading
 from argparse import Namespace
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.server_contract_validation import validate
 from tests.server_preflight_client import _serve
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._readiness_tools import command_tools
-from wgsextract_cli.core import dependencies, read_scope, yfull_realign
+from wgsextract_cli.core import (
+    dependencies,
+    process_registry,
+    read_scope,
+    yfull_realign,
+)
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.utils import UsageError, run_command
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw_cwd = os.fspath(cwd)
+    if not isinstance(raw_cwd, str) or not raw_cwd:
+        return False
+    candidate = Path(raw_cwd)
+    try:
+        return candidate.is_dir() and candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _HG38_HEADER = [
     "@HD\tVN:1.6\tSO:coordinate",
@@ -27,29 +82,318 @@ _HG38_HEADER = [
 _T2T_HEADER = ["@HD\tVN:1.6\tSO:coordinate"] + [
     f"@SQ\tSN:{name}\tLN:{length}" for name, length in T2T_CONTIGS.items()
 ]
+_T2T_STANDIN_FASTA = (
+    b">chr1\n"
+    + b"A" * 200
+    + b"\n>chrY\n"
+    + b"C" * 200
+    + b"\n>chrM\n"
+    + b"G" * 200
+    + b"\n"
+)
 
 
-def _install_t2t_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def _resolve_tool(tool: str) -> Path | None:
+    configured = dependencies.get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_yfull_preflight_samtools_query(
+    cmd: Sequence[Any],
+    *,
+    pysam_mod: Any,
+    samtools_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    if pysam_mod is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
+        return None
+    if not _matches_tool(exe, samtools_expected, path_env):
+        return None
+    args = [str(item) for item in cmd[1:]]
+    sub = args[0]
+
+    # samtools view -H <bam>
+    if sub == "view" and len(args) == 3 and args[1] == "-H":
+        target = args[2]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.AlignmentFile(target, "rb") as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # samtools quickcheck -u -- <bam>
+    if sub == "quickcheck" and len(args) == 4 and args[1:3] == ["-u", "--"]:
+        target = args[3]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            try:
+                pysam_mod.quickcheck("-u", target)
+                return (0, "", "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    # samtools head -h 0 -n 1 -- <bam>
+    if sub == "head" and len(args) == 7 and args[1:6] == ["-h", "0", "-n", "1", "--"]:
+        target = args[6]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.AlignmentFile(target, "rb") as af:
+                    first = next(iter(af), None)
+                    return (
+                        0,
+                        f"{first.to_string()}\n" if first is not None else "",
+                        "",
+                    )
+            except (OSError, ValueError):
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # samtools faidx <fasta>
+    if sub == "faidx" and len(args) == 2:
+        target = args[1]
+        if not target or target.startswith("-") or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            try:
+                pysam_mod.faidx(target)
+                return (0, "", "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    # samtools dict <fasta> -o <out>
+    if sub == "dict" and len(args) == 4 and args[2] == "-o":
+        target, dest = args[1], args[3]
+        if (
+            not target
+            or target.startswith("-")
+            or not dest
+            or dest.startswith("-")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            try:
+                pysam_mod.dict(target, "-o", dest)
+                return (0, "", "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    return None
+
+
+def _install_fast_yfull_preflight_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any | None:
+    pysam_mod = _load_pysam()
+    if pysam_mod is None:
+        return None
+    samtools_expected = _resolve_tool("samtools")
+    if samtools_expected is None:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: Any,
+        key: str,
+        command: Any,
+        *,
+        new_group: bool = True,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory in (None, subprocess.Popen)
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and command
+            and isinstance(command[0], str)
+        ):
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            if (
+                _same_cwd(kwargs.get("cwd"))
+                and stdin in (None, subprocess.DEVNULL)
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+            ):
+                handled = _run_yfull_preflight_samtools_query(
+                    command,
+                    pysam_mod=pysam_mod,
+                    samtools_expected=samtools_expected,
+                    path_env=env["PATH"],
+                )
+                if handled is not None:
+                    rc, out_text, err_text = handled
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding") is not None
+                    )
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(item) for item in command],
+                        rc,
+                        stdout=out_stream,
+                        stderr=err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_yfull_preflight_tools(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    hook = _install_fast_yfull_preflight_queries(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
+
+
+def _cached_t2t_genomes(
+    tmp_path_factory: pytest.TempPathFactory,
+    fasta_bytes: bytes,
+    cache_name: str,
+) -> Path | None:
+    tool_stamps: list[str] = []
+    for name in ("bgzip", "samtools"):
+        resolved = _resolve_tool(name)
+        if resolved is None:
+            return None
+        tool_stamps.append(f"{name}={resolved}:{file_stamp(resolved)}")
+    key_material = "\n".join(
+        [hashlib.sha256(fasta_bytes).hexdigest(), *tool_stamps]
+    ).encode("utf-8")
+    digest = hashlib.sha256(key_material).hexdigest()[:16]
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, cache_name)
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    genomes = entry / "genomes"
+    if ready.is_file() and genomes.is_dir():
+        return genomes
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and genomes.is_dir():
+            return genomes
+        if entry.exists():
+            shutil.rmtree(entry)
+        genomes.mkdir(parents=True)
+        try:
+            plain = entry / "chm13v2.0.fa"
+            plain.write_bytes(fasta_bytes)
+            t2t_gz = genomes / "chm13v2.0.fa.gz"
+            with t2t_gz.open("wb") as out_fh:
+                run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
+            run_command(["samtools", "faidx", str(t2t_gz)])
+            run_command(
+                ["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)]
+            )
+            plain.unlink()
+            ready.touch()
+        except BaseException:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(entry)
+            raise
+    return genomes
+
+
+def _install_t2t_library(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory | None = None,
+) -> Path:
     """Install a valid BGZF-compressed, indexed T2T CHM13 v2.0 stand-in."""
     ref_lib = tmp_path / "refs"
     genomes = ref_lib / "genomes"
-    genomes.mkdir(parents=True, exist_ok=True)
-    plain = tmp_path / "chm13v2.0.fa"
-    plain.write_text(
-        ">chr1\n"
-        + "A" * 200
-        + "\n>chrY\n"
-        + "C" * 200
-        + "\n>chrM\n"
-        + "G" * 200
-        + "\n",
-        encoding="utf-8",
+    cached = (
+        _cached_t2t_genomes(tmp_path_factory, _T2T_STANDIN_FASTA, "yfull-preflight-t2t")
+        if tmp_path_factory is not None
+        else None
     )
-    t2t_gz = genomes / "chm13v2.0.fa.gz"
-    with t2t_gz.open("wb") as out_fh:
-        run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
-    run_command(["samtools", "faidx", str(t2t_gz)])
-    run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
+    if cached is not None:
+        shutil.copytree(cached, genomes, copy_function=shutil.copy2)
+    else:
+        genomes.mkdir(parents=True, exist_ok=True)
+        plain = tmp_path / "chm13v2.0.fa"
+        plain.write_bytes(_T2T_STANDIN_FASTA)
+        t2t_gz = genomes / "chm13v2.0.fa.gz"
+        with t2t_gz.open("wb") as out_fh:
+            run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
+        run_command(["samtools", "faidx", str(t2t_gz)])
+        run_command(
+            ["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)]
+        )
     monkeypatch.setattr(
         yfull_realign,
         "resolve_reference_library",
@@ -81,12 +425,13 @@ def _cram_from_bam(bam: str, fasta: Path, cram: Path) -> Path:
 @pytest.mark.parametrize("as_cram", [False, True])
 def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
     tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
     route: str,
     as_cram: bool,
 ) -> None:
     """Non-T2T ONT BAM/CRAM blocks Start when minimap2 is missing, even with T2T installed."""
-    _install_t2t_library(tmp_path, monkeypatch)
+    _install_t2t_library(tmp_path, monkeypatch, tmp_path_factory)
     source_fasta = write_fasta(
         tmp_path / "src.fa",
         {"chr1": "A" * 500, "chrY": "C" * 500, "chrM": "G" * 500},
@@ -156,10 +501,12 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
 def test_2188_yfull_t2t_mapper_selection_across_read_types(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """YFull T2T preflight checks bwa for short/paired/Ultima reads and minimap2 for ONT/SE PacBio."""
-    _install_t2t_library(tmp_path, monkeypatch)
+    _install_t2t_library(tmp_path, monkeypatch, tmp_path_factory)
 
     # 1. Short paired-end BAM -> needs bwa (not minimap2).
     short_bam = sam_to_bam(
@@ -284,10 +631,12 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
 
 @needs_tools("samtools", "bgzip", "bwa")
 def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Unindexed, unsorted, mixed-platform, unpaired-short, ARM64-Ultima, and no-Y inputs block Start."""
-    _install_t2t_library(tmp_path, monkeypatch)
+    _install_t2t_library(tmp_path, monkeypatch, tmp_path_factory)
 
     # Unindexed BAM (missing .bai).
     unindexed = Path(sam_to_bam(_HG38_HEADER, tmp_path / "unindexed.bam"))
@@ -435,10 +784,12 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
 
 @needs_tools("samtools", "bgzip", "bwa")
 def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clashing BAM --ref and unindexed CRAM --ref with Y-associated contigs block Start."""
-    _install_t2t_library(tmp_path, monkeypatch)
+    _install_t2t_library(tmp_path, monkeypatch, tmp_path_factory)
 
     # BAM with explicit indexed FASTA whose chr1 length clashes -> reference_mismatch.
     hg38_bam = sam_to_bam(_HG38_HEADER, tmp_path / "hg38.bam")
@@ -506,7 +857,9 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
 
 @needs_tools("samtools", "bgzip", "bwa")
 def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Female samples (0 chrY reads, paired chrM reads) pass preflight and extract mtDNA on T2T."""
     rng = random.Random(19)
@@ -514,15 +867,24 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
         c: "".join(rng.choice("ACGT") for _ in range(3000))
         for c in ("chr1", "chrY", "chrM")
     }
+    fasta_bytes = "".join(f">{c}\n{seq}\n" for c, seq in seqs.items()).encode("utf-8")
     ref_lib = tmp_path / "refs"
     genomes = ref_lib / "genomes"
-    genomes.mkdir(parents=True)
-    plain = write_fasta(tmp_path / "chm13v2.0.fa", seqs)
-    t2t_gz = genomes / "chm13v2.0.fa.gz"
-    with t2t_gz.open("wb") as out_fh:
-        run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
-    run_command(["samtools", "faidx", str(t2t_gz)])
-    run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
+    cached = _cached_t2t_genomes(
+        tmp_path_factory, fasta_bytes, "yfull-preflight-female-t2t"
+    )
+    if cached is not None:
+        shutil.copytree(cached, genomes, copy_function=shutil.copy2)
+    else:
+        genomes.mkdir(parents=True)
+        plain = write_fasta(tmp_path / "chm13v2.0.fa", seqs)
+        t2t_gz = genomes / "chm13v2.0.fa.gz"
+        with t2t_gz.open("wb") as out_fh:
+            run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
+        run_command(["samtools", "faidx", str(t2t_gz)])
+        run_command(
+            ["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)]
+        )
     monkeypatch.setattr(
         yfull_realign,
         "resolve_reference_library",
