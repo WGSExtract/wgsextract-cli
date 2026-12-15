@@ -7,18 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { safeKillProcessGroup as safeKillViewerGroup } from "../../app/scripts/viewer-process-groups.mjs";
 import { createHostAllowlist } from "../scripts/allowed-hosts.mjs";
 import { createScopedBrowserHandle, instrumentPage } from "./browser.mjs";
 import { preparePreviewBundle, previewBundlePath, pruneStaleBundleDirs } from "./preview-bundle.mjs";
 import { describePreviewForUrl, startPreview } from "./preview.mjs";
-import {
-  preparePreviewCache,
-  rootCacheTag,
-  safeKillProcessGroup,
-  stopChildProcess,
-  writeOwnerJsonAtomic,
-} from "./vite-cache.mjs";
+import { preparePreviewCache, rootCacheTag, writeOwnerJsonAtomic } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -982,7 +975,16 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
   assert.equal(t.signal.aborted, false);
 });
 
-test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", (t) => {
+test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", async (t) => {
+  const viewerMod = await import("../../app/scripts/viewer-process-groups.mjs");
+  const viteCacheMod = await import("./vite-cache.mjs");
+  const safeKillViewerGroup = viewerMod.safeKillProcessGroup;
+  const safeKillProcessGroup = viteCacheMod.safeKillProcessGroup;
+  const stopChildProcess = viteCacheMod.stopChildProcess;
+  assert.equal(typeof safeKillViewerGroup, "function", "viewer-process-groups.mjs must export safeKillProcessGroup");
+  assert.equal(typeof safeKillProcessGroup, "function", "vite-cache.mjs must export safeKillProcessGroup");
+  assert.equal(typeof stopChildProcess, "function", "vite-cache.mjs must export stopChildProcess");
+
   const originalKill = process.kill;
   const calls = [];
   process.kill = (pid, sig) => {
