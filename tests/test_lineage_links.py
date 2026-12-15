@@ -17,45 +17,15 @@ from wgsextract_cli.core.lineage_links import (
 
 
 def _touch(path: Path, text: str = "x") -> Path:
-    path.write_text(text, encoding="utf-8")
-    return path
+    from tests.test_personal_report import _touch as impl
+
+    return impl(path, text)
 
 
-def _manifest(
-    folder: Path,
-    name: str,
-    command: str,
-    *,
-    inputs: tuple[tuple[Path, str], ...] = (),
-    outputs: tuple[tuple[Path, str], ...] = (),
-    metrics: dict[str, Any] | None = None,
-    warnings: tuple[tuple[str, str], ...] = (),
-    status: str = "ok",
-    finished: str = "2025-01-01T00:00:00+00:00",
-    error: str = "tool crashed",
-) -> Path:
-    from wgsextract_cli.core.results import manifest_path_for
+def _manifest(*args: Any, **kwargs: Any) -> Path:
+    from tests.test_personal_report import _manifest as impl
 
-    path = manifest_path_for(folder / name)
-    path.parent.mkdir(exist_ok=True)
-    document = {
-        "schema": "wgsextract.result/1",
-        "command": command,
-        "status": status,
-        "exit_code": 0 if status == "ok" else 1,
-        "error": None
-        if status == "ok"
-        else {"type": "WGSExtractError", "message": error},
-        "inputs": [{"path": str(p), "role": r} for p, r in inputs],
-        "outputs": [{"path": str(p), "role": r, "metrics": {}} for p, r in outputs],
-        "metrics": metrics or {},
-        "warnings": [{"code": c, "message": m, "details": {}} for c, m in warnings],
-        "details": None,
-        "manifest": str(path),
-        "provenance": {"started": finished, "finished": finished},
-    }
-    path.write_text(json.dumps(document), encoding="utf-8")
-    return path
+    return impl(*args, **kwargs)
 
 
 def test_2171_tree_links_builds_yfull_and_hras_urls_with_encoding() -> None:

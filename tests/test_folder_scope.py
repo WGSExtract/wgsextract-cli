@@ -23,22 +23,10 @@ from wgsextract_cli.core.folder_scope import (
 )
 
 
-class _RecordingFlavour:
-    """Windows path rules on any OS, recording what would touch the disk."""
+def _recording_flavour() -> Any:
+    from tests.server_path_cases import _RecordingFlavour
 
-    def __init__(self) -> None:
-        self.opened: list[str] = []
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(ntpath, name)
-
-    def abspath(self, path: str) -> str:
-        assert ntpath.isabs(path), path  # else it would read the working folder
-        return ntpath.normpath(path)
-
-    def realpath(self, path: str) -> str:
-        self.opened.append(path)
-        return ntpath.normpath(path)
+    return _RecordingFlavour()
 
 
 @pytest.mark.parametrize(
@@ -102,7 +90,7 @@ def test_2654_malformed_or_server_only_unc_paths_are_disallowed(path: str) -> No
 
 
 def test_2654_explicitly_configured_unc_root_is_admitted_and_confined() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     root = r"\\server\share\genomes"
     scope = FolderScope([root], pathmod=flavour)
     assert flavour.opened == [root]
@@ -142,7 +130,7 @@ def test_2654_explicitly_configured_unc_root_is_admitted_and_confined() -> None:
 
 
 def test_2654_unc_share_root_without_subdir_confines_to_that_share() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope([r"\\server\dna\\"], pathmod=flavour)
     assert scope.allows(r"\\server\dna")
     assert scope.allows(r"\\server\dna\alice.bam")
@@ -152,7 +140,7 @@ def test_2654_unc_share_root_without_subdir_confines_to_that_share() -> None:
 
 
 def test_2654_unconfigured_unc_paths_stay_refused_without_probing() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope([r"C:\data"], pathmod=flavour)
     assert flavour.opened == [r"C:\data"]
     for refused in (
@@ -166,7 +154,7 @@ def test_2654_unconfigured_unc_paths_stay_refused_without_probing() -> None:
 
 
 def test_2654_disallowed_roots_are_ignored_without_probing() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     scope = FolderScope(
         [
             r"\\.\PhysicalDrive0",
@@ -185,7 +173,7 @@ def test_2654_disallowed_roots_are_ignored_without_probing() -> None:
 
 
 def test_2654_path_in_root_does_not_match_drive_relative_to_drive_root() -> None:
-    flavour = _RecordingFlavour()
+    flavour = _recording_flavour()
     assert not path_in_root("C:", r"C:\\", pathmod=flavour)
     assert path_in_root(r"C:\data\a.bam", r"C:\\", pathmod=flavour)
     assert path_in_root(r"\\server\share", r"\\server\share\\", pathmod=flavour)

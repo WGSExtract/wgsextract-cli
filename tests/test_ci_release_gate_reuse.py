@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import time
+from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -14,173 +15,37 @@ import pytest
 from scripts import ci_release_gate as gate
 
 CI_POLICY = True
-WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 REPO = "WGSExtract/wgsextract-cli"
 TAG = "v1.2.3"
-SHA = "a" * 40
 GUI_PRIOR = 1001
 
-ALIGNERS, DEEPVARIANT, CLAIR3 = (
-    gate.MACOS_BUILD_INPUTS[name].paths for name in gate.MACOS_BUILD_GATES
-)
-NATIVE_DOCS = f"{ALIGNERS[0]}FIXTURE.md"
-ALIGNER_SOURCE = f"{ALIGNERS[0]}bwa/fixture.c"
-SHARED_NATIVE_TEST = f"{DEEPVARIANT[1]}fixture.sh"
-CLAIR3_SOURCE = f"{CLAIR3[1]}fixture.py"
-BUILD_TREE = dict.fromkeys(
-    (
-        "LICENSE",
-        f"{ALIGNERS[0]}fixture.cmake",
-        NATIVE_DOCS,
-        ALIGNER_SOURCE,
-        SHARED_NATIVE_TEST,
-        f"{DEEPVARIANT[0]}fixture.cpp",
-        CLAIR3_SOURCE,
-        f"{CLAIR3[0]}recipe.yaml",
-        ".github/actions/compiler-cache/action.yml",
-        ".github/actions/setup-pixi/action.yml",
-        "scripts/macos-build/common.sh",
-        *(
-            f"scripts/macos-build/{name}.sh"
-            for name in ("aligners", "deepvariant", "clair3")
-        ),
-        *(f".github/workflows/{name}" for name in gate.MACOS_BUILD_GATES),
-    ),
-    "1" * 40,
-)
+
+def _gate_helpers() -> Any:
+    from tests import test_ci_release_gate as helpers
+
+    return helpers
 
 
-def release_artifact_id(run_id: int) -> int:
-    """Each fake GUI run has its own artifact, so tests see which one publishes."""
-    return 10_000 + run_id
+def _workflows_dir() -> Path:
+    from tests.test_github_actions_policy import WORKFLOWS
 
-
-def tree(files: dict[str, str], truncated: bool = False) -> dict[str, Any]:
-    entries = [
-        {"path": path, "mode": "100644", "type": "blob", "sha": blob}
-        for path, blob in files.items()
-    ]
-    return {
-        "truncated": truncated,
-        "tree": [{"path": ALIGNERS[0].rstrip("/"), "type": "tree"}, *entries],
-    }
-
-
-class PreflightAPI:
-    def __init__(self, bad_workflow: str, bad_run: dict[str, Any]) -> None:
-        self.bad_workflow = bad_workflow
-        self.bad_run = bad_run
-        self.runs: dict[int, dict[str, Any]] = {}
-        self.prior: list[dict[str, Any]] = []
-        self.trees: dict[str, dict[str, Any]] = {}
-        self.expired: set[int] = set()
-        self.dispatched: list[str] = []
-        self.app_input: str | None = None
-        self.gui_completed = False
-        self.lab_checked = False
-
-    def add_prior(self, run_id: int, workflow: str, **changes: Any) -> None:
-        run = {
-            "id": run_id,
-            "path": f".github/workflows/{workflow}",
-            "head_repository": {"full_name": REPO},
-            "head_branch": TAG,
-            "head_sha": SHA,
-            "event": "workflow_dispatch",
-            "status": "completed",
-            "conclusion": "success",
-            "run_attempt": 1,
-            "display_title": gate.FULL_SUITE_TITLES.get(workflow, workflow),
-            "created_at": "2026-01-01T00:00:00Z",
-            "run_started_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2026-01-01T01:00:00Z",
-            **changes,
-        }
-        self.prior.append(run)
-        self.runs[run_id] = run
-
-    def request(
-        self, endpoint: str, payload: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
-        if payload is None:
-            if "/actions/runs?" in endpoint:
-                return {
-                    "workflow_runs": [
-                        run for run in self.prior if run["head_sha"] == SHA
-                    ]
-                }
-            if "/actions/workflows/" in endpoint:
-                path = ".github/workflows/" + endpoint.split("/")[-2]
-                return {
-                    "workflow_runs": [run for run in self.prior if run["path"] == path]
-                }
-            if "/git/trees/" in endpoint:
-                commit = endpoint.split("/")[-1].split("?")[0]
-                return self.trees.get(commit, tree(BUILD_TREE))
-            if "/attempts/" in endpoint:
-                return {"jobs": [], "total_count": 0}
-            if endpoint.endswith("/artifacts?name=gui-release-assets"):
-                run_id = int(endpoint.split("/")[-2])
-                return {
-                    "artifacts": [
-                        {
-                            "id": release_artifact_id(run_id),
-                            "name": "gui-release-assets",
-                            "expired": run_id in self.expired,
-                        }
-                    ]
-                }
-            run = self.runs[int(endpoint.rsplit("/", 1)[1])]
-            if run["path"].endswith(f"/{gate.GUI}"):
-                self.gui_completed = True
-            if run["path"].endswith(f"/{gate.LAB}"):
-                self.lab_checked = True
-            return run
-        assert payload["ref"] == TAG
-        workflow = endpoint.split("/")[-2]
-        self.dispatched.append(workflow)
-        inputs = payload["inputs"]
-        run_id = len(self.runs) + 1
-        if workflow == gate.GUI:
-            assert inputs == {"tag": TAG, "candidate": True}
-            self.app_input = str(run_id)
-        elif workflow == gate.LAB:
-            assert self.gui_completed
-            assert inputs == {"app_run": self.app_input, "candidate": True}
-        elif workflow == gate.CLI_SMOKE:
-            assert inputs in ({}, {"skip-macos": True})
-        else:
-            assert not inputs  # native builds must not publish tool releases
-        run = {
-            "id": run_id,
-            "path": f".github/workflows/{workflow}",
-            "head_repository": {"full_name": REPO},
-            "head_branch": TAG,
-            "head_sha": SHA,
-            "event": "workflow_dispatch",
-            "status": "completed",
-            "conclusion": "success",
-            "run_attempt": 1,
-        }
-        if workflow == gate.CLI_SMOKE:
-            run["display_title"] = (
-                "CLI package and benchmark smoke (Linux and Windows)"
-                if inputs.get("skip-macos")
-                else "CLI package and benchmark smoke"
-            )
-        if workflow == self.bad_workflow:
-            run.update(self.bad_run)
-        self.runs[run_id] = run
-        return {"workflow_run_id": run_id}
+    return WORKFLOWS
 
 
 @pytest.fixture(autouse=True)
 def missing_local_certification(monkeypatch: pytest.MonkeyPatch) -> None:
     def request(endpoint: str) -> dict[str, str] | list[Any]:
-        if endpoint == f"repos/{REPO}/commits/{SHA}/status?per_page=100":
-            return {"sha": SHA}
-        assert endpoint == f"repos/{REPO}/commits/{SHA}/statuses?per_page=100&page=1"
+        helpers = _gate_helpers()
+        if (
+            endpoint
+            == f"repos/{helpers.REPO}/commits/{helpers.SHA}/status?per_page=100"
+        ):
+            return {"sha": helpers.SHA}
+        assert (
+            endpoint
+            == f"repos/{helpers.REPO}/commits/{helpers.SHA}/statuses?per_page=100&page=1"
+        )
         return []
 
     monkeypatch.setattr(gate, "gh_api", request)
@@ -188,35 +53,115 @@ def missing_local_certification(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @cache
 def _workflow_text(workflow: str) -> str:
-    return (WORKFLOWS / workflow).read_text(encoding="utf-8")
+    return (_workflows_dir() / workflow).read_text(encoding="utf-8")
 
 
 @cache
-def _workflow_yaml(workflow: str) -> dict[Any, Any]:
+def _workflow_dispatch_input_specs(workflow: str) -> tuple[tuple[str, str], ...]:
     import yaml
 
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    return yaml.load(_workflow_text(workflow), Loader=loader)
+    doc = yaml.load(_workflow_text(workflow), Loader=loader)
+    dispatch = doc[True]["workflow_dispatch"] or {}
+    fields = dispatch.get("inputs") or {}
+    return tuple(
+        (str(field), str((spec or {}).get("type") or ""))
+        for field, spec in fields.items()
+    )
+
+
+def _compile_run_name_node(
+    node: ast.AST,
+) -> Callable[[Mapping[str, str | bool], str], str | bool]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        literal = node.value
+        return lambda _inputs, _event, _lit=literal: _lit
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "inputs"
+        and isinstance(node.slice, ast.Constant)
+    ):
+        key = node.slice.value
+        return lambda inputs, _event, _key=key: inputs.get(_key, "")
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        operand_fn = _compile_run_name_node(node.operand)
+        return lambda inputs, event, _fn=operand_fn: not _fn(inputs, event)
+    if isinstance(node, ast.BoolOp):
+        operand_fns = tuple(_compile_run_name_node(op) for op in node.values)
+        is_or = isinstance(node.op, ast.Or)
+
+        def eval_bool(
+            inputs: Mapping[str, str | bool],
+            event: str,
+            _fns: tuple[
+                Callable[[Mapping[str, str | bool], str], str | bool], ...
+            ] = operand_fns,
+            _is_or: bool = is_or,
+        ) -> str | bool:
+            result = _fns[0](inputs, event)
+            for fn in _fns[1:]:
+                if bool(result) is _is_or:
+                    return result
+                result = fn(inputs, event)
+            return result
+
+        return eval_bool
+    if (
+        isinstance(node, ast.Compare)
+        and ast.unparse(node.left) == "github.event_name"
+        and isinstance(node.ops[0], ast.Eq)
+        and isinstance(node.comparators[0], ast.Constant)
+    ):
+        expected_event = node.comparators[0].value
+        return lambda _inputs, event, _exp=expected_event: event == _exp
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "format"
+    ):
+        template_fn, *arg_fns = (_compile_run_name_node(arg) for arg in node.args)
+        arg_tuple = tuple(arg_fns)
+        return lambda inputs, event, _tfn=template_fn, _afns=arg_tuple: str(
+            _tfn(inputs, event)
+        ).format(*(fn(inputs, event) for fn in _afns))
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "contains"
+    ):
+        hay_fn, needle_fn = (_compile_run_name_node(arg) for arg in node.args)
+        # GitHub compares strings case-insensitively.
+        return lambda inputs, event, _hfn=hay_fn, _nfn=needle_fn: (
+            str(_nfn(inputs, event)).lower() in str(_hfn(inputs, event)).lower()
+        )
+    raise AssertionError(f"Unreviewed run-name expression: {ast.dump(node)}")
 
 
 @cache
-def _run_name_spec(workflow: str) -> tuple[str, ast.AST | None]:
+def _run_name_evaluator(
+    workflow: str,
+) -> Callable[[Mapping[str, str | bool], str], str]:
     source = _workflow_text(workflow)
     name = re.search(r"^name: (.+)$", source, re.M)
     assert name is not None
+    default_name = name[1]
     match = re.search(r"^run-name: \"?\$\{\{ (.+) \}\}\"?$", source, re.M)
     if match is None:
-        return name[1], None
+        return lambda _inputs, _event, _name=default_name: _name
     expression = re.sub(r"inputs\.([\w-]+)", r"inputs[\1]", match[1])
     expression = re.sub(
         r"inputs\[([\w-]+)\]", lambda m: f"inputs[{m[1]!r}]", expression
     )
     expression = expression.replace("&&", " and ").replace("||", " or ")
     expression = re.sub(r"!(?!=)", " not ", expression)
-    return name[1], ast.parse(expression, mode="eval").body
+    body_fn = _compile_run_name_node(ast.parse(expression, mode="eval").body)
+    return lambda inputs, event, _fn=body_fn, _name=default_name: (
+        str(_fn(inputs, event)) or _name
+    )
 
 
-def passed_release(api: PreflightAPI) -> dict[str, int]:
+def passed_release(api: Any) -> dict[str, int]:
     """Record a passed dispatch of every gate on the tag, as a rerun finds them."""
     others = [name for name in gate.required_gates(False) if name != gate.GUI]
     ids = {gate.GUI: GUI_PRIOR}
@@ -239,18 +184,19 @@ def passed_release(api: PreflightAPI) -> dict[str, int]:
 def test_rerun_dispatches_only_the_gate_that_has_not_passed_on_the_tag(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     ids = passed_release(api)
     api.prior = [run for run in api.prior if run["id"] != ids[missing]]
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    result = gate.preflight(REPO, TAG, SHA)
+    result = gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     # Install Lab names the GUI run it tested, so a new GUI run needs a new lab.
     assert api.dispatched == ([missing, gate.LAB] if missing == gate.GUI else [missing])
     if missing != gate.GUI:
         assert (result.gui_run, result.gui_artifact) == (
             GUI_PRIOR,
-            release_artifact_id(GUI_PRIOR),
+            helpers.release_artifact_id(GUI_PRIOR),
         )
     if missing != gate.CLI_SMOKE:
         assert (result.smoke_run, result.smoke_attempt) == (ids[gate.CLI_SMOKE], 1)
@@ -276,14 +222,15 @@ def test_rerun_dispatches_only_the_gate_that_has_not_passed_on_the_tag(
 def test_rerun_refuses_reuse_that_would_weaken_the_release(
     monkeypatch: pytest.MonkeyPatch, change: str, redispatched: list[str]
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     ids = passed_release(api)
     runs = {run["id"]: run for run in api.prior}
     gui, lab = runs[ids[gate.GUI]], runs[ids[gate.LAB]]
     changes = {
         "gui-expired": lambda: api.expired.add(GUI_PRIOR),
         "gui-not-candidate": lambda: gui.update(
-            display_title=f"GUI distribution: {TAG}"
+            display_title=f"GUI distribution: {helpers.TAG}"
         ),
         "gui-failed": lambda: gui.update(conclusion="failure"),
         "lab-other-gui": lambda: lab.update(display_title=gate.lab_title(7)),
@@ -316,7 +263,7 @@ def test_rerun_refuses_reuse_that_would_weaken_the_release(
     changes[change]()
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    result = gate.preflight(REPO, TAG, SHA)
+    result = gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert api.dispatched == redispatched
     if gate.GUI in redispatched:
         assert result.gui_run != GUI_PRIOR
@@ -324,29 +271,30 @@ def test_rerun_refuses_reuse_that_would_weaken_the_release(
     else:
         # The new lab tests the reused GUI run that publish will download.
         assert (result.gui_run, api.app_input) == (GUI_PRIOR, str(GUI_PRIOR))
-    assert result.gui_artifact == release_artifact_id(result.gui_run)
+    assert result.gui_artifact == helpers.release_artifact_id(result.gui_run)
 
 
 @pytest.mark.parametrize("lab_passed", [True, False])
 def test_rerun_prefers_a_candidate_gui_run_whose_install_lab_passed(
     monkeypatch: pytest.MonkeyPatch, lab_passed: bool
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     passed_release(api)
     newer_gui = GUI_PRIOR + 100
-    api.add_prior(newer_gui, gate.GUI, display_title=gate.gui_title(TAG))
+    api.add_prior(newer_gui, gate.GUI, display_title=gate.gui_title(helpers.TAG))
     api.prior.insert(0, api.prior.pop())  # GitHub lists the newest run first.
     if not lab_passed:
         api.prior = [run for run in api.prior if not run["path"].endswith(gate.LAB)]
         api.app_input = str(newer_gui)
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    result = gate.preflight(REPO, TAG, SHA)
+    result = gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     expected_gui = GUI_PRIOR if lab_passed else newer_gui
     assert api.dispatched == ([] if lab_passed else [gate.LAB])
     assert (result.gui_run, result.gui_artifact) == (
         expected_gui,
-        release_artifact_id(expected_gui),
+        helpers.release_artifact_id(expected_gui),
     )
 
 
@@ -355,9 +303,10 @@ def test_rerun_prefers_a_candidate_gui_run_whose_install_lab_passed(
 def test_reused_gate_rerun_before_it_is_polled_fails_preflight(
     monkeypatch: pytest.MonkeyPatch, workflow: str, rerun: str
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     run_id = passed_release(api)[workflow]
-    endpoint = f"repos/{REPO}/actions/runs/{run_id}"
+    endpoint = f"repos/{helpers.REPO}/actions/runs/{run_id}"
     if rerun == "during selection":
         api.runs[run_id] = {**api.runs[run_id], "run_attempt": 2}
 
@@ -370,7 +319,7 @@ def test_reused_gate_rerun_before_it_is_polled_fails_preflight(
     monkeypatch.setattr(gate, "api", request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
     with pytest.raises(ValueError, match=f"{workflow} run {run_id} changed {rerun}"):
-        gate.preflight(REPO, TAG, SHA)
+        gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
 
 
 BUILD_COMMIT = "c" * 40
@@ -380,14 +329,14 @@ BUILD_COMMIT = "c" * 40
     ("changed_file", "conclusion", "redispatched"),
     [
         (None, "success", set()),
-        (NATIVE_DOCS, "success", set()),
-        (ALIGNER_SOURCE, "success", {"macos_aligners.yml"}),
+        ("NATIVE_DOCS", "success", set()),
+        ("ALIGNER_SOURCE", "success", {"macos_aligners.yml"}),
         (
-            SHARED_NATIVE_TEST,
+            "SHARED_NATIVE_TEST",
             "success",
             {"macos_aligners.yml", "macos_deepvariant.yml"},
         ),
-        (CLAIR3_SOURCE, "success", {"macos_clair3.yml"}),
+        ("CLAIR3_SOURCE", "success", {"macos_clair3.yml"}),
         (
             ".github/actions/compiler-cache/action.yml",
             "success",
@@ -410,7 +359,8 @@ def test_macos_build_gate_is_satisfied_only_by_a_passed_run_of_the_same_inputs(
     conclusion: str,
     redispatched: set[str],
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     for offset, workflow in enumerate(gate.MACOS_BUILD_GATES):
         api.add_prior(
             2001 + offset,
@@ -420,10 +370,15 @@ def test_macos_build_gate_is_satisfied_only_by_a_passed_run_of_the_same_inputs(
             conclusion=conclusion,
         )
     if changed_file is not None:
-        api.trees[BUILD_COMMIT] = tree({**BUILD_TREE, changed_file: "2" * 40})
+        resolved = (
+            getattr(helpers, changed_file) if changed_file.isupper() else changed_file
+        )
+        api.trees[BUILD_COMMIT] = helpers.tree(
+            {**helpers.BUILD_TREE, resolved: "2" * 40}
+        )
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert set(api.dispatched) & set(gate.MACOS_BUILD_GATES) == redispatched
 
 
@@ -439,67 +394,74 @@ def test_macos_build_gate_is_satisfied_only_by_a_passed_run_of_the_same_inputs(
 def test_macos_build_gate_ignores_foreign_or_unfinished_runs(
     monkeypatch: pytest.MonkeyPatch, unproven: dict[str, Any]
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     api.add_prior(2001, "macos_aligners.yml", head_branch="main", head_sha=BUILD_COMMIT)
     api.prior[0].update(unproven)
     api.prior[0]["path"] = ".github/workflows/macos_aligners.yml"
     api.runs[2001] = {**api.prior[0], **unproven}
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert "macos_aligners.yml" in api.dispatched
 
 
 def test_macos_build_gate_ignores_a_run_rerun_after_it_was_listed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     api.add_prior(2001, "macos_aligners.yml", head_branch="main", head_sha=BUILD_COMMIT)
     api.runs[2001] = {**api.prior[0], "run_attempt": 2}
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert "macos_aligners.yml" in api.dispatched
 
 
 def test_macos_build_gate_compares_only_the_newest_commits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     for offset in range(gate.BUILD_COMMITS_COMPARED + 1):
         commit = f"{offset:040x}"
         api.add_prior(
             2001 + offset, "macos_aligners.yml", head_branch="main", head_sha=commit
         )
         if offset < gate.BUILD_COMMITS_COMPARED:
-            api.trees[commit] = tree({**BUILD_TREE, ALIGNER_SOURCE: "2" * 40})
+            api.trees[commit] = helpers.tree(
+                {**helpers.BUILD_TREE, helpers.ALIGNER_SOURCE: "2" * 40}
+            )
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert "macos_aligners.yml" in api.dispatched
 
 
 def test_rerun_reuses_a_passed_build_gate_of_the_tag_without_a_content_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     passed_release(api)
-    api.trees[SHA] = tree(BUILD_TREE, truncated=True)
+    api.trees[helpers.SHA] = helpers.tree(helpers.BUILD_TREE, truncated=True)
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert api.dispatched == []
 
 
 def test_truncated_tree_never_satisfies_a_build_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     api.add_prior(2001, "macos_clair3.yml", head_branch="main", head_sha=BUILD_COMMIT)
-    api.trees[SHA] = tree(BUILD_TREE, truncated=True)
+    api.trees[helpers.SHA] = helpers.tree(helpers.BUILD_TREE, truncated=True)
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    gate.preflight(REPO, TAG, SHA)
+    gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     assert "macos_clair3.yml" in api.dispatched
 
 
@@ -507,54 +469,7 @@ def run_name(
     workflow: str, inputs: dict[str, str | bool], event: str = "workflow_dispatch"
 ) -> str:
     """Evaluate a workflow's run-name for an event, like GitHub does."""
-    default_name, tree_node = _run_name_spec(workflow)
-    if tree_node is None:
-        return default_name
-
-    def value(node: ast.AST) -> str | bool:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        if (
-            isinstance(node, ast.Subscript)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "inputs"
-            and isinstance(node.slice, ast.Constant)
-        ):
-            return inputs.get(node.slice.value, "")
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            return not value(node.operand)
-        if isinstance(node, ast.BoolOp):
-            result = value(node.values[0])
-            for operand in node.values[1:]:
-                if bool(result) is isinstance(node.op, ast.Or):
-                    return result
-                result = value(operand)
-            return result
-        if (
-            isinstance(node, ast.Compare)
-            and ast.unparse(node.left) == "github.event_name"
-            and isinstance(node.ops[0], ast.Eq)
-            and isinstance(node.comparators[0], ast.Constant)
-        ):
-            return event == node.comparators[0].value
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "format"
-        ):
-            template, *arguments = (value(argument) for argument in node.args)
-            return str(template).format(*arguments)
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "contains"
-        ):
-            # GitHub compares strings case-insensitively.
-            haystack, needle = (str(value(argument)) for argument in node.args)
-            return needle.lower() in haystack.lower()
-        raise AssertionError(f"Unreviewed run-name expression: {ast.dump(node)}")
-
-    return str(value(tree_node)) or default_name
+    return _run_name_evaluator(workflow)(inputs, event)
 
 
 def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
@@ -627,10 +542,9 @@ SPOOFED_TEXT = (
 
 def dispatch_inputs(workflow: str) -> list[dict[str, str | bool]]:
     """Every combination of a gate's dispatch inputs, text from SPOOFED_TEXT."""
-    fields = _workflow_yaml(workflow)[True]["workflow_dispatch"]["inputs"]
     combinations: list[dict[str, str | bool]] = [{}]
-    for field, spec in fields.items():
-        values = (False, True) if spec.get("type") == "boolean" else SPOOFED_TEXT
+    for field, field_type in _workflow_dispatch_input_specs(workflow):
+        values = (False, True) if field_type == "boolean" else SPOOFED_TEXT
         combinations = [{**c, field: v} for c in combinations for v in values]
     return combinations
 
@@ -657,10 +571,9 @@ def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
     titled = {gate.CLI_SMOKE, gate.GUI, gate.LAB, *gate.FULL_SUITE_TITLES}
     for name in gate.required_gates(False):
         source = _workflow_text(name)
-        dispatch = _workflow_yaml(name)[True]["workflow_dispatch"] or {}
         title = re.search(r"^run-name: .*$", source, re.M)
         assert (title is not None) is (name in titled), name
-        for field in dispatch.get("inputs", {}):
+        for field, _ in _workflow_dispatch_input_specs(name):
             # Publishing a tool release adds a job; the build it gates is the same.
             if field != "release_tag":
                 assert title is not None and f"inputs.{field}" in title[0], name
@@ -668,6 +581,8 @@ def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
 
 @pytest.mark.parametrize("name", gate.MACOS_BUILD_GATES)
 def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
+    helpers = _gate_helpers()
+    workflows = _workflows_dir()
     inputs = gate.MACOS_BUILD_INPUTS[name]
     source = _workflow_text(name)
     assert inputs.cover(f".github/workflows/{name}")
@@ -675,9 +590,9 @@ def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
     # The publish job runs only with release_tag, never for the release gate.
     build = source.split("\n  publish:\n", 1)[0]
     for action in re.findall(r"uses: \./\.github/actions/([\w-]+)", build):
-        for file in (WORKFLOWS.parent / "actions" / action).iterdir():
+        for file in (workflows.parent / "actions" / action).iterdir():
             assert inputs.cover(f".github/actions/{action}/{file.name}")
-    root = WORKFLOWS.parents[1]
+    root = workflows.parents[1]
     scripts = re.findall(r"\bbash (scripts/macos-build/[^\s]+\.sh)\b", build)
     assert scripts, f"{name} must call a shared build script"
     script_sources = {}
@@ -710,7 +625,7 @@ def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
     if name == "macos_clair3.yml":
         for source_path in re.findall(r"\.\./\.\./(\S+)", recipe.read_text()):
             assert inputs.cover(source_path)
-    assert not inputs.cover(NATIVE_DOCS)
+    assert not inputs.cover(helpers.NATIVE_DOCS)
     assert set(gate.MACOS_BUILD_INPUTS) == set(gate.MACOS_BUILD_GATES)
 
 
@@ -736,15 +651,16 @@ def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
 def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
     monkeypatch: pytest.MonkeyPatch, change: dict[str, str], missing: set[str]
 ) -> None:
-    api = PreflightAPI("", {})
+    helpers = _gate_helpers()
+    api = helpers.PreflightAPI("", {})
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    hashes = gate.build_input_hashes(REPO, SHA)
+    hashes = gate.build_input_hashes(helpers.REPO, helpers.SHA)
     statuses = [
         {
             "context": f"local-ci/{name.removesuffix('.yml')}",
             "state": "success",
-            "url": f"https://api.github.com/repos/{REPO}/statuses/{SHA}",
+            "url": f"https://api.github.com/repos/{helpers.REPO}/statuses/{helpers.SHA}",
             "creator": {"login": str(index)},
             "description": f"sha256:{hashes[name]} minos:{minos}",
         }
@@ -769,7 +685,7 @@ def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
 
     def status_api(endpoint: str) -> Any:
         if endpoint.endswith("/status?per_page=100"):
-            return {"sha": SHA}
+            return {"sha": helpers.SHA}
         if endpoint.endswith("/statuses?per_page=100&page=1"):
             return statuses
         assert endpoint.endswith("/permission")
@@ -780,7 +696,7 @@ def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
         }
 
     monkeypatch.setattr(gate, "gh_api", status_api)
-    result = gate.preflight(REPO, TAG, SHA)
+    result = gate.preflight(helpers.REPO, helpers.TAG, helpers.SHA)
     certified = set(gate.MACOS_BUILD_GATES) - missing
     assert api.dispatched.count(gate.CLI_SMOKE) == 1
     assert not result.local_macos
@@ -790,4 +706,4 @@ def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
     with pytest.raises(
         ValueError, match="Local macOS build certification no longer valid"
     ):
-        gate.verify_local_build_gates(REPO, SHA, certified)
+        gate.verify_local_build_gates(helpers.REPO, helpers.SHA, certified)

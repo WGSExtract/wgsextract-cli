@@ -5,9 +5,6 @@ import json
 import logging
 import threading
 from dataclasses import asdict
-from functools import cache
-from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -22,27 +19,6 @@ from wgsextract_cli.core.download_progress import (
     require_http_url,
 )
 from wgsextract_cli.core.execution_context import bound
-
-_RESPONSES_SCHEMA = (
-    Path(__file__).resolve().parents[1]
-    / "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json"
-)
-
-
-@cache
-def _contract_schema_doc() -> dict[str, Any]:
-    return json.loads(_RESPONSES_SCHEMA.read_text(encoding="utf-8"))
-
-
-@cache
-def _contract_validator(name: str) -> Any:
-    from jsonschema import Draft202012Validator
-
-    return Draft202012Validator({**_contract_schema_doc(), "$ref": f"#/$defs/{name}"})
-
-
-def _validate_server_contract(value: object, name: str) -> None:
-    _contract_validator(name).validate(value)
 
 
 @pytest.mark.parametrize("resource_size", [150, None])
@@ -380,7 +356,8 @@ def test_copy_response_to_file_expires_rate_and_eta_while_read_is_blocked(
             if self._step == 1:
                 return b"a" * 1000
             if self._step == 2:
-                advance_to(10.5)
+                # Exceed RATE_MIN_ELAPSED_SECONDS (0.25s) while staying strictly below the 0.5s reporting threshold.
+                advance_to(10.375)
                 return b"b" * 1000
             if self._step == 3:
                 assert saw_measured.is_set()
@@ -423,6 +400,7 @@ def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_
 ) -> None:
     from jsonschema import ValidationError
 
+    from tests.server_contract_validation import validate as validate_server_contract
     from wgsextract_cli.core.results import CommandResult
     from wgsextract_cli.server import worker as server_worker
 
@@ -515,10 +493,10 @@ def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_
             "time": "2026-12-15T00:00:00+00:00",
             **{k: v for k, v in frame.items() if k != "event"},
         }
-        _validate_server_contract(event_payload, "JobEvent")
+        validate_server_contract(event_payload, "JobEvent")
 
     # Negative bytes_per_second is rejected by the regenerated JobProgress schema.
     with pytest.raises(ValidationError):
-        _validate_server_contract(
+        validate_server_contract(
             {"stage": "download", "bytes_per_second": -1.0}, "JobProgress"
         )
