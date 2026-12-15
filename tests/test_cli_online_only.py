@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.consent_disclosure import record_consent_access
-from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
+from tests.htslib_helpers import needs_tools, write_build_vcf
 from tests.online_only_helpers import _forbid_reads, _offline
-from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,
     AncestryRelateParams,
@@ -47,10 +47,48 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.run_log import tool_hook
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 from wgsextract_cli.server import job_paths, online_only_inputs
 from wgsextract_cli.server.online_only_approval import approval_keys
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _cache_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+def _bgzf_bytes(data: bytes) -> bytes:
+    from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
+
+    return bgzf_block(data) + BGZF_EOF
+
+
+def _write_header_bam(path: Path, contigs: Sequence[tuple[str, int]]) -> Path:
+    import pysam
+
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": name, "LN": length} for name, length in contigs],
+    }
+    with pysam.AlignmentFile(str(path), "wb", header=header):
+        pass
+    return path
+
+
+def _write_native_fake(
+    bindir: Path, name: str, posix_script: bytes, windows_script: bytes
+) -> Path:
+    if os.name == "nt":
+        launcher = bindir / f"{name}.cmd"
+        launcher.write_bytes(windows_script)
+        return launcher
+    launcher = bindir / name
+    launcher.write_bytes(posix_script)
+    launcher.chmod(0o755)
+    return launcher
 
 
 def test_check_reference_inputs_skips_admission_on_linux(
@@ -109,11 +147,46 @@ def test_qc_vcf_ignores_online_only_configured_fasta_for_reference_free_engines(
     ref.touch()
     _offline(monkeypatch, ref)
     config = tmp_path / "config.toml"
-    granite = python_tool(
+    granite = _write_native_fake(
         tmp_path,
         "granite",
-        "import pathlib, sys\n"
-        "pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_text('{}')\n",
+        b"#!/bin/sh\n"
+        b'if [ "$1" != "qcVCF" ]; then exit 2; fi\n'
+        b"shift\n"
+        b'out=""\n'
+        b'while [ "$#" -gt 0 ]; do\n'
+        b'  case "$1" in\n'
+        b"    -o)\n"
+        b"      shift\n"
+        b'      if [ "$#" -eq 0 ] || [ -z "$1" ]; then exit 2; fi\n'
+        b'      out="$1"\n'
+        b"      shift\n"
+        b"      ;;\n"
+        b"    *)\n"
+        b"      shift\n"
+        b"      ;;\n"
+        b"  esac\n"
+        b"done\n"
+        b'if [ -z "$out" ]; then exit 2; fi\n'
+        b"printf '{}' > \"$out\"\n",
+        b"@echo off\n"
+        b'if not "%~1"=="qcVCF" exit /b 2\n'
+        b"shift\n"
+        b'set "OUT="\n'
+        b":loop\n"
+        b'if "%~1"=="" goto done\n'
+        b'if "%~1"=="-o" (\n'
+        b"  shift\n"
+        b'  if "%~1"=="" exit /b 2\n'
+        b'  set "OUT=%~1"\n'
+        b"  shift\n"
+        b"  goto loop\n"
+        b")\n"
+        b"shift\n"
+        b"goto loop\n"
+        b":done\n"
+        b'if "%OUT%"=="" exit /b 2\n'
+        b'echo {}> "%OUT%"\n',
     )
     config.write_text(
         f"reference_fasta = {json.dumps(str(ref))}\n"
@@ -256,9 +329,7 @@ def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
 ) -> None:
     source = tmp_path / "consensus.fa.gz"
-    source.write_bytes(
-        bgzf_block(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n") + BGZF_EOF
-    )
+    source.write_bytes(_bgzf_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n"))
     indexes = {Path(f"{source}.fai"), Path(f"{source}.gzi")}
     for index in indexes:
         index.touch()
@@ -512,11 +583,11 @@ def test_verify_reference_fasta_refuses_sidecars_after_admission_hits_probe_boun
 ) -> None:
     library = tmp_path / "library"
     library.mkdir()
-    bam = Path(sam_to_bam(["@SQ\tSN:chr1\tLN:4"], tmp_path / "sample.bam"))
+    bam = _write_header_bam(tmp_path / "sample.bam", [("chr1", 4)])
     hidden = tmp_path / "hidden"
     hidden.mkdir()
     fasta = hidden / "ref.fa.gz"
-    fasta.write_bytes(bgzf_block(b">chr1\nACGT\n") + BGZF_EOF)
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     sidecars = {hidden / "ref.dict", hidden / "ref.fa.gz.fai", hidden / "ref.fa.gz.gzi"}
     for sidecar in sidecars:
         sidecar.touch()
@@ -561,13 +632,17 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
 ) -> None:
     genomes = tmp_path / "genomes"
     genomes.mkdir()
-    plain = genomes / "ref.fa"
-    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
-    run_command(["bgzip", str(plain)])
     fasta = genomes / "ref.fa.gz"
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     dictionary = genomes / "ref.dict"
-    run_command(["samtools", "faidx", str(fasta)])
-    run_command(["samtools", "dict", "-o", str(dictionary), str(fasta)])
+    (genomes / "ref.fa.gz.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    (genomes / "ref.fa.gz.gzi").write_bytes(struct.pack("<Q", 0))
+    dictionary.write_bytes(
+        (
+            "@HD\tVN:1.0\tSO:unsorted\n"
+            f"@SQ\tSN:chr1\tLN:4\tM5:f1f8f4bf413b16ad135722aa4591043e\tUR:{fasta.as_uri()}\n"
+        ).encode()
+    )
     sidecars = {dictionary, genomes / "ref.fa.gz.fai", genomes / "ref.fa.gz.gzi"}
     _offline(monkeypatch, *sidecars)
     params = RefVerifyParams(ref=tmp_path)
@@ -608,10 +683,8 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
 def test_ref_index_does_not_need_approval_for_indexes_it_replaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    plain = tmp_path / "ref.fa"
-    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
-    run_command(["bgzip", str(plain)])
     fasta = tmp_path / "ref.fa.gz"
+    fasta.write_bytes(_bgzf_bytes(b">chr1\nACGT\n"))
     fai, gzi, dictionary = (
         tmp_path / n for n in ("ref.fa.gz.fai", "ref.fa.gz.gzi", "ref.dict")
     )
@@ -736,19 +809,48 @@ def test_ref_dense_sa_list_estimates_without_fasta_approval(
 def dense_sa_wgse_bwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     binary = tmp_path / "bin"
     binary.mkdir()
-    python_tool(
+    caps = (
+        '{"schema_version": 1, "engine": "bwa", "engine_version": "0.7.19", '
+        '"version": "0.14.1", "cpu_available": true, "dense_sa": {"interval": 16}}'
+    )
+    _write_native_fake(
         binary,
         "wgse-bwa",
-        """\
-import json, sys
-from pathlib import Path
-if sys.argv[1] == "densify-sa":
-    Path(sys.argv[-1] + ".wgse-sa16").write_bytes(b"built")
-else:
-    print(json.dumps({"schema_version": 1, "engine": "bwa", "engine_version": "0.7.19",
-                      "version": "0.14.1", "cpu_available": True,
-                      "dense_sa": {"interval": 16}}))
-""",
+        (
+            "#!/bin/sh\n"
+            'if [ "$1" = "densify-sa" ]; then\n'
+            '  if [ "$#" -ne 6 ] || [ "$2" != "-i" ] || [ -z "$3" ] '
+            '|| [ "$4" != "-t" ] || [ -z "$5" ] || [ -z "$6" ]; then exit 2; fi\n'
+            "  printf 'built' > \"${6}.wgse-sa16\"\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "capabilities" ] && [ "$2" = "--json" ] '
+            '&& { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ -n "$3" ]; }; }; then\n'
+            f"  printf '%s\\n' '{caps}'\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 2\n"
+        ).encode(),
+        (
+            "@echo off\n"
+            'if "%~1"=="densify-sa" (\n'
+            '  if not "%~2"=="-i" exit /b 2\n'
+            '  if "%~3"=="" exit /b 2\n'
+            '  if not "%~4"=="-t" exit /b 2\n'
+            '  if "%~5"=="" exit /b 2\n'
+            '  if "%~6"=="" exit /b 2\n'
+            '  if not "%~7"=="" exit /b 2\n'
+            '  <nul set /p=built> "%~6.wgse-sa16"\n'
+            "  exit /b 0\n"
+            ")\n"
+            'if "%~1"=="capabilities" (\n'
+            '  if not "%~2"=="--json" exit /b 2\n'
+            '  if not "%~4"=="" exit /b 2\n'
+            f"  echo {caps}\n"
+            "  exit /b 0\n"
+            ")\n"
+            "exit /b 2\n"
+        ).encode(),
     )
     monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")
 

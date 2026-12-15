@@ -2,17 +2,22 @@ import argparse
 import random
 from argparse import Namespace
 from io import StringIO
+from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, write_fasta
+from tests.htslib_helpers import needs_tools
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import qc as _qc_entry
 from wgsextract_cli.commands.qc import bam_writer as _qc_bam_writer
 from wgsextract_cli.commands.qc import commands as _qc_commands
 from wgsextract_cli.commands.qc import fake_data as _qc_fake_data
 from wgsextract_cli.commands.qc import fake_data_cmd as _qc_fake_data_cmd
 from wgsextract_cli.commands.qc.fake_data import generate_fake_genomics_data
-from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_BASE_TABLE = b"ACGT" * 64
 
 
 class _ModuleGroup:
@@ -143,37 +148,70 @@ def test_fast_bam_snps_are_exactly_the_reads_mismatches():
     assert mismatches == planted
 
 
-def _fasta(path):
-    seqs: dict[str, list[str]] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith(">"):
-            name = seqs.setdefault(line[1:].split()[0], [])
-        else:
-            name.append(line.strip())
-    return {contig: "".join(parts) for contig, parts in seqs.items()}
+def _fasta(path: Path) -> dict[str, str]:
+    seqs: dict[str, str] = {}
+    for entry in path.read_text(encoding="utf-8").split(">"):
+        if not entry:
+            continue
+        header, _, body = entry.partition("\n")
+        seqs[header.split()[0]] = body.replace("\n", "")
+    return seqs
 
 
-def _bam(path):
+def _write_fasta_and_fai(path: Path, contigs: dict[str, str]) -> Path:
+    fa_chunks: list[bytes] = []
+    fai_lines: list[bytes] = []
+    offset = 0
+    for name, seq in contigs.items():
+        header = f">{name}\n".encode()
+        fa_chunks.append(header)
+        offset += len(header)
+        seq_bytes = seq.encode("ascii")
+        line_bases = 60
+        wrapped = (
+            b"\n".join(
+                seq_bytes[i : i + line_bases]
+                for i in range(0, len(seq_bytes), line_bases)
+            )
+            + b"\n"
+        )
+        fa_chunks.append(wrapped)
+        fai_lines.append(
+            f"{name}\t{len(seq_bytes)}\t{offset}\t{line_bases}\t{line_bases + 1}\n".encode(
+                "ascii"
+            )
+        )
+        offset += len(wrapped)
+    path.write_bytes(b"".join(fa_chunks))
+    Path(f"{path}.fai").write_bytes(b"".join(fai_lines))
+    return path
+
+
+def _bam(path: Path):
     """(@SQ names and lengths, @HD line, reads as (contig, pos, flag, seq, NM))."""
-    header = run_command(["samtools", "view", "-H", str(path)], capture_output=True)
-    lines = header.stdout.splitlines()
-    contigs = [
-        tuple(field.split(":", 1)[1] for field in line.split("\t")[1:3])
-        for line in lines
-        if line.startswith("@SQ")
-    ]
-    body = run_command(["samtools", "view", str(path)], capture_output=True)
-    reads = []
-    for line in body.stdout.splitlines():
-        fields = line.split("\t")
-        nm = next(int(tag[5:]) for tag in fields[11:] if tag.startswith("NM:i:"))
-        reads.append((fields[2], int(fields[3]), int(fields[1]), fields[9], nm))
-    return [(name, int(length)) for name, length in contigs], lines[0], reads
+    import pysam
+
+    with pysam.AlignmentFile(str(path), "rb") as af:
+        hd_line = str(af.header).splitlines()[0]
+        contigs = list(zip(af.references, af.lengths, strict=True))
+        reads = [
+            (
+                read.reference_name,
+                read.reference_start + 1,
+                read.flag,
+                read.query_sequence,
+                int(read.get_tag("NM")),
+            )
+            for read in af.fetch(until_eof=True)
+        ]
+    return contigs, hd_line, reads
 
 
 def _mismatches(read, genome):
     contig, pos, _flag, seq, _nm = read
     ref = genome[contig][pos - 1 : pos - 1 + len(seq)]
+    if seq == ref:
+        return 0
     return sum(a != b for a, b in zip(seq, ref, strict=True))
 
 
@@ -210,8 +248,8 @@ def test_fake_bam_is_sorted_paired_reads_of_the_reference_it_writes(
 @needs_tools("samtools")
 def test_fake_bam_reads_follow_a_supplied_reference(tmp_path):
     rng = random.Random(5)
-    mine = {"chr1": "".join(rng.choice("ACGT") for _ in range(501_000))}
-    ref = write_fasta(tmp_path / "mine.fa", mine)
+    mine = {"chr1": rng.randbytes(501_000).translate(_BASE_TABLE).decode("ascii")}
+    ref = _write_fasta_and_fai(tmp_path / "mine.fa", mine)
     before = ref.read_bytes()
     outdir = tmp_path / "out"
     outdir.mkdir()
