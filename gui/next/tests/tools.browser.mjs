@@ -5,6 +5,127 @@ import { startPreview } from "./preview.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
+async function withPage(browser, options, fn) {
+  const page = await browser.newPage(options);
+  try {
+    return await fn(page);
+  } finally {
+    await page.close();
+  }
+}
+
+async function awaitClockedRequest(
+  page,
+  url,
+  {
+    method = "GET",
+    pathname,
+    matchRequest = () => true,
+    trigger = async () => undefined,
+    waitForReady = async () => undefined,
+    expectedMs,
+    label,
+    awaitResponse = true,
+  }
+) {
+  const origin = new URL(url).origin;
+  const maxBudgetMs = expectedMs + Math.min(1_000, expectedMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedMs / 2)));
+  const isMatch = (request) => {
+    const target = new URL(request.url());
+    return (
+      target.origin === origin &&
+      (typeof pathname === "function" ? pathname(target.pathname) : target.pathname === pathname) &&
+      request.method() === method &&
+      matchRequest(request)
+    );
+  };
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isMatch(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
+  let paused = false;
+  try {
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        await page.clock.pauseAt(startTime);
+        paused = true;
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
+    await trigger();
+    await waitForReady();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected ${label} to start within ${maxBudgetMs}ms of fake time`);
+    await page.clock.resume();
+    paused = false;
+    if (!awaitResponse) return { request: startedRequest, response: null };
+    const settled = await startedRequest.response();
+    assert.ok(settled, `Expected response for ${label}`);
+    await settled.finished();
+    return { request: startedRequest, response: settled };
+  } finally {
+    if (paused) await page.clock.resume().catch(() => undefined);
+    page.off("request", onRequest);
+  }
+}
+
+async function triggerDebouncedEstimate(
+  page,
+  url,
+  trigger = async () => undefined,
+  { matchRequest = () => true, waitForReady = async () => undefined, expectedDelayMs = 400, awaitResponse = true } = {}
+) {
+  return awaitClockedRequest(page, url, {
+    method: "POST",
+    pathname: "/v1/estimate",
+    matchRequest,
+    trigger,
+    waitForReady,
+    expectedMs: expectedDelayMs,
+    label: "/v1/estimate",
+    awaitResponse,
+  });
+}
+
+async function advanceJobPoll(page, url, pathname, expectedIntervalMs, { awaitResponse = true } = {}) {
+  return awaitClockedRequest(page, url, {
+    method: "GET",
+    pathname,
+    expectedMs: expectedIntervalMs,
+    label: typeof pathname === "string" ? pathname : "job poll",
+    awaitResponse,
+  });
+}
+
 test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 390, height: 844 } });
@@ -176,7 +297,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
 
 test("#2009: Classic file and quality operations open usable Next recipes", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
-  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+  const browser = await launchBrowser(t);
   const path = { type: "string", format: "path" };
   const paths = { type: "array", items: path };
   const toggle = { type: "boolean", default: false };
@@ -208,61 +329,69 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       { op, kind: "job", destructive: op === "vcf/unindex", params: { properties: { ...fields, outdir: path } } },
     ])
   );
-  await page.route("**/v1/library", (route) =>
-    route.fulfill({
-      json: {
-        people: [],
-        unassigned: ["first.txt", "second.txt"].map((name) => ({
-          id: name,
-          kind: "RAW",
-          name,
-          location: `/allowed/${name}`,
-          status: "ready",
-          size_bytes: 30,
-        })),
-      },
-    })
+  const chunks = [cases.slice(0, 4), cases.slice(4)];
+  await runConcurrent(
+    chunks.map((chunk) =>
+      withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
+        if (chunk.some(([slug]) => slug === "unindex-vcf")) await page.clock.install();
+        await page.route("**/v1/library", (route) =>
+          route.fulfill({
+            json: {
+              people: [],
+              unassigned: ["first.txt", "second.txt"].map((name) => ({
+                id: name,
+                kind: "RAW",
+                name,
+                location: `/allowed/${name}`,
+                status: "ready",
+                size_bytes: 30,
+              })),
+            },
+          })
+        );
+        await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(describe) } }));
+        await page.route("**/v1/ops/**", (route) => {
+          const op = route.request().url().split("/v1/ops/")[1];
+          return route.fulfill({ json: describe[op] });
+        });
+        await page.route("**/v1/estimate", (route) =>
+          route.fulfill({
+            status: 403,
+            json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
+          })
+        );
+        const actions = page.getByRole("region", { name: "Tool actions" });
+        for (const [slug, , name, option] of chunk) {
+          await page.goto(`${url}${toolTaskHref(slug)}`);
+          const parts = page.getByRole("navigation", { name: "Choose what to do" });
+          if (await parts.count()) {
+            assert.equal(await parts.getByRole("link", { name, exact: true }).getAttribute("aria-current"), "page");
+          }
+          await page.getByText(option).first().waitFor();
+          await actions.getByRole("button", { name: "Check inputs" }).waitFor();
+          if (slug === "liftover-raw") {
+            await page.getByLabel("Target build").selectOption("38");
+            assert.equal(await page.getByLabel("Target build").inputValue(), "38");
+          }
+          if (slug === "merge-raw") {
+            await page.getByText("Unassigned Library files", { exact: true }).click();
+            await page.getByRole("checkbox", { name: "first.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
+            await page.getByRole("checkbox", { name: "second.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
+            const priority = page.getByRole("list", { name: "Files in priority order" });
+            await priority.getByRole("button", { name: "Move second.txt earlier" }).click();
+            assert.match(await priority.getByRole("listitem").first().textContent(), /1\. second\.txt/);
+          }
+          if (slug === "unindex-vcf") {
+            const input = page.locator("#tool-field-vcf_input");
+            if (!(await input.isVisible())) await page.getByRole("button", { name: "Change", exact: true }).click();
+            await triggerDebouncedEstimate(page, url, () => input.fill("/allowed/calls.vcf.gz"));
+            await actions.getByRole("status").getByText("Destructive actions are disabled.", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+            assert.ok(await actions.getByRole("button", { name }).isDisabled());
+          }
+        }
+      })
+    )
   );
-  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(describe) } }));
-  await page.route("**/v1/ops/**", (route) => {
-    const op = route.request().url().split("/v1/ops/")[1];
-    return route.fulfill({ json: describe[op] });
-  });
-  await page.route("**/v1/estimate", (route) =>
-    route.fulfill({
-      status: 403,
-      json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
-    })
-  );
-  const actions = page.getByRole("region", { name: "Tool actions" });
-  for (const [slug, , name, option] of cases) {
-    await page.goto(`${url}${toolTaskHref(slug)}`);
-    const parts = page.getByRole("navigation", { name: "Choose what to do" });
-    if (await parts.count()) {
-      assert.equal(await parts.getByRole("link", { name, exact: true }).getAttribute("aria-current"), "page");
-    }
-    await page.getByText(option).first().waitFor();
-    await actions.getByRole("button", { name: "Check inputs" }).waitFor();
-    if (slug === "liftover-raw") {
-      await page.getByLabel("Target build").selectOption("38");
-      assert.equal(await page.getByLabel("Target build").inputValue(), "38");
-    }
-    if (slug === "merge-raw") {
-      await page.getByText("Unassigned Library files", { exact: true }).click();
-      await page.getByRole("checkbox", { name: "first.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
-      await page.getByRole("checkbox", { name: "second.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
-      const priority = page.getByRole("list", { name: "Files in priority order" });
-      await priority.getByRole("button", { name: "Move second.txt earlier" }).click();
-      assert.match(await priority.getByRole("listitem").first().textContent(), /1\. second\.txt/);
-    }
-    if (slug === "unindex-vcf") {
-      const input = page.locator("#tool-field-vcf_input");
-      if (!(await input.isVisible())) await page.getByRole("button", { name: "Change", exact: true }).click();
-      await input.fill("/allowed/calls.vcf.gz");
-      await actions.getByRole("status").getByText("Destructive actions are disabled.", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
-      assert.ok(await actions.getByRole("button", { name }).isDisabled());
-    }
-  }
 });
 
 test(
@@ -275,6 +404,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-host";
     });
+    await page.clock.install();
     const file = (id, name, kind) => ({
       id,
       name,
@@ -375,7 +505,9 @@ test(
       .getByText(/Select at least two samples/)
       .waitFor();
     assert.equal(estimates.length, 0);
-    await page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls");
+    await triggerDebouncedEstimate(page, url, () =>
+      page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls")
+    );
     await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates[0].inputs, ["/allowed/child.vcf.gz"]);
     assert.equal(estimates[0].require_pair, true);
@@ -383,15 +515,16 @@ test(
     await checkbox("Mother").check();
     const link = page.url();
     assert.doesNotMatch(link, /allowed|vcf\.gz/);
-    await page.reload();
-    await page.getByText("3 files selected", { exact: true }).waitFor();
+    await triggerDebouncedEstimate(page, url, () => page.reload(), {
+      waitForReady: () => page.getByText("3 files selected", { exact: true }).waitFor(),
+    });
     assert.ok(
       (await checkbox("Child").isChecked()) &&
         (await checkbox("Father").isChecked()) &&
         (await checkbox("Mother").isChecked())
     );
 
-    await checkbox("Compare with family roles from your Library").check();
+    await triggerDebouncedEstimate(page, url, () => checkbox("Compare with family roles from your Library").check());
     await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     await page.getByText(/Parent links shown here are inferred/).waitFor();
     await page.getByText(/Input checks passed/).waitFor();
@@ -408,7 +541,7 @@ test(
     await picker.getByRole("textbox", { name: "File name" }).waitFor();
     assert.equal(await picker.getByRole("button", { name: "blocks.g.vcf.gz" }).count(), 0); // locator-guard: dynamic — fixture filename
     await picker.getByRole("textbox", { name: "File name" }).fill("cousin.somalier");
-    await picker.getByRole("button", { name: "Use this file name" }).click();
+    await triggerDebouncedEstimate(page, url, () => picker.getByRole("button", { name: "Use this file name" }).click());
     await page.getByText("4 files selected", { exact: true }).waitFor();
     assert.equal(page.url(), link);
     await page.getByText(/Input checks passed/).waitFor();
@@ -419,7 +552,9 @@ test(
     await page.reload();
     await page.getByText("0 files selected", { exact: true }).waitFor();
     assert.equal(await checkbox("Child").isChecked(), false);
-    await page.getByRole("button", { name: "Select all", exact: true }).click();
+    await triggerDebouncedEstimate(page, url, () =>
+      page.getByRole("button", { name: "Select all", exact: true }).click()
+    );
     await page.getByText("3 files selected", { exact: true }).waitFor();
     await page.getByText(/Input checks passed/).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });
@@ -571,6 +706,7 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage();
     await coverageFixture(page);
+    await page.clock.install();
     await page.route("**/v1/library", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
     const input = "/allowed/reads.bam";
     await page.route("**/v1/ops", (route) =>
@@ -624,10 +760,20 @@ test(
     await page.goto(`${url}/next/task/check?tool=coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
-    await field.fill(input);
+    await triggerDebouncedEstimate(page, url, () => field.fill(input));
     await strip.getByText("Blocked", { exact: true }).waitFor();
-    await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex&repair=/);
+    const schemaLoaded = page.waitForResponse(
+      (res) =>
+        new URL(res.url()).origin === new URL(url).origin && new URL(res.url()).pathname === "/v1/ops/reads/index"
+    );
+    void schemaLoaded.catch(() => undefined);
+    await triggerDebouncedEstimate(page, url, () => strip.getByRole("link", { name: "Open index repair" }).click(), {
+      waitForReady: async () => {
+        await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex&repair=/);
+        await schemaLoaded;
+        await strip.getByRole("button", { name: "Check inputs" }).waitFor();
+      },
+    });
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -642,6 +788,7 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
     await coverageFixture(page);
+    await page.clock.install();
     let blocked = true;
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
@@ -708,10 +855,12 @@ test(
       return route.fulfill({ json: job });
     });
 
-    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => button("Estimate coverage").waitFor(),
+    });
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByText("The file is missing an index", { exact: true }).waitFor();
     assert.equal(await strip.getByText("No usable index was found.", { exact: false }).isVisible(), false); // locator-guard: dynamic — mocked diagnostic or log line
@@ -744,6 +893,7 @@ test(
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
+    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
     await strip.getByText("50%", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(
       await nav.getByRole("progressbar").count(),
@@ -754,6 +904,7 @@ test(
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();
     jobs.get("sample-1").result = { metrics: { ard_mapped: 29.4 } };
+    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
     await status.getByText("Done", { exact: true }).waitFor();
     await status.getByText(/29.4× mean depth/).waitFor();
     await strip.getByRole("link", { name: "View result" }).waitFor();
@@ -762,33 +913,38 @@ test(
     await page.getByRole("button", { name: "Change", exact: true }).click();
     const input = page.getByRole("textbox", { name: "Input file" });
     assert.equal(await input.inputValue(), "/allowed/reads.bam");
-    await input.fill("/allowed/revised.bam");
+    await triggerDebouncedEstimate(page, url, () => input.fill("/allowed/revised.bam"));
     await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
     assert.equal(await nav.getByRole("progressbar").count(), 0);
     cannotRefresh = true;
+    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
     await status.getByText("Could not refresh job status").waitFor();
     await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
     assert.equal(await strip.getByRole("progressbar").count(), 0);
     cannotRefresh = false;
+    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 2_500);
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
     await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
+    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
     await status.getByText("Failed", { exact: true }).waitFor();
     await status.getByText("Could not read the alignment.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     try {
       const logRequest = (request) => new URL(request.url()).pathname.endsWith("/sample-2/log");
       const firstLog = page.waitForRequest(logRequest);
+      void firstLog.catch(() => undefined);
       const disclosure = strip.locator("details.job-log > summary");
       await disclosure.click();
       await firstLog;
       await strip.getByText("Loading log…").waitFor();
       const opened = strip.locator("details.job-log[open]");
       const aborted = page.waitForEvent("requestfailed", logRequest);
+      void aborted.catch(() => undefined);
       await disclosure.click();
       await opened.waitFor({ state: "hidden" });
       await aborted;
@@ -799,7 +955,7 @@ test(
       releaseLog.resolve();
     }
 
-    await button("Edit inputs").click();
+    await triggerDebouncedEstimate(page, url, () => button("Edit inputs").click());
     await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await button("Stop…").click();
@@ -811,11 +967,12 @@ test(
     await status.getByText("Stopped", { exact: true }).waitFor();
     assert.equal(stops, 1);
 
-    await button("Edit inputs").click();
+    await triggerDebouncedEstimate(page, url, () => button("Edit inputs").click());
     await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
+    await advanceJobPoll(page, url, "/v1/jobs/sample-4", 1_200);
     await status.getByText("Interrupted", { exact: true }).waitFor();
   }
 );
@@ -863,6 +1020,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     const operation = {
       ...microarrayOpFixture,
       params: {
@@ -887,7 +1045,7 @@ test(
     await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
     await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
-    await page.locator("#tool-field-input").fill("/allowed/manual.bam");
+    await triggerDebouncedEstimate(page, url, () => page.locator("#tool-field-input").fill("/allowed/manual.bam"));
     const start = page.getByRole("button", { name: "Make microarray files", exact: true });
     await start.and(page.locator(":enabled")).waitFor();
     const qualified = formats.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
@@ -897,7 +1055,9 @@ test(
     assert.equal(await qualified.count(), 0);
 
     await page.getByText("More options", { exact: true }).click();
-    await page.locator("#tool-field-ref").fill("/allowed/alternate.fa");
+    await triggerDebouncedEstimate(page, url, () => page.locator("#tool-field-ref").fill("/allowed/alternate.fa"), {
+      awaitResponse: false,
+    });
     try {
       await qualified.waitFor();
       assert.equal(await omitted.count(), 0);
@@ -919,13 +1079,20 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     let aadrState = "installed";
+    let holdReferences = null;
     const jobList = [];
     const estimates = [];
     const submissions = [];
-    await page.route("**/api/next/references", (route) =>
-      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
-    );
+    await page.route("**/api/next/references", async (route) => {
+      if (holdReferences) {
+        const gate = holdReferences;
+        holdReferences = null;
+        await gate.promise;
+      }
+      return route.fulfill({ json: microarrayReferencesFixture(aadrState) }).catch(() => undefined);
+    });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
       route.fulfill({
@@ -959,7 +1126,7 @@ test(
     await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
-    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+    await triggerDebouncedEstimate(page, url, () => page.locator("#tool-field-input").fill("/allowed/sample.bam"));
 
     const start = page.getByRole("button", { name: "Make microarray files", exact: true });
     await start.and(page.locator(":enabled")).waitFor();
@@ -975,6 +1142,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     const formatsError = page.locator("#tool-field-formats-error");
     await formatsError.waitFor({ timeout: 12_000 });
     assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
@@ -985,6 +1153,8 @@ test(
 
     // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Start.
     const countBeforeReinstall = estimates.length;
+    const reinstallRefresh = Promise.withResolvers();
+    holdReferences = reinstallRefresh;
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
@@ -994,8 +1164,25 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
-    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-    await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    try {
+      await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
+      await triggerDebouncedEstimate(
+        page,
+        url,
+        () => {
+          reinstallRefresh.resolve();
+        },
+        {
+          waitForReady: async () => {
+            await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+            await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+          },
+        }
+      );
+    } finally {
+      holdReferences = null;
+      reinstallRefresh.resolve();
+    }
     await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     assert.equal(await aadr2m.isChecked(), true);
     assert.ok(estimates.length > countBeforeReinstall);
@@ -1015,6 +1202,7 @@ test(
       created: "2026-01-01T00:04:00Z",
       finished: "2026-01-01T00:04:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await formats.getByText(/AADR 2M is unavailable until/).waitFor({ timeout: 12_000 });
     await strip.getByRole("button", { name: "Run again", exact: true }).click();
     await formatsError.waitFor({ timeout: 12_000 });
@@ -1029,75 +1217,95 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
-    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
-    const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+    const browser = await launchBrowser(t);
     // Generating dFASTA now opens the guided page; converting dFASTA to gVCF still uses the full tool form.
     const dfastaToolHref = toolTaskHref("diploid-consensus", { op: "consensus/to-gvcf" });
-    for (const [href, expectedTools] of [
+    const iconGroups = [
       [
-        "/next/task/extract",
         [
-          ["Region or gene", "chromosome"],
-          ["Y chromosome", "y-chromosome"],
-          ["Mitochondrial DNA", "mtdna"],
+          "/next/task/extract",
+          [
+            ["Region or gene", "chromosome"],
+            ["Y chromosome", "y-chromosome"],
+            ["Mitochondrial DNA", "mtdna"],
+          ],
         ],
-      ],
-      [
-        "/next/task/haplogroups?tool=y-haplogroup",
         [
-          ["Y haplogroup", "haplogroup"],
-          ["Ancestral Roots (an Admixture calculator)", "ancestry"],
+          "/next/task/haplogroups?tool=y-haplogroup",
+          [
+            ["Y haplogroup", "haplogroup"],
+            ["Ancestral Roots (an Admixture calculator)", "ancestry"],
+          ],
         ],
+        ["/next/task/align", [["Realign", "reference-genome"]]],
+        ["/next/task/variants", [["Variant calling", "vcf"]]],
+        ["/next/task/check", [["Detailed Coverage", "coverage"]]],
       ],
-      ["/next/task/align", [["Realign", "reference-genome"]]],
-      ["/next/task/variants", [["Variant calling", "vcf"]]],
-      ["/next/task/check", [["Detailed Coverage", "coverage"]]],
-      [dfastaToolHref, [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
-    ]) {
-      await page.goto(`${url}${href}`);
-      await parts.waitFor();
-      for (const [label, icon] of expectedTools) {
+    ];
+    await runConcurrent([
+      ...iconGroups.map((group) =>
+        withPage(browser, { viewport: { width: 1280, height: 900 } }, async (page) => {
+          await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+          const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+          for (const [href, expectedTools] of group) {
+            await page.goto(`${url}${href}`);
+            await parts.waitFor();
+            for (const [label, icon] of expectedTools) {
+              assert.equal(
+                await parts
+                  .getByRole("link", { name: label, exact: true })
+                  .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+                  .count(),
+                1,
+                `Tool ${label} should render ${icon}`
+              );
+            }
+          }
+        })
+      ),
+      withPage(browser, { viewport: { width: 1280, height: 900 } }, async (page) => {
+        await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+        const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+        await page.goto(`${url}/next/task/combine-split`);
+        const fastqLink = parts.getByRole("link", { name: "Merge FASTQ files", exact: true });
+        await fastqLink.waitFor();
+        assert.equal(await fastqLink.locator("svg").count(), 0);
+
+        await page.goto(`${url}${dfastaToolHref}`);
+        await parts.waitFor();
         assert.equal(
           await parts
-            .getByRole("link", { name: label, exact: true })
-            .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+            .getByRole("link", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
+            .locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]')
             .count(),
           1,
-          `Tool ${label} should render ${icon}`
+          "Tool Generate dFASTA (diploid consensus FASTA, .dfna) should render dfasta"
         );
-      }
-    }
+        const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+        await activeIcon.waitFor();
+        const iconState = await activeIcon.evaluate((svg) => {
+          const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
+          const box = svg.getBoundingClientRect();
+          return {
+            ns: svg.namespaceURI,
+            stroke: svg.getAttribute("stroke"),
+            width: svg.getAttribute("width"),
+            childCount: children.length,
+            allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
+            boxWidth: box.width,
+            boxHeight: box.height,
+          };
+        });
+        assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
+        assert.equal(iconState.stroke, "currentColor");
+        assert.equal(iconState.width, "16");
+        assert.ok(iconState.childCount > 0);
+        assert.equal(iconState.allSvgNs, true);
+        assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
 
-    await page.goto(`${url}/next/task/combine-split`);
-    const fastqLink = parts.getByRole("link", { name: "Merge FASTQ files", exact: true });
-    await fastqLink.waitFor();
-    assert.equal(await fastqLink.locator("svg").count(), 0);
-
-    await page.goto(`${url}${dfastaToolHref}`);
-    const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
-    await activeIcon.waitFor();
-    const iconState = await activeIcon.evaluate((svg) => {
-      const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
-      const box = svg.getBoundingClientRect();
-      return {
-        ns: svg.namespaceURI,
-        stroke: svg.getAttribute("stroke"),
-        width: svg.getAttribute("width"),
-        childCount: children.length,
-        allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
-        boxWidth: box.width,
-        boxHeight: box.height,
-      };
-    });
-    assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
-    assert.equal(iconState.stroke, "currentColor");
-    assert.equal(iconState.width, "16");
-    assert.ok(iconState.childCount > 0);
-    assert.equal(iconState.allSvgNs, true);
-    assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
-
-    await assertMainFits(page);
+        await assertMainFits(page);
+      }),
+    ]);
   }
 );
 
@@ -1108,6 +1316,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
+  await page.clock.install();
   const samplePath = "/fixture/sample.bam";
   const bamUnindex = {
     op: "reads/unindex",
@@ -1187,10 +1396,15 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
       : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
   });
 
-  await page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
-  await page.getByText(/Input checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
+  await triggerDebouncedEstimate(
+    page,
+    url,
+    () => page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`),
+    { waitForReady: () => runButton.waitFor() }
+  );
+  await page.getByText(/Input checks passed/).waitFor();
   await runButton.click();
 
   const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" }); // locator-guard: dynamic — confirmation title composed with the tool action
@@ -1305,6 +1519,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     let aadrState = "installed";
     let lookupStatus = 503;
     const jobList = [];
@@ -1351,7 +1566,7 @@ test(
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
-    await input.fill("/allowed/sample.bam");
+    await triggerDebouncedEstimate(page, url, () => input.fill("/allowed/sample.bam"));
 
     const strip = page.getByRole("region", { name: "Tool actions" });
     const start = strip.getByRole("button", { name: "Make microarray files", exact: true });
@@ -1372,6 +1587,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await formats.getByText(/AADR 2M is unavailable until/).waitFor();
     lookupStatus = 404;
     await findJob.click();
@@ -1399,6 +1615,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).waitFor();
 
@@ -1419,6 +1636,7 @@ test(
       created: "2026-01-01T00:03:00Z",
       finished: "2026-01-01T00:03:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
@@ -1436,6 +1654,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     let aadrState = "installed";
     let holdSlowRead = false;
     let slowReadStartedResolve;
@@ -1480,7 +1699,7 @@ test(
     await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
-    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+    await triggerDebouncedEstimate(page, url, () => page.locator("#tool-field-input").fill("/allowed/sample.bam"));
 
     const strip = page.getByRole("region", { name: "Tool actions" });
     await strip
@@ -1502,6 +1721,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await slowReadStarted;
     const countAtClick = referencesCount;
     await resend.click();
@@ -1528,6 +1748,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     let aadrState = "installed";
     let failReferences = false;
     const jobList = [];
@@ -1572,7 +1793,7 @@ test(
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
-    await input.fill("/allowed/sample.bam");
+    await triggerDebouncedEstimate(page, url, () => input.fill("/allowed/sample.bam"));
 
     const strip = page.getByRole("region", { name: "Tool actions" });
     await strip
@@ -1622,6 +1843,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
@@ -1636,6 +1858,7 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     await coverageFixture(page);
+    await page.clock.install();
     const shown = "a".repeat(64);
     const current = "b".repeat(64);
     let files = ["/allowed/reads.bam"];
@@ -1681,8 +1904,10 @@ test(
     await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
     await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
 
-    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor(),
+    });
     await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
     await strip.getByRole("button", { name: "Estimate coverage", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
@@ -1716,6 +1941,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     const op = "annotate/chain";
     const operation = {
       op,
@@ -1776,7 +2002,9 @@ test(
 
     await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
-    await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+    await triggerDebouncedEstimate(page, url, () =>
+      page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check()
+    );
 
     const strip = page.getByRole("region", { name: "Tool actions" });
     const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
@@ -1798,6 +2026,7 @@ test(
     const realSubmission = page.waitForRequest(
       (request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST"
     );
+    void realSubmission.catch(() => undefined);
     await start.and(page.locator(":enabled")).click();
     await realSubmission;
     assert.equal(attempts.length, 3);
@@ -1823,6 +2052,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     const op = "annotate/chain";
     const operation = {
       op,
@@ -1910,7 +2140,9 @@ test(
     );
 
     await page.goto(`${url}/next/task/annotation-chain`);
-    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await triggerDebouncedEstimate(page, url, () =>
+      page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz")
+    );
     await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
 
     const strip = page.getByRole("region", { name: "Tool actions" });
@@ -1945,6 +2177,7 @@ test(
     const realSubmission = page.waitForRequest(
       (request) => request.url().includes(`/v1/ops/${op}`) && request.method() === "POST"
     );
+    void realSubmission.catch(() => undefined);
     await start.and(page.locator(":enabled")).click();
     await realSubmission;
     assert.equal(attempts.length, 4);
@@ -2007,6 +2240,7 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     await coverageFixture(page);
+    await page.clock.install();
     // The first check found /one/manifest.json, the recheck /two/manifest.json: both show as manifest.json.
     const digests = ["d".repeat(64), "e".repeat(64)];
     let checks = 0;
@@ -2040,8 +2274,10 @@ test(
     await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
     await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
 
-    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
+    await triggerDebouncedEstimate(page, url, () => page.goto(`${url}${coverageUrl}`), {
+      waitForReady: () => strip.getByRole("button", { name: "Estimate coverage", exact: true }).waitFor(),
+    });
     await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
     await strip.getByRole("button", { name: "Recheck", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
@@ -2104,6 +2340,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    await page.clock.install();
     const op = "annotate/chain";
     const operation = {
       op,
@@ -2158,7 +2395,9 @@ test(
     );
 
     await page.goto(`${url}/next/task/annotation-chain`);
-    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await triggerDebouncedEstimate(page, url, () =>
+      page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz")
+    );
     await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });
     await strip.getByRole("button", { name: "Dry run", exact: true }).and(page.locator(":enabled")).click();
