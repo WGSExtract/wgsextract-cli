@@ -18,87 +18,28 @@ async function runConcurrent(promises) {
   return results.map((result) => result.value);
 }
 
-async function advancePausedClockUntilRequest(page, getStarted, matchRequest, tickMs, maxBudgetMs) {
-  const startTime = await page.evaluate(() => Date.now());
-  const deadlineTime = startTime + maxBudgetMs;
-  let paused = false;
-  let currentTime = startTime;
-  try {
-    while (!getStarted() && currentTime < deadlineTime) {
-      const nextTime = Math.min(deadlineTime, currentTime + tickMs);
-      if (!paused) {
-        try {
-          await page.clock.pauseAt(nextTime);
-          paused = true;
-          currentTime = nextTime;
-        } catch (error) {
-          if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
-          currentTime = await page.evaluate(() => Date.now());
-          continue;
-        }
-      } else {
-        await page.clock.fastForward(nextTime - currentTime);
-        currentTime = nextTime;
-      }
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getStarted()) break;
-    }
-    if (!getStarted() && paused) {
-      return await page.waitForRequest(matchRequest, { timeout: 2_000 }).catch(() => null);
-    }
-    return getStarted();
-  } finally {
-    if (paused) await page.clock.resume().catch(() => undefined);
-  }
+async function flushPageTasks(page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const channel = new globalThis.MessageChannel();
+        channel.port1.onmessage = () => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve));
+        channel.port2.postMessage(null);
+      })
+  );
 }
 
-async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
-  const isSavedRequest = (request) => {
-    const target = new URL(request.url());
-    return target.pathname === "/v1/jobs" && target.searchParams.has("source") && request.method() === "GET";
-  };
-  let startedRequest = null;
-  const onRequest = (request) => {
-    if (!startedRequest && isSavedRequest(request)) startedRequest = request;
-  };
-  page.on("request", onRequest);
-  const savedResponse = page.waitForResponse(
-    (res) => (startedRequest ? res.request() === startedRequest : isSavedRequest(res.request())),
-    { timeout: 10_000 }
-  );
-  void savedResponse.catch(() => undefined);
-  const libraryResponse = page.waitForResponse(
-    (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET",
-    { timeout: 10_000 }
-  );
-  void libraryResponse.catch(() => undefined);
-  try {
-    await page.goto(href, waitUntil ? { waitUntil } : undefined);
-    await (await libraryResponse).finished();
-    if (ready) await ready();
-    await page.evaluate(
-      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
-    );
-    const maxBudgetMs = 500;
-    if (!startedRequest) {
-      startedRequest = await advancePausedClockUntilRequest(
-        page,
-        () => startedRequest,
-        isSavedRequest,
-        125,
-        maxBudgetMs
-      );
-    }
-    assert.ok(startedRequest, `Expected /v1/jobs?source=* to start within ${maxBudgetMs}ms of fake time`);
-    const settled = await savedResponse;
-    await settled.finished();
-    return settled;
-  } finally {
-    page.off("request", onRequest);
+async function awaitClockedResponse(
+  page,
+  {
+    trigger,
+    waitForReady = async () => undefined,
+    matchRequest,
+    expectedDelayMs,
+    responseTimeoutMs = 5_000,
+    label = "debounced request",
   }
-}
-
-async function triggerDebouncedResponse(page, trigger, matchRequest, expectedDelayMs) {
+) {
   const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
   const tickMs = Math.min(200, Math.max(75, Math.floor(expectedDelayMs / 2)));
   let startedRequest = null;
@@ -108,30 +49,98 @@ async function triggerDebouncedResponse(page, trigger, matchRequest, expectedDel
   page.on("request", onRequest);
   const response = page.waitForResponse(
     (res) => (startedRequest ? res.request() === startedRequest : matchRequest(res.request())),
-    { timeout: 5_000 }
+    { timeout: responseTimeoutMs }
   );
   void response.catch(() => undefined);
+  let clockPaused = false;
   try {
-    await trigger();
-    await page.evaluate(
-      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
-    );
-    if (!startedRequest) {
-      startedRequest = await advancePausedClockUntilRequest(
-        page,
-        () => startedRequest,
-        matchRequest,
-        tickMs,
-        maxBudgetMs
-      );
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 500)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        clockPaused = true;
+        await page.clock.pauseAt(startTime);
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
     }
-    assert.ok(startedRequest, `Expected debounced request to start within ${maxBudgetMs}ms of fake time`);
+    await trigger();
+    await waitForReady();
+    await flushPageTasks(page);
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
+    if (!startedRequest) {
+      const fallback = page.waitForRequest(matchRequest, { timeout: 150 });
+      void fallback.catch(() => undefined);
+      startedRequest = await fallback.catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected ${label} to start within ${maxBudgetMs}ms of fake time`);
+    await page.clock.resume();
+    clockPaused = false;
     const settled = await response;
     await settled.finished();
     return settled;
   } finally {
+    if (clockPaused) await page.clock.resume().catch(() => undefined);
     page.off("request", onRequest);
   }
+}
+
+async function gotoAndLoadSavedResults(page, href, { waitUntil, ready } = {}) {
+  const isSavedRequest = (request) => {
+    const target = new URL(request.url());
+    return target.pathname === "/v1/jobs" && target.searchParams.has("source") && request.method() === "GET";
+  };
+  const isJobsListResponse = (res) => {
+    if (res.request().method() !== "GET") return false;
+    const target = new URL(res.url());
+    return (
+      target.pathname === "/api/next/jobs" || (target.pathname === "/v1/jobs" && !target.searchParams.has("source"))
+    );
+  };
+  const libraryResponse = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET",
+    { timeout: 10_000 }
+  );
+  void libraryResponse.catch(() => undefined);
+  const jobsListResponse = page.waitForResponse(isJobsListResponse, { timeout: 10_000 });
+  void jobsListResponse.catch(() => undefined);
+  return awaitClockedResponse(page, {
+    trigger: () => page.goto(href, waitUntil ? { waitUntil } : undefined),
+    waitForReady: async () => {
+      await (await libraryResponse).finished();
+      await (await jobsListResponse).finished();
+      if (ready) await ready();
+    },
+    matchRequest: isSavedRequest,
+    expectedDelayMs: 250,
+    responseTimeoutMs: 10_000,
+    label: "/v1/jobs?source=*",
+  });
+}
+
+async function triggerDebouncedResponse(
+  page,
+  trigger,
+  matchRequest,
+  expectedDelayMs,
+  { waitForReady = async () => undefined } = {}
+) {
+  return awaitClockedResponse(page, {
+    trigger,
+    waitForReady,
+    matchRequest,
+    expectedDelayMs,
+  });
 }
 
 async function submitAndAwaitGuidedJob(page, url, trigger, expectedIntervalMs = 2_000) {
@@ -417,11 +426,25 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.goto(`${url}/next/task/haplogroups`);
   await (await admixtureSchema).finished();
   const source = page.getByLabel("Made from");
+  const admixtureRegion = page.getByRole("region", {
+    name: "Ancestral Roots (an Admixture calculator)",
+    exact: true,
+  });
+  const kitAdmixtureSchema = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+  );
+  void kitAdmixtureSchema.catch(() => undefined);
   await triggerDebouncedResponse(
     page,
     () => source.fill("/data/fixture.txt"),
     (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
-    250
+    250,
+    {
+      waitForReady: async () => {
+        await (await kitAdmixtureSchema).finished();
+        await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
+      },
+    }
   );
   await page.getByText("From a microarray, so less exact than from a genome").waitFor();
   await page.getByText("No ancestry result loaded for this source.").waitFor();
@@ -460,14 +483,26 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await source.fill("/data/fixture.bcf");
   await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Find mtDNA haplogroup" }).count(), 0);
+  await admixtureRegion.getByText("Checking availability…").waitFor({ state: "hidden" });
+  const cramAdmixtureSchema = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+  );
+  void cramAdmixtureSchema.catch(() => undefined);
   await triggerDebouncedResponse(
     page,
     () => source.fill("/data/fixture.cram"),
     (req) =>
       new URL(req.url()).pathname === "/v1/estimate" &&
       req.method() === "POST" &&
-      req.postDataJSON()?.op === "ancestry/admixture",
-    250
+      req.postDataJSON()?.op === "ancestry/admixture" &&
+      req.postDataJSON()?.params?.input === "/data/fixture.cram",
+    250,
+    {
+      waitForReady: async () => {
+        await (await cramAdmixtureSchema).finished();
+        await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
+      },
+    }
   );
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0);
@@ -521,7 +556,11 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
         request.postDataJSON()?.op === "lineage/y-str"
       );
     },
-    250
+    250,
+    {
+      waitForReady: () =>
+        page.locator("details.task-options").getByText("Checking local inputs and disk space…").waitFor(),
+    }
   );
   assert.equal(defaultEstimate.ok(), true, await defaultEstimate.text());
   assert.equal(defaultEstimate.request().postDataJSON().params.outdir, undefined);
@@ -1278,7 +1317,10 @@ test(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam"),
             (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
-            250
+            250,
+            {
+              waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
+            }
           );
           await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
           await page.getByRole("button", { name: "Find mtDNA haplogroup" }).and(page.locator(":enabled")).waitFor();
@@ -1293,7 +1335,10 @@ test(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
             (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
-            250
+            250,
+            {
+              waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
+            }
           );
           await page.locator(".estimate-summary").nth(2).waitFor();
           assert.equal(await page.locator(".estimate-summary").count(), 3);
@@ -1324,7 +1369,10 @@ test(
             page,
             () => page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam"),
             (req) => new URL(req.url()).pathname === "/v1/estimate" && req.method() === "POST",
-            250
+            250,
+            {
+              waitForReady: () => page.getByText("Checking local inputs and disk space…").waitFor(),
+            }
           );
           await preview.locator(".estimate-summary").waitFor();
           assert.equal(await preview.locator(".estimate-summary").count(), 1);
