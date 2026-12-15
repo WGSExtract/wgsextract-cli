@@ -6,6 +6,7 @@ loopback server in tests/http_server.py.
 """
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -14,17 +15,24 @@ from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_cli
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
 from tests.network_helpers import blocked_network as blocked_network
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_clinvar_matching import SEQ, vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_annotation_helpers import SAMPLE_ROWS, _sample, _tsv
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import release_recheck
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.run_delta import human_lines
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 GENE = "MUTYH:4595"
 EXPERT = "reviewed_by_expert_panel"
@@ -90,9 +98,16 @@ def _run(
     return Path(report.manifest)
 
 
-@pytest.fixture(scope="module")
-def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    root = tmp_path_factory.mktemp("runs")
+@pytest.fixture(autouse=True)
+def _fast_recheck_probes(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _build_runs(root: Path) -> dict[str, Path]:
     october = _clinvar(root / "clinvar_oct.vcf", "2026-10-15", OCTOBER)
     november = _clinvar(root / "clinvar_nov.vcf", "2026-11-15", NOVEMBER)
     december = _clinvar(root / "clinvar_dec.vcf", "2026-12-01", NOVEMBER)
@@ -114,6 +129,77 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "undated": _run(root, "undated", undated),
         "failed": _run(root, "failed", broken),
     }
+
+
+def _runs_cache_entry(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    tool_stamps: list[str] = []
+    for name in ("bcftools", "samtools", "bgzip", "tabix"):
+        configured = get_tool_path(name)
+        if not configured or not cacheable_tool(configured):
+            return None
+        try:
+            resolved = Path(configured).resolve()
+        except OSError:
+            return None
+        tool_stamps.append(f"{name}={resolved}:{file_stamp(resolved)}")
+    payload = json.dumps(
+        {
+            "seq": SEQ,
+            "gene": GENE,
+            "october": OCTOBER,
+            "november": NOVEMBER,
+            "calls": CALLS,
+            "tools": tool_stamps,
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()[:16]
+    return shared_basetemp_cache(tmp_path_factory, "release-recheck-runs") / digest
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    entry = _runs_cache_entry(tmp_path_factory)
+    if entry is None:
+        with pytest.MonkeyPatch.context() as mp:
+            install_session_probe_cache(mp, tmp_path_factory)
+            return _build_runs(tmp_path_factory.mktemp("runs"))
+    ready = entry / ".ready"
+    manifest_map = entry / "runs_map.json"
+
+    def _load_cached() -> dict[str, Path] | None:
+        if not (ready.is_file() and manifest_map.is_file()):
+            return None
+        loaded = json.loads(manifest_map.read_text(encoding="utf-8"))
+        paths = {name: Path(path) for name, path in loaded.items()}
+        if all(path.is_file() for path in paths.values()):
+            return paths
+        return None
+
+    cached = _load_cached()
+    if cached is not None:
+        return cached
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        cached = _load_cached()
+        if cached is not None:
+            return cached
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            with pytest.MonkeyPatch.context() as mp:
+                install_session_probe_cache(mp, tmp_path_factory)
+                built = _build_runs(entry)
+            manifest_map.write_text(
+                json.dumps({name: str(path) for name, path in built.items()}),
+                encoding="utf-8",
+            )
+            ready.touch()
+            return built
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
 
 
 def _delta(before: Path, after: Path) -> dict[str, Any]:
@@ -778,7 +864,7 @@ def test_1363_cadd_records_its_indel_table_beside_the_snv_table(tmp_path):
     snvs = _tsv(tmp_path / "cadd.tsv.gz", header, ["1 100 C T 2.5 24.1"])
     indels = _tsv(tmp_path / "cadd_indel.tsv.gz", header, ["1 400 CA C 4.2 31"])
     outdir = tmp_path / "out"
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         ["annotate", "cadd", "--vcf-input", sample, "--cadd-file", snvs,
          "--cadd-indel-file", indels, "--outdir", str(outdir)]
     )  # fmt: skip
