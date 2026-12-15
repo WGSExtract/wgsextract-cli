@@ -36,16 +36,6 @@ def _proc_alive(proc: psutil.Process) -> bool:
         return True
 
 
-def _pid_alive(pid: int) -> bool:
-    """Return True while ``pid`` is running (absent or zombie is dead)."""
-    try:
-        return _proc_alive(psutil.Process(pid))
-    except psutil.NoSuchProcess:
-        return False
-    except psutil.AccessDenied:
-        return True
-
-
 def _cleanup_proc(proc: psutil.Process | None) -> None:
     if proc is None:
         return
@@ -197,20 +187,39 @@ def test_bench_pair_timeout_kills_and_reaps_stubborn_grandchild(
     pid_file = tmp_path / "grandchild.pid"
     env = dict(os.environ, BENCH_PID_FILE=str(pid_file))
     cmd = _spawn_stubborn_grandchild_cmd(pid_file, ignore_sigterm=True)
+    captured: list[psutil.Process] = []
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        bench_pair._run_managed(
-            cmd,
-            shell=True,
-            cwd=tmp_path,
-            env=env,
-            timeout=1.0,
-            verbose=False,
-        )
+    real_communicate = subprocess.Popen.communicate
 
-    assert pid_file.is_file(), "grandchild did not start before timeout"
-    grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
-    assert not _pid_alive(grandchild_pid)
+    def capturing_communicate(
+        self: subprocess.Popen[str],
+        input: str | None = None,
+        timeout: float | None = None,
+    ) -> tuple[str, str]:
+        try:
+            return real_communicate(self, input=input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            captured.append(_wait_for_group_member(pid_file, self.pid))
+            raise
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", capturing_communicate)
+
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            bench_pair._run_managed(
+                cmd,
+                shell=True,
+                cwd=tmp_path,
+                env=env,
+                timeout=1.0,
+                verbose=False,
+            )
+
+        assert captured, "grandchild did not start before timeout"
+        assert not _proc_alive(captured[0])
+    finally:
+        for child in captured:
+            _cleanup_proc(child)
 
 
 def test_bench_pair_keyboard_interrupt_kills_grandchild_tree(
