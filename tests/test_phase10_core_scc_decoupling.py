@@ -124,10 +124,13 @@ def test_2606_p10_managed_binary_paths_honors_live_catalog_patches_and_cold_impo
     # patches to managed_binary_catalog.managed_binary and MANAGED_BINARIES.
     monkeypatch.setattr(managed_binary_catalog, "managed_binary", lambda _tool: None)
     monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
+    assert "samtools" not in managed_binary_catalog.MANAGED_BINARIES
+    baseline_install = pixi_tools.pixi_install_command("samtools")
+    assert baseline_install is not None and "install" in baseline_install
     monkeypatch.setattr(
-        managed_binary_catalog, "MANAGED_BINARIES", {"plink2": {}}, raising=True
+        managed_binary_catalog, "MANAGED_BINARIES", {"samtools": {}}, raising=True
     )
-    assert pixi_tools.pixi_install_command("plink2") is None
+    assert pixi_tools.pixi_install_command("samtools") is None
 
     fake_spec = SimpleNamespace(version="test")
     monkeypatch.setattr(
@@ -235,6 +238,7 @@ def test_2606_p10_utils_normalize_cmd_honors_live_patches_and_import_order_parit
     ]
 
     # Live patch to pixi_tools.windows_gatk_java_options is honored by core.utils.
+    # Use neutral non-GATK argv so native Windows ARM64 never rejects it before the spy runs.
     gatk_calls: list[list[str]] = []
 
     def fake_gatk_options(command: list[str]) -> list[str]:
@@ -244,16 +248,16 @@ def test_2606_p10_utils_normalize_cmd_honors_live_patches_and_import_order_parit
     monkeypatch.setattr(pixi_tools, "windows_gatk_java_options", fake_gatk_options)
     patched = utils._normalize_subprocess_cmd(
         [
-            "/opt/fake/bin/java",
-            "org.broadinstitute.hellbender.Main",
+            "/opt/fake/bin/tool",
+            "Main",
             "--java-options",
             "-Xmx2g",
         ]
     )
     assert gatk_calls == [
         [
-            "/opt/fake/bin/java",
-            "org.broadinstitute.hellbender.Main",
+            "/opt/fake/bin/tool",
+            "Main",
             "--java-options",
             "-Xmx2g",
         ]
@@ -301,6 +305,9 @@ assert policy_key not in sys.modules, "core.utils unexpectedly imported policy"
             "#!/bin/sh\necho 'openjdk version \"17.0.9\"' >&2\n", encoding="utf-8"
         )
         fake_java.chmod(stat.S_IRWXU)
+        fake_pixi = tmp_path / "disabled-pixi"
+        fake_pixi.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        fake_pixi.chmod(stat.S_IRWXU)
         fake_jar = tmp_path / "DISCVRseq-test.jar"
         fake_jar.write_bytes(b"PK\x03\x04")
         _run_cold_script(
@@ -316,6 +323,9 @@ assert deps_key not in sys.modules
 assert cfg_key not in sys.modules
 assert policy_key not in sys.modules
 
+# Point PIXI_EXE at a failing stub so hosts with Pixi + java17 installed still
+# exercise the PATH Java 17 fallback deterministically.
+os.environ["PIXI_EXE"] = {str(fake_pixi)!r}
 os.environ["PATH"] = {str(fake_bin)!r}
 _context_state.PROCESS_CONFIG.values["discvrseq_jar"] = {str(fake_jar)!r}
 
