@@ -17,7 +17,11 @@ from wgsextract_cli.core.alignment.metrics import (
     SEX_MEASUREMENT_UNAVAILABLE,
 )
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
-from wgsextract_cli.core.quick_sex import _ALIGNMENT_METHOD, _LEGACY_METHODS
+from wgsextract_cli.core.quick_sex import (
+    _ALIGNMENT_METHOD,
+    _KIT_METHOD,
+    _LEGACY_METHODS,
+)
 from wgsextract_cli.core.region_selection import region_coordinates, resolved_region
 from wgsextract_cli.core.step_identity import file_fingerprint
 
@@ -36,7 +40,10 @@ from .transport import (
 
 EXACT = "info/calculate-coverage"
 SAMPLE = "info/coverage-sample"
+DETECT_SEX = "sample/detect-sex"
+CHIP_INFO = "info/chip"
 OPERATIONS = {EXACT, SAMPLE}
+SEX_OPERATIONS = {DETECT_SEX, CHIP_INFO}
 _DIGEST = re.compile(r"wgse-fp1:[0-9a-f]{64}")
 _MAX_BANDS_BYTES = 1 << 20
 _MAX_ROWS = 2048
@@ -126,6 +133,189 @@ def _sex_evidence(
         confidence="high" if confidence == "high" else "medium",
         declared=False,
     )
+
+
+def _chip_y_corroborated(sex: str, details: Mapping[str, object]) -> bool:
+    """Require Y-probe corroboration matching quick_raw_sex (Male: >=10 called Y,
+    Female: Y probes present and 0 called Y)."""
+    sequences = details.get("sequences")
+    if not isinstance(sequences, list):
+        return False
+    for raw_seq in sequences:
+        seq = _data(raw_seq)
+        name = seq.get("name")
+        if not isinstance(name, str) or name.strip().upper() not in {"Y", "CHRY"}:
+            continue
+        num_probes = seq.get("num_probes")
+        nocalls = seq.get("nocalls")
+        if (
+            isinstance(num_probes, bool)
+            or not isinstance(num_probes, int)
+            or isinstance(nocalls, bool)
+            or not isinstance(nocalls, int)
+            or num_probes <= 0
+            or not 0 <= nocalls <= num_probes
+        ):
+            return False
+        called = num_probes - nocalls
+        raw_called = seq.get("called")
+        if raw_called is not None and (
+            isinstance(raw_called, bool) or raw_called != called
+        ):
+            return False
+        if sex == "Male":
+            return called >= 10
+        if sex == "Female":
+            return called == 0
+        return False
+    return False
+
+
+def _valid_input_signature(
+    details: Mapping[str, object], *, size: int, digest: str
+) -> dict[str, int | str] | None:
+    raw = details.get("input_signature")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        return {}
+    sig_size = raw.get("size")
+    sig_mtime = raw.get("mtime_ns")
+    sig_ctime = raw.get("ctime_ns")
+    sig_dev = raw.get("device")
+    sig_ino = raw.get("inode")
+    sig_fp = raw.get("fingerprint")
+    if (
+        isinstance(sig_size, bool)
+        or not isinstance(sig_size, int)
+        or sig_size != size
+        or isinstance(sig_mtime, bool)
+        or not isinstance(sig_mtime, int)
+        or isinstance(sig_ctime, bool)
+        or not isinstance(sig_ctime, int)
+        or isinstance(sig_dev, bool)
+        or not isinstance(sig_dev, int)
+        or isinstance(sig_ino, bool)
+        or not isinstance(sig_ino, int)
+        or not isinstance(sig_fp, str)
+        or sig_fp != digest
+    ):
+        return {}
+    return {
+        "size": sig_size,
+        "mtime_ns": sig_mtime,
+        "ctime_ns": sig_ctime,
+        "device": sig_dev,
+        "inode": sig_ino,
+        "fingerprint": sig_fp,
+    }
+
+
+def sex_receipt(
+    job: Job, resolve: PathResolver
+) -> tuple[Source, LibrarySex, dict[str, int | str] | None] | None:
+    """Normalize a succeeded sample/detect-sex or Y-corroborated detailed info/chip job."""
+    op = job["op"]
+    if op not in SEX_OPERATIONS or job["status"] != "succeeded":
+        return None
+    result = _data(job.get("result"))
+    params = _data(job.get("params"))
+    if result.get("status") != "ok":
+        return None
+    if op == CHIP_INFO and (
+        params.get("detailed") is not True or params.get("list_revisions") is True
+    ):
+        return None
+    inputs = result.get("inputs")
+    if not isinstance(inputs, list):
+        return None
+    sources = [record for record in map(_data, inputs) if record.get("role") == "input"]
+    if len(sources) != 1:
+        return None
+    record = sources[0]
+    source = record_identity(record, resolve)
+    digest = record.get("fingerprint")
+    requested = params.get("input")
+    if (
+        source is None
+        or not isinstance(digest, str)
+        or not _DIGEST.fullmatch(digest)
+        or not isinstance(requested, str)
+        or resolve(requested, None) != source.path
+    ):
+        return None
+
+    details = _data(result.get("details"))
+    metrics = _data(result.get("metrics"))
+    sig = _valid_input_signature(details, size=source.size, digest=digest)
+    if sig == {}:
+        return None
+
+    if op == DETECT_SEX:
+        version = details.get("sex_inference_version")
+        if version is not None and (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version < _MIN_SEX_INFERENCE_VERSION
+        ):
+            return None
+        obs = _data(details.get("observed"))
+        raw_val = obs.get("value")
+        raw_method = obs.get("method")
+        raw_conf = obs.get("confidence")
+        if not isinstance(raw_val, str):
+            if metrics.get("declared") is True:
+                raw_val = metrics.get("observed_sex")
+                raw_method = metrics.get("observed_sex_method")
+                raw_conf = metrics.get("observed_sex_confidence")
+            else:
+                raw_val = metrics.get("sex")
+                raw_method = metrics.get("sex_method")
+                raw_conf = metrics.get("sex_confidence")
+        if (
+            not isinstance(raw_val, str)
+            or raw_val not in _SUPPORTED_SEX_VALUES
+            or not isinstance(raw_conf, str)
+            or raw_conf not in _SUPPORTED_SEX_CONFIDENCES
+        ):
+            return None
+        method = (
+            raw_method
+            if isinstance(raw_method, str) and raw_method.strip()
+            else "recorded evidence"
+        ).strip()
+        method = _LEGACY_METHODS.get(method, method)
+        if not _name(method) or method == SEX_MEASUREMENT_UNAVAILABLE:
+            return None
+        ev = LibrarySex(
+            value=raw_val,
+            method=method,
+            confidence="high" if raw_conf == "high" else "medium",
+            declared=False,
+        )
+        return Source(source, digest), ev, sig
+
+    raw_inferred = metrics.get("inferred_sex")
+    if not isinstance(raw_inferred, str):
+        raw_inferred = details.get("inferred_sex")
+    if not isinstance(raw_inferred, str):
+        return None
+    trimmed = raw_inferred.strip()
+    if trimmed in {"Male", "Male (XY)"}:
+        sex = "Male"
+    elif trimmed in {"Female", "Female (XX)"}:
+        sex = "Female"
+    else:
+        return None
+    if not _chip_y_corroborated(sex, details):
+        return None
+    ev = LibrarySex(
+        value=sex,
+        method=_KIT_METHOD,
+        confidence="medium",
+        declared=False,
+    )
+    return Source(source, digest), ev, sig
 
 
 def _chromosomes(

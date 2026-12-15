@@ -6,6 +6,7 @@ import {
   hasAttemptedAutoSexDetect,
   markAutoSexDetectAttempted,
   needsAutoSexDetection,
+  observedSexFromJobResult,
   resetAutoSexDetectAttempts,
   sexDetectAttemptKey,
   sexDetectParams,
@@ -44,7 +45,7 @@ test("#2730: bestSexDetectionSource prefers indexed BAM/CRAM > microarray RAW > 
   assert.equal(bestSexDetectionSource(person([dfasta]))?.id, "df");
 });
 
-test("#2730: bestSexDetectionSource skips online_only, being_made, FASTQ, unindexed alignments/VCFs and missing-ref CRAMs", () => {
+test("#2730: bestSexDetectionSource checks detector index prerequisites directly (including generated files)", () => {
   const online = file({ id: "o", status: "online_only" });
   const making = file({ id: "m", status: "being_made" });
   const fastq = file({ id: "fq", name: "r1.fastq.gz", path: "/data/r1.fastq.gz", tag: "FASTQ" });
@@ -54,6 +55,24 @@ test("#2730: bestSexDetectionSource skips online_only, being_made, FASTQ, uninde
     path: "/data/a.bam",
     tag: "BAM",
     readiness: { index: "missing" },
+  });
+  const generatedUnindexedBam = file({
+    id: "gub",
+    name: "gen.bam",
+    path: "/data/wgse/gen.bam",
+    folder: "wgse",
+    origin: "generated",
+    tag: "BAM",
+    readiness: { index: "missing" },
+  });
+  const generatedUnindexedVcf = file({
+    id: "guv",
+    name: "gen.vcf.gz",
+    path: "/data/wgse/gen.vcf.gz",
+    folder: "wgse",
+    origin: "generated",
+    tag: "VCF",
+    readiness: { index: "stale" },
   });
   const plainVcf = file({
     id: "pv",
@@ -71,16 +90,27 @@ test("#2730: bestSexDetectionSource skips online_only, being_made, FASTQ, uninde
   });
 
   assert.equal(
-    bestSexDetectionSource(person([online, making, fastq, unindexedBam, plainVcf, missingRefCram])),
+    bestSexDetectionSource(
+      person([
+        online,
+        making,
+        fastq,
+        unindexedBam,
+        generatedUnindexedBam,
+        generatedUnindexedVcf,
+        plainVcf,
+        missingRefCram,
+      ])
+    ),
     undefined
   );
 
-  // When a microarray RAW file exists beside an unindexed BAM or missing-ref CRAM, pick the RAW file.
+  // Generated unindexed BAM must NOT outrank a ready microarray RAW file.
   const raw = file({ id: "r", name: "kit.txt", path: "/data/kit.txt", tag: "RAW" });
-  assert.equal(bestSexDetectionSource(person([unindexedBam, missingRefCram, raw]))?.id, "r");
+  assert.equal(bestSexDetectionSource(person([generatedUnindexedBam, unindexedBam, missingRefCram, raw]))?.id, "r");
 });
 
-test("#2730: needsAutoSexDetection returns true only when no supported observed or declared sex is known", () => {
+test("#2730: needsAutoSexDetection triggers ONLY when displayed effective sex is Unknown", () => {
   const f = file();
   assert.equal(needsAutoSexDetection(person([f])), true);
   assert.equal(
@@ -102,6 +132,14 @@ test("#2730: needsAutoSexDetection returns true only when no supported observed 
   assert.equal(
     needsAutoSexDetection(
       person([f], {
+        sex_evidence: { value: "Male", method: "chrX/chrY depth", confidence: "low", declared: false },
+      })
+    ),
+    false
+  );
+  assert.equal(
+    needsAutoSexDetection(
+      person([f], {
         sex_evidence: { value: "Female", method: "declared", confidence: "low", declared: true },
       })
     ),
@@ -109,20 +147,60 @@ test("#2730: needsAutoSexDetection returns true only when no supported observed 
   );
 });
 
-test("#2730: sexDetectAttemptKey deduplicates per person+file+stamp and sexDetectParams passes raw for RAW files", () => {
-  resetAutoSexDetectAttempts();
-  const bam = file({ id: "b1", name: "a.bam", path: "/data/a.bam", tag: "BAM", generation: "gen-1" });
-  const bamUpdated = file({ id: "b1", name: "a.bam", path: "/data/a.bam", tag: "BAM", generation: "gen-2" });
-  const raw = file({ id: "r1", name: "a.txt", path: "/data/a.txt", tag: "RAW" });
+test("#2730: sexDetectAttemptKey deduplicates via sessionStorage + in-memory fallback and sexDetectParams passes raw", () => {
+  const store = new Map<string, string>();
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    },
+  });
+  try {
+    resetAutoSexDetectAttempts();
+    const bam = file({ id: "b1", name: "a.bam", path: "/data/a.bam", tag: "BAM", generation: "gen-1" });
+    const bamUpdated = file({ id: "b1", name: "a.bam", path: "/data/a.bam", tag: "BAM", generation: "gen-2" });
+    const raw = file({ id: "r1", name: "a.txt", path: "/data/a.txt", tag: "RAW" });
 
-  const key1 = sexDetectAttemptKey("p1", bam);
-  const key2 = sexDetectAttemptKey("p1", bamUpdated);
-  assert.notEqual(key1, key2);
-  assert.equal(hasAttemptedAutoSexDetect(key1), false);
-  markAutoSexDetectAttempted(key1);
-  assert.equal(hasAttemptedAutoSexDetect(key1), true);
-  assert.equal(hasAttemptedAutoSexDetect(key2), false);
+    const key1 = sexDetectAttemptKey("p1", bam);
+    const key2 = sexDetectAttemptKey("p1", bamUpdated);
+    assert.notEqual(key1, key2);
+    assert.equal(hasAttemptedAutoSexDetect(key1), false);
+    markAutoSexDetectAttempted(key1);
+    assert.equal(hasAttemptedAutoSexDetect(key1), true);
+    assert.equal(hasAttemptedAutoSexDetect(key2), false);
+    // Persisted to sessionStorage so reloads won't re-submit automatically
+    assert.ok(store.get("wgse.next.autoSexDetectAttempts")?.includes("gen-1"));
 
-  assert.deepEqual(sexDetectParams(bam), { input: "/data/a.bam" });
-  assert.deepEqual(sexDetectParams(raw), { input: "/data/a.txt", raw: true });
+    assert.deepEqual(sexDetectParams(bam), { input: "/data/a.bam" });
+    assert.deepEqual(sexDetectParams(raw), { input: "/data/a.txt", raw: true });
+  } finally {
+    resetAutoSexDetectAttempts();
+    if (prevStorage) Object.defineProperty(globalThis, "sessionStorage", prevStorage);
+    else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
+});
+
+test("#2730: observedSexFromJobResult prefers details.observed over manual declared metrics.sex", () => {
+  assert.equal(
+    observedSexFromJobResult({
+      metrics: { sex: "Female", declared: true, observed_sex: "Unknown" },
+      details: { observed: { value: "Unknown", method: "thin", confidence: "low" } },
+    }),
+    "Unknown"
+  );
+  assert.equal(
+    observedSexFromJobResult({
+      metrics: { sex: "Female", declared: true },
+    }),
+    undefined
+  );
+  assert.equal(
+    observedSexFromJobResult({
+      metrics: { sex: "Male", declared: false },
+    }),
+    "Male"
+  );
 });

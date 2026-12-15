@@ -366,6 +366,31 @@ def apply_coverage_enrichment(
             summarize_person_sex(person)
 
 
+def apply_sex_enrichment(
+    people: list[LibraryPerson],
+    unassigned: list[LibraryFile],
+    evidences: Mapping[str, LibrarySex],
+) -> None:
+    """Attach verified observed-sex job receipts without overriding declarations."""
+    if not evidences:
+        return
+
+    def enrich(files: list[LibraryFile]) -> bool:
+        sex_changed = False
+        for file in files:
+            if file["status"] == "online_only" or file["kind"] in {"FASTQ", "unknown"}:
+                continue
+            ev = evidences.get(file["id"])
+            if ev is not None and apply_observed_sex(file, ev):
+                sex_changed = True
+        return sex_changed
+
+    enrich(unassigned)
+    for person in people:
+        if enrich(person["files"]):
+            summarize_person_sex(person)
+
+
 @dataclass
 class LibraryScan:
     people: list[LibraryPerson]
@@ -592,6 +617,26 @@ def scan_library(
     preview: bool = False,
     preview_allowed: Callable[[Path], bool] | None = None,
     preview_exclude: Path | None = None,
+    coverage_lookup: Callable[
+        [
+            list[LibraryPerson],
+            list[LibraryFile],
+            dict[str, Path],
+            dict[str, tuple[int, ...]],
+        ],
+        Mapping[str, CoverageSummary],
+    ]
+    | None = None,
+    sex_lookup: Callable[
+        [
+            list[LibraryPerson],
+            list[LibraryFile],
+            dict[str, Path],
+            dict[str, tuple[int, ...]],
+        ],
+        Mapping[str, LibrarySex],
+    ]
+    | None = None,
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
     track_cache = not preview and stat_ctime_reliable()
@@ -933,13 +978,29 @@ def scan_library(
                 cacheable = False
             else:
                 racy_dir_names[folder] = frozenset(dir_names)
-    for person in people.values():
+    people_list = list(people.values())
+    for person in people_list:
         person["files"].sort(key=file_order)
+        if not preview:
+            summarize_person_sex(person)
+    if not preview:
+        if coverage_lookup is not None:
+            apply_coverage_enrichment(
+                people_list,
+                unassigned,
+                coverage_lookup(people_list, unassigned, locations, stamps),
+            )
+        if sex_lookup is not None:
+            apply_sex_enrichment(
+                people_list,
+                unassigned,
+                sex_lookup(people_list, unassigned, locations, stamps),
+            )
     scan_truncated = truncated or bool(pending_real) or bool(pending_linked)
     if scan_truncated:
         cacheable = False
     return LibraryScan(
-        people=list(people.values()),
+        people=people_list,
         unassigned=unassigned,
         stamps=stamps,
         locations=locations,

@@ -1827,7 +1827,9 @@ func readRecordInRoot(root *os.Root, filename string) (*JobRecord, error) {
 		return nil, err
 	}
 	var rec JobRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&rec); err != nil {
 		return nil, err
 	}
 	if rec.ID == "" || rec.ID != stem {

@@ -1,22 +1,31 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { active } from "../../jobs/api.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { message } from "../../locale.ts";
   import type { Person } from "../../library.ts";
   import { sampleSex, sexSource } from "../../sample-sex.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
-  import { ApiError, lookupJob, newJobId, start } from "../../tools/api.ts";
+  import { ApiError, lookupJob, newJobId, start, type ToolJob } from "../../tools/api.ts";
   import {
     activeSexDetectJob,
     bestSexDetectionSource,
     hasAttemptedAutoSexDetect,
     markAutoSexDetectAttempted,
     needsAutoSexDetection,
+    observedSexFromJobResult,
     SAMPLE_DETECT_SEX_OP,
     sexDetectAttemptKey,
     sexDetectParams,
   } from "./person-sex-detect.ts";
+
+  interface ActiveRun {
+    token: number;
+    personId: string;
+    jobId: string;
+    manual: boolean;
+  }
 
   let {
     person,
@@ -53,10 +62,12 @@
     candidate?.path && jobs ? activeSexDetectJob(jobs.jobs.values(), candidate.path) : undefined
   );
 
-  let activeRun = $state<{ personId: string; jobId: string; manual: boolean } | null>(null);
+  let runSeq = 0;
+  let activeRun = $state<ActiveRun | null>(null);
   let statusMessage = $state("");
   let errorMessage = $state("");
   let mounted = true;
+  const settledTokens = new SvelteSet<number>();
 
   const busy = $derived(Boolean((activeRun && activeRun.personId === person.id) || runningStoreJob));
 
@@ -64,23 +75,39 @@
     mounted = false;
   });
 
+  let lastPersonId = "";
   $effect(() => {
-    void person.id;
+    const id = person.id;
+    if (id === lastPersonId) return;
+    lastPersonId = id;
     statusMessage = "";
     errorMessage = "";
   });
 
-  function finishRun(
-    run: { personId: string; jobId: string; manual: boolean },
-    status: string,
-    sexValue?: unknown,
-    failureMessage?: string
-  ) {
-    if (activeRun?.jobId === run.jobId) activeRun = null;
+  async function inspectManualOutcome(run: ActiveRun, inlineResult?: ToolJob["result"]) {
+    let result = inlineResult;
+    if (!result) {
+      try {
+        const detail = await lookupJob(run.jobId, AbortSignal.timeout(15_000));
+        result = detail.result;
+      } catch {
+        return;
+      }
+    }
+    const observed = observedSexFromJobResult(result);
+    if (mounted && person.id === run.personId && observed === "Unknown") {
+      statusMessage = message("next.ui.routes.personSex.determine-inconclusive");
+    }
+  }
+
+  function finishRun(run: ActiveRun, status: string, inlineResult?: ToolJob["result"], failureMessage?: string) {
+    if (settledTokens.has(run.token)) return;
+    settledTokens.add(run.token);
+    if (activeRun?.token === run.token) activeRun = null;
     if (status === "succeeded") {
       refreshLibrary?.();
-      if (mounted && run.manual && person.id === run.personId && sexValue === "Unknown") {
-        statusMessage = message("next.ui.routes.personSex.determine-inconclusive");
+      if (run.manual) {
+        void inspectManualOutcome(run, inlineResult);
       }
       return;
     }
@@ -96,7 +123,7 @@
     const job = jobs.jobs.get(run.jobId);
     if (!job || active(job)) return;
     untrack(() => {
-      finishRun(run, job.status, job.result?.metrics?.sex, job.error?.message);
+      finishRun(run, job.status, job.result, job.error?.message);
     });
   });
 
@@ -111,8 +138,9 @@
     statusMessage = "";
     errorMessage = "";
 
+    const token = ++runSeq;
     const jobId = newJobId();
-    const run = { personId, jobId, manual };
+    const run: ActiveRun = { token, personId, jobId, manual };
     activeRun = run;
 
     try {
@@ -121,21 +149,23 @@
         people: [personName],
       });
       const id = receipt?.id || jobId;
-      const submittedRun = { personId, jobId: id, manual };
-      if (mounted) activeRun = submittedRun;
+      const submittedRun: ActiveRun = { token, personId, jobId: id, manual };
+      if (mounted && person.id === personId && activeRun?.token === token) {
+        activeRun = submittedRun;
+      }
       onSubmitted?.(id);
       if (jobs) {
         await jobs.refresh();
         const settled = jobs.jobs.get(id);
         if (settled && !active(settled)) {
-          finishRun(submittedRun, settled.status, settled.result?.metrics?.sex, settled.error?.message);
+          finishRun(submittedRun, settled.status, settled.result, settled.error?.message);
         }
       } else {
         const detail = await lookupJob(id, AbortSignal.timeout(15_000));
-        finishRun(submittedRun, detail.status, detail.result?.metrics?.sex, detail.error?.message);
+        finishRun(submittedRun, detail.status, detail.result, detail.error?.message);
       }
     } catch (reason) {
-      if (activeRun?.jobId === run.jobId) activeRun = null;
+      if (activeRun?.token === token) activeRun = null;
       if (mounted && manual && person.id === personId) {
         errorMessage =
           reason instanceof ApiError && reason.message
@@ -147,6 +177,7 @@
 
   $effect(() => {
     if (!canDetect || !candidate || !needsAutoSexDetection(person)) return;
+    if (jobs && jobs.loading) return;
     if (busy) return;
     const key = sexDetectAttemptKey(person.id, candidate);
     if (hasAttemptedAutoSexDetect(key)) return;

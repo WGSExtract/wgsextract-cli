@@ -143,7 +143,7 @@ func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
 		t.Fatalf("unexpected evidence: %+v", r.Evidence)
 	}
 
-	// 2. info/chip --detailed with inferred_sex "Male (XY)".
+	// 2. info/chip --detailed with inferred_sex "Male (XY)" AND Y-probe corroboration.
 	chipRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "bbbbbbbb-1111-4222-8333-444444444444",
@@ -161,12 +161,79 @@ func TestExtractSexReceiptDetectSexAndChipDetailed(t *testing.T) {
 				"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
 			}],
 			"metrics": {"inferred_sex": "Male (XY)"},
-			"details": {"inferred_sex": "Male (XY)"}
+			"details": {
+				"inferred_sex": "Male (XY)",
+				"sequences": [{"name": "Y", "num_probes": 25, "nocalls": 2, "called": 23}]
+			}
 		}
 	}`)
 	cr := ExtractSexReceipt(chipRec, 0, false)
 	if cr == nil || cr.Evidence.Value != "Male" || cr.Evidence.Method != microarraySexMethod || cr.Evidence.Confidence != "medium" {
 		t.Fatalf("unexpected chip SexReceipt: %+v", cr)
+	}
+
+	// 2b. info/chip --detailed WITHOUT Y-probe corroboration must be rejected!
+	uncorroboratedCases := []struct {
+		name     string
+		inferred string
+		seqs     string
+	}{
+		{"missing-sequences", "Male (XY)", `[]`},
+		{"zero-y-probes", "Female (XX)", `[{"name": "Y", "num_probes": 0, "nocalls": 0, "called": 0}]`},
+		{"male-too-few-y", "Male (XY)", `[{"name": "Y", "num_probes": 25, "nocalls": 16, "called": 9}]`},
+		{"female-has-y-calls", "Female (XX)", `[{"name": "Y", "num_probes": 25, "nocalls": 24, "called": 1}]`},
+	}
+	for _, tc := range uncorroboratedCases {
+		badChip := decodeJobRecordFromJSON(t, `{
+			"schema": "wgsextract.job/1",
+			"id": "bbbbbbbb-2222-4222-8333-444444444444",
+			"op": "info/chip",
+			"kind": "job",
+			"status": "succeeded",
+			"created": "2026-04-12T00:00:00+00:00",
+			"params": {"input": "/data/byron_23andme.txt", "detailed": true},
+			"result": {
+				"status": "ok",
+				"inputs": [{
+					"role": "input", "kind": "txt", "path": "/data/byron_23andme.txt",
+					"exists": true, "size_bytes": 2048,
+					"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
+				}],
+				"metrics": {"inferred_sex": "`+tc.inferred+`"},
+				"details": {"inferred_sex": "`+tc.inferred+`", "sequences": `+tc.seqs+`}
+			}
+		}`)
+		if ExtractSexReceipt(badChip, 0, false) != nil {
+			t.Fatalf("%s: expected nil receipt without Y-probe corroboration", tc.name)
+		}
+	}
+
+	// 2c. sample/detect-sex with mismatched input_signature fingerprint or size is rejected!
+	badSig := decodeJobRecordFromJSON(t, `{
+		"schema": "wgsextract.job/1",
+		"id": "eeeeeeee-1111-4222-8333-444444444444",
+		"op": "sample/detect-sex",
+		"kind": "job",
+		"status": "succeeded",
+		"created": "2026-04-12T00:00:00+00:00",
+		"params": {"input": "/data/toni.txt"},
+		"result": {
+			"status": "ok",
+			"inputs": [{
+				"role": "input", "kind": "txt", "path": "/data/toni.txt",
+				"exists": true, "size_bytes": 2048,
+				"mtime": "2026-04-11T12:00:00+00:00", "fingerprint": "`+fp+`"
+			}],
+			"metrics": {"sex": "Female", "sex_method": "microarray sex-chromosome markers", "sex_confidence": "medium", "declared": false},
+			"details": {
+				"sex_inference_version": 8,
+				"input_signature": {"size": 9999, "mtime_ns": 1, "ctime_ns": 2, "device": 3, "inode": 4, "fingerprint": "`+fp+`"},
+				"observed": {"value": "Female", "method": "microarray sex-chromosome markers", "confidence": "medium"}
+			}
+		}
+	}`)
+	if ExtractSexReceipt(badSig, 0, false) != nil {
+		t.Fatalf("expected nil receipt when input_signature size mismatches source")
 	}
 
 	// 3. Non-detailed info/chip is ignored.

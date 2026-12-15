@@ -121,13 +121,17 @@ func (r CoverageReceipt) Clone() CoverageReceipt {
 }
 
 // CoverageQueryTarget identifies a visible library file and its scanner-authorized
-// path aliases for bounded, indexed coverage receipt lookup.
+// path aliases for bounded, indexed coverage and sex receipt lookup.
 type CoverageQueryTarget struct {
-	Key       string
-	Path      string
-	Aliases   []string
-	SizeBytes int64
-	MtimeNs   int64
+	Key              string
+	Path             string
+	Aliases          []string
+	SizeBytes        int64
+	MtimeNs          int64
+	CtimeNs          int64
+	Device           uint64
+	Inode            uint64
+	HasStampIdentity bool
 }
 
 // CoverageCandidate holds lightweight receipt identity fields without cloning

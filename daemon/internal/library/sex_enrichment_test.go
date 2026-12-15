@@ -2,7 +2,9 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -114,5 +116,80 @@ func TestCoverageAndSexEnrichmentRespectsDeclaredOverride(t *testing.T) {
 	}
 	if dec.Files[0].ObservedSex == nil || dec.Files[0].ObservedSex.Value != "Male" {
 		t.Fatalf("expected Declared file to record ObservedSex=Male, got %+v", dec.Files[0].ObservedSex)
+	}
+}
+
+func TestSanitizeRemoteSexStrictAllowlist(t *testing.T) {
+	t.Parallel()
+
+	lib := &Library{
+		People: []LibraryPerson{
+			{
+				ID:   "p1",
+				Name: "Alice",
+				SexEvidence: &LibrarySex{
+					Value:      "Female",
+					Method:     "custom host note 用户 private-host.example",
+					Confidence: "high",
+					Declared:   false,
+				},
+				Files: []LibraryFile{
+					{
+						ID:        "f1",
+						Name:      "alice.cram",
+						Kind:      KindCRAM,
+						SizeBytes: 1000,
+						Status:    StatusReady,
+						Sex:       "Female",
+						SexEvidence: &LibrarySex{
+							Value:      "Female",
+							Method:     "chrX/chrY depth",
+							Confidence: "high",
+							Declared:   false,
+						},
+						ObservedSex: &LibrarySex{
+							Value:      "Female",
+							Method:     "non-ascii-path-用户-secret",
+							Confidence: "medium",
+							Declared:   false,
+						},
+						Coverage: &CoverageSummary{
+							JobID: "j1",
+							Scope: "whole_file",
+							SexEvidence: &LibrarySex{
+								Value:      "Female",
+								Method:     "unlisted arbitrary method string",
+								Confidence: "high",
+								Declared:   false,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	redacted := lib.RedactForRemote()
+	rawBytes, err := json.Marshal(redacted)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	raw := string(rawBytes)
+	for _, forbidden := range []string{"用户", "private-host.example", "unlisted arbitrary"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("remote library leaked non-allowlisted sex method %q in %s", forbidden, raw)
+		}
+	}
+	if redacted.People[0].SexEvidence.Method != "recorded evidence" {
+		t.Fatalf("expected fallback 'recorded evidence', got %q", redacted.People[0].SexEvidence.Method)
+	}
+	if redacted.People[0].Files[0].SexEvidence.Method != "chrX/chrY depth" {
+		t.Fatalf("expected allowlisted method preserved, got %q", redacted.People[0].Files[0].SexEvidence.Method)
+	}
+	if redacted.People[0].Files[0].ObservedSex.Method != "recorded evidence" {
+		t.Fatalf("expected observed fallback 'recorded evidence', got %q", redacted.People[0].Files[0].ObservedSex.Method)
+	}
+	if redacted.People[0].Files[0].Coverage.SexEvidence.Method != "recorded evidence" {
+		t.Fatalf("expected coverage sex fallback 'recorded evidence', got %q", redacted.People[0].Files[0].Coverage.SexEvidence.Method)
 	}
 }

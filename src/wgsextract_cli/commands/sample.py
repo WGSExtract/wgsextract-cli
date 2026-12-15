@@ -10,6 +10,8 @@ from wgsextract_cli.api._specs.sample import (
     SampleUnsetParams,
 )
 from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.core.alignment.info_cache import input_signature
+from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.errors import WGSExtractError
@@ -20,9 +22,10 @@ from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_types import OverrideChanges
 from wgsextract_cli.core.sample_workspace import (
     FACTS,
+    WORKSPACE_FILE,
     SampleWorkspace,
+    workspace_for,
 )
-from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.variant_files import is_vcf_path, verify_paths_exist
 from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
 
@@ -149,12 +152,39 @@ def _is_microarray_raw_candidate(path: Path) -> bool:
     return path.name.lower().endswith(_RAW_CANDIDATE_SUFFIXES)
 
 
+def _has_online_only_fasta_index(fasta: Path) -> bool:
+    for suffix in (".fai", ".gzi"):
+        sidecar = Path(f"{fasta}{suffix}")
+        if read_scope.may_follow(sidecar) and is_cloud_offline_path(sidecar):
+            return True
+    return False
+
+
+def _has_online_only_sidecar_index(path: Path, *, is_raw: bool) -> bool:
+    if is_raw:
+        return False
+    if is_dfasta_path(path):
+        return _has_online_only_fasta_index(path)
+    suffix = path.suffix.lower()
+    if suffix in {".bam", ".cram"}:
+        kind = suffix[1:]
+    elif is_vcf_path(path):
+        kind = "bcf" if suffix == ".bcf" else "vcf"
+    else:
+        return False
+    return any(is_cloud_offline_path(Path(idx)) for idx in index_paths(path, kind))
+
+
 def _resolve_local_cram_ref(input_path: Path, ref: Path | None) -> Path | None:
     if input_path.suffix.lower() != ".cram":
         return None
     if ref is not None:
         ref = ref.expanduser().absolute()
-        if not read_scope.may_follow(ref) or is_cloud_offline_path(ref):
+        if (
+            not read_scope.may_follow(ref)
+            or is_cloud_offline_path(ref)
+            or _has_online_only_fasta_index(ref)
+        ):
             return None
         if ref.is_file():
             return ref
@@ -168,9 +198,38 @@ def _resolve_local_cram_ref(input_path: Path, ref: Path | None) -> Path | None:
     if not resolved:
         return None
     candidate = Path(resolved)
-    if not read_scope.may_follow(candidate) or is_cloud_offline_path(candidate):
+    if (
+        not read_scope.may_follow(candidate)
+        or is_cloud_offline_path(candidate)
+        or _has_online_only_fasta_index(candidate)
+    ):
         return None
     return candidate
+
+
+def _resolve_workspace_for_input(input_path: Path) -> SampleWorkspace | None:
+    """Resolve the sample workspace owning ``input_path``, including registered
+    My Genomes entries whose files live in a different directory."""
+    ws = workspace_for(input_path)
+    if ws is not None:
+        return ws
+    from wgsextract_cli.core.mygenomes.catalog import library_root
+    from wgsextract_cli.core.mygenomes.outputs import owning_entry
+
+    root = library_root()
+    if not read_scope.may_follow(root):
+        return None
+    try:
+        entry = owning_entry(input_path, root=root)
+    except Exception:  # noqa: BLE001 - best-effort owning-genome lookup
+        return None
+    if (
+        entry is not None
+        and read_scope.may_follow(entry.folder)
+        and read_scope.may_follow(entry.folder / WORKSPACE_FILE)
+    ):
+        return SampleWorkspace(entry.folder)
+    return None
 
 
 def run_detect_sex(params: SampleDetectSexParams) -> None:
@@ -178,17 +237,35 @@ def run_detect_sex(params: SampleDetectSexParams) -> None:
     input_path = params.input.expanduser().absolute()
     verify_paths_exist({"--input": str(input_path)})
 
-    if is_cloud_offline_path(input_path):
+    is_raw = params.raw or _is_microarray_raw_candidate(input_path)
+    signature: dict[str, int | str] | None = None
+    if is_cloud_offline_path(input_path) or _has_online_only_sidecar_index(
+        input_path, is_raw=is_raw
+    ):
         effective = SexEvidence(method="the file is online-only; sex was not checked")
         observed: SexEvidence | None = effective
-        fingerprint: str | None = None
     else:
-        is_raw = params.raw or _is_microarray_raw_candidate(input_path)
+        before_sig = input_signature(str(input_path))
         ref = _resolve_local_cram_ref(input_path, params.ref)
+        workspace = _resolve_workspace_for_input(input_path)
         with online_only.local_reads_only():
-            effective, observed = file_sex(input_path, ref=ref, raw=is_raw, record=True)
-        fingerprint = file_fingerprint(input_path)
+            # Strictly receipt-only (record=False): never acquires locks or
+            # writes wgsextract.sample.toml into input or NAS folders.
+            effective, observed = file_sex(
+                input_path,
+                ref=ref,
+                raw=is_raw,
+                workspace=workspace,
+                record=False,
+            )
+        after_sig = input_signature(str(input_path))
+        if before_sig is None or after_sig != before_sig:
+            effective = SexEvidence(method="the input changed while screening sex")
+            observed = effective
+        else:
+            signature = before_sig
 
+    fingerprint = str(signature["fingerprint"]) if signature is not None else None
     observed_ev = observed if observed is not None else effective
     result.add_metrics(
         sex=effective.value,
@@ -206,6 +283,7 @@ def run_detect_sex(params: SampleDetectSexParams) -> None:
     details: dict[str, Any] = {
         "file": str(input_path),
         "input_fingerprint": fingerprint,
+        "input_signature": signature,
         "sex": effective.value,
         "sex_method": effective.method,
         "sex_confidence": effective.confidence,
