@@ -162,7 +162,7 @@ def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    fasta.write_bytes(b">chr1\nA\n")
     params = params_from_json(find(op), {"ref": str(fasta)})
     with pytest.raises(RequestError) as refused:
         PathGuard([genomes]).check(params)
@@ -194,7 +194,7 @@ def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr20\nA\n", encoding="utf-8")
+    fasta.write_bytes(b">chr20\nA\n")
     request = {"ref": str(fasta), "chromosomes": "chr20"}
     if op == "call/impute":
         request["vcf_input"] = str(genomes / "chip.vcf.gz")
@@ -219,7 +219,7 @@ def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
     genomes = outside / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr20\nA\n", encoding="utf-8")
+    fasta.write_bytes(b">chr20\nA\n")
     monkeypatch.delitem(settings, "reference_fasta", raising=False)
     monkeypatch.setitem(settings, "reference_library", str(outside))
     if configured == "reference_fasta":
@@ -605,7 +605,7 @@ def test_a_library_list_request_checks_a_configured_fasta_link(
     from wgsextract_cli.core.config import settings
 
     outside = tmp_path / "outside.fa"
-    outside.write_text(">chr1\nA\n", encoding="utf-8")
+    outside.write_bytes(b">chr1\nA\n")
     (work / "genomes").mkdir()
     link = work / "genomes" / "hg38.fa"
     try:
@@ -625,7 +625,7 @@ def test_path_guard_checks_the_library_hla_typing_builds_its_index_in(tmp_path):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
-    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    fasta.write_bytes(b">chr1\nA\n")
     request = {"input": str(genomes / "a.bam"), "ref": str(fasta)}
     with pytest.raises(RequestError) as refused:
         PathGuard([genomes]).check(params_from_json(find("health/hla"), request))
@@ -649,7 +649,7 @@ def test_path_guard_checks_where_hla_typing_would_build_its_index(
     library = tmp_path / "library"
     (library / "genomes").mkdir(parents=True)
     fasta = library / "genomes" / "hg38.fa"
-    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    fasta.write_bytes(b">chr1\nA\n")
     request = {"input": str(library / "a.bam"), "ref": str(fasta)}
     PathGuard([library]).check(params_from_json(find("health/hla"), request))
 

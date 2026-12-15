@@ -204,11 +204,11 @@ def _daemon_case(
 ) -> Iterator[tuple[Any, Path, Path]]:
     client, shared_root, shared_config = daemon
     case_dir = shared_root / f"case_{uuid4().hex}"
-    case_dir.mkdir()
-    shared_config.write_text("", encoding="utf-8")
     with contextlib.ExitStack() as stack:
+        case_dir.mkdir()
         stack.callback(_remove_tree_if_present, case_dir)
         stack.callback(shared_config.write_text, "", encoding="utf-8")
+        shared_config.write_text("", encoding="utf-8")
         yield client, case_dir, shared_config
 
 
@@ -506,7 +506,7 @@ def test_dfasta_discloses_header_selected_library_reference(
     )
     library = tmp_path / "ref"
     library.mkdir()
-    (library / "first.fa").write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
+    (library / "first.fa").write_bytes(b">chr1\nAAAAAAAAAA\n")
     (library / "hg38.fa").write_bytes(b">chr1\nACGTACGTAC\n")
     (library / "hg38.fa.fai").write_bytes(b"chr1\t10\t6\t10\t11\n")
     placeholder = library / offline_file
@@ -572,7 +572,7 @@ def test_relate_discloses_reference_for_each_dfasta_input(
     library.mkdir()
     refs = (library / "first.fa", library / "second.fa")
     for ref in refs:
-        ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+        ref.write_bytes(b">chr1\nACGTACGTAC\n")
     inputs = [
         _write_plain_dfna(tmp_path / f"sample{i}.dfna", reference=ref.stem)
         for i, ref in enumerate(refs)
@@ -599,8 +599,7 @@ def test_relate_does_not_decompress_unapproved_dfasta_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ref = tmp_path / "hg38.fa.gz"
-    with gzip.open(ref, "wt", encoding="utf-8") as stream:
-        stream.write(">chr1\nACGTACGTAC\n")
+    ref.write_bytes(gzip.compress(b">chr1\nACGTACGTAC\n"))
     source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
     _patch_cloud_stats(
         monkeypatch,
@@ -624,9 +623,9 @@ def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
     library = tmp_path / "ref"
     library.mkdir()
     other = library / "first.fa"
-    other.write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
+    other.write_bytes(b">chr1\nAAAAAAAAAA\n")
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     source = _write_plain_dfna(
         tmp_path / "sample.dfna",
         reference=ref.stem,
@@ -671,7 +670,7 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -699,7 +698,7 @@ def test_raw_info_and_compare_do_not_disclose_vcf_assets_for_cloud_dfasta(
     vcsi = Path(f"{source}.csi")
     vcsi.touch()
     ref = tmp_path / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -725,7 +724,7 @@ def test_extract_region_discloses_library_reference_for_dfasta_vcf(
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -747,7 +746,7 @@ def test_extract_dfasta_region_does_not_index_unapproved_reference(
 ) -> None:
     source = _write_plain_dfna(tmp_path / "sample.dfna")
     ref = tmp_path / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},

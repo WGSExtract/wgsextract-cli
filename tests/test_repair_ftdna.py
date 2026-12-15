@@ -23,7 +23,6 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.main import main
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -933,11 +932,40 @@ def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(
 ):
     # Replaying the spool split a record at a bare CR and crashed after the
     # header had been written to stdout.
+    from wgsextract_cli.commands import repair as repair_cmd
+
     config = tmp_path / "config.toml"
     config.write_text("", encoding="utf-8")
     vcf = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrY\t5\t.\tA\tG\t9\tDP=1\tX=a\rb\n"
-    monkeypatch.setattr(sys, "stdin", io.StringIO(vcf))
-    monkeypatch.setattr(sys, "stdout", stream := io.StringIO())
-    main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
-    record = stream.getvalue().split("\n")[-2].split("\t")
+    raw_stream = io.StringIO()
+    real_repair_vcf_stream = repair_cmd.repair_vcf_stream
+
+    class _RawTee:
+        def __init__(self, target):
+            self._target = target
+
+        def write(self, data: str) -> int:
+            raw_stream.write(data)
+            return self._target.write(data)
+
+        def writelines(self, lines) -> None:
+            for line in lines:
+                self.write(line)
+
+        def flush(self) -> None:
+            self._target.flush()
+
+        def __getattr__(self, name: str):
+            return getattr(self._target, name)
+
+    def _capture_repair_vcf_stream(src, dst):
+        return real_repair_vcf_stream(src, _RawTee(dst))
+
+    monkeypatch.setattr(repair_cmd, "repair_vcf_stream", _capture_repair_vcf_stream)
+    code, _, err = run_cli_in_process(
+        ["--config", str(config), "vcf", "repair", "--source", "ftdna"],
+        stdin_str=vcf,
+    )
+    assert code == 0, err
+    record = raw_stream.getvalue().split("\n")[-2].split("\t")
     assert record[6:8] == ["DP1", "X=a\rb;FTDNA_FILTER=DP%3D1"]
