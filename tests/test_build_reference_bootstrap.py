@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts import build_reference_bootstrap
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "build_reference_bootstrap.py"
 README = (
@@ -107,11 +105,14 @@ def _build_in_process(
 ) -> subprocess.CompletedProcess[str]:
     out = io.StringIO()
     err = io.StringIO()
-    saved_argv = list(sys.argv)
+    orig_argv = sys.argv
+    saved_argv = list(orig_argv)
     saved_path = list(sys.path)
     saved_cwd = os.getcwd()
     returncode = 0
     try:
+        from scripts import build_reference_bootstrap
+
         sys.argv = [str(SCRIPT), *argv]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
@@ -125,7 +126,8 @@ def _build_in_process(
                     err.write(f"{exc.code}\n")
                     returncode = 1
     finally:
-        sys.argv[:] = saved_argv
+        orig_argv[:] = saved_argv
+        sys.argv = orig_argv
         sys.path[:] = saved_path
         if os.getcwd() != saved_cwd:
             os.chdir(saved_cwd)

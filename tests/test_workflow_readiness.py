@@ -1,6 +1,7 @@
 """Focused workflow readiness regressions."""
 
 import ast
+import copy
 import json
 import re
 from fnmatch import fnmatchcase
@@ -60,6 +61,13 @@ def _workflow_text(workflow: Path) -> str:
 def _cached_yaml(workflow: Path, *, base: bool) -> Any:
     loader = _BASE_LOADER if base else _SAFE_LOADER
     return yaml.load(_workflow_text(workflow), Loader=loader)
+
+
+def _load_yaml(workflow: Path, *, base: bool) -> Any:
+    if _is_repo_workflow(workflow):
+        return copy.deepcopy(_cached_yaml(workflow, base=base))
+    loader = _BASE_LOADER if base else _SAFE_LOADER
+    return yaml.load(workflow.read_text(encoding="utf-8"), Loader=loader)
 
 
 @cache
@@ -316,7 +324,7 @@ def test_1929_gui_rust_and_installer_entry_points_remain_disjoint(
     event: str, draft: bool, called: bool, selected: set[str]
 ) -> None:
     workflow = WORKFLOWS / "gui-rust.yml"
-    source = _cached_yaml(workflow, base=True)
+    source = _load_yaml(workflow, base=True)
     installers = (
         called
         and source["on"]["workflow_call"]["inputs"]["build-installers"]["default"]
@@ -339,7 +347,7 @@ def test_1929_gui_rust_and_installer_entry_points_remain_disjoint(
 
 def test_1929_weekly_crons_only_publish_their_own_measurement() -> None:
     workflow = WORKFLOWS / "ci_weekly_reports.yml"
-    source = _cached_yaml(workflow, base=True)
+    source = _load_yaml(workflow, base=True)
     publishers_by_schedule = {}
     for schedule in source["on"]["schedule"]:
         cron = schedule["cron"]
@@ -617,7 +625,7 @@ def test_1929_keeps_nightly_replay_without_hosted_advisory_arms() -> None:
 def test_1929_trusted_mac_certification_replaces_only_the_regular_hosted_lane(
     mac_certificate: bool, move_modules: str, runs_hosted: bool
 ) -> None:
-    jobs = _cached_yaml(WORKFLOWS / "pr_ci.yml", base=False)["jobs"]
+    jobs = _load_yaml(WORKFLOWS / "pr_ci.yml", base=False)["jobs"]
     macos_arm64 = render_workflow_expressions(
         jobs["changes"]["outputs"]["macos_arm64"],
         {

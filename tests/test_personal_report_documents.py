@@ -1,9 +1,9 @@
 """Focused personal_report documents regressions."""
 
+import hashlib
 import json
 import shutil
 import socket
-from functools import cache
 from pathlib import Path
 
 import jsonschema
@@ -42,20 +42,21 @@ from tests.test_personal_report import (
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 
-
-@cache
-def _checked_report_validator(schema_json: str) -> jsonschema.Draft202012Validator:
-    schema = json.loads(schema_json)
-    assert (
-        jsonschema.validators.validator_for(schema) is jsonschema.Draft202012Validator
-    )
-    jsonschema.Draft202012Validator.check_schema(schema)
-    return jsonschema.Draft202012Validator(schema)
+_CHECKED_SCHEMAS: set[str] = set()
 
 
 def _validate_report(document: object) -> None:
     schema = pr.load_schema()
-    _checked_report_validator(json.dumps(schema, sort_keys=True)).validate(document)
+    assert (
+        jsonschema.validators.validator_for(schema) is jsonschema.Draft202012Validator
+    )
+    digest = hashlib.sha256(
+        json.dumps(schema, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    if digest not in _CHECKED_SCHEMAS:
+        jsonschema.Draft202012Validator.check_schema(schema)
+        _CHECKED_SCHEMAS.add(digest)
+    jsonschema.Draft202012Validator(schema).validate(document)
 
 
 def test_every_finding_carries_evidence_and_the_disclaimer_and_json_is_valid(
