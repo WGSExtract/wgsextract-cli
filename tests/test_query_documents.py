@@ -1,42 +1,20 @@
 """The public lookup boundary must not turn opaque loaded values back into Any."""
 
-import os
 from pathlib import Path
 
+import pytest
+
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.server import queries
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mypy import api as mypy_api
 
-    config = tmp_path / "mypy.ini"
-    config.write_text(
-        f"[mypy]\n"
-        f"strict = True\n"
-        f"ignore_missing_imports = True\n"
-        f"mypy_path = {(ROOT / 'src').as_posix()}\n"
-        f"[mypy-wgsextract_cli.core]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.core.*]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.api]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.api.*]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.commands]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.commands.*]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.policy]\n"
-        f"follow_imports = skip\n"
-        f"[mypy-wgsextract_cli.policy.*]\n"
-        f"follow_imports = skip\n",
-        encoding="utf-8",
-    )
     source = tmp_path / "lookup_contract.py"
     source.write_text(
         f"""
@@ -55,17 +33,23 @@ assert_type(page, VariantPage)
 """,
         encoding="utf-8",
     )
-    stdout, stderr, exit_code = mypy_api.run(
-        [
-            "--config-file",
-            str(config),
-            "--cache-dir",
-            os.devnull,
-            "--no-incremental",
-            "--follow-imports=silent",
-            "--no-error-summary",
-            "--no-pretty",
-            str(source),
-        ]
-    )
+    fixtures_dir = ROOT / "out" / "test-fixtures"
+    cache_dir = fixtures_dir / "mypy-query-documents"
+    monkeypatch.chdir(ROOT)
+    try:
+        fixtures_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = fixtures_dir / "mypy-query-documents.lock"
+    except OSError:
+        cache_dir = tmp_path / "mypy-cache"
+        lock_path = tmp_path / "mypy-cache.lock"
+    with build_lock(str(lock_path)):
+        stdout, stderr, exit_code = mypy_api.run(
+            [
+                "--config-file",
+                str(ROOT / "pyproject.toml"),
+                "--cache-dir",
+                str(cache_dir),
+                str(source),
+            ]
+        )
     assert exit_code == 0, stdout + stderr

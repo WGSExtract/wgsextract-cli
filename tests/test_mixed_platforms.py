@@ -60,21 +60,33 @@ def _resolve_pinned_tool(tool: str) -> Path | None:
     if not configured or not cacheable_tool(configured):
         return None
     try:
-        return Path(configured).resolve()
+        resolved = Path(configured).resolve(strict=True)
     except OSError:
         return None
+    if not resolved.is_file():
+        return None
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        return None
+    return resolved
 
 
 def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
     if expected is None or not exe:
         return False
     try:
-        candidate = (
-            shutil.which(exe, path=path_env)
-            if os.sep not in exe and "/" not in exe
-            else exe
-        )
-        return bool(candidate and Path(candidate).resolve() == expected)
+        if os.sep not in exe and "/" not in exe:
+            candidate = shutil.which(exe, path=path_env)
+            if not candidate:
+                return False
+            path = Path(candidate)
+        else:
+            path = Path(exe)
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        if os.name != "nt" and not os.access(resolved, os.X_OK):
+            return False
+        return resolved == expected
     except OSError:
         return False
 

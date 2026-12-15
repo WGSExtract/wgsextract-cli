@@ -59,11 +59,13 @@ def _write_indexed_bgzf_fasta(fasta: Path, content: bytes) -> None:
         finally:
             raw.unlink(missing_ok=True)
         return
-    bgzip = get_tool_path("bgzip") or "bgzip"
-    samtools = get_tool_path("samtools") or "samtools"
+    from wgsextract_cli.core.tool_commands import _tool_command_parts
+
+    bgzip_cmd = _tool_command_parts(get_tool_path("bgzip") or "bgzip")
+    samtools_cmd = _tool_command_parts(get_tool_path("samtools") or "samtools")
     with fasta.open("wb") as target:
-        subprocess.run([bgzip, "-c"], input=content, stdout=target, check=True)
-    run_command([samtools, "faidx", str(fasta)])
+        subprocess.run([*bgzip_cmd, "-c"], input=content, stdout=target, check=True)
+    run_command([*samtools_cmd, "faidx", str(fasta)])
 
 
 @pytest.fixture(scope="module")
@@ -119,14 +121,14 @@ def _daemon_case(
     with contextlib.ExitStack() as stack:
         case_dir.mkdir()
 
-        def _cleanup() -> None:
-            shared_config.write_text("", encoding="utf-8")
+        def _remove_case_dir() -> None:
             try:
                 shutil.rmtree(case_dir)
             except FileNotFoundError:
                 pass
 
-        stack.callback(_cleanup)
+        stack.callback(_remove_case_dir)
+        stack.callback(shared_config.write_text, "", encoding="utf-8")
         case_work = case_dir / "work"
         case_work.mkdir()
         shared_config.write_text("", encoding="utf-8")

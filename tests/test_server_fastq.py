@@ -39,8 +39,12 @@ def _busy_fastq_daemon(
     bam, ref = FAKE_DIR / "fake.bam", FAKE_DIR / "fake_ref.fa"
 
     shared_root = tmp_path_factory.mktemp("server_fastq_daemon")
+    daemon_state = shared_root / "state"
+    daemon_state.mkdir()
     busy_work = shared_root / "work"
     busy_work.mkdir()
+    cases_root = shared_root / "cases"
+    cases_root.mkdir()
     pids = shared_root / "pids"
     pids.mkdir()
     bindir = python_tool(
@@ -59,7 +63,11 @@ def _busy_fastq_daemon(
         try:
             with config.scoped_config(shared_config):
                 client = stack.enter_context(
-                    _serve(shared_root, [shared_root, FAKE_DIR], max_jobs=2)
+                    _serve(
+                        daemon_state,
+                        [busy_work, cases_root, FAKE_DIR],
+                        max_jobs=2,
+                    )
                 )
         finally:
             if prev_path is None:
@@ -70,7 +78,7 @@ def _busy_fastq_daemon(
         status, first = client.request("POST", "/ops/info/calculate-coverage", busy)
         assert status == 202 and first["status"] == "running", first
         first_id = str(first["id"])
-        yield client, shared_root, busy_work, first_id
+        yield client, cases_root, busy_work, first_id
 
 
 @pytest.mark.parametrize("destination", ["archive", "restore-r1", "restore-r2"])
@@ -78,8 +86,8 @@ def test_1447_fastq_job_waits_for_each_busy_destination(
     _busy_fastq_daemon: tuple[Any, Path, Path, str],
     destination: str,
 ) -> None:
-    client, shared_root, busy_work, first_id = _busy_fastq_daemon
-    case_dir = shared_root / f"case_{uuid4().hex}"
+    client, cases_root, busy_work, first_id = _busy_fastq_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
     with contextlib.ExitStack() as stack:
         case_dir.mkdir()
 
