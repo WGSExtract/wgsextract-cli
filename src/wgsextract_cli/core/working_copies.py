@@ -11,7 +11,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -215,10 +214,12 @@ class _Bundle:
 @dataclass
 class _Claims:
     in_flight: int = 0
+    resident: int = 0
     reservations: dict[str, int] = field(default_factory=dict)
 
     def include(self, other: _Claims) -> None:
         self.in_flight += other.in_flight
+        self.resident += other.resident
         for job, reserved in other.reservations.items():
             self.reservations[job] = max(self.reservations.get(job, 0), reserved)
 
@@ -426,7 +427,11 @@ class WorkingCopyCache:
             partial, entry = self._partial(key), self._entry(key)
             if _regular_directory(partial):
                 if pins:
-                    claims.in_flight += self._read(partial)[1]
+                    _, size, _, resident = self._read_metadata(partial)
+                    if resident:
+                        claims.resident += size
+                    else:
+                        claims.in_flight += size
                 else:
                     self._remove(key, partial)
             if _regular_directory(entry):
@@ -442,16 +447,34 @@ class WorkingCopyCache:
         return _Contents(entries, claims)
 
     @staticmethod
-    def _read(path: Path) -> tuple[str, int, float]:
+    def _read_metadata(path: Path) -> tuple[str, int, float, bool]:
         metadata = path / _META
         if metadata.is_symlink():
             raise ValueError("Invalid bundle metadata")
         document = json.loads(metadata.read_bytes())
-        return (
-            str(document["source"]),
-            sum(int(item["size"]) for item in document["files"]),
-            metadata.stat().st_mtime,
-        )
+        if not isinstance(document, dict):
+            raise ValueError("Invalid bundle metadata")
+        source = document.get("source")
+        files = document.get("files")
+        if not isinstance(source, str) or not source or not isinstance(files, list):
+            raise ValueError("Invalid bundle metadata")
+        state = document.get("state", "in-flight")
+        if state not in {"in-flight", "resident"}:
+            raise ValueError("Invalid bundle metadata")
+        total = 0
+        for item in files:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid bundle metadata")
+            size = item.get("size")
+            if type(size) is not int or size < 0:
+                raise ValueError("Invalid bundle metadata")
+            total += size
+        return source, total, metadata.stat().st_mtime, state == "resident"
+
+    @classmethod
+    def _read(cls, path: Path) -> tuple[str, int, float]:
+        source, size, mtime, _ = cls._read_metadata(path)
+        return source, size, mtime
 
     def _sweep(
         self,
@@ -470,6 +493,7 @@ class WorkingCopyCache:
         total = (
             sum(entry.size_bytes for entry in entries)
             + contents.claims.in_flight
+            + contents.claims.resident
             + incoming
         )
         now = time.time()
@@ -680,10 +704,13 @@ class WorkingCopyCache:
             )
             return entry / "data" / files[0].name
 
-    def _slice_metadata(self, source: str, size_bytes: int) -> bytes:
+    def _slice_metadata(
+        self, source: str, size_bytes: int, *, resident: bool = False
+    ) -> bytes:
         return json.dumps(
             {
                 "source": f"slice:{source}",
+                "state": "resident" if resident else "in-flight",
                 "files": [
                     {
                         "name": "slice.bam",
@@ -715,14 +742,15 @@ class WorkingCopyCache:
         finally:
             pin.close()
 
-    def _update_slice_size(self, key: str, source: str, actual_bytes: int) -> None:
+    def _mark_slice_resident(self, key: str, source: str, actual_bytes: int) -> None:
         with self._locked(create=False) as exists:
             if not exists:
                 return
             partial = self._partial(key)
             if _regular_directory(partial):
                 atomic_write(
-                    partial / _META, self._slice_metadata(source, actual_bytes)
+                    partial / _META,
+                    self._slice_metadata(source, actual_bytes, resident=True),
                 )
 
     def reserve_slice(
@@ -1074,6 +1102,44 @@ def _terminate_process(proc: subprocess.Popen[bytes] | None) -> None:
         pass
 
 
+def _stream_capped_output(
+    cmd: Sequence[str],
+    target: Path,
+    *,
+    remaining_bytes: int,
+    label: str,
+) -> int:
+    """Stream a subprocess's stdout into ``target`` without exceeding ``remaining_bytes``."""
+    from wgsextract_cli.core.utils import popen
+
+    if remaining_bytes <= 0:
+        raise _SliceOverflow(f"{label} left no remaining admitted budget")
+    proc: subprocess.Popen[bytes] | None = None
+    streamed = 0
+    try:
+        with target.open("wb") as writer:
+            proc = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            assert proc.stdout is not None
+            try:
+                while chunk := proc.stdout.read(64 * 1024):
+                    checkpoint()
+                    if streamed + len(chunk) > remaining_bytes:
+                        _terminate_process(proc)
+                        raise _SliceOverflow(f"{label} exceeded admitted budget")
+                    writer.write(chunk)
+                    streamed += len(chunk)
+            finally:
+                proc.stdout.close()
+            status = proc.wait()
+            proc = None
+            if status != 0:
+                raise OSError(f"{label} exited with status {status}")
+    except BaseException:
+        _terminate_process(proc)
+        raise
+    return streamed
+
+
 def _extract_slice_to_ssd(
     stack: ExitStack,
     source_path: Path,
@@ -1089,11 +1155,8 @@ def _extract_slice_to_ssd(
     threads: int,
     lengths: Mapping[str, int] | None,
 ) -> str | None:
-    from wgsextract_cli.core.utils import popen
-
     checkpoint()
     slice_stack = ExitStack()
-    active_proc: subprocess.Popen[bytes] | None = None
     try:
         slice_key, slice_dir = cache.reserve_slice(
             slice_stack,
@@ -1116,13 +1179,16 @@ def _extract_slice_to_ssd(
             parsed = [_parse_region_span(region, lengths) for region in regions]
             if all(item is not None for item in parsed):
                 bed_rows = [item for item in parsed if item is not None]
+        written = 0
         if bed_rows is not None:
-            bed = slice_dir / "slice.bed"
-            bed.write_text(
-                "".join(f"{c}\t{s}\t{e}\n" for c, s, e in bed_rows),
-                encoding="utf-8",
-                newline="\n",
+            bed_bytes = "".join(f"{c}\t{s}\t{e}\n" for c, s, e in bed_rows).encode(
+                "utf-8"
             )
+            if len(bed_bytes) > admitted_bytes:
+                raise _SliceOverflow("Slice BED exceeded admitted budget")
+            bed = slice_dir / "slice.bed"
+            bed.write_bytes(bed_bytes)
+            written += len(bed_bytes)
             cmd += ["-L", str(bed), str(source_path)]
         else:
             cmd += [str(source_path), *regions]
@@ -1133,73 +1199,33 @@ def _extract_slice_to_ssd(
         )
         token = _SUPPRESS_PROVENANCE.set(True)
         try:
-            written = 0
-            with (
-                tempfile.TemporaryFile(dir=slice_dir) as view_err,
-                out_bam.open("wb") as writer,
-            ):
-                active_proc = popen(cmd, stdout=subprocess.PIPE, stderr=view_err)
-                assert active_proc.stdout is not None
-                try:
-                    while chunk := active_proc.stdout.read(256 * 1024):
-                        checkpoint()
-                        written += len(chunk)
-                        if written > admitted_bytes:
-                            _terminate_process(active_proc)
-                            raise _SliceOverflow(
-                                f"Slice exceeded admitted budget ({admitted_bytes} bytes)"
-                            )
-                        writer.write(chunk)
-                finally:
-                    active_proc.stdout.close()
-                status = active_proc.wait()
-                active_proc = None
-                if status != 0:
-                    raise OSError(f"samtools view exited with status {status}")
+            written += _stream_capped_output(
+                cmd,
+                out_bam,
+                remaining_bytes=admitted_bytes - written,
+                label="samtools view",
+            )
             checkpoint()
-            bai_size = 0
             if indexed:
-                remaining = admitted_bytes - written
-                if remaining <= 0:
-                    raise _SliceOverflow(
-                        f"Slice left no room for index within {admitted_bytes} bytes"
-                    )
-                index_cmd = ["samtools", "index"]
+                index_cmd = ["samtools", "index", "-b"]
                 if threads > 1:
                     index_cmd += ["-@", str(threads)]
-                index_cmd += [str(out_bam), str(out_bai)]
-                with tempfile.TemporaryFile(dir=slice_dir) as idx_err:
-                    active_proc = popen(
-                        index_cmd, stdout=subprocess.DEVNULL, stderr=idx_err
-                    )
-                    while active_proc.poll() is None:
-                        checkpoint()
-                        try:
-                            if out_bai.stat().st_size > remaining:
-                                _terminate_process(active_proc)
-                                raise _SliceOverflow(
-                                    "Slice index exceeded admitted budget"
-                                )
-                        except FileNotFoundError:
-                            pass
-                        time.sleep(0.02)
-                    status = active_proc.returncode
-                    active_proc = None
-                    if status != 0 or not out_bai.is_file():
-                        raise OSError(f"samtools index exited with status {status}")
-                bai_size = out_bai.stat().st_size
-                if written + bai_size > admitted_bytes:
-                    raise _SliceOverflow(
-                        f"Slice + index ({written + bai_size} bytes) exceeded "
-                        f"admitted budget ({admitted_bytes} bytes)"
-                    )
+                index_cmd += ["-o", "-", str(out_bam)]
+                bai_bytes = _stream_capped_output(
+                    index_cmd,
+                    out_bai,
+                    remaining_bytes=admitted_bytes - written,
+                    label="samtools index",
+                )
+                if bai_bytes <= 0:
+                    raise OSError("samtools index produced an empty index")
+                written += bai_bytes
         finally:
             _SUPPRESS_PROVENANCE.reset(token)
-        total_size = written + bai_size
-        cache._update_slice_size(slice_key, str(source_path), total_size)
+        cache._mark_slice_resident(slice_key, str(source_path), written)
         message = (
             f"Temporary SSD slice ready: {source_path.name} "
-            f"({total_size / _MIB:.3g} MiB across {len(regions)} "
+            f"({written / _MIB:.3g} MiB across {len(regions)} "
             f"region{'s' if len(regions) != 1 else ''}); removed when this job ends."
         )
         logging.info("%s", message)
@@ -1212,12 +1238,10 @@ def _extract_slice_to_ssd(
         WGSExtractError,
         ValueError,
     ) as error:
-        _terminate_process(active_proc)
         slice_stack.close()
         logging.debug("Temporary SSD slice skipped: %s", error)
         return None
     except BaseException:
-        _terminate_process(active_proc)
         slice_stack.close()
         raise
     staged = str(out_bam)

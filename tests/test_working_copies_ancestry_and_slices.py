@@ -77,7 +77,7 @@ def _write_multi_contig_cram(
     folder: Path, *, name: str = "sample", chry_reads: int = 2
 ) -> tuple[Path, Path, dict[str, int]]:
     """Create a small indexed multi-contig CRAM (chr1, chr2, chrY) with reads on each."""
-    lengths = {"chr1": 50_000, "chr2": 50_000, "chrY": 4_000}
+    lengths = {"chr1": 49_000, "chr2": 49_000, "chrY": 2_000}
     ref = folder / f"{name}.ref.fa"
     ref.write_text(
         "".join(
@@ -101,7 +101,7 @@ def _write_multi_contig_cram(
     bases = "ACGT"
     rng = random.Random(42)
     for i in range(chry_reads):
-        pos = 200 + (i % 3000)
+        pos = 200 + (i % 1500)
         if chry_reads > 10:
             # Incompressible deterministic reads so dense chrY exceeds admitted slice cap.
             varied_seq = "".join(rng.choices(bases, k=len(seq)))
@@ -242,6 +242,51 @@ def test_zfs_ssd_pool_ignores_logs_cache_spares_but_inspects_special(
     monkeypatch.setattr(drives, "command_bytes", fake_cmd_special_hdd)
     assert drives.drive_speed(tmp_path) == "slow"
     assert "/dev/sdd1" in inspected
+
+
+def test_zfs_unclassified_file_vdev_in_special_returns_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    nvme_with_file_special = (
+        b"  pool: fastpool\n"
+        b" state: ONLINE\n"
+        b"config:\n"
+        b"\n"
+        b"\tNAME              STATE     READ WRITE CKSUM\n"
+        b"\tfastpool          ONLINE       0     0     0\n"
+        b"\t  mirror-0        ONLINE       0     0     0\n"
+        b"\t    /dev/nvme0n1p1 ONLINE      0     0     0\n"
+        b"\tspecial\n"
+        b"\t  /srv/special.vdev ONLINE     0     0     0\n"
+        b"\n"
+        b"errors: No known data errors\n"
+    )
+
+    def fake_cmd_nvme(*argv: str) -> bytes:
+        if argv[0] == "findmnt":
+            return b"fastpool/data zfs\n"
+        if Path(argv[0]).name == "zpool":
+            return nvme_with_file_special
+        if argv[0] == "lsblk":
+            return b"part 0 0 nvme\ndisk 0 0 nvme\n"
+        return b""
+
+    monkeypatch.setattr(drives, "command_bytes", fake_cmd_nvme)
+    assert drives.drive_speed(tmp_path) == "unknown"
+
+    # If another payload vdev is already proven slow, slow still wins over unknown.
+    def fake_cmd_hdd(*argv: str) -> bytes:
+        if argv[0] == "findmnt":
+            return b"fastpool/data zfs\n"
+        if Path(argv[0]).name == "zpool":
+            return nvme_with_file_special
+        if argv[0] == "lsblk":
+            return b"part 1 0 sata\ndisk 1 0 sata\n"
+        return b""
+
+    monkeypatch.setattr(drives, "command_bytes", fake_cmd_hdd)
+    assert drives.drive_speed(tmp_path) == "slow"
 
 
 def test_zpool_binary_falls_back_to_sbin_when_not_on_path(
@@ -392,7 +437,9 @@ def test_working_alignment_slice_reuses_existing_full_ssd_copy(
 def test_working_alignment_slice_wide_scope_follows_full_copy_policy(disks) -> None:
     archive, ssd, *_ = disks
     cram, ref, lengths = _write_multi_contig_cram(archive)
-    # chr1 + chr2 span 100,000 / 104,000 (~96% > 15% slice cap, < 100% full scope).
+    # chr1 + chr2 span 98,000 / 100,000 = 98% (> 15% slice cap, < 100% full scope).
+    computed_scope = working_copies.regions_scope_fraction(["chr1", "chr2"], lengths)
+    assert computed_scope == pytest.approx(0.98)
     # In auto mode without explicit scope_fraction=1.0, partial wide scopes do not
     # extract a throwaway slice and do not trigger a cold full copy.
     with (
@@ -499,6 +546,84 @@ def test_working_alignment_slice_aborts_and_discards_on_oversized_overflow(
 
 
 @needs_tools("samtools")
+def test_working_alignment_slice_aborts_on_index_overflow_without_exceeding_budget(
+    disks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, ssd, *_ = disks
+    cram, ref, lengths = _write_multi_contig_cram(archive)
+    admitted_cap = 64 * 1024  # small-file floor for this ~1 KiB CRAM
+    real_popen = core_utils.popen
+    real_open = Path.open
+    bytes_written: dict[str, int] = {"total": 0, "peak": 0}
+
+    class _CountingWriter:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def write(self, data: bytes) -> int:
+            bytes_written["total"] += len(data)
+            bytes_written["peak"] = max(bytes_written["peak"], bytes_written["total"])
+            return self._inner.write(data)
+
+        def __enter__(self) -> _CountingWriter:
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *exc: Any) -> Any:
+            return self._inner.__exit__(*exc)
+
+    def spy_open(self: Path, mode: str = "r", *args: Any, **kwargs: Any):
+        handle = real_open(self, mode, *args, **kwargs)
+        if (
+            "wb" in mode
+            and self.is_relative_to(ssd)
+            and self.name.endswith((".slice.bam", ".slice.bam.bai"))
+        ):
+            return _CountingWriter(handle)
+        return handle
+
+    def oversized_index_popen(cmd: list[str], *args: Any, **kwargs: Any):
+        if len(cmd) >= 2 and Path(cmd[0]).name == "samtools" and cmd[1] == "index":
+            # Stream 208 KiB of index bytes in 16 KiB chunks to exceed the 64 KiB cap.
+            script = (
+                "import sys\n"
+                "chunk = b'X' * 16384\n"
+                "for _ in range(13):\n"
+                "    sys.stdout.buffer.write(chunk)\n"
+                "    sys.stdout.buffer.flush()\n"
+            )
+            return subprocess.Popen(
+                [sys.executable, "-c", script],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        return real_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", spy_open)
+    monkeypatch.setattr(core_utils, "popen", oversized_index_popen)
+    with (
+        working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=ssd
+        ),
+        ExitStack() as held,
+    ):
+        selected = working_copies.working_alignment_slice(
+            held,
+            str(cram),
+            ["chrY"],
+            reference=str(ref),
+            access="sampled",
+            lengths=lengths,
+            indexed=True,
+        )
+        assert selected == str(cram)
+        assert 0 < bytes_written["peak"] <= admitted_cap
+        assert not list(ssd.rglob("*.slice.bam"))
+        assert not list(ssd.rglob("*.slice.bam.bai"))
+        assert not list(ssd.rglob("*.partial"))
+
+
+@needs_tools("samtools")
 def test_working_alignment_slice_cleans_up_on_index_failure_and_cancellation(
     disks, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -511,8 +636,8 @@ def test_working_alignment_slice_cleans_up_on_index_failure_and_cancellation(
         if len(cmd) >= 2 and Path(cmd[0]).name == "samtools" and cmd[1] == "index":
             return subprocess.Popen(
                 [sys.executable, "-c", "import sys; sys.exit(1)"],
-                stdout=subprocess.DEVNULL,
-                stderr=kwargs.get("stderr"),
+                stdout=kwargs.get("stdout", subprocess.PIPE),
+                stderr=kwargs.get("stderr", subprocess.DEVNULL),
             )
         return real_popen(cmd, *args, **kwargs)
 
@@ -681,6 +806,127 @@ def test_working_alignment_slice_fails_closed_when_claims_unreadable(
         )
         assert selected == str(cram)
         assert not list(ssd.rglob("*.slice.bam"))
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(
+    "bad_metadata",
+    [
+        {"source": "slice:x", "files": [{"name": "slice.bam", "size": -1024}]},
+        {"source": "slice:x"},
+        {"source": "slice:x", "files": [{"name": "slice.bam", "size": True}]},
+        "not-a-dict",
+    ],
+)
+def test_working_alignment_slice_rejects_corrupt_pinned_partial_claims(
+    disks, bad_metadata: Any
+) -> None:
+    archive, ssd, *_ = disks
+    cram1, ref1, lengths1 = _write_multi_contig_cram(archive, name="peer")
+    cram2, ref2, lengths2 = _write_multi_contig_cram(archive, name="victim")
+    root_a, root_b = ssd / "rootA", ssd / "rootB"
+    root_a.mkdir()
+    root_b.mkdir()
+
+    with ExitStack() as job1, ExitStack() as job2:
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=root_a
+        ):
+            staged1 = Path(
+                working_copies.working_alignment_slice(
+                    job1,
+                    str(cram1),
+                    ["chrY"],
+                    reference=str(ref1),
+                    access="sampled",
+                    lengths=lengths1,
+                )
+            )
+            assert staged1.is_relative_to(root_a)
+
+        # Corrupt job1's live pinned .partial/bundle.json while job1 holds its lock.
+        meta_path = staged1.parent.parent / "bundle.json"
+        meta_path.write_text(json.dumps(bad_metadata), encoding="utf-8")
+
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=root_b
+        ):
+            selected = working_copies.working_alignment_slice(
+                job2,
+                str(cram2),
+                ["chrY"],
+                reference=str(ref2),
+                access="sampled",
+                lengths=lengths2,
+            )
+            assert selected == str(cram2)
+            assert not list(root_b.rglob("*.slice.bam"))
+
+
+@needs_tools("samtools")
+def test_completed_resident_slice_not_double_counted_against_disk_free(disks) -> None:
+    archive, ssd, volumes, _ = disks
+    cram1, ref1, lengths1 = _write_multi_contig_cram(archive, name="first")
+    cram2, ref2, lengths2 = _write_multi_contig_cram(archive, name="second")
+    cram3, ref3, lengths3 = _write_multi_contig_cram(archive, name="third")
+    root_a = ssd / "rootA"
+    root_a.mkdir()
+
+    with ExitStack() as job1, ExitStack() as job2, ExitStack() as job3:
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=root_a
+        ):
+            staged1 = Path(
+                working_copies.working_alignment_slice(
+                    job1,
+                    str(cram1),
+                    ["chrY"],
+                    reference=str(ref1),
+                    access="sampled",
+                    lengths=lengths1,
+                )
+            )
+            assert staged1.is_relative_to(root_a)
+
+        # Verify the completed slice was marked resident on disk.
+        meta_path = staged1.parent.parent / "bundle.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["state"] == "resident"
+        # Simulate a 400 MiB already-resident slice whose bytes are already reflected
+        # in disk_usage.free (1.25 GiB free: fits job2 + 1 GiB headroom, would fail if
+        # 400 MiB were subtracted a second time).
+        meta["files"][0]["size"] = int(0.4 * GIB)
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        volumes.free[ssd] = 1.25
+
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=root_a, working_copy_max_size=250.0
+        ):
+            staged2 = Path(
+                working_copies.working_alignment_slice(
+                    job2,
+                    str(cram2),
+                    ["chrY"],
+                    reference=str(ref2),
+                    access="sampled",
+                    lengths=lengths2,
+                )
+            )
+            assert staged2.is_relative_to(root_a)
+
+        # Resident slice bytes STILL count against working_copy_max_size (0.35 GiB < 0.40 GiB).
+        with working_copies.working_copy_options(
+            working_copies="auto", working_copy_dir=root_a, working_copy_max_size=0.35
+        ):
+            refused = working_copies.working_alignment_slice(
+                job3,
+                str(cram3),
+                ["chrY"],
+                reference=str(ref3),
+                access="sampled",
+                lengths=lengths3,
+            )
+            assert refused == str(cram3)
 
 
 @needs_tools("samtools")

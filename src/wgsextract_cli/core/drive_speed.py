@@ -16,6 +16,10 @@ from wgsextract_cli.core.storage_placement import StorageInspector
 DriveSpeed = Literal["fast", "slow", "unknown"]
 _ZFS_AUX_SECTIONS = frozenset({"logs", "cache", "spares"})
 _ZFS_PAYLOAD_SECTIONS = frozenset({"special", "dedup"})
+_ZFS_VDEV_GROUP = re.compile(
+    r"^(?:mirror|raidz[1-3]?|draid[1-3]?(?::\S+)?|replacing|spare|indirect|missing)"
+    r"(?:-\d+)?$"
+)
 
 
 def _zpool_binary() -> str:
@@ -27,13 +31,16 @@ def _zpool_binary() -> str:
     return "zpool"
 
 
-def _zfs_data_devices(status: str) -> list[str]:
-    """Return block device paths of a ZFS pool's payload-holding vdevs.
+def _zfs_data_devices(status: str, pool: str = "") -> list[str]:
+    """Return leaf vdev entries of a ZFS pool's payload-holding sections.
 
     Non-payload auxiliary sections (``logs``, ``cache``, ``spares``) are skipped
     so an SSD pool with an HDD spare or an HDD pool with an SSD cache/log vdev
     is classified by its payload vdevs. ``special`` (and ``dedup``) sections can
     hold payload blocks (e.g. ``special_small_blocks``) and are inspected.
+    Non-``/dev/`` leaf entries (such as file-backed vdevs) are preserved so the
+    caller treats them as unclassified (``"unknown"``) rather than silently
+    dropping them.
     """
     devices: list[str] = []
     in_config = False
@@ -49,14 +56,17 @@ def _zfs_data_devices(status: str) -> list[str]:
         if stripped.startswith("errors:"):
             break
         first = stripped.split(None, 1)[0]
+        if first == "NAME" or (pool and first == pool):
+            continue
         if first in _ZFS_AUX_SECTIONS:
             in_aux = True
             continue
         if first in _ZFS_PAYLOAD_SECTIONS:
             in_aux = False
             continue
-        if not in_aux and first.startswith("/dev/"):
-            devices.append(first)
+        if in_aux or _ZFS_VDEV_GROUP.fullmatch(first):
+            continue
+        devices.append(first)
     return devices
 
 
@@ -93,11 +103,14 @@ def _linux_speed(path: Path) -> DriveSpeed:
         status = command_bytes(_zpool_binary(), "status", "-LP", pool).decode(
             errors="replace"
         )
-        devices = _zfs_data_devices(status)
+        devices = _zfs_data_devices(status, pool)
     else:
         devices = [device.split("[", 1)[0]] if device.startswith("/dev/") else []
     speeds: list[DriveSpeed] = []
     for disk in devices:
+        if not disk.startswith("/dev/"):
+            speeds.append("unknown")
+            continue
         topology = command_bytes("lsblk", "-srn", "-o", "TYPE,ROTA,RM,TRAN", disk)
         rows = [line.split() for line in topology.decode().splitlines() if line.strip()]
         if any(len(row) >= 3 and ("1" in row[1:3] or "usb" in row[3:]) for row in rows):
