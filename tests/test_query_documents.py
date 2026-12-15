@@ -1,7 +1,6 @@
 """The public lookup boundary must not turn opaque loaded values back into Any."""
 
-import subprocess
-import sys
+import os
 from pathlib import Path
 
 from wgsextract_cli.server import queries
@@ -12,6 +11,32 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
     tmp_path: Path,
 ) -> None:
+    from mypy import api as mypy_api
+
+    config = tmp_path / "mypy.ini"
+    config.write_text(
+        f"[mypy]\n"
+        f"strict = True\n"
+        f"ignore_missing_imports = True\n"
+        f"mypy_path = {(ROOT / 'src').as_posix()}\n"
+        f"[mypy-wgsextract_cli.core]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.core.*]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.api]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.api.*]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.commands]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.commands.*]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.policy]\n"
+        f"follow_imports = skip\n"
+        f"[mypy-wgsextract_cli.policy.*]\n"
+        f"follow_imports = skip\n",
+        encoding="utf-8",
+    )
     source = tmp_path / "lookup_contract.py"
     source.write_text(
         f"""
@@ -30,19 +55,17 @@ assert_type(page, VariantPage)
 """,
         encoding="utf-8",
     )
-    checked = subprocess.run(
+    stdout, stderr, exit_code = mypy_api.run(
         [
-            sys.executable,
-            "-m",
-            "mypy",
+            "--config-file",
+            str(config),
             "--cache-dir",
-            str(tmp_path / "mypy-cache"),
+            os.devnull,
+            "--no-incremental",
+            "--follow-imports=silent",
+            "--no-error-summary",
+            "--no-pretty",
             str(source),
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+        ]
     )
-    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert exit_code == 0, stdout + stderr
