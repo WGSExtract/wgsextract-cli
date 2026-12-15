@@ -24,7 +24,11 @@ from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_bgzip_bytes, install_cached_build_parser
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_bytes,
+    install_cached_build_parser,
+    run_cli_in_process,
+)
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     QcVcfParams,
@@ -50,7 +54,6 @@ from wgsextract_cli.core.dependencies import (
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_reference import DIAGNOSTIC_RSIDS, identify_vcf_reference
-from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -72,12 +75,20 @@ def _executable_stem(program: str) -> str:
 
 
 def _env_allows_intercept(executable: str, env: Any) -> bool:
+    if "\x00" in executable:
+        return False
     if env is None:
         return True
     if not isinstance(env, Mapping):
         return False
-    if not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
-        return False
+    for key, value in env.items():
+        if (
+            not isinstance(key, str)
+            or not isinstance(value, str)
+            or "\x00" in key
+            or "\x00" in value
+        ):
+            return False
     if os.name == "nt":
         path_env = next((v for k, v in env.items() if k.upper() == "PATH"), None)
     else:
@@ -221,6 +232,28 @@ def _index_vcf_fast(vcf_gz: Path) -> None:
             finally:
                 _pysam.set_verbosity(prev)
     subprocess.run(["tabix", "-p", "vcf", str(vcf_gz)], check=True)
+
+
+def _read_vcf_text(path: Path) -> str:
+    """Parse and format header + every record via libhts (pysam), falling back
+    to ``bcftools view`` when pysam is unavailable."""
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(path)) as vf:
+                    header_text = str(vf.header)
+                    records = [str(rec) for rec in vf]
+                return header_text + "".join(records)
+            finally:
+                _pysam.set_verbosity(prev)
+    return subprocess.run(
+        ["bcftools", "view", str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
 
 
 def _write_vcf(path: Path, header_lines: list[str], records: list[str]) -> Path:
@@ -800,7 +833,7 @@ def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_heade
     )
     out = tmp_path / "o" / "s.vcf.gz"
     assert result.outputs[0].metrics["records"] == 2
-    view = gzip.decompress(out.read_bytes()).decode("utf-8")
+    view = _read_vcf_text(out)
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     # The calls keep their genotype, their symbolic allele and its likelihoods go.
     assert [(c[1], c[4], c[9]) for c in calls] == [
@@ -880,7 +913,7 @@ def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp
     target.chmod(0o644)
     old_umask = os.umask(0o022)
     try:
-        main(
+        code, _stdout, stderr = run_cli_in_process(
             [
                 "vcf",
                 "compress",
@@ -892,6 +925,7 @@ def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp
         )
     finally:
         os.umask(old_umask)
+    assert code == 0, stderr
     assert target.stat().st_mode & 0o777 == 0o644
     assert Path(f"{target}.tbi").stat().st_mode & 0o777 == 0o644
 
@@ -1011,7 +1045,7 @@ def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
     plain = _write_vcf(tmp_path / "sv.g.vcf", header, records)
     gvcf = _write_bgzf_vcf(plain, tmp_path / "sv.g.vcf.gz")
     api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
-    view = gzip.decompress((tmp_path / "o" / "sv.vcf.gz").read_bytes()).decode("utf-8")
+    view = _read_vcf_text(tmp_path / "o" / "sv.vcf.gz")
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     assert [(c[1], c[4], c[7]) for c in calls] == [
         ("100", "<DEL>", "END=200;AC=1;AN=2")
