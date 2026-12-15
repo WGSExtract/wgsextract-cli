@@ -190,12 +190,23 @@ class ProcessRegistry:
                 # Reconcile validated handles under _lock: drop confirmed-stopped
                 # processes so refused launches do not leak, while retaining any
                 # valid survivor even if terminate_trees() raised on a bad handle.
-                if _is_reconcilable_handle(process) and self._reconcile_terminated(
-                    [(key, process, scope)]
-                ):
-                    if uses_windows_processes() and (job := _owned_jobs.get(process)):
-                        job.close()
-                    _owned_groups.pop(process, None)
+                # Non-reconcilable handles (invalid PID / completed pid=0 stand-in)
+                # are always removed from both maps so they never stay tracked.
+                if _is_reconcilable_handle(process):
+                    if self._reconcile_terminated([(key, process, scope)]):
+                        if uses_windows_processes() and (
+                            job := _owned_jobs.get(process)
+                        ):
+                            job.close()
+                        _owned_groups.pop(process, None)
+                else:
+                    with self._lock:
+                        processes = self.processes.get(key)
+                        if processes:
+                            processes.discard(process)
+                            if not processes:
+                                del self.processes[key]
+                        self._scopes.pop(process, None)
             return False
         return True
 

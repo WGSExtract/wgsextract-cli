@@ -1066,5 +1066,32 @@ def test_2711_mixed_batch_keeps_valid_survivor_owned_and_drops_invalid_handle(
     assert bad_mock not in registry._scopes
 
 
+def test_2711_refused_non_reconcilable_handles_are_removed_from_registry() -> None:
+    """Refusing a non-reconcilable handle after cancel() must drop it from both
+    registry maps, both for completed pid=0 stand-ins and live invalid PIDs."""
+    from unittest.mock import MagicMock, Mock
+
+    registry = process_registry.ProcessRegistry()
+    scope = object()
+    registry.cancel(scope)
+
+    completed_standin = Mock(pid=0, returncode=0)
+    completed_standin.poll.return_value = 0
+    with execution_context.bound(process_scope=scope):
+        assert registry.register_process("completed", completed_standin) is False
+    assert "completed" not in registry.processes
+    assert completed_standin not in registry._scopes
+
+    invalid_live = MagicMock()
+    invalid_live.poll.return_value = None
+    with (
+        execution_context.bound(process_scope=scope),
+        pytest.raises(ValueError, match="Refusing to signal invalid"),
+    ):
+        registry.register_process("bad", invalid_live)
+    assert "bad" not in registry.processes
+    assert invalid_live not in registry._scopes
+
+
 if __name__ == "__main__":
     unittest.main()
