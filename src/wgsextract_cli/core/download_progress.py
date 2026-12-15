@@ -57,18 +57,21 @@ def _find_scheme_spans(text: str) -> list[tuple[int, int]]:
         if sep == -1:
             return spans
         pos = sep + 3
-        start = sep
-        while start > prev_end and text[start - 1] in _SCHEME_TAIL_CHARS:
-            start -= 1
-        if (
-            start < sep
-            and text[start].isascii()
-            and text[start].isalpha()
-            and (
-                start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
-            )
-        ):
-            spans.append((start, sep + 3))
+        run_start = sep
+        while run_start > prev_end and text[run_start - 1] in _SCHEME_TAIL_CHARS:
+            run_start -= 1
+        for start in range(run_start, sep):
+            ch = text[start]
+            if (
+                ch.isascii()
+                and ch.isalpha()
+                and (
+                    start == 0
+                    or not (text[start - 1].isalnum() or text[start - 1] == "_")
+                )
+            ):
+                spans.append((start, sep + 3))
+                break
         prev_end = sep + 3
 
 
@@ -140,8 +143,9 @@ def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
             for variant in (source, repr(source)[1:-1]):
                 if variant:
                     text = text.replace(variant, "<redacted-url>")
-    text = _redact_split_userinfo_urls(text)
-    text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
+    if "://" in text:
+        text = _redact_split_userinfo_urls(text)
+        text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
     # Client errors may echo a relative request path or credentials without a URL.
     for source in source_list:
         cleaned_source = _CONTROL_CHAR_RE.sub("", source)

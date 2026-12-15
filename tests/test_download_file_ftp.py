@@ -825,6 +825,13 @@ def test_redact_urls_preserves_one_shot_sources_iterator() -> None:
     assert redacted_many.count("<redacted-url>") == 1000
     failed_candidates = ("a+" * 20_000) + "\x00"
     assert redact_urls(failed_candidates) == failed_candidates
+    after_dash = redact_urls(
+        "-ftp://alice:secret\r\nrest@example.test/pub/file.fa.gz?sig=tok"
+    )
+    assert "alice" not in after_dash
+    assert "secret" not in after_dash
+    assert "tok" not in after_dash
+    assert after_dash == "-<redacted-url>"
 
 
 def test_ftp_enforces_public_download_origins_without_touching_existing_partial(
