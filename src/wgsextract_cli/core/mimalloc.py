@@ -123,12 +123,6 @@ def _executable_identity(path: str) -> ExecutableIdentity:
     return str(resolved), stat.st_mtime_ns, stat.st_size, stat.st_dev, stat.st_ino
 
 
-def clear_allocator_caches() -> None:
-    """Drop activation results when dependency resolution is reset."""
-    _loads.cache_clear()
-    _samtools_variant_loads.cache_clear()
-
-
 @lru_cache(maxsize=8)
 def _samtools_variant_loads(
     system: ExecutableIdentity, candidate: ExecutableIdentity
@@ -215,3 +209,9 @@ def samtools_cram_executable(
     if (result := active_result()) is not None:
         result.add_metrics(samtools_allocator=allocator)
     return executable
+
+
+def clear_allocator_caches() -> None:
+    """Drop activation results when dependency resolution is reset."""
+    _loads.cache_clear()
+    _samtools_variant_loads.cache_clear()

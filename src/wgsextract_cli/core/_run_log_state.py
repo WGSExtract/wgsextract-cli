@@ -31,12 +31,16 @@ def _current_session() -> Any:
     return _active_session
 
 
+def _active_run_log_impl() -> bool:
+    return _current_session() is not None
+
+
 def active_run_log() -> bool:
     if (mod := _live_run_log_module()) is not None:
         patched = getattr(mod, "active_run_log", None)
-        if callable(patched) and patched is not active_run_log:
+        if callable(patched) and patched is not _active_run_log_impl:
             return bool(patched())
-    return _current_session() is not None
+    return _active_run_log_impl()
 
 
 def active_log_path() -> Path | None:
@@ -61,12 +65,7 @@ def tool_hook(hook: Callable[[Sequence[str]], None]) -> Iterator[None]:
         yield
 
 
-def record_command(command: Sequence[str]) -> None:
-    if (mod := _live_run_log_module()) is not None:
-        patched = getattr(mod, "record_command", None)
-        if callable(patched) and patched is not record_command:
-            patched(command)
-            return
+def _record_command_impl(command: Sequence[str]) -> None:
     context = execution_context.current()
     if context.tool_hook is not None:
         context.tool_hook(command)
@@ -75,3 +74,12 @@ def record_command(command: Sequence[str]) -> None:
     session = _current_session()
     if session:
         session.record(command)
+
+
+def record_command(command: Sequence[str]) -> None:
+    if (mod := _live_run_log_module()) is not None:
+        patched = getattr(mod, "record_command", None)
+        if callable(patched) and patched is not _record_command_impl:
+            patched(command)
+            return
+    _record_command_impl(command)

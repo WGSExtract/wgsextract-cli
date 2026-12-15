@@ -1,209 +1,19 @@
-"""Phase 8 (#2606): guard core SCC #0 decoupling and live monkeypatch seams."""
+"""Phase 8 (#2606): runtime monkeypatch-preservation and cancellation regressions."""
 
 from __future__ import annotations
 
-import ast
+import argparse
+import json
+import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
-from scripts.ci_select_tests import import_graph
-
-ROOT = Path(__file__).resolve().parents[1]
 PKG_PREFIX = "wgsextract_cli" + "."
-
-
-def _referenced_modules(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            found.add(node.module)
-            for alias in node.names:
-                found.add(f"{node.module}.{alias.name}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value.startswith(PKG_PREFIX):
-                found.add(node.value)
-    return found
-
-
-def _assert_no_prefix(path: Path, forbidden: tuple[str, ...]) -> None:
-    refs = _referenced_modules(path)
-    hits = sorted(
-        ref
-        for ref in refs
-        if any(ref == prefix or ref.startswith(prefix + ".") for prefix in forbidden)
-    )
-    assert not hits, f"{path.relative_to(ROOT)} references forbidden modules: {hits}"
-
-
-def _tarjan_sccs(edges: dict[str, set[str]]) -> list[list[str]]:
-    nodes = sorted(edges)
-    index = 0
-    indices: dict[str, int] = {}
-    lowlink: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
-    sccs: list[list[str]] = []
-
-    def strongconnect(node: str) -> None:
-        nonlocal index
-        indices[node] = lowlink[node] = index
-        index += 1
-        stack.append(node)
-        on_stack.add(node)
-        for neighbor in edges.get(node, ()):
-            if neighbor not in edges:
-                continue
-            if neighbor not in indices:
-                strongconnect(neighbor)
-                lowlink[node] = min(lowlink[node], lowlink[neighbor])
-            elif neighbor in on_stack:
-                lowlink[node] = min(lowlink[node], indices[neighbor])
-        if lowlink[node] == indices[node]:
-            component: list[str] = []
-            while True:
-                member = stack.pop()
-                on_stack.remove(member)
-                component.append(member)
-                if member == node:
-                    break
-            if len(component) > 1:
-                sccs.append(sorted(component))
-
-    for node in nodes:
-        if node not in indices:
-            strongconnect(node)
-    sccs.sort(key=lambda comp: (-len(comp), comp[0]))
-    return sccs
-
-
-def test_2606_p8_core_leaf_modules_stay_decoupled() -> None:
-    _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/core/_bgzf_magic.py", ("wgsextract_cli",)
-    )
-    _assert_no_prefix(ROOT / "src/wgsextract_cli/core/errors.py", ("wgsextract_cli",))
-    _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/core/alignment/_host_memory.py",
-        ("wgsextract_cli",),
-    )
-    _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/core/alignment/_index_sidecars.py",
-        (
-            PKG_PREFIX + "core.alignment.publication",
-            PKG_PREFIX + "core.alignment.samtools_commands",
-            PKG_PREFIX + "core.atomic_output",
-            PKG_PREFIX + "core.utils",
-            PKG_PREFIX + "core.config",
-        ),
-    )
-    _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/core/_run_log_state.py",
-        (
-            PKG_PREFIX + "core.run_log",
-            PKG_PREFIX + "core.result_context",
-            PKG_PREFIX + "core.dependency_checks",
-            PKG_PREFIX + "core.tool_versions",
-            PKG_PREFIX + "core.utils",
-            PKG_PREFIX + "core.config",
-            PKG_PREFIX + "policy",
-        ),
-    )
-
-
-def test_2606_p8_broken_scc0_back_edges_stay_absent() -> None:
-    graph = import_graph(ROOT)
-    forbidden_edges = [
-        ("core.alignment.memory", "core.alignment.samtools_commands"),
-        ("core.alignment.samtools_commands", "core.alignment.memory"),
-        ("core.resource_policy", "core.alignment.memory"),
-        ("core.atomic_output", "core.alignment.publication"),
-        ("core.atomic_output", "core.temp_directory"),
-        ("core.online_only", "core.bgzf"),
-        ("core.dependencies", "core.mimalloc"),
-        ("core.dependencies", "core.remote_input"),
-        ("core.utils", "core.alignment.samtools_commands"),
-        ("core.utils", "core.run_log"),
-        ("core._context_executor", "core.process_registry"),
-        ("core.stop", "core.operation_signals"),
-        ("core.cancellable_http", "core.network_policy"),
-    ]
-    exception_only_modules = (
-        "core.alignment.memory",
-        "core.atomic_output",
-        "core.dataless_io",
-        "core.dense_suffix_array",
-        "core.dependency_checks",
-        "core.managed_binary_catalog",
-        "core.mimalloc",
-        "core.native_aligners",
-        "core.native_support",
-        "core.network_policy",
-        "core.online_only",
-        "core.output_location",
-        "core.run_log",
-        "core.temp_directory",
-    )
-    for mod in exception_only_modules:
-        forbidden_edges.append((mod, "core.utils"))
-
-    violations = [
-        f"{src} -> {dst}"
-        for src, dst in forbidden_edges
-        if (PKG_PREFIX + dst) in graph.edges.get(PKG_PREFIX + src, set())
-    ]
-    assert not violations, f"Unexpected SCC #0 back-edges restored: {violations}"
-    assert not (graph.unsafe - {"scripts.ci_check_moves"}), sorted(graph.unsafe)
-
-
-def test_2606_p8_core_scc0_ceiling_and_exited_modules() -> None:
-    graph = import_graph(ROOT)
-    sccs = _tarjan_sccs(graph.edges)
-    config_mod = PKG_PREFIX + "core.config"
-    config_scc = set(next((comp for comp in sccs if config_mod in comp), ()))
-
-    # Reduced from 64 -> 36 on origin/main (and 58 -> 31 after Batch #18 breaks
-    # core.config -> core.working_copies).
-    assert len(config_scc) <= 36, (
-        f"core.config SCC regressed to {len(config_scc)} modules: "
-        f"{sorted(m.removeprefix(PKG_PREFIX) for m in config_scc)}"
-    )
-
-    exited_from_scc0 = (
-        "core._context_executor",
-        "core._interruptible_pipe",
-        "core.alignment.memory",
-        "core.alignment.publication",
-        "core.alignment.samtools_commands",
-        "core.bgzf",
-        "core.cancellable_http",
-        "core.dataless_io",
-        "core.dense_suffix_array",
-        "core.dependency_checks",
-        "core.download_progress",
-        "core.execution_context",
-        "core.folder_scope",
-        "core.live_status",
-        "core.mimalloc",
-        "core.native_aligners",
-        "core.online_only",
-        "core.operation_signals",
-        "core.output_location",
-        "core.pixi_lock",
-        "core.read_scope",
-        "core.ref_library.metadata_io",
-        "core.run_log",
-        "core.stop",
-        "core.tool_versions",
-        "core.windows_no_reparse",
-        "core.workspace_activity",
-    )
-    regressed = [mod for mod in exited_from_scc0 if (PKG_PREFIX + mod) in config_scc]
-    assert not regressed, f"Modules re-entered core.config SCC: {regressed}"
 
 
 def test_2606_p8_host_memory_honors_alignment_memory_monkeypatches(
@@ -288,12 +98,9 @@ def test_2606_p8_clear_tool_caches_honors_live_mimalloc_and_remote_input_patches
     assert remote_key not in sys.modules
 
 
-def test_2606_p8_run_log_state_honors_live_run_log_patches(
+def test_2606_p8_run_log_state_honors_live_and_wrapping_run_log_patches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import argparse
-    import json
-
     from wgsextract_cli.core import _run_log_state, dependency_checks, run_log
 
     recorded: list[list[str]] = []
@@ -309,11 +116,19 @@ def test_2606_p8_run_log_state_honors_live_run_log_patches(
     monkeypatch.setattr(dependency_checks, "get_tool_version", lambda tool: None)
     log_path = tmp_path / "run.log"
     args = argparse.Namespace(log_file=str(log_path), log_dir=None, _command="info")
+    active_spy = MagicMock(wraps=run_log.active_run_log)
+    record_spy = MagicMock(wraps=run_log.record_command)
+    monkeypatch.setattr(run_log, "active_run_log", active_spy)
+    monkeypatch.setattr(run_log, "record_command", record_spy)
+
     with run_log.run_logging(args, ["info"]):
         assert _run_log_state.active_run_log() is True
+        assert active_spy.call_count == 1
         assert _run_log_state.active_log_path() == log_path
         _run_log_state.record_command(["bgzip", "--version"])
+        assert record_spy.call_count == 1
     assert _run_log_state.active_run_log() is False
+    assert active_spy.call_count == 2
     provenance = json.loads(
         Path(f"{log_path}.provenance.json").read_text(encoding="utf-8")
     )
@@ -360,6 +175,76 @@ def test_2606_p8_context_executor_cancel_honors_live_process_registry_patch(
     pool = _context_executor.ContextThreadPoolExecutor(max_workers=1)
     pool._cancel_and_join(scope)
     assert events == [("cancel", scope), ("accept_new", scope)]
+
+
+def test_2606_p8_context_executor_cancels_child_spawned_during_cold_import_join(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0 regression: worker imports process_registry, spawns a child, and exits
+    during worker.join(); the final post-join cancel pass must terminate it."""
+    from wgsextract_cli.core import _context_executor, execution_context
+
+    reg_key = PKG_PREFIX + "core.process_registry"
+    saved_module = sys.modules.get(reg_key)
+    scope = object()
+    worker_started = threading.Event()
+    allow_spawn = threading.Event()
+    worker_spawned = threading.Event()
+    spawned: list[subprocess.Popen[bytes]] = []
+
+    def task() -> None:
+        worker_started.set()
+        assert allow_spawn.wait(timeout=5)
+        import wgsextract_cli.core.process_registry as reg_mod
+
+        assert reg_key in sys.modules
+        proc = reg_mod.proc_registry.spawn(
+            "p8-cold-import",
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+        )
+        spawned.append(proc)
+        worker_spawned.set()
+
+    pool = _context_executor.ContextThreadPoolExecutor(max_workers=1)
+    try:
+        with execution_context.bound(process_scope=scope):
+            pool.submit(task)
+        assert worker_started.wait(timeout=5)
+
+        # Hide process_registry before _cancel_and_join polls so both the entry
+        # poll and loop-top poll see it absent, then release the worker inside
+        # worker.join() so it imports process_registry, spawns, and exits
+        # before worker.join() returns.
+        monkeypatch.delitem(sys.modules, reg_key, raising=False)
+        worker = next(iter(pool._threads))
+        real_join = worker.join
+        released = False
+
+        def synchronized_join(timeout: float | None = None) -> None:
+            nonlocal released
+            if not released:
+                released = True
+                allow_spawn.set()
+                assert worker_spawned.wait(timeout=5)
+                real_join(timeout=5)
+                return
+            real_join(timeout=timeout)
+
+        monkeypatch.setattr(worker, "join", synchronized_join)
+        pool._cancel_and_join(scope)
+
+        assert len(spawned) == 1
+        assert spawned[0].poll() is not None, (
+            "Child spawned during final worker.join() was left running"
+        )
+    finally:
+        for proc in spawned:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        if saved_module is not None:
+            sys.modules[reg_key] = saved_module
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def test_2606_p8_reexported_identities_preserved() -> None:

@@ -20,24 +20,25 @@ from uuid import uuid4
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core._run_log_state import (
-    active_log_path as active_log_path,
+    _active_run_log_impl,
+    _record_command_impl,
+    set_active_run_log,
 )
 from wgsextract_cli.core._run_log_state import (
-    active_run_log as active_run_log,
+    active_log_path as active_log_path,
 )
 from wgsextract_cli.core._run_log_state import (
     is_run_log_path as is_run_log_path,
 )
-from wgsextract_cli.core._run_log_state import (
-    record_command as record_command,
-)
-from wgsextract_cli.core._run_log_state import set_active_run_log
 from wgsextract_cli.core._run_log_state import (
     tool_hook as tool_hook,
 )
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.result_context import redact_argv
 from wgsextract_cli.policy import load_default_policy
+
+active_run_log = _active_run_log_impl
+record_command = _record_command_impl
 
 _STORAGE_LIMITS = load_default_policy().limits.storage
 # A log_dir keeps the newest runs' logs; only names it generated are ever removed.

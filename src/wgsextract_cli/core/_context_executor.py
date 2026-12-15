@@ -83,7 +83,9 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
         # Reject launches racing against cancellation before joining workers.
         # Read process_registry dynamically from sys.modules so this executor
         # does not pull the process registry into the execution_context cycle;
-        # polling worker join also catches a worker that lazily imports it.
+        # polling worker join plus a final pass after workers exit also catches
+        # a worker that lazily imports process_registry, spawns a child, and
+        # exits during its final join().
         cancelled_registries: list[Any] = []
 
         def _cancel_loaded() -> None:
@@ -101,6 +103,7 @@ class ContextThreadPoolExecutor(ThreadPoolExecutor):
                     _cancel_loaded()
                     worker.join(timeout=0.1)
             super().shutdown(wait=True, cancel_futures=True)
+            _cancel_loaded()
         finally:
             for registry in cancelled_registries:
                 registry.accept_new(scope)
