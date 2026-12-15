@@ -27,6 +27,8 @@
     runs,
     output,
     folderPrefix = "ancestry",
+    buttonKind = "primary",
+    buttonSize,
   }: {
     op: string;
     params?: Parameters;
@@ -34,6 +36,8 @@
     runs: Map<string, AncestryRun>;
     output?: string;
     folderPrefix?: string;
+    buttonKind?: "primary" | "secondary";
+    buttonSize?: "small";
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
   let schema = $state.raw<InputSchema>();
@@ -155,7 +159,8 @@
 {#snippet runButton()}
   <button
     class="ui-button"
-    data-kind="primary"
+    data-kind={buttonKind === "primary" ? "primary" : undefined}
+    data-size={buttonSize}
     type="button"
     disabled={!params || locked || recovering || operation !== "ready" || !preflight.ready}
     onclick={submit}

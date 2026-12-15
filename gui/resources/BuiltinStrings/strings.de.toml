@@ -4892,7 +4892,6 @@
 "next.shell.yFinalBranchDerived.one" = "%{formatted} abgeleiteter Marker auf dem letzten Zweig."  # i18n-source-hash:c1ca8fff
 "next.shell.yFinalBranchDerived.other" = "%{formatted} abgeleitete Marker auf dem letzten Zweig."  # i18n-source-hash:374b63ce
 "next.shell.yMarkerEvidence" = "Markernachweis"  # i18n-source-hash:f15dcfb2
-"next.shell.yPanelMarkers" = "Gültige Markierungen im gesamten Yleaf-Panel: %{formatted}"  # i18n-source-hash:44667aec
 "next.shell.yPathAncestral" = "Entlang des Weges: %{ancestral} Vorfahren."  # i18n-source-hash:8885d2bf
 "next.shell.yPathAndBranch" = "%{support}; %{derived} auf dem letzten Zweig."  # i18n-source-hash:4272f2d2
 "next.shell.yPathDerived.ancestral" = "%{support} (%{ancestral} ancestral)"  # i18n-ignore
@@ -5216,14 +5215,15 @@
 "next.ui.guided.ancestryLineage.no-lineage-from-this-kit" = "Keine Abstammungslinie aus diesem Microarray"  # i18n-source-hash:acd7286f
 "next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this" = "Kein Lineage-Ergebnis für diese Quelle geladen."  # i18n-source-hash:47bd549b
 "next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this" = "Kein gespeichertes Abstammungsergebnis stimmt mit dieser Quelle überein."  # i18n-source-hash:113fd35f
-"next.ui.guided.ancestryLineage.quality-score" = "Qualitätspunktzahl:"  # i18n-source-hash:121766d5
-"next.ui.guided.ancestryLineage.reported-marker" = "Marker:"  # i18n-source-hash:da18adc7
+"next.ui.guided.ancestryLineage.quality-score" = "Qualitätspunktzahl"  # i18n-source-hash:9ee51142
+"next.ui.guided.ancestryLineage.reported-marker" = "Marker"  # i18n-source-hash:4984844c
 "next.ui.guided.ancestryLineage.run-again" = "Laufen Sie wieder"  # i18n-source-hash:ee1d36fe
 "next.ui.guided.ancestryLineage.run-lineage-again" = "Lineage erneut ausführen"  # i18n-source-hash:d828af40
 "next.ui.guided.ancestryLineage.synthetic-preview-result" = "Synthetisches Beispielergebnis"  # i18n-source-hash:57c1016a
-"next.ui.guided.ancestryLineage.tree" = "Baum:"  # i18n-source-hash:03e870dd
+"next.ui.guided.ancestryLineage.tree" = "Baum"  # i18n-source-hash:99f5ff63
 "next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf" = "Verwenden Sie ein BAM, CRAM oder VCF, um diese Haplogruppe zu finden."  # i18n-source-hash:08dab798
 "next.ui.guided.ancestryLineage.use-mtdna-instead" = "Verwenden Sie stattdessen mtDNA"  # i18n-source-hash:da6aff43
+"next.ui.guided.ancestryLineage.valid-markers" = "Gültige Markierungen im gesamten Yleaf-Panel"  # i18n-source-hash:f71f93fa
 "next.ui.guided.ancestryLineage.view-saved-lineage-result" = "View Saved Lineage Ergebnis"  # i18n-source-hash:38db02cc
 "next.ui.guided.ancestryLineage.what-s-a-haplogroup" = "Was ist eine Haplogruppe?"  # i18n-source-hash:3dc6f4b6
 "next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable" = "Die Y-DNA-Analyse ist nicht verfügbar."  # i18n-source-hash:a8dcf841
