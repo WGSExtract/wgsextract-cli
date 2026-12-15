@@ -1,10 +1,13 @@
 """Guard the lazy API-to-runner boundary and independent parameter specs."""
 
 import ast
+import functools
 import inspect
 import pickle
+import re
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Iterable, Iterator
 from importlib.util import resolve_name
 from pathlib import Path
@@ -22,19 +25,54 @@ FACADES = {
 EXPORTS = {f"{API_PACKAGE}._public", f"{API_PACKAGE}._exports"}
 
 
-def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
-    pending: list[ast.AST] = [
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    ]
+_IMPORT_STMT_RE = re.compile(
+    r"\b(?:from\b(?:\\\r?\n|[^\r\n;:#])*?\bimport\b|import\b)"
+    r"(?:\s*\((?:#[^\r\n]*|[^)#])*\)|(?:\\\r?\n|[^\r\n;:#])*)"
+)
+_IDENT_RE = re.compile(r"\b\w+\b")
+_FLAT_API_RE = re.compile(r"\bapi\b(?!\s*\.\s*_)")
+
+
+@functools.cache
+def _normalized_source(path: Path) -> tuple[str, str]:
+    text = path.read_text(encoding="utf-8")
+    norm = text if text.isascii() else unicodedata.normalize("NFKC", text)
+    return text, norm
+
+
+@functools.cache
+def _import_summary(path: Path) -> tuple[frozenset[str], bool]:
+    _, norm = _normalized_source(path)
+    stmts = "\n".join(_IMPORT_STMT_RE.findall(norm))
+    words = frozenset(_IDENT_RE.findall(stmts))
+    has_flat_api = "api" in words and _FLAT_API_RE.search(stmts) is not None
+    return words, has_flat_api
+
+
+@functools.cache
+def _parsed_imports(
+    path: Path,
+) -> tuple[tuple[tuple[int, str, bool], ...], tuple[tuple[int, str, bool], ...]]:
+    text, _ = _normalized_source(path)
+    tree = ast.parse(text, filename=str(path))
     package = ".".join(path.parent.relative_to(SOURCE).parts)
+    eager: list[tuple[int, str, bool]] = []
+    all_imports: list[tuple[int, str, bool]] = []
+    pending: list[tuple[ast.AST, bool]] = [(tree, False)]
     while pending:
-        node = pending.pop()
-        if eager_only and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        node, in_function = pending.pop()
+        node_type = type(node)
+        if node_type is ast.FunctionDef or node_type is ast.AsyncFunctionDef:
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, True))
             continue
-        if isinstance(node, ast.Import):
+        if node_type is ast.Import:
             for alias in node.names:
-                yield node.lineno, alias.name, alias.name == API_PACKAGE
-        elif isinstance(node, ast.ImportFrom):
+                entry = (node.lineno, alias.name, alias.name == API_PACKAGE)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
+        elif node_type is ast.ImportFrom:
             module = resolve_name("." * node.level + (node.module or ""), package)
             for alias in node.names:
                 target = f"{module}.{alias.name}"
@@ -42,9 +80,60 @@ def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]
                     module == API_PACKAGE
                     and (not alias.name.startswith("_") or alias.name == "__all__")
                 )
-                yield node.lineno, target, flat_api
+                entry = (node.lineno, target, flat_api)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
         else:
-            pending.extend(ast.iter_child_nodes(node))
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, in_function))
+    return tuple(eager), tuple(all_imports)
+
+
+def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
+    eager, all_imports = _parsed_imports(path)
+    return iter(eager if eager_only else all_imports)
+
+
+def _required_segments(
+    package_parts: tuple[str, ...], target_parts: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """Segments of ``target_parts`` that must appear in an import statement,
+    or ``None`` if ``package_parts`` is already inside ``target_parts``."""
+    if len(package_parts) >= len(target_parts) and (
+        package_parts[: len(target_parts)] == target_parts
+    ):
+        return None
+    common = 0
+    for left, right in zip(package_parts, target_parts, strict=False):
+        if left != right:
+            break
+        common += 1
+    return target_parts[common:]
+
+
+def _may_reference_targets(
+    path: Path,
+    target_parts_list: tuple[tuple[str, ...], ...],
+    *,
+    forbid_flat_api: bool,
+) -> bool:
+    package_parts = path.parent.relative_to(SOURCE).parts
+    if (
+        forbid_flat_api
+        and _required_segments(package_parts, tuple(API_PACKAGE.split("."))) is None
+    ):
+        return True
+    groups: list[tuple[str, ...]] = []
+    for target_parts in target_parts_list:
+        required = _required_segments(package_parts, target_parts)
+        if required is None:
+            return True
+        groups.append(required)
+    words, has_flat_api = _import_summary(path)
+    if forbid_flat_api and has_flat_api:
+        return True
+    return any(all(segment in words for segment in group) for group in groups)
 
 
 def _forbidden(
@@ -55,9 +144,13 @@ def _forbidden(
     forbid_flat_api: bool = False,
 ) -> list[str]:
     prefixes = tuple(f"{target}." for target in targets)
+    target_parts_list = tuple(tuple(target.split(".")) for target in targets)
     return sorted(
         f"{path.relative_to(PACKAGE)}:{line}: {module}"
         for path in paths
+        if _may_reference_targets(
+            path, target_parts_list, forbid_flat_api=forbid_flat_api
+        )
         for line, module, flat_api in _imports(path, eager_only=eager_only)
         if module in targets
         or module.startswith(prefixes)

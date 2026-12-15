@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import sys
+import unicodedata
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -47,6 +48,11 @@ JS_TS_EXTS = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".svelte"}
 
 _GO_KILL_CALL = re.compile(r"\b(?:syscall|unix)\s*\.\s*Kill\s*\(")
 _JS_KILL_CALL = re.compile(r"\bprocess\s*\.\s*kill\s*\(")
+_PY_OS_TOKEN = re.compile(r"\bos\b")
+_PY_KILL_TOKEN = re.compile(r"\bkill(?:pg)?\b")
+_C_COMMENT_OR_STRING = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?(?:\*/|$)|\"(?:\\[\s\S]|[^\"\\])*\"?|'(?:\\[\s\S]|[^'\\])*'?|`[^`]*`?"
+)
 
 # Canonical safe-kill helper files and the required bound-check tokens they must keep.
 CANONICAL_HELPERS: dict[str, tuple[str, ...]] = {
@@ -93,54 +99,28 @@ _ALLOWED_PY_FUNCTIONS: dict[str, frozenset[str]] = {
 }
 
 
+def _blank_preserving_newlines(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token[0] in ('"', "'", "`"):
+        quote = token[0]
+        if quote == "`":
+            closed = len(token) >= 2 and token[-1] == quote
+        else:
+            backslashes = 0
+            idx = len(token) - 2
+            while idx >= 1 and token[idx] == "\\":
+                backslashes += 1
+                idx -= 1
+            closed = len(token) >= 2 and token[-1] == quote and backslashes % 2 == 0
+        inner = token[1:-1] if closed else token[1:]
+        blanked = re.sub(r"[^\n]", " ", inner)
+        return f"{quote}{blanked}{quote}" if closed else f"{quote}{blanked}"
+    return re.sub(r"[^\n]", " ", token)
+
+
 def _strip_c_comments(text: str) -> str:
     """Replace // line comments, /* ... */ block comments, and string contents with spaces."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        # Blank string-literal bodies (keeping delimiters and newlines) so test
-        # titles or log messages mentioning process.kill(...) never false-positive.
-        if ch in ('"', "'", "`"):
-            quote = ch
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = text[i]
-                i += 1
-                if c == "\\" and quote != "`" and i < n:
-                    escaped = text[i]
-                    i += 1
-                    out.append(" ")
-                    out.append("\n" if escaped == "\n" else " ")
-                elif c == quote:
-                    out.append(c)
-                    break
-                else:
-                    out.append("\n" if c == "\n" else " ")
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            out.append("  ")
-            i += 2
-            while i < n and text[i] != "\n":
-                out.append(" ")
-                i += 1
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            out.append("  ")
-            i += 2
-            while i < n:
-                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
-                    out.append("  ")
-                    i += 2
-                    break
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    return _C_COMMENT_OR_STRING.sub(_blank_preserving_newlines, text)
 
 
 def _split_call_args(source: str, open_paren_index: int) -> list[str]:
@@ -245,19 +225,58 @@ def _scan_python_ast(
     os_aliases: set[str] = set()
     killpg_aliases: set[str] = set()
     kill_aliases: set[str] = set()
+    assignments: list[tuple[list[ast.AST], ast.AST]] = []
+    calls: list[tuple[ast.Call, str | None]] = []
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "os":
-                    os_aliases.add(alias.asname or "os")
-        elif isinstance(node, ast.ImportFrom) and node.module == "os":
-            for alias in node.names:
-                local = alias.asname or alias.name
-                if alias.name == "killpg":
-                    killpg_aliases.add(local)
-                elif alias.name == "kill":
-                    kill_aliases.add(local)
+    if allowed_functions:
+
+        def collect(node: ast.AST, enclosing_fn: str | None) -> None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                enclosing_fn = node.name
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "os":
+                        os_aliases.add(alias.asname or "os")
+            elif isinstance(node, ast.ImportFrom) and node.module == "os":
+                for alias in node.names:
+                    local = alias.asname or alias.name
+                    if alias.name == "killpg":
+                        killpg_aliases.add(local)
+                    elif alias.name == "kill":
+                        kill_aliases.add(local)
+            elif isinstance(node, ast.Assign):
+                assignments.append((node.targets, node.value))
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                assignments.append(([node.target], node.value))
+            elif isinstance(node, ast.Call):
+                calls.append((node, enclosing_fn))
+            for child in ast.iter_child_nodes(node):
+                collect(child, enclosing_fn)
+
+        collect(tree, None)
+    else:
+        for node in ast.walk(tree):
+            node_type = type(node)
+            if node_type is ast.Call:
+                calls.append((node, None))
+            elif node_type is ast.Assign:
+                assignments.append((node.targets, node.value))
+            elif node_type is ast.Import:
+                for alias in node.names:
+                    if alias.name == "os":
+                        os_aliases.add(alias.asname or "os")
+            elif node_type is ast.ImportFrom:
+                if node.module == "os":
+                    for alias in node.names:
+                        local = alias.asname or alias.name
+                        if alias.name == "killpg":
+                            killpg_aliases.add(local)
+                        elif alias.name == "kill":
+                            kill_aliases.add(local)
+            elif node_type is ast.AnnAssign and node.value is not None:
+                assignments.append(([node.target], node.value))
+    if not (os_aliases or killpg_aliases or kill_aliases):
+        return []
 
     # Track aliases bound via assign (send = os.kill / send = os.killpg / getattr)
     # and unary-negated vars to a fixed point so chained aliases are also caught.
@@ -289,13 +308,6 @@ def _scan_python_ast(
             return str(value.args[1].value)
         return None
 
-    assignments: list[tuple[list[ast.AST], ast.AST]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            assignments.append((node.targets, node.value))
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            assignments.append(([node.target], node.value))
-
     changed = True
     while changed:
         changed = False
@@ -316,60 +328,61 @@ def _scan_python_ast(
                     changed = True
 
     findings: list[str] = []
+    for node, enclosing_fn in calls:
+        if enclosing_fn in allowed_functions:
+            continue
+        func = node.func
+        call_kind: str | None = None
+        if (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id in os_aliases
+            and func.attr in {"killpg", "kill"}
+        ):
+            call_kind = func.attr
+        elif isinstance(func, ast.Name):
+            if func.id in killpg_aliases:
+                call_kind = "killpg"
+            elif func.id in kill_aliases:
+                call_kind = "kill"
 
-    def visit(node: ast.AST, enclosing_fn: str | None) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            enclosing_fn = node.name
-        if isinstance(node, ast.Call) and enclosing_fn not in allowed_functions:
-            func = node.func
-            call_kind: str | None = None
-            if (
-                isinstance(func, ast.Attribute)
-                and isinstance(func.value, ast.Name)
-                and func.value.id in os_aliases
-                and func.attr in {"killpg", "kill"}
-            ):
-                call_kind = func.attr
-            elif isinstance(func, ast.Name):
-                if func.id in killpg_aliases:
-                    call_kind = "killpg"
-                elif func.id in kill_aliases:
-                    call_kind = "kill"
-
-            if call_kind == "killpg":
-                findings.append(f"{rel_path}:{node.lineno}: {ast.unparse(node)}")
-            elif call_kind == "kill":
-                target = node.args[0] if node.args else None
-                sig = node.args[1] if len(node.args) > 1 else None
-                is_probe = _is_zero_literal(sig) and not _is_negative_expr(
-                    target, negated_names
-                )
-                is_self = _is_self_or_parent_pid(target, os_aliases)
-                if not is_probe and not is_self:
-                    if (
-                        strict_kill
-                        or _is_negative_expr(target, negated_names)
-                        or _is_unvalidated_int_call(target)
-                    ):
-                        findings.append(
-                            f"{rel_path}:{node.lineno}: {ast.unparse(node)}"
-                        )
-        for child in ast.iter_child_nodes(node):
-            visit(child, enclosing_fn)
-
-    visit(tree, None)
+        if call_kind == "killpg":
+            findings.append(f"{rel_path}:{node.lineno}: {ast.unparse(node)}")
+        elif call_kind == "kill":
+            target = node.args[0] if node.args else None
+            sig = node.args[1] if len(node.args) > 1 else None
+            is_probe = _is_zero_literal(sig) and not _is_negative_expr(
+                target, negated_names
+            )
+            is_self = _is_self_or_parent_pid(target, os_aliases)
+            if not is_probe and not is_self:
+                if (
+                    strict_kill
+                    or _is_negative_expr(target, negated_names)
+                    or _is_unvalidated_int_call(target)
+                ):
+                    findings.append(f"{rel_path}:{node.lineno}: {ast.unparse(node)}")
     return findings
 
 
 def _scan_text(rel_path: str, text: str, ext: str) -> list[str]:
-    if text.isascii() and "kill" not in text.lower():
-        return []
     if ext in PYTHON_EXTS:
+        norm = text if text.isascii() else unicodedata.normalize("NFKC", text)
+        if "kill" not in norm or "os" not in norm:
+            return []
+        if not (_PY_OS_TOKEN.search(norm) and _PY_KILL_TOKEN.search(norm)):
+            return []
         allowed = _ALLOWED_PY_FUNCTIONS.get(rel_path, frozenset())
         return _scan_python_ast(
             rel_path, text, strict_kill=True, allowed_functions=allowed
         )
-    if ext in GO_EXTS or ext in JS_TS_EXTS:
+    if ext in GO_EXTS:
+        if "Kill" not in text or ("syscall" not in text and "unix" not in text):
+            return []
+        return _scan_c_like(rel_path, text, ext)
+    if ext in JS_TS_EXTS:
+        if "kill" not in text or "process" not in text:
+            return []
         return _scan_c_like(rel_path, text, ext)
     return []
 

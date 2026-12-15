@@ -1,17 +1,27 @@
 """--genome: a folder of the genome library, its genome-config.toml, and the
 inputs each command resolves from it."""
 
+import functools
+import gzip
 import json
 import os
+import shutil
 from argparse import Namespace
+from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
+
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf.basic import resolve_vcf_input
-from wgsextract_cli.core import exon_callability
+from wgsextract_cli.core import exon_callability, panel
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
@@ -244,6 +254,11 @@ def test_no_vcf_says_where_to_configure_one(library):
         _select("ken", qc_cmd="vcf", command="qc", vcf_input=None)
 
 
+@functools.lru_cache(maxsize=1)
+def _cached_parser():
+    return build_parser(lazy=True)
+
+
 def _indexed_vcf(path: Path, pos: int) -> str:
     path.write_text(
         "##fileformat=VCFv4.2\n"
@@ -254,6 +269,43 @@ def _indexed_vcf(path: Path, pos: int) -> str:
         encoding="utf-8",
     )
     return bgzip_index(path)
+
+
+@pytest.fixture(scope="module")
+def _htslib_templates(tmp_path_factory):
+    root = tmp_path_factory.mktemp("genome_library_htslib")
+    vcfs = {
+        pos: Path(_indexed_vcf(root / f"pos_{pos}.vcf", pos)) for pos in (10, 20, 30)
+    }
+    empty_bam = Path(sam_to_bam(["@SQ\tSN:chr1\tLN:1000"], root / "empty.bam"))
+    return {"vcfs": vcfs, "empty_bam": empty_bam}
+
+
+def _copy_indexed_vcf(templates, pos: int, dest_vcf: Path) -> str:
+    src = templates["vcfs"][pos]
+    dest_gz = dest_vcf.with_suffix(dest_vcf.suffix + ".gz")
+    shutil.copy2(src, dest_gz)
+    shutil.copy2(Path(f"{src}.tbi"), Path(f"{dest_gz}.tbi"))
+    return str(dest_gz)
+
+
+def _copy_bam(src: Path, dest: Path) -> str:
+    shutil.copy2(src, dest)
+    bai = Path(f"{src}.bai")
+    if bai.is_file():
+        shutil.copy2(bai, Path(f"{dest}.bai"))
+    return str(dest)
+
+
+def _vcf_positions(vcf_path: Path) -> list[str]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf_path)) as vf:
+            assert len(vf.header.samples) == 1
+            return [str(record.pos) for record in vf]
+    return run_command(
+        ["bcftools", "query", "-f", "%POS\n", str(vcf_path)],
+        capture_output=True,
+    ).stdout.splitlines()
 
 
 @needs_htslib
@@ -271,16 +323,16 @@ def _indexed_vcf(path: Path, pos: int) -> str:
     ],
 )
 def test_1219_single_vcf_input_wins_over_genome_discovery(
-    tmp_path, capsys, command, selection
+    tmp_path, capsys, _htslib_templates, command, selection
 ):
     genome = tmp_path / "genomes" / "A"
     genome.mkdir(parents=True)
     from_genome = str(genome / "a.vcf.gz")
     if selection == "configured-default":
-        sam_to_bam(["@SQ\tSN:chr1\tLN:1000"], genome / "a.bam")
+        _copy_bam(_htslib_templates["empty_bam"], genome / "a.bam")
     else:
-        _indexed_vcf(genome / "a.vcf", 10)
-    other = _indexed_vcf(tmp_path / "b.vcf", 20)
+        _copy_indexed_vcf(_htslib_templates, 10, genome / "a.vcf")
+    other = _copy_indexed_vcf(_htslib_templates, 20, tmp_path / "b.vcf")
     config = tmp_path / "config.toml"
     default_vcf = from_genome if selection == "both-flags" else other
     config.write_text(
@@ -289,7 +341,7 @@ def test_1219_single_vcf_input_wins_over_genome_discovery(
         encoding="utf-8",
     )
     if selection in {"ambiguous", "both-flags"}:
-        _indexed_vcf(genome / "second.vcf", 30)
+        _copy_indexed_vcf(_htslib_templates, 30, genome / "second.vcf")
 
     flags: list[str] = []
     expected_input, expected_pos, expected_role = from_genome, "10", "vcf_input"
@@ -316,11 +368,7 @@ def test_1219_single_vcf_input_wins_over_genome_discovery(
     ] == [(Path(expected_input).resolve(), expected_role)]
     if command[1] == "filter":
         filtered = out / "filtered.vcf.gz"
-        positions = run_command(
-            ["bcftools", "query", "-f", "%POS\n", str(filtered)],
-            capture_output=True,
-        ).stdout
-        assert positions.splitlines() == [expected_pos]
+        assert _vcf_positions(filtered) == [expected_pos]
         manifest = json.loads(
             next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
         )
@@ -415,7 +463,8 @@ def test_the_parsed_command_line_resolves_genome_inputs(library):
     genome = _genome(library, "ken mcdonald", "ken.cram")
 
     args, explicit = parse_args(
-        *build_parser(), ["--genome", "ken mcdonald", "microarray", "--formats", "all"]
+        *_cached_parser(),
+        ["--genome", "ken mcdonald", "microarray", "--formats", "all"],
     )
     apply_genome_selection(args, explicit)
 
@@ -485,7 +534,8 @@ def test_a_nested_genome_id_resolves_to_its_own_folder(library):
     (genome / "na12878.bam").write_text("x", encoding="utf-8")
 
     args, explicit = parse_args(
-        *build_parser(), ["--genome", "test-1000genomes/na12878-lowcov-bam/", "info"]
+        *_cached_parser(),
+        ["--genome", "test-1000genomes/na12878-lowcov-bam/", "info"],
     )
     apply_genome_selection(args, explicit)
 
@@ -607,7 +657,7 @@ def test_a_read_only_genome_folder_still_resolves(library):
 def test_health_vcf_commands_keep_explicit_vcf_override(library, argv, genome_files):
     genome = _genome(library, "ken", *genome_files)
 
-    args, explicit = parse_args(*build_parser(), argv)
+    args, explicit = parse_args(*_cached_parser(), argv)
     apply_genome_selection(args, explicit)
     assert args.input is None
     assert args.vcf_input == "sample.vcf"
@@ -641,7 +691,7 @@ def test_health_vcf_commands_keep_explicit_input_override_on_vcf_only_genome(
     genome = _genome(library, "ken", "a.vcf.gz", "b.vcf.gz")
     settings["default_input_vcf"] = str(genome / "a.vcf.gz")
 
-    args, explicit = parse_args(*build_parser(), argv)
+    args, explicit = parse_args(*_cached_parser(), argv)
     apply_genome_selection(args, explicit)
     resolve_vcf_input(args)
 
@@ -677,7 +727,7 @@ def test_multi_input_commands_skip_genome_alignment_resolution(
 ):
     genome = _genome(library, "ken", *genome_files)
 
-    args, explicit = parse_args(*build_parser(), argv)
+    args, explicit = parse_args(*_cached_parser(), argv)
     apply_genome_selection(args, explicit)
 
     assert args.inputs == expected_inputs
@@ -697,7 +747,7 @@ def test_reads_archive_skips_genome_alignment_resolution(library, genome_files):
     genome = _genome(library, "ken", *genome_files)
 
     args, explicit = parse_args(
-        *build_parser(),
+        *_cached_parser(),
         [
             "reads",
             "archive",
@@ -717,13 +767,63 @@ def test_reads_archive_skips_genome_alignment_resolution(library, genome_files):
     assert args.genome_dir == str(genome)
 
 
+class _HeaderOnlyBytesResource:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read_bytes(self) -> bytes:
+        return self._payload
+
+
+class _HeaderOnlyFilesRoot:
+    def __init__(self, real_root: Any, target: str, payload: bytes) -> None:
+        self._real_root = real_root
+        self._target = target
+        self._payload = payload
+
+    def joinpath(self, *descendants: str) -> Any:
+        if len(descendants) == 1 and descendants[0] == self._target:
+            return _HeaderOnlyBytesResource(self._payload)
+        return self._real_root.joinpath(*descendants)
+
+
+_ORIG_LOAD_ANNOTATIONS = panel.load_annotations.__wrapped__
+
+
+def _load_contig_header_annotations(build: str) -> panel.Annotations:
+    """Invoke the real production ``panel.load_annotations`` parser on the
+    shipped table's contig/header lines (``GENE1`` is synthetic in ``exons.tsv``)."""
+    target = f"assets/panel/genes_{build}.tsv.gz"
+    real_files = resources.files
+    real_root = real_files("wgsextract_cli")
+    raw = gzip.decompress(real_root.joinpath(target).read_bytes())
+    filtered = b"".join(
+        line
+        for line in raw.splitlines(keepends=True)
+        if line.startswith((b"#", b"chrom\t"))
+    )
+    payload = gzip.compress(filtered, compresslevel=1)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            panel.resources,
+            "files",
+            lambda pkg: (
+                _HeaderOnlyFilesRoot(real_root, target, payload)
+                if pkg == "wgsextract_cli"
+                else real_files(pkg)
+            ),
+        )
+        return _ORIG_LOAD_ANNOTATIONS(build)
+
+
 @needs_htslib
 def test_health_callability_dispatches_explicit_vcf_on_vcf_only_genome(
-    tmp_path, capsys
+    tmp_path, capsys, monkeypatch, _htslib_templates
 ):
+    monkeypatch.setattr(panel, "load_annotations", _load_contig_header_annotations)
     genome = tmp_path / "genomes" / "ken"
     genome.mkdir(parents=True)
-    _indexed_vcf(genome / "ken.vcf", 10)
+    _copy_indexed_vcf(_htslib_templates, 10, genome / "ken.vcf")
     explicit_gvcf = tmp_path / "sample.g.vcf"
     explicit_gvcf.write_text(
         "##fileformat=VCFv4.2\n"
