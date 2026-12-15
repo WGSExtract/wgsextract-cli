@@ -89,10 +89,10 @@ func TestExtractLogErrorSummaryScrubsPrivatePathsAndSecrets(t *testing.T) {
 			forbidAll: []string{"example", "Case Files", "sample.bam", "server", "out.cram"},
 		},
 		{
-			name:      "complete URL and short Authorization Bearer redacted",
-			line:      "RuntimeError: request failed Authorization: Bearer abc123 API_TOKEN=secret123 https://user:pass@host/path?token=1",
-			wantHas:   "RuntimeError: request failed [redacted] API_TOKEN=[redacted] [url]",
-			forbidAll: []string{"abc123", "secret123", "user", "pass", "host/path", "token=1"},
+			name:      "complete URL including comma in userinfo and short Authorization Bearer redacted",
+			line:      "RuntimeError: request failed Authorization: Bearer abc123 API_TOKEN=secret123 https://user:pass@host/path?token=1 https://alice:p,ss@example.test/report",
+			wantHas:   "RuntimeError: request failed [redacted] API_TOKEN=[redacted] [url] [url]",
+			forbidAll: []string{"abc123", "secret123", "user", "pass", "host/path", "token=1", "alice", "p,ss", "example.test", "/report"},
 		},
 		{
 			name:      "CSI colon-form and OSC ANSI escapes stripped",
@@ -195,7 +195,7 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 				case "info/silent-crash":
 					return 1, ""
 				case "info/secret-crash":
-					fmt.Fprintln(stderr, "PermissionError: '/data/Case Files/sample.bam' Authorization: Bearer abc123 https://user:pass@host/path?token=1")
+					fmt.Fprintln(stderr, "PermissionError: '/data/Case Files/sample.bam' Authorization: Bearer abc123 https://alice:p,ss@example.test/report")
 					return 1, ""
 				case "info/raw-env-crash":
 					fmt.Fprintln(stderr, "API_TOKEN=secret123")
@@ -236,7 +236,8 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 		t.Fatalf("enriched error = %+v, want %q", rec.Error, wantSubstr)
 	}
 
-	// 2. Quoted path with spaces, short Authorization Bearer, and full URL are scrubbed before persisting JobError.Message.
+	// 2. Quoted path with spaces, short Authorization Bearer, and full URL with comma userinfo are scrubbed
+	// in both the in-memory snapshot and the persisted history record on disk.
 	snapSecret, err := mgr.Submit(SubmitRequest{Op: "info/secret-crash", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit secret-crash: %v", err)
@@ -245,14 +246,22 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait secret-crash: %v", err)
 	}
-	secretMsg := secretSnap.Record().Error.Message
-	for _, forbidden := range []string{"/data", "Case Files", "sample.bam", "abc123", "user", "pass", "host/path", "token=1"} {
-		if strings.Contains(secretMsg, forbidden) {
-			t.Fatalf("JobError.Message leaked %q: %q", forbidden, secretMsg)
-		}
+	persisted, err := mgr.history.Get(snapSecret.ID())
+	if err != nil || persisted == nil || persisted.Error == nil {
+		t.Fatalf("mgr.history.Get(%s) = (%+v, %v), want persisted error", snapSecret.ID(), persisted, err)
 	}
-	if !strings.Contains(secretMsg, "PermissionError: '[path]' [redacted] [url]") {
-		t.Fatalf("expected scrubbed PermissionError summary, got %q", secretMsg)
+	for label, msg := range map[string]string{
+		"snapshot":  secretSnap.Record().Error.Message,
+		"persisted": persisted.Error.Message,
+	} {
+		for _, forbidden := range []string{"/data", "Case Files", "sample.bam", "abc123", "alice", "p,ss", "example.test", "/report"} {
+			if strings.Contains(msg, forbidden) {
+				t.Fatalf("%s JobError.Message leaked %q: %q", label, forbidden, msg)
+			}
+		}
+		if !strings.Contains(msg, "PermissionError: '[path]' [redacted] [url]") {
+			t.Fatalf("%s expected scrubbed PermissionError summary, got %q", label, msg)
+		}
 	}
 
 	// 3. Raw non-exception secret line is NOT promoted at all.

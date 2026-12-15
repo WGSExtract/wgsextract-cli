@@ -27,8 +27,8 @@ var (
 	recognizedErrLine = regexp.MustCompile(
 		`^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning|Failure)\s*:|(?i:fatal|error|panic|segmentation fault|bus error|killed|out of memory|cannot execute|exec format error|no such file or directory|permission denied|abort(?:ed)?|illegal instruction|stack overflow)\b)`,
 	)
-	urlPattern               = regexp.MustCompile(`(?i)\b(?:https?|ftps?|s3|gs)://[^\s'"\)\],;]+`)
-	fileURIPattern           = regexp.MustCompile(`(?i)\bfile://[^\s'"\)\],;]+`)
+	urlPattern               = regexp.MustCompile(`(?i)\b(?:https?|ftps?|s3|gs)://[^\s'"<>()]+`)
+	fileURIPattern           = regexp.MustCompile(`(?i)\bfile://[^\s'"<>()]+`)
 	authHeaderPattern        = regexp.MustCompile(`(?i)\b(?:authorization\s*[:=]\s*)?(?:bearer|basic|token)\s+(?:'[^']*'|"[^"]*"|\S+)`)
 	secretAssignPattern      = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|auth(?:orization)?|cookie|credential|session)[A-Za-z0-9_.-]*)\s*([=:])\s*(?:'[^']*'|"[^"]*"|[^\s,;'"\)\]]+)`)
 	singleQuotedPathPattern  = regexp.MustCompile(`'(?:/[^']+|[A-Za-z]:[\\/][^']+|\\\\[^']+|~/[^']*)'`)

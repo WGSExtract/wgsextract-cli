@@ -60,14 +60,10 @@ def _run_worker_subprocess(
     assert proc.stdin is not None
     assert proc.stdout is not None
     assert proc.stderr is not None
-    if cancel_after_request:
-        payload = json.dumps(request) + "\ncancel\n"
-        stdout, stderr = proc.communicate(input=payload, timeout=30)
-        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
-        return proc.returncode, events, stderr
 
-    # Keep stdin open until the result line arrives (matching wgsextractd) while
-    # enforcing a hard 30s deadline across both pipe reads and process exit.
+    # Keep stdin open until the result line arrives (matching wgsextractd so a
+    # cancel test proves the `cancel` command—not stdin EOF—triggered cancel),
+    # while bounding pipe reads and exit with a hard 30s deadline.
     timed_out = threading.Event()
 
     def _kill_stalled() -> None:
@@ -78,7 +74,10 @@ def _run_worker_subprocess(
     watchdog = threading.Timer(30.0, _kill_stalled)
     watchdog.start()
     try:
-        proc.stdin.write(json.dumps(request) + "\n")
+        payload = json.dumps(request) + "\n"
+        if cancel_after_request:
+            payload += "cancel\n"
+        proc.stdin.write(payload)
         proc.stdin.flush()
         stdout_lines: list[str] = []
         for line in proc.stdout:
