@@ -2,13 +2,14 @@
 
 import argparse
 import random
+import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
@@ -16,6 +17,10 @@ from tests.htslib_helpers import (
     t2t_stand_in,
     write_fasta,
 )
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands.vcf import filter_trio
 from wgsextract_cli.commands.vcf.trio_alignments import (
     is_alignment,
@@ -26,6 +31,46 @@ from wgsextract_cli.commands.vcf.trio_alignments import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+
+
+def _bgzip_index(plain: Path) -> str:
+    if _pysam is not None:
+        dest = Path(f"{plain}.gz")
+        _pysam.tabix_compress(str(plain), str(dest), force=True)
+        _pysam.tabix_index(str(dest), preset="vcf", force=True)
+        return str(dest)
+    return bgzip_index(plain)
+
+
+def _write_bam(lines: list[str], bam_path: Path, *, index: bool = True) -> str:
+    if _pysam is not None:
+        header_lines = [line for line in lines if line.startswith("@")]
+        body_lines = [line for line in lines if not line.startswith("@")]
+        header = _pysam.AlignmentHeader.from_text("\n".join(header_lines) + "\n")
+        with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
+            for line in body_lines:
+                out.write(_pysam.AlignedSegment.fromstring(line, out.header))
+        if index:
+            _pysam.index(str(bam_path))
+        return str(bam_path)
+    return sam_to_bam(lines, bam_path)
+
+
+def _copy_dir_files(src_dir: Path, dst_dir: Path, names: tuple[str, ...]) -> None:
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copy2(src_dir / name, dst_dir / name)
+
 
 # id, ALT, then proband / mother / father as GT:DP:AD. Haploid genotypes are a
 # son's and his father's chrX outside the PARs.
@@ -73,7 +118,24 @@ def _joint_vcf(tmp_path: Path) -> str:
         "PROBAND\tMOTHER\tFATHER\n" + "".join(rows),
         encoding="utf-8",
     )
-    return split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
+    return split_multiallelic(_bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
+
+
+@pytest.fixture(scope="module")
+def _cached_joint_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def build(root: Path) -> None:
+        with pytest.MonkeyPatch.context() as mp:
+            install_tool_version_cache(mp)
+            _joint_vcf(root)
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "trio-alignments"),
+        b"joint-vcf-v1",
+        source_files=(_THIS_FILE,),
+        tools=("bcftools", "tabix"),
+        names=("split.vcf.gz", "split.vcf.gz.tbi"),
+        build=build,
+    )
 
 
 @needs_htslib
@@ -86,8 +148,9 @@ def _joint_vcf(tmp_path: Path) -> str:
         ("comphet", ["comphet", "two_alleles", "two_alleles"]),
     ],
 )
-def test_joint_filters_need_real_evidence(tmp_path, mode, expected):
-    split = _joint_vcf(tmp_path)
+def test_joint_filters_need_real_evidence(tmp_path, _cached_joint_vcf, mode, expected):
+    _copy_dir_files(_cached_joint_vcf, tmp_path, ("split.vcf.gz", "split.vcf.gz.tbi"))
+    split = str(tmp_path / "split.vcf.gz")
     kept = subprocess.run(
         [get_tool_path("bcftools"), "query", "-i", joint_filter(mode, 15, vcf=split)]
         + ["-f", "%ID\n", split],
@@ -99,38 +162,75 @@ def test_joint_filters_need_real_evidence(tmp_path, mode, expected):
     assert kept == expected
 
 
-def _alignment(tmp_path: Path, name: str, ref_seq: str, alt_reads: int) -> str:
-    """40 reads over position 1,000 of chr20, alt_reads of them with C there.
-    Every file says SM:WGSE, as WGS Extract v4 wrote."""
-    lines = [
-        f"@SQ\tSN:chr20\tLN:{len(ref_seq)}",
-        "@RG\tID:1\tSM:WGSE\tLB:lb\tPL:ILLUMINA",
-    ]
+def _alignment_reads(ref_seq: str, alt_reads: int) -> list[str]:
+    reads = []
     for i in range(40):
         start = 950 + i  # 1-based; each read covers 1,000
         seq = list(ref_seq[start - 1 : start - 1 + 100])
         if i < alt_reads:
             seq[1000 - start] = "C"
-        lines.append(
+        reads.append(
             f"r{i}\t0\tchr20\t{start}\t60\t100M\t*\t0\t0\t{''.join(seq)}\t{'I' * 100}"
             "\tRG:Z:1"
         )
-    return sam_to_bam(lines, tmp_path / f"{name}.bam")
+    return reads
+
+
+def _alignment(tmp_path: Path, name: str, ref_seq: str, alt_reads: int) -> str:
+    """40 reads over position 1,000 of chr20, alt_reads of them with C there.
+    Every file says SM:WGSE, as WGS Extract v4 wrote."""
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        f"@SQ\tSN:chr20\tLN:{len(ref_seq)}",
+        "@RG\tID:1\tSM:WGSE\tLB:lb\tPL:ILLUMINA",
+        *_alignment_reads(ref_seq, alt_reads),
+    ]
+    return _write_bam(lines, tmp_path / f"{name}.bam")
+
+
+_JOINT_CALLING_FILES = (
+    "ref.fa",
+    "ref.fa.fai",
+    "child.bam",
+    "child.bam.bai",
+    "mother.bam",
+    "mother.bam.bai",
+    "father.bam",
+    "father.bam.bai",
+)
+
+
+@pytest.fixture(scope="module")
+def _cached_joint_calling_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def build(root: Path) -> None:
+        rng = random.Random(20)
+        ref_seq = "".join(rng.choice("ACGT") for _ in range(2000))
+        ref_seq = ref_seq[:999] + "A" + ref_seq[1000:]  # position 1,000 is A
+        write_fasta(root / "ref.fa", {"chr20": ref_seq})
+        _alignment(root, "child", ref_seq, alt_reads=20)
+        _alignment(root, "mother", ref_seq, alt_reads=0)
+        _alignment(root, "father", ref_seq, alt_reads=0)
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "trio-alignments"),
+        b"joint-calling-inputs-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=_JOINT_CALLING_FILES,
+        build=build,
+    )
 
 
 @needs_htslib
 @pytest.mark.parametrize("folder", ["plain", "with space"])
-def test_joint_calling_names_each_file_and_finds_the_de_novo(tmp_path, folder):
+def test_joint_calling_names_each_file_and_finds_the_de_novo(
+    tmp_path, _cached_joint_calling_inputs, folder
+):
     tmp_path = tmp_path / folder
-    tmp_path.mkdir()
-    rng = random.Random(20)
-    ref_seq = "".join(rng.choice("ACGT") for _ in range(2000))
-    ref_seq = ref_seq[:999] + "A" + ref_seq[1000:]  # position 1,000 is A
-    ref = write_fasta(tmp_path / "ref.fa", {"chr20": ref_seq})
+    _copy_dir_files(_cached_joint_calling_inputs, tmp_path, _JOINT_CALLING_FILES)
+    ref = tmp_path / "ref.fa"
     alignments = [
-        _alignment(tmp_path, "child", ref_seq, alt_reads=20),
-        _alignment(tmp_path, "mother", ref_seq, alt_reads=0),
-        _alignment(tmp_path, "father", ref_seq, alt_reads=0),
+        str(tmp_path / f"{name}.bam") for name in ("child", "mother", "father")
     ]
     out = joint_trio_vcf(
         alignments,
@@ -142,21 +242,39 @@ def test_joint_calling_names_each_file_and_finds_the_de_novo(tmp_path, folder):
         1,
     )
     bcftools = get_tool_path("bcftools")
-    samples = subprocess.run(
-        [bcftools, "query", "-l", out],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split()
+    if _pysam is not None:
+        with _pysam.VariantFile(out) as vf:
+            samples = list(vf.header.samples)
+            call_rows = []
+            for rec in vf:
+                alts = ",".join(rec.alts) if rec.alts else "."
+                gts = []
+                for sample in rec.samples.values():
+                    alleles = sample.get("GT")
+                    sep = "|" if sample.phased else "/"
+                    gts.append(
+                        sep.join("." if a is None else str(a) for a in alleles)
+                        if alleles
+                        else "."
+                    )
+                call_rows.append(f"{rec.pos} {alts} {' '.join(gts)}")
+            calls = "\n".join(call_rows)
+    else:
+        samples = subprocess.run(
+            [bcftools, "query", "-l", out],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.split()
+        calls = subprocess.run(
+            [bcftools, "query", "-f", "%POS %ALT [%GT ]\n", out],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.strip()
     assert samples == ["PROBAND", "MOTHER", "FATHER"]
-    calls = subprocess.run(
-        [bcftools, "query", "-f", "%POS %ALT [%GT ]\n", out],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.strip()
     assert calls == "1000 C 0/1 0/0 0/0"
     denovo = subprocess.run(
         [bcftools, "query", "-i", joint_filter("denovo", 15), "-f", "%POS\n", out],
@@ -200,18 +318,16 @@ def test_isolated_denovo_drops_clusters(tmp_path):
     )
     out = tmp_path / "isolated.vcf.gz"
     # 50,000-50,800 is a chain of candidates 400 bp apart: all clustered.
-    assert write_isolated_denovo(bgzip_index(plain), str(out)) == (3, 6)
-    kept = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", "%POS\n", str(out)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split()
-    assert kept == ["1000", "200000", "900000"]
+    assert write_isolated_denovo(_bgzip_index(plain), str(out)) == (3, 6)
+    assert _positions(out) == ["1000", "200000", "900000"]
 
 
 def _header_bam(path: Path, contigs: dict[str, int]) -> str:
+    if _pysam is not None:
+        header = {"SQ": [{"SN": n, "LN": ln} for n, ln in contigs.items()]}
+        with _pysam.AlignmentFile(str(path), "wb", header=header):
+            pass
+        return str(path)
     sam = path.with_suffix(".sam")
     sam.write_text(
         "".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in contigs.items()),
@@ -311,19 +427,15 @@ def _sexed_trio(tmp_path: Path, proband_y_reads: int) -> tuple[str, list[str]]:
         tmp_path / "ref.fa",
         {"chr20": chr20, **{f"chr{n}": seq for n, seq in contig_sequences.items()}},
     )
+    header = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        f"@SQ\tSN:chr20\tLN:{len(chr20)}",
+        *(f"@SQ\tSN:chr{c}\tLN:2000" for c in "7XY"),
+        "@RG\tID:1\tSM:WGSE\tLB:lb\tPL:ILLUMINA",
+    ]
     bams = []
     for name in ("child", "mother", "father"):
-        bam = _alignment(tmp_path, name, chr20, alt_reads=20 if name == "child" else 0)
-        lines = subprocess.run(
-            [get_tool_path("samtools"), "view", "-h", bam],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.splitlines()
-        header = [line for line in lines if line.startswith("@")]
-        header[1:1] = [f"@SQ\tSN:chr{c}\tLN:2000" for c in "7XY"]
-        reads = [line for line in lines if not line.startswith("@")]
+        reads = _alignment_reads(chr20, alt_reads=20 if name == "child" else 0)
         y_reads = proband_y_reads if name == "child" else 0
         x_reads = 10 if y_reads else 20
         for contig, count in (("7", 20), ("X", x_reads), ("Y", y_reads)):
@@ -332,8 +444,60 @@ def _sexed_trio(tmp_path: Path, proband_y_reads: int) -> tuple[str, list[str]]:
                 f"{contig_sequences[contig][100 + i : 200 + i]}\t{'I' * 100}\tRG:Z:1"
                 for i in range(count)
             ]
-        bams.append(sam_to_bam(header + reads, Path(bam)))
+        bams.append(_write_bam(header + reads, tmp_path / f"{name}.bam"))
     return str(ref), bams
+
+
+_SEXED_TRIO_BAM_FILES = _JOINT_CALLING_FILES
+_SEXED_TRIO_CRAM_FILES = (
+    "ref.fa",
+    "ref.fa.fai",
+    "child.cram",
+    "child.cram.crai",
+    "mother.cram",
+    "mother.cram.crai",
+    "father.cram",
+    "father.cram.crai",
+)
+
+
+@pytest.fixture(scope="module")
+def _cached_sexed_trio(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "trio-alignments")
+    entries: dict[tuple[int, bool], Path] = {}
+
+    def copy_to(
+        dst: Path, proband_y_reads: int, *, cram: bool = False
+    ) -> tuple[str, list[str]]:
+        key = (proband_y_reads, cram)
+        files = _SEXED_TRIO_CRAM_FILES if cram else _SEXED_TRIO_BAM_FILES
+        if key not in entries:
+
+            def build(root: Path) -> None:
+                ref, bams = _sexed_trio(root, proband_y_reads=proband_y_reads)
+                if cram:
+                    for bam in bams:
+                        output = str(Path(bam).with_suffix(".cram"))
+                        run_command(
+                            ["samtools", "view", "-C", "-T", ref, "-o", output, bam]
+                        )
+                        run_command(["samtools", "index", output])
+
+            entries[key] = atomic_fixture_cache(
+                cache_root,
+                f"sexed-trio-v1:{proband_y_reads}:{int(cram)}".encode(),
+                source_files=(_THIS_FILE,),
+                tools=("samtools",),
+                names=files,
+                build=build,
+            )
+        _copy_dir_files(entries[key], dst, files)
+        ext = "cram" if cram else "bam"
+        return str(dst / "ref.fa"), [
+            str(dst / f"{name}.{ext}") for name in ("child", "mother", "father")
+        ]
+
+    return copy_to
 
 
 class _Hg38Library:
@@ -348,6 +512,9 @@ class _Hg38Library:
 
 
 def _positions(vcf: Path) -> list[str]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            return [str(rec.pos) for rec in vf]
     return subprocess.run(
         [get_tool_path("bcftools"), "query", "-f", "%POS\n", str(vcf)],
         capture_output=True,
@@ -364,17 +531,11 @@ def _positions(vcf: Path) -> list[str]:
     ids=["proband-bam", "input-bam", "input-cram"],
 )
 def test_trio_from_alignments_declared_sex_and_isolates_the_de_novo(
-    tmp_path, input_option, cram
+    tmp_path, _cached_sexed_trio, input_option, cram
 ):
-    ref, (child, mother, father) = _sexed_trio(tmp_path, proband_y_reads=20)
-    if cram:
-        converted = []
-        for bam in (child, mother, father):
-            output = str(Path(bam).with_suffix(".cram"))
-            run_command(["samtools", "view", "-C", "-T", ref, "-o", output, bam])
-            run_command(["samtools", "index", output])
-            converted.append(output)
-        child, mother, father = converted
+    ref, (child, mother, father) = _cached_sexed_trio(
+        tmp_path, proband_y_reads=20, cram=cram
+    )
     out = tmp_path / "out"
     with (
         patch.object(filter_trio, "ReferenceLibrary", _Hg38Library),
@@ -382,7 +543,7 @@ def test_trio_from_alignments_declared_sex_and_isolates_the_de_novo(
             filter_trio, "joint_trio_vcf", wraps=filter_trio.joint_trio_vcf
         ) as joint,
     ):
-        run_wgsextract(
+        fast_run_wgsextract(
             "vcf", "trio", input_option, child, "--mother", mother, "--father",
             father, "--ref", ref, "--region", "chr20", "--mode", "all",
             "--threads", "1", "--outdir", str(out), "--proband-sex", "male",
@@ -399,9 +560,9 @@ def test_trio_from_alignments_declared_sex_and_isolates_the_de_novo(
 
 
 @needs_htslib
-def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
+def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path, _cached_sexed_trio):
     # chrX reads as deep as chr7's (two X copies) and no chrY ones: a girl.
-    ref, (child, mother, father) = _sexed_trio(tmp_path, proband_y_reads=0)
+    ref, (child, mother, father) = _cached_sexed_trio(tmp_path, proband_y_reads=0)
     out = tmp_path / "out"
     argv = [
         "vcf", "trio", "--proband", child, "--mother", mother, "--father", father,
@@ -409,7 +570,7 @@ def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
     ]  # fmt: skip
     # The bare FASTA's build is unknown, so its chrX ploidy is too.
     with pytest.raises(WGSExtractError, match="reference build: unknown"):
-        run_wgsextract(*argv)
+        fast_run_wgsextract(*argv)
 
     ploidy_txt = tmp_path / "ploidy.txt"
     ploidy_txt.write_text("chrX 1 2000 M 1\n* * * M 2\n* * * F 2\n", encoding="utf-8")
@@ -423,7 +584,7 @@ def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
             filter_trio, "joint_trio_vcf", wraps=filter_trio.joint_trio_vcf
         ) as joint,
     ):
-        run_wgsextract(*argv)
+        fast_run_wgsextract(*argv)
     assert joint.call_args.args[1] == ["F", "F", "M"]
     assert joint.call_args.args[3] == ["--ploidy-file", str(ploidy_txt)]
     assert _positions(out / "trio_denovo.vcf.gz") == ["1000"]
@@ -432,7 +593,7 @@ def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
         patch.object(filter_trio, "ReferenceLibrary", _Hg38Library),
         pytest.raises(WGSExtractError, match="pass --proband-sex"),
     ):
-        run_wgsextract(*argv, "--region", "chrX")
+        fast_run_wgsextract(*argv, "--region", "chrX")
     with (
         patch.object(filter_trio, "ReferenceLibrary", _Hg38Library),
         patch.object(
@@ -440,7 +601,7 @@ def test_trio_from_alignments_needs_a_sex_and_a_ploidy(tmp_path):
         ) as joint,
         pytest.raises(WGSExtractError, match="has no variants"),
     ):
-        run_wgsextract(*argv, "--region", "chrX", "--proband-sex", "male")
+        fast_run_wgsextract(*argv, "--region", "chrX", "--proband-sex", "male")
     assert joint.call_args.args[1] == ["M", "F", "M"]
 
 
@@ -452,7 +613,7 @@ def test_1334_t2t_trio_is_refused_not_called_with_grch38_ploidy(tmp_path):
     out = tmp_path / "out"
 
     with pytest.raises(WGSExtractError, match="reference build: t2t") as refused:
-        run_wgsextract(
+        fast_run_wgsextract(
             "vcf", "trio", "--proband", child, "--mother", mother,
             "--father", father, "--ref", ref, "--outdir", str(out),
         )  # fmt: skip
@@ -462,12 +623,14 @@ def test_1334_t2t_trio_is_refused_not_called_with_grch38_ploidy(tmp_path):
 
 
 @needs_htslib
-def test_trio_from_alignments_without_candidates_writes_empty_outputs(tmp_path):
-    ref, (child, mother, father) = _sexed_trio(tmp_path, proband_y_reads=20)
+def test_trio_from_alignments_without_candidates_writes_empty_outputs(
+    tmp_path, _cached_sexed_trio
+):
+    ref, (child, mother, father) = _cached_sexed_trio(tmp_path, proband_y_reads=20)
     out = tmp_path / "out"
     with patch.object(filter_trio, "ReferenceLibrary", _Hg38Library):
         # 40 reads each can't meet a 50-read minimum.
-        run_wgsextract(
+        fast_run_wgsextract(
             "vcf", "trio", "--proband", child, "--mother", mother, "--father",
             father, "--ref", ref, "--region", "chr20", "--threads", "1",
             "--min-depth", "50", "--outdir", str(out),
@@ -520,7 +683,7 @@ def test_2639_joint_filters_keep_paternal_hemizygous_x_linked_calls(tmp_path):
         ),
         encoding="utf-8",
     )
-    split = split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
+    split = split_multiallelic(_bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
     bcftools = get_tool_path("bcftools")
     for mode, expected in (
         ("denovo", ["son_dn"]),

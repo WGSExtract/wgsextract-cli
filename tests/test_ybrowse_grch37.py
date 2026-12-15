@@ -2,19 +2,43 @@
 
 import gzip
 import json
+import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.fake_sambamba import fake_sambamba
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_ybrowse import mini_snapshot
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core import ybrowse, ybrowse_grch37
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.y_liftover import YLiftOver
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+
+
+_A_CHUNK = b"A" * (1 << 20)
+_GRCH37_Y_PREFIX = bytearray(b"A" * 5100)
+_GRCH37_Y_PREFIX[120] = ord("T")
+_GRCH37_Y_PREFIX[130] = ord("C")
+_GRCH37_Y_PREFIX[149:160] = b"N" * 11
+_GRCH37_Y_PREFIX[5049] = ord("T")
+_GRCH37_Y_PREFIX_BYTES = bytes(_GRCH37_Y_PREFIX)
 
 Y38 = ybrowse.Y_LENGTH
 Y37 = ybrowse_grch37.Y_LENGTH
@@ -59,10 +83,161 @@ ROWS = [
 
 def grch37_y(path: Path, name: str) -> Path:
     """An all-A GRCh37-length chrY: 121 T, 131 C, 150-160 N (a masked PAR), 5050 T."""
-    bases = bytearray(b"A" * Y37)
-    bases[120], bases[130], bases[5049] = ord("T"), ord("C"), ord("T")
-    bases[149:160] = b"N" * 11
-    return write_fasta(path, {name: bases.decode()})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = f">{name}\n".encode("ascii")
+    remaining = Y37 - len(_GRCH37_Y_PREFIX_BYTES)
+    full_chunks, tail = divmod(remaining, len(_A_CHUNK))
+    with open(path, "wb") as stream:
+        stream.write(header)
+        stream.write(_GRCH37_Y_PREFIX_BYTES)
+        for _ in range(full_chunks):
+            stream.write(_A_CHUNK)
+        if tail:
+            stream.write(_A_CHUNK[:tail])
+        stream.write(b"\n")
+    Path(f"{path}.fai").write_text(
+        f"{name}\t{Y37}\t{len(header)}\t{Y37}\t{Y37 + 1}\n", encoding="ascii"
+    )
+    return path
+
+
+def _copy_tree(src_dir: Path, dst_dir: Path) -> None:
+    for src in src_dir.rglob("*"):
+        rel = src.relative_to(src_dir)
+        if rel.name == "complete":
+            continue
+        dst = dst_dir / rel
+        if src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def _write_y_bam(bam_path: Path, name: str) -> str:
+    if _pysam is not None:
+        header = {"SQ": [{"SN": name, "LN": Y37}]}
+        seq = "CAAAAAAAAATAAAAAAAAA"
+        quals = _pysam.qualitystring_to_array("I" * 20)
+        cigar = [(0, 20)]
+        with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
+            for i in range(30):
+                seg = _pysam.AlignedSegment(out.header)
+                seg.query_name = f"r{i}"
+                seg.flag = 16 if i % 2 else 0
+                seg.reference_id = 0
+                seg.reference_start = 110
+                seg.mapping_quality = 60
+                seg.cigartuples = cigar
+                seg.query_sequence = seq
+                seg.query_qualities = quals
+                out.write(seg)
+        _pysam.index(str(bam_path))
+        return str(bam_path)
+    lines = [f"@SQ\tSN:{name}\tLN:{Y37}"] + [
+        f"r{i}\t{16 if i % 2 else 0}\t{name}\t111\t60\t20M\t*\t0\t0"
+        "\tCAAAAAAAAATAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
+        for i in range(30)
+    ]
+    return sam_to_bam(lines, bam_path)
+
+
+def _read_vcf_records_and_header(output: Path) -> tuple[list[str], str]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(output)) as vf:
+            header = str(vf.header)
+            records: list[str] = []
+            for rec in vf:
+                alts = ",".join(rec.alts) if rec.alts else "."
+                hg = rec.info.get("HG")
+                hg_str = (
+                    ",".join(str(x) for x in hg)
+                    if isinstance(hg, tuple)
+                    else (str(hg) if hg is not None else ".")
+                )
+                isogg = rec.info.get("ISOGG")
+                isogg_str = (
+                    ",".join(str(x) for x in isogg)
+                    if isinstance(isogg, tuple)
+                    else (str(isogg) if isogg is not None else ".")
+                )
+                aa = rec.info.get("AA")
+                aa_str = (
+                    ",".join(str(x) for x in aa)
+                    if isinstance(aa, tuple)
+                    else (str(aa) if aa is not None else ".")
+                )
+                gts: list[str] = []
+                for sample in rec.samples.values():
+                    alleles = sample.get("GT")
+                    if not alleles:
+                        gts.append(".")
+                    else:
+                        sep = "|" if sample.phased else "/"
+                        gts.append(
+                            sep.join("." if a is None else str(a) for a in alleles)
+                        )
+                row = "\t".join(
+                    [
+                        str(rec.pos),
+                        rec.id or ".",
+                        rec.ref or ".",
+                        alts,
+                        hg_str,
+                        isogg_str,
+                        aa_str,
+                        *gts,
+                    ]
+                )
+                records.append(row)
+        return records, header
+    records = run_command(
+        [
+            "bcftools",
+            "query",
+            "-f",
+            "%POS\t%ID\t%REF\t%ALT\t%INFO/HG\t%INFO/ISOGG\t%INFO/AA[\t%GT]\n",
+            str(output),
+        ],
+        capture_output=True,
+    ).stdout.splitlines()
+    header = run_command(
+        ["bcftools", "view", "-h", str(output)], capture_output=True
+    ).stdout
+    return records, header
+
+
+@pytest.fixture(scope="module")
+def _cached_grch37_libraries(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Any:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "ybrowse-grch37")
+    entries: dict[str, Path] = {}
+
+    def get(contig: str) -> Path:
+        if contig not in entries:
+
+            def build(root: Path) -> None:
+                with pytest.MonkeyPatch.context() as mp:
+                    install_tool_version_cache(mp)
+                    library_with_grch37(root, contig)
+                    _write_y_bam(root / "sample.bam", contig)
+
+            entries[contig] = atomic_fixture_cache(
+                cache_root,
+                f"ybrowse-grch37-lib-v1:{contig}".encode(),
+                source_files=(_THIS_FILE,),
+                tools=("samtools", "bcftools", "tabix"),
+                names=(
+                    "library",
+                    "sample.bam",
+                    "sample.bam.bai",
+                ),
+                build=build,
+            )
+        return entries[contig]
+
+    return get
 
 
 def library_with_grch37(
@@ -74,7 +249,7 @@ def library_with_grch37(
     fasta = grch37_y(library / "genomes" / "b37.fa", name)
     chain = tmp_path / "test.chain"
     chain.write_text(CHAIN, encoding="utf-8")
-    run_wgsextract(
+    fast_run_wgsextract(
         "ref", "ybrowse", "--install", "--grch37",
         "--snapshot", str(mini_snapshot(tmp_path / "mini.vcf", ROWS)),
         "--chain", str(chain), "--ref", str(fasta if name_fasta else library),
@@ -135,7 +310,7 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
     wrong = tmp_path / "wrong.chain"
     wrong.write_text(CHAIN.replace(f"Y {Y37}", f"Y {Y37 + 1}"), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="not a chain between these builds"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "ref", "ybrowse", "--install", "--grch37", "--chain", str(wrong),
             "--ref", str(library),
         )  # fmt: skip
@@ -148,7 +323,7 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
     manifest_path.write_text(json.dumps(incomplete), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Invalid GRCh37 yBrowse resource"):
         ybrowse_grch37.installed_grch37(library)
-    run_wgsextract(
+    fast_run_wgsextract(
         "ref", "ybrowse", "--install", "--grch37",
         "--chain", str(tmp_path / "test.chain"), "--ref", str(library),
     )  # fmt: skip
@@ -176,23 +351,24 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
     ],
 )
 def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
-    tmp_path, monkeypatch, caplog, name, index_crash
+    tmp_path, monkeypatch, caplog, _cached_grch37_libraries, name, index_crash
 ):
-    library, reference = library_with_grch37(tmp_path, name)
+    cached = _cached_grch37_libraries(name)
+    library = tmp_path / "library"
+    _copy_tree(cached / "library", library)
+    reference = library / "genomes" / "b37.fa"
     monkeypatch.setitem(settings, "reference_library", str(library))
-    lines = [f"@SQ\tSN:{name}\tLN:{Y37}"] + [
-        f"r{i}\t{16 if i % 2 else 0}\t{name}\t111\t60\t20M\t*\t0\t0"
-        "\tCAAAAAAAAATAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
-        for i in range(30)
-    ]
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    bam_path = tmp_path / "sample.bam"
+    shutil.copy2(cached / "sample.bam", bam_path)
+    shutil.copy2(cached / "sample.bam.bai", tmp_path / "sample.bam.bai")
+    bam = str(bam_path)
     if index_crash:
         fake_sambamba(
             tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n",
             subcommand="index",
         )  # fmt: skip
     out = tmp_path / "output"
-    run_wgsextract(
+    fast_run_wgsextract(
         "call", "y", "--ybrowse", "--input", bam, "--ref", str(reference),
         "--outdir", str(out), "--threads", "2",
     )  # fmt: skip
@@ -204,20 +380,12 @@ def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
             == 1
         )
     output = out / "sample_Y_ybrowse.vcf.gz"
-    records = run_command(
-        ["bcftools", "query", "-f",
-         "%POS\t%ID\t%REF\t%ALT\t%INFO/HG\t%INFO/ISOGG\t%INFO/AA[\t%GT]\n",
-         str(output)],
-        capture_output=True,
-    ).stdout.splitlines()  # fmt: skip
+    records, header = _read_vcf_records_and_header(output)
     assert "111\tSYN_ALIAS;SYN_C\tA\tC\tR-C,R-C2\tR1\tA\t1" in records
     assert "121\tSYN_INV\tT\tA\tR-INV\t.\tA\t0" in records
     # No reads cover the reverse-strand marker: it stays uncalled.
     assert not any(r.startswith("5050\t") and not r.endswith("\t.") for r in records)
     assert {r.split("\t")[0] for r in records} <= {"111", "121", "5050"}
-    header = run_command(
-        ["bcftools", "view", "-h", str(output)], capture_output=True
-    ).stdout
     assert f'##copyright="{ybrowse.COPYRIGHT}"' in header
     assert '##ybrowse_liftover_chain="test.chain"' in header
     assert f"##ybrowse_scope={ybrowse_grch37.SCOPE};" in header
@@ -233,7 +401,9 @@ def test_issue_1186_missing_chain_needs_download_and_installs_nothing(tmp_path):
     with pytest.raises(
         WGSExtractError, match="GRCh38_to_GRCh37.chain.gz.*ref bootstrap"
     ):
-        run_wgsextract("ref", "ybrowse", "--install", "--grch37", "--ref", str(library))
+        fast_run_wgsextract(
+            "ref", "ybrowse", "--install", "--grch37", "--ref", str(library)
+        )
     assert (
         ybrowse_grch37.library_chain(library) == library / "GRCh38_to_GRCh37.chain.gz"
     )
