@@ -48,8 +48,6 @@ JS_TS_EXTS = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".svelte"}
 
 _GO_KILL_CALL = re.compile(r"\b(?:syscall|unix)\s*\.\s*Kill\s*\(")
 _JS_KILL_CALL = re.compile(r"\bprocess\s*\.\s*kill\s*\(")
-_PY_OS_TOKEN = re.compile(r"\bos\b")
-_PY_KILL_TOKEN = re.compile(r"\bkill(?:pg)?\b")
 _C_COMMENT_OR_STRING = re.compile(
     r"//[^\n]*|/\*[\s\S]*?(?:\*/|$)|\"(?:\\[\s\S]|[^\"\\])*\"?|'(?:\\[\s\S]|[^'\\])*'?|`[^`]*`?"
 )
@@ -369,8 +367,6 @@ def _scan_text(rel_path: str, text: str, ext: str) -> list[str]:
     if ext in PYTHON_EXTS:
         norm = text if text.isascii() else unicodedata.normalize("NFKC", text)
         if "kill" not in norm or "os" not in norm:
-            return []
-        if not (_PY_OS_TOKEN.search(norm) and _PY_KILL_TOKEN.search(norm)):
             return []
         allowed = _ALLOWED_PY_FUNCTIONS.get(rel_path, frozenset())
         return _scan_python_ast(

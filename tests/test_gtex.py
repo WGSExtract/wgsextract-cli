@@ -22,6 +22,7 @@ try:
 except ImportError:
     _pysam = None
 
+from tests.cli_helpers import run_cli
 from tests.fakes.in_process_cli import (
     install_in_process_cli_children,
     run_cli_in_process,
@@ -53,6 +54,7 @@ def _in_process_cli_children(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _reset_server(server: RangeServer, name: str, payload: bytes) -> None:
+    server.drain()
     server.files = {name: payload}
     server.etags = False
     server.requests.clear()
@@ -137,7 +139,9 @@ def _installed_gtex_template(tmp_path_factory, _gtex_bundle_server):
     with pytest.MonkeyPatch.context() as mp:
         mp.setitem(entry, "upstream_url", server.url_for(name))
         mp.setitem(entry, "sha256", digest)
-        api.ref.gtex(api.RefGtexParams(ref=template, download=True))
+        result = api.ref.gtex(api.RefGtexParams(ref=template, download=True))
+    (track,) = (file.path for file in result.outputs if file.role == "gtex_track")
+    assert Path(track) == gtex_data.path(str(template))
     _reset_server(server, name, payload)
     return template
 
@@ -833,8 +837,8 @@ def test_1662_ref_status_refuses_a_non_file_receipt(installed_gtex_library):
     receipt = Path(status.details["gtex"]["file"]).with_suffix(".sqlite.json")
     receipt.unlink()
     os.mkfifo(receipt)
-    rc, stdout, err = run_cli_in_process(
-        ["--json", "ref", "status", "--ref", str(library)]
+    rc, stdout, err = run_cli(
+        ["--json", "ref", "status", "--ref", str(library)], timeout=15
     )
     assert rc == 0, err
     assert not json.loads(stdout)["details"]["gtex"]["installed"]

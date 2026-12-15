@@ -117,7 +117,6 @@ def test_cli_api_server_output_location_contract(
                     tmp_path,
                     [lab, configured, requested],
                     mygenomes_root=library,
-                    in_process=choice == "read-only",
                 ) as client:
                     status, check = client.request(
                         "POST", "/estimate", {"op": "vcf/export", "params": params}
@@ -279,7 +278,7 @@ else:
 
 def test_comprehensive_estimate_accepts_a_primary_lab_vcf_without_outdir(tmp_path):
     source = write_build_vcf(tmp_path / "sample.vcf")
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, check = client.request(
             "POST",
             "/estimate",
@@ -332,7 +331,7 @@ def test_guided_fastq_export_refuses_symlinked_bare_output_file(tmp_path):
         "network": "off",
         "threads": 1,
     }
-    with scoped_config(config), _serve(tmp_path, [lab], in_process=True) as client:
+    with scoped_config(config), _serve(tmp_path, [lab]) as client:
         status, refused = client.request(
             "POST", "/ops/bam/unalign", admit_params, headers=admit_headers
         )
@@ -430,10 +429,7 @@ def test_guided_yfull_and_dfasta_isolate_per_run_directories(
     )
     expected_root = configured if choice == "settings" else lab / "WGSEv6"
     first_id, second_id = str(uuid4()), str(uuid4())
-    with (
-        scoped_config(config),
-        _serve(tmp_path, [lab, configured], in_process=True) as client,
-    ):
+    with scoped_config(config), _serve(tmp_path, [lab, configured]) as client:
         outdirs = []
         for job_id in (first_id, second_id):
             status, check = client.request(
@@ -475,9 +471,7 @@ def test_vcf_export_unallowed_lab_folder_names_overriding_vcf_folder(
     params = {"input": str(bam_a), "vcf_input": str(vcf_b)}
 
     with scoped_config(config):
-        with _serve(
-            tmp_path, [library, folder_a], mygenomes_root=library, in_process=True
-        ) as client:
+        with _serve(tmp_path, [library, folder_a], mygenomes_root=library) as client:
             est_status, check = client.request(
                 "POST", "/estimate", {"op": "vcf/export", "params": params}
             )
