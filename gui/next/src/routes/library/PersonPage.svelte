@@ -27,12 +27,14 @@
     isAlignment,
     isDfasta,
     isGeneratedFile,
+    isMicroarray,
     isVariant,
     toolFileHref,
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonCoverage from "./PersonCoverage.svelte";
   import PersonJobFailure from "./PersonJobFailure.svelte";
+  import PersonMicroarrayStats from "./PersonMicroarrayStats.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
@@ -205,6 +207,17 @@
     selectCoverage(file);
     coverageHeading?.focus({ preventScroll: true });
     coverageHeading?.scrollIntoView({ block: "start" });
+  }
+  const microarrayFiles = $derived(files.filter((file) => isMicroarray(file) && file.status !== "being_made"));
+  let microarraySelection = $state<{ person: string; file: string }>();
+  const usableMicroarrayFiles = $derived(microarrayFiles.filter((file) => file.status === "ready" && !fileIssue(file)));
+  const microarrayFile = $derived(
+    (microarraySelection?.person === person.id && microarrayFiles.find(({ id }) => id === microarraySelection?.file)) ||
+      usableMicroarrayFiles[0] ||
+      microarrayFiles[0]
+  );
+  function selectMicroarray(file: string) {
+    microarraySelection = { person: person.id, file };
   }
   const olderAlignments = $derived(
     sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
@@ -403,6 +416,20 @@
         {api}
         {onSubmitted}
         bind:heading={coverageHeading}
+      />
+    {/if}
+    {#if microarrayFile}
+      <PersonMicroarrayStats
+        {person}
+        files={microarrayFiles}
+        file={microarrayFile}
+        select={selectMicroarray}
+        {saved}
+        {jobs}
+        {installed}
+        {calc}
+        {api}
+        {onSubmitted}
       />
     {/if}
     <section class="person-section">

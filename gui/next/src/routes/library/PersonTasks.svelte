@@ -11,9 +11,9 @@
   import { healthTasks } from "../../tasks/health.svelte.ts";
   import { canStartTask, personTaskHref, topTasks } from "../../tasks/person.ts";
   import type { TaskDefinition } from "../../tasks/registry.ts";
-  import { tasksHref, toolTaskHref } from "../../tasks/routes.ts";
+  import { taskHref, tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
-  import { derivedFiles, fileIssue, isDfasta } from "./model.ts";
+  import { derivedFiles, fileIssue, isDfasta, isMicroarray } from "./model.ts";
 
   type Icon = WgseIconName | typeof ListChecks;
 
@@ -52,6 +52,7 @@
   );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
   const dfastaSources = $derived(sources.filter(isDfasta));
+  const microarraySources = $derived(sources.filter(isMicroarray));
   const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
   const exports = $derived(
     derivedFiles(person, inventory)
@@ -60,6 +61,9 @@
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length && !dfastaSources.length);
   const dfastaOnly = $derived(dfastaSources.length > 0 && !alignments.length && !calls.length);
+  const microarrayOnly = $derived(
+    microarraySources.length > 0 && !alignments.length && !calls.length && !dfastaSources.length
+  );
   const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? dfastaSources[0]).blocked);
   const ready = (task: TaskDefinition) => {
     if (task.id === "microarray" || task.id === "dfasta" || task.id === "yfull") {
@@ -117,14 +121,51 @@
         ? "Do with this VCF"
         : dfastaOnly
           ? message("next.personTasks.doWithDfasta")
-          : reads.length && !sources.length && !blockedAlignment
-            ? "What you can do"
-            : text.doWithGenome}
+          : microarrayOnly
+            ? message(
+                microarraySources.length > 1
+                  ? "next.personTasks.doWithMicroarrayPlural"
+                  : "next.personTasks.doWithMicroarray"
+              )
+            : reads.length && !sources.length && !blockedAlignment
+              ? "What you can do"
+              : text.doWithGenome}
     </h2>
   </div>
   <div class="sheet sheet-rows person-options">
     {#if exports}
       {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, "microarray")}
+    {/if}
+    {#if microarrayOnly}
+      {@const singleMicroarray = microarraySources.length === 1 ? microarraySources[0] : undefined}
+      {@render item(
+        toolTaskHref("chip-info", { person, file: singleMicroarray }),
+        message("next.personTasks.microarrayInfo"),
+        message("next.personTasks.microarrayInfoNote"),
+        "microarray"
+      )}
+      {@render item(
+        microarraySources.length >= 2
+          ? taskHref("raw-data", { tool: "compare-raw", person, sources: microarraySources.slice(0, 2) })
+          : toolTaskHref("compare-raw", { person, file: singleMicroarray }),
+        message("next.personTasks.microarrayCompare"),
+        message("next.personTasks.microarrayCompareNote"),
+        "microarray"
+      )}
+      {@render item(
+        toolTaskHref("liftover-raw", { person, file: singleMicroarray }),
+        message("next.personTasks.microarrayLiftover"),
+        message("next.personTasks.microarrayLiftoverNote"),
+        "reference-genome"
+      )}
+      {#if microarraySources.length >= 2}
+        {@render item(
+          toolTaskHref("merge-raw", { person }),
+          message("next.personTasks.microarrayMerge"),
+          message("next.personTasks.microarrayMergeNote"),
+          "microarray"
+        )}
+      {/if}
     {/if}
     {#if dfastaSources.length}
       {@const singleDfasta = dfastaSources.length === 1 ? dfastaSources[0] : undefined}

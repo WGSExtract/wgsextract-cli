@@ -1,0 +1,562 @@
+import assert from "node:assert/strict";
+import test, { after, before, describe } from "node:test";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const toniId = "e".repeat(32);
+const zip23Id = "1".repeat(64);
+const zipMhId = "2".repeat(64);
+const zip23Path = "/fixture/toni/23andme_v5.zip";
+const zipMhPath = "/fixture/toni/myheritage_v2.zip";
+
+let sharedUrl;
+let sharedBrowser;
+
+function jobPath(id) {
+  return `/next/jobs/${id.slice(0, 8)}`;
+}
+
+function decodeOrigin(header) {
+  assert.ok(header, "Expected X-WGSE-Origin header");
+  return JSON.parse(decodeURIComponent(header));
+}
+
+async function awaitClockedSequence(page, url, trigger, steps) {
+  const origin = new URL(url).origin;
+  let clockPaused = false;
+  let currentTime;
+  try {
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        currentTime = now + leadMs;
+        clockPaused = true;
+        await page.clock.pauseAt(currentTime);
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
+
+    const matchers = steps.map((step) => {
+      const matchRequest = step.matchRequest ?? (() => true);
+      const method = step.method ?? "GET";
+      return (request) => {
+        const target = new URL(request.url());
+        return (
+          target.origin === origin &&
+          target.pathname === step.pathname &&
+          request.method() === method &&
+          matchRequest(request)
+        );
+      };
+    });
+
+    let activeIndex = 0;
+    const matchedRequests = new Array(steps.length).fill(null);
+    const onRequest = (request) => {
+      if (activeIndex < steps.length && !matchedRequests[activeIndex] && matchers[activeIndex](request)) {
+        matchedRequests[activeIndex] = request;
+      }
+    };
+    page.on("request", onRequest);
+
+    try {
+      await trigger();
+      for (let i = 0; i < steps.length; i += 1) {
+        activeIndex = i;
+        const step = steps[i];
+        const maxBudgetMs = step.expectedMs + Math.min(1_000, step.expectedMs);
+        const tickMs = Math.min(250, Math.max(50, Math.floor(step.expectedMs / 2)));
+        await page.evaluate(
+          () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+        );
+        const deadlineTime = currentTime + maxBudgetMs;
+        while (!matchedRequests[i] && currentTime < deadlineTime) {
+          const advance = Math.min(tickMs, deadlineTime - currentTime);
+          await page.clock.fastForward(advance);
+          currentTime += advance;
+          await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+          if (matchedRequests[i]) break;
+        }
+        if (!matchedRequests[i]) {
+          const fallback = page.waitForRequest(matchers[i], { timeout: 150 });
+          void fallback.catch(() => undefined);
+          matchedRequests[i] = await fallback.catch(() => null);
+        }
+        assert.ok(matchedRequests[i], `Expected ${step.label} to start within ${maxBudgetMs}ms of fake time`);
+        activeIndex = i + 1;
+        const response = await matchedRequests[i].response();
+        assert.ok(response, `Expected response for ${step.label}`);
+        await response.finished();
+      }
+    } finally {
+      page.off("request", onRequest);
+    }
+
+    await page.clock.resume();
+    clockPaused = false;
+  } finally {
+    if (clockPaused) await page.clock.resume().catch(() => undefined);
+  }
+}
+
+async function withPersonPage({ people, getJobs, getSaved, onEstimate, onStart, remote = false }, fn) {
+  const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 } });
+  let page;
+  const teardownErrors = [];
+  let primaryError;
+  let hasPrimaryError = false;
+  let result;
+  try {
+    page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-person-microarray";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote,
+          network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+          values: { keep_awake: false },
+        },
+      })
+    );
+    await page.route(remote ? "**/api/next/library" : "**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { version: "v1", people: people(), unassigned: [], unlisted: [] } })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: getJobs() } }));
+    await page.route("**/v1/jobs?source=*", (route) => {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      const matches = getSaved().filter((item) => item.source === source);
+      return route.fulfill({ json: { jobs: matches.map(({ summary }) => summary) } });
+    });
+    await page.route(/\/v1\/jobs\/[^/?]+$/, (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+      const saved = getSaved().find((item) => item.summary.id === id);
+      if (saved) return route.fulfill({ json: { ...saved.summary, result: saved.result } });
+      const live = getJobs().find((job) => job.id === id);
+      if (live) return route.fulfill({ json: live });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Unknown job." } } });
+    });
+    await page.route(/\/v1\/jobs\/[^/?]+\/events$/, (route) =>
+      route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
+    );
+    await page.route("**/v1/estimate", async (route) => {
+      const body = route.request().postDataJSON();
+      const res = onEstimate ? await onEstimate(body, route.request()) : { ready: true, diagnostics: [] };
+      return route.fulfill({ status: res.status ?? 200, json: res.json ?? res });
+    });
+    await page.route(/\/v1\/ops\/.+$/, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const op = new URL(route.request().url()).pathname.replace(/^\/v1\/ops\//, "");
+      const body = route.request().postDataJSON();
+      const res = await onStart(op, body, route.request());
+      return route.fulfill({ status: res.status ?? 202, json: res.json ?? res });
+    });
+    result = await fn(page, sharedUrl);
+  } catch (error) {
+    primaryError = error;
+    hasPrimaryError = true;
+  } finally {
+    if (page && !page.isClosed()) {
+      try {
+        await page.close();
+      } catch (error) {
+        teardownErrors.push(error);
+      }
+    }
+    try {
+      await context.close();
+    } catch (error) {
+      teardownErrors.push(error);
+    }
+  }
+  if (hasPrimaryError) {
+    if (teardownErrors.length > 0) {
+      throw new globalThis.AggregateError(
+        [primaryError, ...teardownErrors],
+        "Person microarray stats page failed during teardown"
+      );
+    }
+    throw primaryError;
+  }
+  if (teardownErrors.length === 1) throw teardownErrors[0];
+  if (teardownErrors.length > 1) {
+    throw new globalThis.AggregateError(teardownErrors, "Person microarray stats teardown failed");
+  }
+  return result;
+}
+
+describe("person-microarray-stats", { concurrency: 2 }, () => {
+  const previewCleanups = [];
+  const browserCleanups = [];
+  const suiteAbort = new AbortController();
+  const previewScope = {
+    signal: suiteAbort.signal,
+    after(cleanup) {
+      previewCleanups.push(cleanup);
+    },
+  };
+  const browserScope = {
+    signal: suiteAbort.signal,
+    after(cleanup) {
+      browserCleanups.push(cleanup);
+    },
+  };
+
+  before(async (t) => {
+    const onAbort = () => suiteAbort.abort();
+    t.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const previewPromise = startPreview(previewScope);
+      const browserPromise = launchBrowser(browserScope);
+      void previewPromise.catch(() => suiteAbort.abort());
+      void browserPromise.catch(() => suiteAbort.abort());
+      const [previewResult, browserResult] = await Promise.allSettled([previewPromise, browserPromise]);
+      if (previewResult.status === "rejected" || browserResult.status === "rejected") {
+        const errors = [previewResult, browserResult]
+          .filter((result) => result.status === "rejected")
+          .map((result) => result.reason);
+        throw errors.length === 1
+          ? errors[0]
+          : new globalThis.AggregateError(errors, "Person microarray stats suite setup failed");
+      }
+      sharedUrl = previewResult.value;
+      sharedBrowser = browserResult.value;
+    } finally {
+      t.signal.removeEventListener("abort", onAbort);
+    }
+  });
+
+  after(async () => {
+    const errors = [];
+    for (const cleanup of [...previewCleanups.splice(0), ...browserCleanups.splice(0)].reverse()) {
+      try {
+        await cleanup();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    sharedUrl = undefined;
+    sharedBrowser = undefined;
+    suiteAbort.abort();
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new globalThis.AggregateError(errors, "Person microarray stats teardown failed");
+  });
+
+  test(
+    "#2731: microarray-only person sees file selector, one-click Microarray stats, inline summary, and sidebar links",
+    { timeout: 60_000 },
+    async () => {
+      let jobs = [];
+      let saved = [];
+      const started = [];
+
+      const people = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              location: zip23Path,
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+            {
+              id: zipMhId,
+              name: "myheritage_v2.zip",
+              location: zipMhPath,
+              kind: "RAW",
+              size_bytes: 8_200_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+          ],
+        },
+      ];
+
+      await withPersonPage(
+        {
+          people,
+          getJobs: () => jobs,
+          getSaved: () => saved,
+          onEstimate: () => ({
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          }),
+          onStart: (op, body, request) => {
+            const id = request.headers()["x-wgse-job-id"] || `chip-job-${started.length + 1}`;
+            started.push({ op, body, id, origin: decodeOrigin(request.headers()["x-wgse-origin"]) });
+            jobs = [
+              ...jobs,
+              {
+                id,
+                op,
+                status: "running",
+                created: "2026-12-13T10:00:00Z",
+                started: "2026-12-13T10:00:01Z",
+                inputs: { paths: [body.input] },
+                progress: { stage: "raw_info", fraction: 0.55, fraction_scope: "job" },
+              },
+            ];
+            return { status: 202, json: { id } };
+          },
+        },
+        async (page, url) => {
+          await page.clock.install();
+          await page.goto(`${url}/next/people/${slugFor(toniId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
+          const initialPath = new URL(page.url()).pathname;
+
+          // Sidebar gives microarray-only people a clear heading and microarray quick links.
+          await page.getByRole("heading", { level: 2, name: "Do with these microarray files", exact: true }).waitFor();
+          await page.getByRole("link", { name: "Inspect microarray file", exact: true }).waitFor();
+          await page.getByRole("link", { name: "Compare microarray files", exact: true }).waitFor();
+          await page.getByRole("link", { name: "Liftover microarray file", exact: true }).waitFor();
+          await page.getByRole("link", { name: "Merge microarray files", exact: true }).waitFor();
+
+          // Microarray stats card shows selector, primary one-click button, and Options… link.
+          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          const select = stats.getByLabel("Microarray file", { exact: true });
+          await select.waitFor();
+          await select.selectOption(zipMhId);
+
+          const calcBtn = stats.getByRole("button", { name: "Calculate microarray stats", exact: true });
+          const optionsLink = stats.getByRole("link", { name: "Options…", exact: true });
+          await calcBtn.waitFor();
+          assert.match(await optionsLink.getAttribute("href"), /\/next\/task\/raw-data\/.+\?tool=chip-info$/);
+
+          // Launch one-click info/chip with detailed: true.
+          await calcBtn.click();
+          assert.equal(new URL(page.url()).pathname, initialPath);
+          await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
+          assert.equal(await calcBtn.isDisabled(), true);
+
+          const chipStart = started.find((entry) => entry.op === "info/chip");
+          assert.ok(chipStart, "Expected info/chip POST");
+          assert.deepEqual(chipStart.body, { input: zipMhPath, detailed: true });
+          assert.deepEqual(chipStart.origin, { surface: "person", people: ["Toni Li"] });
+          assert.equal(
+            await stats.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
+            jobPath(chipStart.id)
+          );
+
+          await assertMainFits(page);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await assertMainFits(page);
+          await page.setViewportSize({ width: 1440, height: 900 });
+
+          // Complete job and verify inline summary + View report link appear automatically.
+          const chipResult = {
+            metrics: {
+              probes: 700000,
+              nocalls: 7000,
+              build: "hg19",
+              inferred_sex: "Female",
+              revision: "myheritage_v2",
+            },
+            details: {
+              vendor_version: "MyHeritage v2",
+              totals: { num_probes: 700000, nocalls: 7000 },
+            },
+            outputs: [{ path: "/fixture/toni/WGSEv6/myheritage_v2_raw_info.html", role: "raw_info_html" }],
+          };
+          saved = [
+            {
+              source: zipMhPath,
+              summary: {
+                id: chipStart.id,
+                op: "info/chip",
+                status: "succeeded",
+                finished: "2026-12-13T10:00:10Z",
+              },
+              result: chipResult,
+            },
+          ];
+          jobs = jobs.map((job) => ({
+            ...job,
+            status: "succeeded",
+            finished: "2026-12-13T10:00:10Z",
+            result: chipResult,
+          }));
+
+          await awaitClockedSequence(
+            page,
+            url,
+            () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus"))),
+            [
+              { pathname: "/api/next/jobs", expectedMs: 100, label: "focus jobs refresh" },
+              {
+                pathname: "/v1/jobs",
+                matchRequest: (request) => new URL(request.url()).searchParams.get("source") === zipMhPath,
+                expectedMs: 250,
+                label: "saved results refresh",
+              },
+            ]
+          );
+
+          await stats.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+          assert.equal(
+            await stats.getByRole("link", { name: "View report", exact: true }).getAttribute("href"),
+            jobPath(chipStart.id)
+          );
+          await stats.getByText("MyHeritage v2", { exact: true }).waitFor(); // locator-guard: dynamic — fixture chip label
+          await stats.getByText("700,000", { exact: true }).waitFor(); // locator-guard: dynamic — fixture marker count
+          await stats.getByText("99%", { exact: true }).waitFor(); // locator-guard: dynamic — fixture call rate
+          await stats.getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture inferred sex
+
+          // Switching back to the other file shows its independent Calculate button.
+          await select.selectOption(zip23Id);
+          await stats.getByRole("button", { name: "Calculate microarray stats", exact: true }).waitFor();
+          await assertMainFits(page);
+        }
+      );
+    }
+  );
+
+  test(
+    "#2731: cloud-evicted microarray file prompts OnlineOnlyDialog and retries with approval digest; remote mode stays read-only",
+    { timeout: 45_000 },
+    async () => {
+      const approvalDigest = "sha256:microarray-online-only-1";
+      let startApprovals = [];
+      let jobs = [];
+
+      const singlePerson = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              location: zip23Path,
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+          ],
+        },
+      ];
+
+      await withPersonPage(
+        {
+          people: singlePerson,
+          getJobs: () => jobs,
+          getSaved: () => [],
+          onEstimate: () => ({
+            ready: true,
+            diagnostics: [
+              {
+                code: "input_online_only",
+                severity: "warning",
+                path: zip23Path,
+                message: "23andme_v5.zip is stored online only.",
+              },
+            ],
+            online_only_digest: approvalDigest,
+            online_only_references: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          }),
+          onStart: (op, body, request) => {
+            const id = request.headers()["x-wgse-job-id"] || "chip-online-job";
+            const params = new URL(request.url()).searchParams;
+            startApprovals.push({
+              op,
+              body,
+              allowOnlineOnly: params.get("allow_online_only"),
+              digest: params.get("online_only_digest"),
+            });
+            jobs = [
+              {
+                id,
+                op,
+                status: "running",
+                created: "2026-12-13T10:00:00Z",
+                started: "2026-12-13T10:00:01Z",
+                inputs: { paths: [body.input] },
+              },
+            ];
+            return { status: 202, json: { id } };
+          },
+        },
+        async (page, url) => {
+          await page.goto(`${url}/next/people/${slugFor(toniId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          await stats.getByRole("button", { name: "Calculate microarray stats", exact: true }).click();
+          const downloadBtn = stats.getByRole("button", { name: "Download and continue", exact: true });
+          await downloadBtn.waitFor();
+          assert.equal(startApprovals.length, 0, "Must not start before online-only confirmation");
+
+          await downloadBtn.click();
+          const dialog = page.getByRole("dialog");
+          await dialog.waitFor();
+          await dialog.getByRole("button", { name: "Download and continue", exact: true }).click();
+          await stats.getByRole("link", { name: "View job", exact: true }).waitFor();
+          assert.equal(startApprovals.length, 1);
+          assert.equal(startApprovals[0].op, "info/chip");
+          assert.deepEqual(startApprovals[0].body, { input: zip23Path, detailed: true });
+          assert.equal(startApprovals[0].allowOnlineOnly, "1");
+          assert.equal(startApprovals[0].digest, approvalDigest);
+        }
+      );
+
+      // Remote read-only session hides launch button & Options… while preserving saved summary & report link.
+      const savedJob = {
+        id: "remotechip01",
+        op: "info/chip",
+        status: "succeeded",
+        created: "2026-12-13T09:00:00Z",
+        finished: "2026-12-13T09:00:05Z",
+        inputs: { paths: [zip23Path] },
+        result: {
+          metrics: { probes: 600000, nocalls: 12000, build: "hg19", inferred_sex: "Female" },
+          details: { vendor_version: "23andMe v5", totals: { num_probes: 600000, nocalls: 12000 } },
+          outputs: [{ path: "/fixture/toni/WGSEv6/23andme_v5_raw_info.html", role: "raw_info_html" }],
+        },
+      };
+      await withPersonPage(
+        {
+          remote: true,
+          people: singlePerson,
+          getJobs: () => [savedJob],
+          getSaved: () => [],
+          onStart: () => {
+            throw new Error("Remote mode must not start jobs");
+          },
+        },
+        async (page, url) => {
+          await page.goto(`${url}/next/people/${slugFor(toniId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          await stats.getByText("23andMe v5", { exact: true }).waitFor(); // locator-guard: dynamic — fixture chip label
+          await stats.getByRole("link", { name: "View report", exact: true }).waitFor();
+          assert.equal(await stats.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(), 0);
+          assert.equal(await stats.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
+          assert.equal(await stats.getByRole("link", { name: "Options…", exact: true }).count(), 0);
+        }
+      );
+    }
+  );
+});

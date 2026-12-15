@@ -203,6 +203,23 @@ export function resultFacts(op: string, metrics: unknown) {
   return typedFacts(resultReader(op)?.metrics, metrics);
 }
 
+const isScalarFact = (value: unknown): value is string | number | boolean | null | undefined =>
+  value == null || ["string", "number", "boolean"].includes(typeof value);
+
+export function inspectionFacts(
+  metrics?: Record<string, unknown>,
+  details?: Record<string, unknown>
+): [string, string | number | boolean | null | undefined][] {
+  const merged: Record<string, string | number | boolean | null | undefined> = {};
+  for (const source of [metrics, details]) {
+    if (!source) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (isScalarFact(value)) merged[key] = value;
+    }
+  }
+  return Object.entries(merged);
+}
+
 export function scoreRows(details: unknown) {
   const fields = [
     ["pgs_id", "text"],
