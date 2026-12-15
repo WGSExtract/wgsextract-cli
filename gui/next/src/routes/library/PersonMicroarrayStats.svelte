@@ -175,7 +175,7 @@
     {#if facts.length}
       <dl class="microarray-stats-facts">
         {#each facts as fact (fact.key)}
-          <div>
+          <div class:microarray-stats-fact-wide={fact.key === "chip"}>
             <dt>{fact.label}</dt>
             <dd>{fact.value}</dd>
           </div>
@@ -216,11 +216,16 @@
   .microarray-stats-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 8px 16px;
+    gap: 10px 16px;
     margin: 0;
   }
   .microarray-stats-facts div {
     min-width: 0;
+  }
+  .microarray-stats-fact-wide {
+    grid-column: 1 / -1;
+    padding-block-end: 8px;
+    border-block-end: 1px solid color-mix(in srgb, var(--c-border) 55%, transparent);
   }
   .microarray-stats-facts dt {
     font-size: 12px;
@@ -230,8 +235,9 @@
     margin: 2px 0 0;
     font-size: 14px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: var(--c-text);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   p {
     margin: 0;
