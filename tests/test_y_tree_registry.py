@@ -25,7 +25,6 @@ from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from tests.yleaf_helpers import MARKERS
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core import process_registry
@@ -38,13 +37,38 @@ from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native import custom_trees
 
-_pysam: Any
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 _PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw_cwd = os.fspath(cwd)
+    if not isinstance(raw_cwd, str) or not raw_cwd:
+        return False
+    candidate = Path(raw_cwd)
+    try:
+        return candidate.is_dir() and candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
 
 pytestmark = [
     needs_htslib,
@@ -101,10 +125,11 @@ class _ManagedCompletedProcess(_CompletedProcess):
 def _run_y_tree_bcftools_query(
     cmd: Sequence[Any],
     *,
+    pysam_mod: Any,
     bcftools_expected: Path | None,
     path_env: str,
 ) -> tuple[int, str, str] | None:
-    if _pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+    if pysam_mod is None or len(cmd) < 3 or not isinstance(cmd[0], str):
         return None
     exe = cmd[0]
     if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
@@ -113,8 +138,8 @@ def _run_y_tree_bcftools_query(
         return None
     args = [str(item) for item in cmd[1:]]
 
-    # bcftools view [-h | --no-version -h | -h --no-version] <path>
-    if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
+    # bcftools view [--no-version -h | -h --no-version] <path>
+    if (
         len(args) == 4
         and args[0] == "view"
         and set(args[1:3]) == {"-h", "--no-version"}
@@ -130,14 +155,14 @@ def _run_y_tree_bcftools_query(
         elif not Path(target).is_file():
             return None
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.VariantFile(target) as vf:
+                with pysam_mod.VariantFile(target) as vf:
                     return (0, str(vf.header), "")
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     # bcftools view -r <contig> -i CHROM="Y" || CHROM="chrY" -H <path>
     if (
@@ -153,6 +178,7 @@ def _run_y_tree_bcftools_query(
             not region
             or region.startswith("-")
             or ":" in region
+            or "," in region
             or target == "-"
             or target.startswith("-")
             or not Path(target).is_file()
@@ -160,9 +186,9 @@ def _run_y_tree_bcftools_query(
         ):
             return None
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.VariantFile(target) as vf:
+                with pysam_mod.VariantFile(target) as vf:
                     if len(vf.header.samples) != 1:
                         return None
                     if region not in vf.header.contigs:
@@ -176,13 +202,14 @@ def _run_y_tree_bcftools_query(
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     return None
 
 
 def _install_fast_y_tree_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
-    if _pysam is None:
+    pysam_mod = _load_pysam()
+    if pysam_mod is None:
         return None
     bcftools_expected = _resolve_tool("bcftools")
     if bcftools_expected is None:
@@ -191,31 +218,31 @@ def _install_fast_y_tree_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
 
     def _spawn(
         self: Any,
-        name: str,
-        cmd: Any,
+        key: str,
+        command: Any,
         *,
+        new_group: bool = True,
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
         if (
             factory in (None, subprocess.Popen)
-            and isinstance(cmd, Sequence)
-            and not isinstance(cmd, (str, bytes))
-            and cmd
-            and isinstance(cmd[0], str)
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and command
+            and isinstance(command[0], str)
         ):
-            cwd = kwargs.get("cwd")
             stdin = kwargs.get("stdin")
             env = kwargs.get("env")
-            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
             if (
-                same_cwd
+                _same_cwd(kwargs.get("cwd"))
                 and stdin in (None, subprocess.DEVNULL)
                 and isinstance(env, Mapping)
                 and isinstance(env.get("PATH"), str)
             ):
                 handled = _run_y_tree_bcftools_query(
-                    cmd,
+                    command,
+                    pysam_mod=pysam_mod,
                     bcftools_expected=bcftools_expected,
                     path_env=env["PATH"],
                 )
@@ -239,14 +266,16 @@ def _install_fast_y_tree_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
                         fallback_stream=sys.stderr,
                     )
                     return _ManagedCompletedProcess(
-                        [str(item) for item in cmd],
+                        [str(item) for item in command],
                         rc,
                         stdout=out_stream,
                         stderr=err_stream,
                         stdout_data=out_data,
                         stderr_data=err_data,
                     )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     return _spawn
@@ -280,6 +309,8 @@ def _cached_kit_dir(
         [hashlib.sha256(vcf_bytes).hexdigest(), *tool_stamps]
     ).encode("utf-8")
     digest = hashlib.sha256(key_material).hexdigest()[:16]
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "y-tree-registry-kit")
     entry = cache_root / digest
     ready = entry / ".ready"

@@ -36,13 +36,38 @@ from wgsextract_cli.core.wes_regions import (
     renamed_regions,
 )
 
-_pysam: Any
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 _PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw_cwd = os.fspath(cwd)
+    if not isinstance(raw_cwd, str) or not raw_cwd:
+        return False
+    candidate = Path(raw_cwd)
+    try:
+        return candidate.is_dir() and candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -79,10 +104,11 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
 def _run_wes_samtools_query(
     cmd: Sequence[Any],
     *,
+    pysam_mod: Any,
     samtools_expected: Path | None,
     path_env: str,
 ) -> tuple[int, str, str] | None:
-    if _pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+    if pysam_mod is None or len(cmd) < 3 or not isinstance(cmd[0], str):
         return None
     exe = cmd[0]
     if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
@@ -103,14 +129,14 @@ def _run_wes_samtools_query(
         ):
             return None
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.AlignmentFile(target, "rb") as af:
+                with pysam_mod.AlignmentFile(target, "rb") as af:
                     return (0, str(af.header), "")
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     # samtools idxstats <bam>
     if sub == "idxstats" and len(args) == 2:
@@ -128,8 +154,8 @@ def _run_wes_samtools_query(
             return None
         with _PYSAM_LOCK:
             try:
-                return (0, str(_pysam.idxstats(target)), "")
-            except (_pysam.SamtoolsError, OSError, ValueError):
+                return (0, str(pysam_mod.idxstats(target)), "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
                 return None
 
     # samtools quickcheck [-v] -u [--] <bam>
@@ -145,9 +171,9 @@ def _run_wes_samtools_query(
             pysam_flags = [f for f in flags if f != "--"]
             with _PYSAM_LOCK:
                 try:
-                    _pysam.quickcheck(*pysam_flags, target)
+                    pysam_mod.quickcheck(*pysam_flags, target)
                     return (0, "", "")
-                except (_pysam.SamtoolsError, OSError, ValueError):
+                except (pysam_mod.SamtoolsError, OSError, ValueError):
                     return None
 
     # samtools faidx <fasta>
@@ -157,9 +183,9 @@ def _run_wes_samtools_query(
             return None
         with _PYSAM_LOCK:
             try:
-                _pysam.faidx(target)
+                pysam_mod.faidx(target)
                 return (0, "", "")
-            except (_pysam.SamtoolsError, OSError, ValueError):
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
                 return None
 
     # samtools dict <fasta> -o <out>
@@ -175,16 +201,17 @@ def _run_wes_samtools_query(
             return None
         with _PYSAM_LOCK:
             try:
-                _pysam.dict(target, "-o", dest)
+                pysam_mod.dict(target, "-o", dest)
                 return (0, "", "")
-            except (_pysam.SamtoolsError, OSError, ValueError):
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
                 return None
 
     return None
 
 
 def _install_fast_wes_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
-    if _pysam is None:
+    pysam_mod = _load_pysam()
+    if pysam_mod is None:
         return None
     samtools_expected = _resolve_tool("samtools")
     if samtools_expected is None:
@@ -193,31 +220,31 @@ def _install_fast_wes_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
 
     def _spawn(
         self: Any,
-        name: str,
-        cmd: Any,
+        key: str,
+        command: Any,
         *,
+        new_group: bool = True,
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
         if (
             factory in (None, subprocess.Popen)
-            and isinstance(cmd, Sequence)
-            and not isinstance(cmd, (str, bytes))
-            and cmd
-            and isinstance(cmd[0], str)
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and command
+            and isinstance(command[0], str)
         ):
-            cwd = kwargs.get("cwd")
             stdin = kwargs.get("stdin")
             env = kwargs.get("env")
-            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
             if (
-                same_cwd
+                _same_cwd(kwargs.get("cwd"))
                 and stdin in (None, subprocess.DEVNULL)
                 and isinstance(env, Mapping)
                 and isinstance(env.get("PATH"), str)
             ):
                 handled = _run_wes_samtools_query(
-                    cmd,
+                    command,
+                    pysam_mod=pysam_mod,
                     samtools_expected=samtools_expected,
                     path_env=env["PATH"],
                 )
@@ -241,14 +268,16 @@ def _install_fast_wes_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
                         fallback_stream=sys.stderr,
                     )
                     return _CompletedProcess(
-                        [str(item) for item in cmd],
+                        [str(item) for item in command],
                         rc,
                         stdout=out_stream,
                         stderr=err_stream,
                         stdout_data=out_data,
                         stderr_data=err_data,
                     )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     return _spawn
@@ -279,14 +308,15 @@ def library(tmp_path, monkeypatch):
 
 
 def _names(bam) -> set[str]:
-    if _pysam is not None and str(bam).lower().endswith(".bam"):
+    pysam_mod = _load_pysam()
+    if pysam_mod is not None and str(bam).lower().endswith(".bam"):
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.AlignmentFile(str(bam), "rb") as af:
-                    return {seg.query_name for seg in af if seg.query_name is not None}
+                with pysam_mod.AlignmentFile(str(bam), "rb") as af:
+                    return {seg.query_name or "*" for seg in af}
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
     out = run_command(["samtools", "view", str(bam)], capture_output=True).stdout
     return {line.split("\t")[0] for line in out.splitlines()}
 

@@ -22,7 +22,6 @@ from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_genotyping_commands import EH_RESULT, HG38, SEQ, bam, fake_tools, pair
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -31,13 +30,38 @@ from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 
-_pysam: Any
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 _PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw_cwd = os.fspath(cwd)
+    if not isinstance(raw_cwd, str) or not raw_cwd:
+        return False
+    candidate = Path(raw_cwd)
+    try:
+        return candidate.is_dir() and candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
 
 pytestmark = [needs_tools("samtools"), pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -69,10 +93,11 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
 def _run_str_samtools_query(
     cmd: Sequence[Any],
     *,
+    pysam_mod: Any,
     samtools_expected: Path | None,
     path_env: str,
 ) -> tuple[int, str, str] | None:
-    if _pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+    if pysam_mod is None or len(cmd) < 3 or not isinstance(cmd[0], str):
         return None
     exe = cmd[0]
     if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
@@ -93,14 +118,14 @@ def _run_str_samtools_query(
         ):
             return None
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.AlignmentFile(target, "rb") as af:
+                with pysam_mod.AlignmentFile(target, "rb") as af:
                     return (0, str(af.header), "")
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     # samtools quickcheck [-v] -u [--] <bam>
     if sub == "quickcheck" and args[-1].lower().endswith(".bam"):
@@ -115,9 +140,9 @@ def _run_str_samtools_query(
             pysam_flags = [f for f in flags if f != "--"]
             with _PYSAM_LOCK:
                 try:
-                    _pysam.quickcheck(*pysam_flags, target)
+                    pysam_mod.quickcheck(*pysam_flags, target)
                     return (0, "", "")
-                except (_pysam.SamtoolsError, OSError, ValueError):
+                except (pysam_mod.SamtoolsError, OSError, ValueError):
                     return None
 
     # samtools head -h 0 -n 1 [-- | --reference <ref>] <bam>
@@ -125,18 +150,28 @@ def _run_str_samtools_query(
         (len(args) == 7 and args[1:6] == ["-h", "0", "-n", "1", "--"])
         or (len(args) == 8 and args[1:6] == ["-h", "0", "-n", "1", "--reference"])
     ):
+        ref_path: str | None = args[6] if len(args) == 8 else None
         target = args[-1]
         if (
             not target
             or target.startswith("-")
             or not target.lower().endswith(".bam")
             or not Path(target).is_file()
+            or (
+                ref_path is not None
+                and (
+                    not ref_path
+                    or ref_path.startswith("-")
+                    or not Path(ref_path).is_file()
+                )
+            )
         ):
             return None
+        open_kwargs = {"reference_filename": ref_path} if ref_path is not None else {}
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.AlignmentFile(target, "rb") as af:
+                with pysam_mod.AlignmentFile(target, "rb", **open_kwargs) as af:
                     first = next(iter(af), None)
                     return (
                         0,
@@ -146,7 +181,7 @@ def _run_str_samtools_query(
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     # samtools view -F 0xF04 -q 20 -T <ref> <bam> <region>
     if (
@@ -154,9 +189,12 @@ def _run_str_samtools_query(
         and len(args) == 9
         and args[1:6] == ["-F", "0xF04", "-q", "20", "-T"]
     ):
-        target, region = args[7], args[8]
+        ref_path, target, region = args[6], args[7], args[8]
         if (
-            not target
+            not ref_path
+            or ref_path.startswith("-")
+            or not Path(ref_path).is_file()
+            or not target
             or target.startswith("-")
             or not target.lower().endswith(".bam")
             or not region
@@ -169,9 +207,11 @@ def _run_str_samtools_query(
         ):
             return None
         with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
-                with _pysam.AlignmentFile(target, "rb") as af:
+                with pysam_mod.AlignmentFile(
+                    target, "rb", reference_filename=ref_path
+                ) as af:
                     chrom = region.split(":", 1)[0]
                     if chrom not in af.references:
                         return (0, "", "")
@@ -184,7 +224,7 @@ def _run_str_samtools_query(
             except (OSError, ValueError):
                 return None
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
 
     # samtools coverage -H ... <bam>
     if (
@@ -208,8 +248,8 @@ def _run_str_samtools_query(
             return None
         with _PYSAM_LOCK:
             try:
-                return (0, str(_pysam.coverage(*args[1:])), "")
-            except (_pysam.SamtoolsError, OSError, ValueError):
+                return (0, str(pysam_mod.coverage(*args[1:])), "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
                 return None
 
     # samtools faidx <fasta>
@@ -219,16 +259,17 @@ def _run_str_samtools_query(
             return None
         with _PYSAM_LOCK:
             try:
-                _pysam.faidx(target)
+                pysam_mod.faidx(target)
                 return (0, "", "")
-            except (_pysam.SamtoolsError, OSError, ValueError):
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
                 return None
 
     return None
 
 
 def _install_fast_str_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
-    if _pysam is None:
+    pysam_mod = _load_pysam()
+    if pysam_mod is None:
         return None
     samtools_expected = _resolve_tool("samtools")
     if samtools_expected is None:
@@ -237,31 +278,31 @@ def _install_fast_str_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
 
     def _spawn(
         self: Any,
-        name: str,
-        cmd: Any,
+        key: str,
+        command: Any,
         *,
+        new_group: bool = True,
         factory: Any = None,
         **kwargs: Any,
     ) -> Any:
         if (
             factory in (None, subprocess.Popen)
-            and isinstance(cmd, Sequence)
-            and not isinstance(cmd, (str, bytes))
-            and cmd
-            and isinstance(cmd[0], str)
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and command
+            and isinstance(command[0], str)
         ):
-            cwd = kwargs.get("cwd")
             stdin = kwargs.get("stdin")
             env = kwargs.get("env")
-            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
             if (
-                same_cwd
+                _same_cwd(kwargs.get("cwd"))
                 and stdin in (None, subprocess.DEVNULL)
                 and isinstance(env, Mapping)
                 and isinstance(env.get("PATH"), str)
             ):
                 handled = _run_str_samtools_query(
-                    cmd,
+                    command,
+                    pysam_mod=pysam_mod,
                     samtools_expected=samtools_expected,
                     path_env=env["PATH"],
                 )
@@ -285,14 +326,16 @@ def _install_fast_str_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
                         fallback_stream=sys.stderr,
                     )
                     return _CompletedProcess(
-                        [str(item) for item in cmd],
+                        [str(item) for item in command],
                         rc,
                         stdout=out_stream,
                         stderr=err_stream,
                         stdout_data=out_data,
                         stderr_data=err_data,
                     )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     return _spawn
@@ -342,6 +385,8 @@ def _cached_sample_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path | No
         sort_keys=True,
     ).encode("utf-8")
     digest = hashlib.sha256(key_material).hexdigest()[:16]
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "typing-str-sample")
     entry = cache_root / digest
     ready = entry / ".ready"
