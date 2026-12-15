@@ -189,6 +189,16 @@ const gordonSlug = `gordon-mcdonald-${slugFor(gordon.id)}`;
 const cramSlug = `gordon-cram-${slugFor("file-cram")}`;
 const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 
+async function triggerJobsPoll(page, getPollCount) {
+  const before = getPollCount();
+  for (let attempt = 0; attempt < 6 && getPollCount() === before; attempt++) {
+    await page.clock.fastForward(5_000);
+    if (getPollCount() === before) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    }
+  }
+}
+
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(
   browser,
@@ -274,7 +284,6 @@ test(
     await search.fill("");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await settledBoundingBoxes(page, [main]);
     await assertMainFits(page);
   }
 );
@@ -431,43 +440,51 @@ test(
 test("#2301: guided actions and expanded All options fit the task viewport", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-guided", "--mock-tool-jobs"]);
   const browser = await launchBrowser(t);
-  const page = await browser.newPage();
-  const main = page.getByRole("main");
-  const options = main.locator("details.task-options");
 
-  for (const viewport of [
-    { width: 1440, height: 900 },
-    { width: 390, height: 844 },
-  ]) {
-    await page.setViewportSize(viewport);
-    for (const task of ["convert", "microarray", "haplogroups"]) {
-      await page.goto(`${url}/next/task/${task}`);
-      const source = main.getByRole("textbox", { name: task === "convert" ? "From" : "Made from", exact: true });
-      await source.fill("/fixture/example.bam");
-      const action = main.getByRole("button", {
-        name: task === "convert" ? "Convert" : task === "microarray" ? "Make the files" : "Find Y-DNA haplogroup",
-        exact: true,
-      });
-      const collapsed = await action.elementHandle();
-      assert.ok(collapsed);
-      await options.getByText("All options", { exact: true }).click();
-      await options
-        .getByRole("textbox", { name: /^Reference/ })
-        .first()
-        .waitFor();
-      assert.equal(await source.count(), 1);
-      assert.equal(await options.getByRole("textbox", { name: /^Input file/ }).count(), 0);
-      assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
-      assert.equal(await action.evaluate((expanded, original) => expanded === original, collapsed), true);
-      if (task !== "haplogroups") {
-        const [content, bar] = await settledBoundingBoxes(page, [main, main.locator(".sticky-actions")]);
-        assert.equal(bar.x, content.x, `${task} footer starts at the edge of the scrolling page`);
-        assert.equal(bar.width, content.width, `${task} footer spans the scrolling page`);
-        assert.ok(Math.abs(bar.y + bar.height - viewport.height) < 1, `${task} footer sticks to the viewport bottom`);
+  await Promise.all(
+    [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ].map(async (viewport) => {
+      const page = await browser.newPage({ viewport });
+      try {
+        const main = page.getByRole("main");
+        const options = main.locator("details.task-options");
+        for (const task of ["convert", "microarray", "haplogroups"]) {
+          await page.goto(`${url}/next/task/${task}`);
+          const source = main.getByRole("textbox", { name: task === "convert" ? "From" : "Made from", exact: true });
+          await source.fill("/fixture/example.bam");
+          const action = main.getByRole("button", {
+            name: task === "convert" ? "Convert" : task === "microarray" ? "Make the files" : "Find Y-DNA haplogroup",
+            exact: true,
+          });
+          const collapsed = await action.elementHandle();
+          assert.ok(collapsed);
+          await options.getByText("All options", { exact: true }).click();
+          await options
+            .getByRole("textbox", { name: /^Reference/ })
+            .first()
+            .waitFor();
+          assert.equal(await source.count(), 1);
+          assert.equal(await options.getByRole("textbox", { name: /^Input file/ }).count(), 0);
+          assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
+          assert.equal(await action.evaluate((expanded, original) => expanded === original, collapsed), true);
+          if (task !== "haplogroups") {
+            const [content, bar] = await settledBoundingBoxes(page, [main, main.locator(".sticky-actions")]);
+            assert.equal(bar.x, content.x, `${task} footer starts at the edge of the scrolling page`);
+            assert.equal(bar.width, content.width, `${task} footer spans the scrolling page`);
+            assert.ok(
+              Math.abs(bar.y + bar.height - viewport.height) < 1,
+              `${task} footer sticks to the viewport bottom`
+            );
+          }
+          await assertMainFits(page);
+        }
+      } finally {
+        await page.close();
       }
-      await assertMainFits(page);
-    }
-  }
+    })
+  );
 });
 
 test(
@@ -718,9 +735,14 @@ for (const [choice, query] of [
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
     const page = await openDesktop(browser, { useNamesInLinks: false });
+    await page.clock.install();
     const jobs = [];
+    let jobsPolls = 0;
     const updatedName = "Helen Updated";
-    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs } }));
+    await page.route("**/api/next/jobs*", (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs } });
+    });
     await page.route("**/v1/library?include_unlisted=1", (route) =>
       route.fulfill({
         json: { people: [{ ...helen, name: jobs.length ? updatedName : helen.name }], unassigned: [] },
@@ -739,6 +761,7 @@ for (const [choice, query] of [
     // A completed background job triggers a Library reload. Only the person's display name changes.
     const finished = new Date().toISOString();
     jobs.push({ id: "background-job", op: "reads/index", status: "succeeded", created: finished, finished });
+    await triggerJobsPoll(page, () => jobsPolls);
     await source.getByText(updatedName, { exact: true }).waitFor();
     assert.equal(await original.evaluate((element) => element.isConnected), true, "the form stayed mounted");
     assert.equal(await output.inputValue(), draft);
@@ -753,6 +776,7 @@ for (const edited of [true, false]) {
       const url = await startPreview(t);
       const browser = await launchBrowser(t);
       const page = await openDesktop(browser);
+      await page.clock.install();
       const fastq = {
         id: "file-fastq",
         name: "gordon.fastq.gz",
@@ -762,7 +786,11 @@ for (const edited of [true, false]) {
         status: "ready",
       };
       const jobs = [];
-      await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs } }));
+      let jobsPolls = 0;
+      await page.route("**/api/next/jobs*", (route) => {
+        jobsPolls += 1;
+        return route.fulfill({ json: { jobs } });
+      });
       await page.route("**/v1/library?include_unlisted=1", (route) =>
         route.fulfill({
           json: { people: [{ ...gordon, files: jobs.length ? [fastq, ...gordon.files] : [fastq] }], unassigned: [] },
@@ -792,6 +820,7 @@ for (const edited of [true, false]) {
 
       const finished = new Date().toISOString();
       jobs.push({ id: "background-align", op: "reads/align", status: "succeeded", created: finished, finished });
+      await triggerJobsPoll(page, () => jobsPolls);
       await inferenceStarted.promise;
       assert.equal(
         await original.evaluate((element) => element.isConnected),
@@ -881,22 +910,35 @@ test(
     await main.getByRole("link", { name: "Medicines and genes", exact: true }).waitFor();
 
     // A new launch has a new origin and empty localStorage; the desktop's saved consent_version still applies.
-    const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
-    await relaunch.goto(`${url}/next/tasks`);
-    await relaunch
-      .getByRole("main")
-      .getByRole("region", { name: "Health and medicines (research use)" })
-      .getByRole("link", { name: /^Personal report/ })
-      .waitFor();
-
     // A launch with consent_version 0 (unacknowledged) still shows the gate.
-    const unacknowledged = await openDesktop(browser, { savedAcknowledgement: false, savedConsentVersion: 0 });
-    await unacknowledged.goto(`${url}/next/tasks`);
-    await unacknowledged
-      .getByRole("main")
-      .getByRole("region", { name: "Health and medicines (research use)" })
-      .getByRole("heading", { name: "Research reports, not clinical diagnosis" })
-      .waitFor();
+    await Promise.all([
+      (async () => {
+        const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
+        try {
+          await relaunch.goto(`${url}/next/tasks`);
+          await relaunch
+            .getByRole("main")
+            .getByRole("region", { name: "Health and medicines (research use)" })
+            .getByRole("link", { name: /^Personal report/ })
+            .waitFor();
+        } finally {
+          await relaunch.close();
+        }
+      })(),
+      (async () => {
+        const unacknowledged = await openDesktop(browser, { savedAcknowledgement: false, savedConsentVersion: 0 });
+        try {
+          await unacknowledged.goto(`${url}/next/tasks`);
+          await unacknowledged
+            .getByRole("main")
+            .getByRole("region", { name: "Health and medicines (research use)" })
+            .getByRole("heading", { name: "Research reports, not clinical diagnosis" })
+            .waitFor();
+        } finally {
+          await unacknowledged.close();
+        }
+      })(),
+    ]);
   }
 );
 
@@ -1066,7 +1108,6 @@ test(
     await selectPerson("Gordon McDonald").check();
     await selectPerson("Helen McDonald").check();
     await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
-    await settledBoundingBoxes(page, [main]);
     await assertMainFits(page);
     await bar.getByRole("button", { name: "Clear selection", exact: true }).click();
     assert.equal(await bar.count(), 0);

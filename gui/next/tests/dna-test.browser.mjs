@@ -12,6 +12,16 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
+async function triggerJobsPoll(page, getPollCount) {
+  const before = getPollCount();
+  for (let attempt = 0; attempt < 6 && getPollCount() === before; attempt++) {
+    await page.clock.fastForward(5_000);
+    if (getPollCount() === before) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    }
+  }
+}
+
 test(
   "DNA-test restores a non-first library source and submitted formats after navigation",
   { timeout: 45_000 },
@@ -519,11 +529,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "missing";
     let targetsState = "missing";
+    let jobsPolls = 0;
     const jobList = [];
     const releaseEventStream = Promise.withResolvers();
     t.after(() => releaseEventStream.resolve());
@@ -549,7 +561,10 @@ test(
         },
       })
     );
-    await page.route(/\/api\/next\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/api\/next\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/aadr-return-job*", (route) => {
       const current = jobList.find((item) => item.id === "aadr-return-job");
       return route.fulfill({
@@ -635,6 +650,7 @@ test(
     // Complete the AADR install; JobsStore observes ref/aadr succeeding and refreshes inventory without reopening.
     jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
     aadrState = "installed";
+    await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
 
@@ -648,6 +664,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:03:00Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await missingTargets.waitFor({ state: "hidden", timeout: 12_000 });
     await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
   }
@@ -679,17 +696,22 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     const jobList = [];
     const estimates = [];
 
     await page.route("**/api/next/references", (route) =>
       route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/v1/ops/microarray", (route) =>
       route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
     );
@@ -721,6 +743,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor({ timeout: 12_000 });
     assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
@@ -740,6 +763,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
     await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
@@ -753,7 +777,7 @@ test(
   "DNA-test can start a new export after a failed manual submission, but not while it is active",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
     let release;
     const finish = new Promise((resolve) => {
@@ -787,7 +811,7 @@ test(
   "#1992: the DNA-test action stays in view and directs blocked estimates to the local repair",
   { timeout: 30_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
     await page.setViewportSize({ width: 1100, height: 620 });
     const input = "/data/unindexed.bam";
@@ -825,7 +849,7 @@ test(
 );
 
 test("#1992: an unconfirmed export only resends the same job ID and settings", { timeout: 30_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-guided"]);
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);
   page.setDefaultTimeout(12_000);
   await page.addInitScript(() => {
@@ -862,11 +886,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     const jobList = [];
     const attempts = [];
     const estimates = [];
@@ -874,7 +900,10 @@ test(
     await page.route("**/api/next/references", (route) =>
       route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -918,6 +947,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await page.getByText(/AADR 2M is unavailable until/).waitFor();
     await findJob.click();
 
@@ -945,6 +975,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).waitFor();
 
@@ -965,6 +996,7 @@ test(
       created: "2026-01-01T00:03:00Z",
       finished: "2026-01-01T00:03:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     const link = page.getByRole("link", { name: "View job" });
@@ -1075,11 +1107,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     let holdSlowRead = false;
     let slowReadStartedResolve;
     const slowReadStarted = new Promise((resolve) => {
@@ -1103,7 +1137,10 @@ test(
       }
       return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
     });
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -1143,6 +1180,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await slowReadStarted;
     aadrState = "missing";
     const countAtClick = referencesCount;
@@ -1166,12 +1204,14 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
     let failReferences = false;
+    let jobsPolls = 0;
     const jobList = [];
     const attempts = [];
     const estimates = [];
@@ -1180,7 +1220,10 @@ test(
       if (failReferences) return route.fulfill({ status: 503, json: { error: "inventory unavailable" } });
       return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
     });
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -1254,6 +1297,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     const link = page.getByRole("link", { name: "View job" });

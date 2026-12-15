@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -20,189 +20,221 @@ const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-test("#2009: the New UI fits touch viewports and keeps navigation keyboard accessible", async (t) => {
-  const url = await startPreview(t);
-  const browser = await openBrowser(t);
-  const alignment = {
-    id: fileId,
-    name: "fixture.cram",
-    location: fixtureLocation,
-    kind: "CRAM",
-    size_bytes: 4096,
-    status: "ready",
-    build: "GRCh38",
-    coverage: {
-      job_id: "mobile-coverage",
-      scope: "whole_file",
-      sampled: true,
-      mean_depth: 32,
-      chromosomes: [
-        ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
-        { name: "chrM", depth: 1150 },
-      ],
-    },
-  };
-  const job = {
-    id: "mobile-running",
-    op: "info/coverage-sample",
-    status: "running",
-    created: "2026-12-05T15:00:00Z",
-    started: "2026-12-05T15:02:00Z",
-  };
-  const coverageJob = {
-    ...job,
-    id: alignment.coverage.job_id,
-    status: "succeeded",
-    result: { metrics: {}, outputs: [] },
-  };
-  const routes = [
-    ["", "Library"],
-    [`people/${slugFor(personId)}`, "Ada Lovelace"],
-    ["add", "Add files"],
-    ["jobs", "Jobs"],
-    [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-    ["tasks", "Tasks"],
-    [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
-    [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
-    [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
-    [`task/convert/${slugFor(personId)}`, /^Convert/],
-    ["references/genomes", "Reference genomes"],
-    ["references/data", "Reference data"],
-    ["references/examples", /datasets/i],
-    ["settings", "Settings"],
-    ["programs", "Installed programs"],
-    ["setup", "Welcome to WGS Extract"],
-    ["learn", "Understand your genome"],
-    ["learn/glossary", "Glossary", 2],
-    ["viewer", "Genome viewer"],
-    ["phone", "Phone access"],
-  ];
-
-  async function assertTapTarget(locator) {
-    await locator.waitFor();
-    assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+async function advancePoll(page, getCount, stepMs = 5_000) {
+  const before = getCount();
+  for (let attempt = 0; attempt < 6 && getCount() === before; attempt++) {
+    await page.clock.fastForward(stepMs);
+    if (getCount() === before) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    }
   }
+}
 
-  for (const [width, height] of [
-    [375, 812],
-    [414, 896],
-    [768, 1024],
-  ]) {
-    await t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
-      const page = await browser.newPage({
-        viewport: { width, height },
-        isMobile: true,
-        hasTouch: true,
-        deviceScaleFactor: 2,
-      });
-      try {
-        await page.addInitScript(() => {
-          globalThis.__GFC_API_TOKEN__ = "test-shell";
-        });
-        await page.route("**/v1/library?include_unlisted=1", (route) =>
-          route.fulfill({
-            json: {
-              version: "mobile",
-              people: [{ id: personId, name: "Ada Lovelace", files: [alignment] }],
-              unassigned: [],
-            },
-          })
-        );
-        await page.route("**/api/next/settings", (route) =>
-          route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
-        );
-        await page.route("**/api/next/jobs?detail=1*", (route) =>
-          route.fulfill({ json: { jobs: [job, coverageJob] } })
-        );
-        await page.route(`**/api/next/jobs/${coverageJob.id}?connect=1`, (route) =>
-          route.fulfill({ json: coverageJob })
-        );
-        await page.route(`**/api/next/jobs/${coverageJob.id}/coverage`, (route) =>
-          route.fulfill({ json: { summary: alignment.coverage } })
-        );
-        await page.route(/\/v1\/ops(?:\/[^?]+)?$/, async (route) =>
-          route.fulfill({ response: await page.request.get(route.request().url()) })
-        );
-
-        await page.goto(`${url}/next/`);
-        const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
-        await assertTapTarget(menu);
-        assert.equal(await menu.getAttribute("aria-expanded"), "false");
-        await menu.press("Enter");
-        const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
-        const close = drawer.getByRole("button", { name: "Close", exact: true });
-        await assertTapTarget(close);
-        assert.equal(await menu.getAttribute("aria-expanded"), "true");
-        await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-        await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
-        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("Shift+Tab");
-        assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
-        await page.keyboard.press("Tab");
-        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("Escape");
-        await drawer.waitFor({ state: "hidden" });
-        await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
-
-        await menu.tap();
-        await drawer.getByRole("link", { name: /^Jobs/ }).tap();
-        await page.waitForURL(/\/next\/jobs$/);
-        await drawer.waitFor({ state: "hidden" });
-
-        const search = page.getByRole("button", { name: "Search", exact: true });
-        await assertTapTarget(search);
-        await search.tap();
-        const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
-        const field = searchDialog.getByRole("searchbox");
-        await field.waitFor();
-        assert.ok(await field.evaluate((input) => parseFloat(globalThis.getComputedStyle(input).fontSize) >= 16));
-        await searchDialog.getByRole("button", { name: "Close", exact: true }).tap();
-
-        const main = page.getByRole("main");
-        for (const [hash, title, level = 1] of routes) {
-          await page.goto(`${url}/next/${hash}`);
-          await main.getByRole("heading", { level, name: title }).waitFor();
-          if (hash === "") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
-          if (hash.startsWith("people/")) {
-            await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
-            const files = main.getByRole("heading", { name: "Files", exact: true });
-            const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
-            assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
-            const actions = main
-              .getByRole("group")
-              .filter({ hasText: "Unlist…" })
-              .getByLabel("Actions for fixture.cram", { exact: true });
-            await assertTapTarget(actions);
-            await actions.tap();
-            await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
-            await page.keyboard.press("Escape");
-          }
-          if (hash.startsWith("task/check/")) {
-            await main.getByRole("heading", { name: "Before you run" }).waitFor();
-            await main
-              .getByRole("region", { name: "Source" })
-              .getByRole("button", { name: "Change", exact: true })
-              .tap();
-            const input = main.getByRole("textbox", { name: "Input file", exact: true });
-            assert.ok(await input.evaluate((field) => parseFloat(globalThis.getComputedStyle(field).fontSize) >= 16));
-          }
-          if (hash === `jobs/${coverageJob.id}`) {
-            await main.getByRole("region", { name: "Chromosome coverage", exact: true }).waitFor();
-          }
-          assert.ok(
-            await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
-            `${hash} overflows at ${width}px`
-          );
-          await assertMainFits(page).catch((error) => {
-            throw new Error(`${hash} overflows at ${width}px`, { cause: error });
-          });
-        }
-      } finally {
-        await page.close();
+test(
+  "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
+  { concurrency: 3 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const opsCache = new Map();
+    const fetchOp = (opUrl) => {
+      let entry = opsCache.get(opUrl);
+      if (!entry) {
+        entry = fetch(opUrl).then(async (response) => ({
+          status: response.status,
+          contentType: response.headers.get("content-type") ?? "application/json",
+          body: await response.text(),
+        }));
+        opsCache.set(opUrl, entry);
       }
-    });
+      return entry;
+    };
+    const alignment = {
+      id: fileId,
+      name: "fixture.cram",
+      location: fixtureLocation,
+      kind: "CRAM",
+      size_bytes: 4096,
+      status: "ready",
+      build: "GRCh38",
+      coverage: {
+        job_id: "mobile-coverage",
+        scope: "whole_file",
+        sampled: true,
+        mean_depth: 32,
+        chromosomes: [
+          ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
+          { name: "chrM", depth: 1150 },
+        ],
+      },
+    };
+    const job = {
+      id: "mobile-running",
+      op: "info/coverage-sample",
+      status: "running",
+      created: "2026-12-05T15:00:00Z",
+      started: "2026-12-05T15:02:00Z",
+    };
+    const coverageJob = {
+      ...job,
+      id: alignment.coverage.job_id,
+      status: "succeeded",
+      result: { metrics: {}, outputs: [] },
+    };
+    const routes = [
+      ["", "Library"],
+      [`people/${slugFor(personId)}`, "Ada Lovelace"],
+      ["add", "Add files"],
+      ["jobs", "Jobs"],
+      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+      ["tasks", "Tasks"],
+      [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
+      [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
+      [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
+      [`task/convert/${slugFor(personId)}`, /^Convert/],
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
+      ["references/examples", /datasets/i],
+      ["settings", "Settings"],
+      ["programs", "Installed programs"],
+      ["setup", "Welcome to WGS Extract"],
+      ["learn", "Understand your genome"],
+      ["learn/glossary", "Glossary", 2],
+      ["viewer", "Genome viewer"],
+      ["phone", "Phone access"],
+    ];
+
+    async function assertTapTarget(locator) {
+      await locator.waitFor();
+      assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+    }
+
+    await Promise.all(
+      [
+        [375, 812],
+        [414, 896],
+        [768, 1024],
+      ].map(([width, height]) =>
+        t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
+          const page = await browser.newPage({
+            viewport: { width, height },
+            isMobile: true,
+            hasTouch: true,
+            deviceScaleFactor: 2,
+          });
+          try {
+            await page.addInitScript(() => {
+              globalThis.__GFC_API_TOKEN__ = "test-shell";
+            });
+            await page.route("**/v1/library?include_unlisted=1", (route) =>
+              route.fulfill({
+                json: {
+                  version: "mobile",
+                  people: [{ id: personId, name: "Ada Lovelace", files: [alignment] }],
+                  unassigned: [],
+                },
+              })
+            );
+            await page.route("**/api/next/settings", (route) =>
+              route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+            );
+            await page.route("**/api/next/jobs?detail=1*", (route) =>
+              route.fulfill({ json: { jobs: [job, coverageJob] } })
+            );
+            await page.route(`**/api/next/jobs/${coverageJob.id}?connect=1`, (route) =>
+              route.fulfill({ json: coverageJob })
+            );
+            await page.route(`**/api/next/jobs/${coverageJob.id}/coverage`, (route) =>
+              route.fulfill({ json: { summary: alignment.coverage } })
+            );
+            await page.route(/\/v1\/ops(?:\/[^?]+)?$/, async (route) => {
+              const cached = await fetchOp(route.request().url());
+              await route.fulfill({ status: cached.status, contentType: cached.contentType, body: cached.body });
+            });
+
+            await page.goto(`${url}/next/`);
+            const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
+            await assertTapTarget(menu);
+            assert.equal(await menu.getAttribute("aria-expanded"), "false");
+            await menu.press("Enter");
+            const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
+            const close = drawer.getByRole("button", { name: "Close", exact: true });
+            await assertTapTarget(close);
+            assert.equal(await menu.getAttribute("aria-expanded"), "true");
+            await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
+            await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+            assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+            await page.keyboard.press("Shift+Tab");
+            assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
+            await page.keyboard.press("Tab");
+            assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+            await page.keyboard.press("Escape");
+            await drawer.waitFor({ state: "hidden" });
+            await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
+
+            await menu.tap();
+            await drawer.getByRole("link", { name: /^Jobs/ }).tap();
+            await page.waitForURL(/\/next\/jobs$/);
+            await drawer.waitFor({ state: "hidden" });
+
+            const search = page.getByRole("button", { name: "Search", exact: true });
+            await assertTapTarget(search);
+            await search.tap();
+            const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
+            const field = searchDialog.getByRole("searchbox");
+            await field.waitFor();
+            assert.ok(await field.evaluate((input) => parseFloat(globalThis.getComputedStyle(input).fontSize) >= 16));
+            await searchDialog.getByRole("button", { name: "Close", exact: true }).tap();
+
+            const main = page.getByRole("main");
+            for (const [hash, title, level = 1] of routes) {
+              await page.goto(`${url}/next/${hash}`);
+              await main.getByRole("heading", { level, name: title }).waitFor();
+              if (hash === "") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
+              if (hash.startsWith("people/")) {
+                await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
+                const files = main.getByRole("heading", { name: "Files", exact: true });
+                const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
+                assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
+                const actions = main
+                  .getByRole("group")
+                  .filter({ hasText: "Unlist…" })
+                  .getByLabel("Actions for fixture.cram", { exact: true });
+                await assertTapTarget(actions);
+                await actions.tap();
+                await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
+                await page.keyboard.press("Escape");
+              }
+              if (hash.startsWith("task/check/")) {
+                await main.getByRole("heading", { name: "Before you run" }).waitFor();
+                await main
+                  .getByRole("region", { name: "Source" })
+                  .getByRole("button", { name: "Change", exact: true })
+                  .tap();
+                const input = main.getByRole("textbox", { name: "Input file", exact: true });
+                assert.ok(
+                  await input.evaluate((field) => parseFloat(globalThis.getComputedStyle(field).fontSize) >= 16)
+                );
+              }
+              if (hash === `jobs/${coverageJob.id}`) {
+                await main.getByRole("region", { name: "Chromosome coverage", exact: true }).waitFor();
+              }
+              assert.ok(
+                await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
+                `${hash} overflows at ${width}px`
+              );
+              await assertMainFits(page).catch((error) => {
+                throw new Error(`${hash} overflows at ${width}px`, { cause: error });
+              });
+            }
+          } finally {
+            await page.close();
+          }
+        })
+      )
+    );
   }
-});
+);
 
 test(
   "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
@@ -702,12 +734,14 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await page.clock.install();
   page.setDefaultTimeout(20_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const missing = { index: "missing" };
   let diagnoses = 0;
+  let jobsPolls = 0;
   const file = (id, name, readiness = missing) => ({
     id,
     name,
@@ -754,7 +788,10 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
       },
     })
   );
-  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => {
+    jobsPolls += 1;
+    return route.fulfill({ json: { jobs } });
+  });
   await page.route(`${url}/v1/estimate`, (route) => {
     if (route.request().postDataJSON().params.input.endsWith("/cut.vcf.gz")) {
       diagnoses++;
@@ -808,6 +845,7 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   jobs[0].status = "succeeded";
   jobs[1].status = "failed";
   jobs[1].error = { message: "Positions are out of order." };
+  await advancePoll(page, () => jobsPolls);
   await page.getByText("Batch results · 1 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
   const failure = page.getByRole("listitem").filter({ hasText: "Positions are out of order." });
   await failure.getByRole("button", { name: "Review fix" }).click();
@@ -914,6 +952,7 @@ test(
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const page = await browser.newPage();
+    await page.clock.install();
     page.setDefaultTimeout(20_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -923,6 +962,7 @@ test(
     let another = false;
     let replaced = false;
     let streams = 0;
+    let jobsPolls = 0;
     page.on("request", (request) => {
       if (/\/v1\/jobs\/[^/]+\/events/.test(request.url())) streams++;
     });
@@ -954,7 +994,10 @@ test(
         },
       })
     );
-    await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(`${url}/api/next/jobs?detail=1`, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs } });
+    });
     await page.route(`${url}/v1/jobs/*`, (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -985,6 +1028,7 @@ test(
       created: "2026-01-01",
       finished: "2099-01-01",
     });
+    await advancePoll(page, () => jobsPolls);
     await quick.click();
     await sheet.getByText("second.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
     await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
@@ -1004,12 +1048,14 @@ test(
 
     replaced = true;
     jobs.find(({ id }) => id === attempts[1].id).status = "succeeded";
+    await advancePoll(page, () => jobsPolls);
     await page.getByText("All files", { exact: true }).click();
     await page.getByRole("row").filter({ hasText: "replacement.vcf.gz" }).waitFor();
     await page.getByText("People", { exact: true }).click();
     const original = jobs.find(({ id }) => id === attempts[0].id);
     original.status = "failed";
     original.error = { message: "The old copy had unsorted positions." };
+    await advancePoll(page, () => jobsPolls);
     await page.getByText("The old copy had unsorted positions.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     await quick.waitFor();
     assert.equal(streams, 0);
@@ -2055,12 +2101,23 @@ test(
   }
 );
 
-async function realFixture(
-  t,
-  { withResult = false, batch = false, overlapping = false, assignable = false, paired = false } = {}
-) {
-  const token = randomBytes(32).toString("hex");
-  const password = randomBytes(32).toString("hex");
+const fileCleanups = [];
+let sharedRealEditsHarnessPromise;
+let activeRealEditsState = null;
+
+after(async () => {
+  for (const cleanup of fileCleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+function createRealFixtureState({
+  withResult = false,
+  batch = false,
+  overlapping = false,
+  assignable = false,
+  paired = false,
+} = {}) {
   const people = [
     {
       id: personId,
@@ -2154,114 +2211,223 @@ async function realFixture(
     location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}`,
   });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
-  const fake = createHttpServer(async (request, response) => {
-    if (request.headers.authorization !== `Bearer ${token}`) {
-      response.writeHead(401).end();
+  let diskReads = 0;
+  return {
+    people,
+    unassigned,
+    unlisted,
+    disk,
+    directory,
+    candidate,
+    nested,
+    nestedRoot,
+    blockCalls,
+    files,
+    overlapping,
+    withLocation,
+    version,
+    nextGeneration: () => ++generation,
+    recordDiskRead: () => {
+      diskReads += 1;
+    },
+    getDiskReads: () => diskReads,
+  };
+}
+
+async function handleRealFixtureRequest(state, token, request, response) {
+  const {
+    people,
+    unassigned,
+    unlisted,
+    disk,
+    directory,
+    candidate,
+    nested,
+    nestedRoot,
+    blockCalls,
+    files,
+    overlapping,
+    withLocation,
+    version,
+    nextGeneration,
+    recordDiskRead,
+  } = state;
+  if (request.headers.authorization !== `Bearer ${token}`) {
+    response.writeHead(401).end();
+    return;
+  }
+  if (request.url === "/v1/jobs/example/events") {
+    response
+      .writeHead(200, { "Content-Type": "text/event-stream" })
+      .end('event: status\ndata: {"status":"succeeded"}\n\n');
+    return;
+  }
+  if (request.url === "/v1/disks") recordDiskRead();
+  let body = {
+    "/v1/": { name: "wgsextract", version: "fixture" },
+    "/v1/library": { people, unassigned, unlisted: [], version: version(), truncated: false },
+    "/v1/library?include_unlisted=1": {
+      people: people.map((person) => ({ ...person, files: person.files.map(withLocation) })),
+      unassigned: unassigned.map(withLocation),
+      unlisted: unlisted.map(withLocation),
+      version: version(),
+      truncated: false,
+    },
+    "/v1/disks": { disks: [disk] },
+    "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
+    "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
+    "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
+    "/v1/browse?root=root2&path=": {
+      entries: [{ ...candidate, root: nestedRoot.root }, blockCalls],
+      truncated: false,
+    },
+  }[request.url];
+  if (request.method === "POST" && request.url !== "/v1/library/suggest") {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const data = JSON.parse(payload);
+    if (data.version !== version()) {
+      response.writeHead(409, { "Content-Type": "application/json" }).end('{"error":{"code":"library_changed"}}');
       return;
     }
-    if (request.url === "/v1/jobs/example/events") {
-      response
-        .writeHead(200, { "Content-Type": "text/event-stream" })
-        .end('event: status\ndata: {"status":"succeeded"}\n\n');
-      return;
-    }
-    let body = {
-      "/v1/": { name: "wgsextract", version: "fixture" },
-      "/v1/library": { people, unassigned, unlisted: [], version: version(), truncated: false },
-      "/v1/library?include_unlisted=1": {
-        people: people.map((person) => ({ ...person, files: person.files.map(withLocation) })),
-        unassigned: unassigned.map(withLocation),
-        unlisted: unlisted.map(withLocation),
-        version: version(),
-        truncated: false,
-      },
-      "/v1/disks": { disks: [disk] },
-      "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
-      "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
-      "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
-      "/v1/browse?root=root2&path=": {
-        entries: [{ ...candidate, root: nestedRoot.root }, blockCalls],
-        truncated: false,
-      },
-    }[request.url];
-    if (request.method === "POST" && request.url !== "/v1/library/suggest") {
-      let payload = "";
-      for await (const chunk of request) payload += chunk;
-      const data = JSON.parse(payload);
-      if (data.version !== version()) {
-        response.writeHead(409, { "Content-Type": "application/json" }).end('{"error":{"code":"library_changed"}}');
+    const generation = nextGeneration();
+    body = { version: version() };
+    if (request.url === "/v1/library/register") {
+      const selected = files.find(
+        (file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version
+      );
+      const person =
+        people.find(({ id }) => id === data.person_id) ??
+        (data.name ? { id: generation.toString(16).padStart(32, "f"), name: data.name, files: [] } : undefined);
+      if (!selected || !person) {
+        response.writeHead(400).end();
         return;
       }
-      generation++;
-      body = { version: version() };
-      if (request.url === "/v1/library/register") {
-        const selected = files.find(
-          (file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version
-        );
-        const person =
-          people.find(({ id }) => id === data.person_id) ??
-          (data.name ? { id: generation.toString(16).padStart(32, "f"), name: data.name, files: [] } : undefined);
-        if (!selected || !person) {
-          response.writeHead(400).end();
+      if (!people.includes(person)) people.push(person);
+      const id = selected.file_version;
+      const unassignedIndex = unassigned.findIndex((file) => file.id === id);
+      const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
+      person.files.push(
+        assigned
+          ? { ...assigned, selection: undefined }
+          : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" }
+      );
+      body = { person_id: person.id, file_id: id, version: version() };
+    } else if (request.url === `/v1/library/people/${personId}`) {
+      Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
+    } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
+      unassigned.push(...people.pop().files);
+    } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
+      const from = data.listed ? unlisted : (people[0]?.files ?? unassigned);
+      const to = data.listed ? (people[0]?.files ?? unassigned) : unlisted;
+      to.push(from.pop());
+    } else {
+      response.writeHead(400).end();
+      return;
+    }
+  }
+  if (request.method === "POST" && request.url === "/v1/library/suggest") {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const { root, path } = JSON.parse(payload);
+    if (root !== candidate.root || path !== candidate.path) {
+      response.writeHead(400).end();
+      return;
+    }
+    body = {
+      status: "match",
+      reason: null,
+      compared: 1,
+      incomplete: false,
+      matches: [
+        {
+          person_id: people[0].id,
+          confidence: "strong_similarity",
+          shared_sites: 875,
+          chromosomes: 12,
+          relatedness: 0.99,
+          opposing_genotypes: 2,
+        },
+      ],
+    };
+  }
+  if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
+    body = { ok: true };
+  }
+  if (!body) {
+    response.writeHead(500).end();
+    return;
+  }
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+}
+
+async function ensureSharedRealEditsHarness() {
+  if (!sharedRealEditsHarnessPromise) {
+    sharedRealEditsHarnessPromise = (async () => {
+      const token = randomBytes(32).toString("hex");
+      const fake = createHttpServer((request, response) => {
+        if (!activeRealEditsState) {
+          response.writeHead(503).end();
           return;
         }
-        if (!people.includes(person)) people.push(person);
-        const id = selected.file_version;
-        const unassignedIndex = unassigned.findIndex((file) => file.id === id);
-        const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
-        person.files.push(
-          assigned
-            ? { ...assigned, selection: undefined }
-            : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" }
-        );
-        body = { person_id: person.id, file_id: id, version: version() };
-      } else if (request.url === `/v1/library/people/${personId}`) {
-        Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
-      } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
-        unassigned.push(...people.pop().files);
-      } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
-        const from = data.listed ? unlisted : (people[0]?.files ?? unassigned);
-        const to = data.listed ? (people[0]?.files ?? unassigned) : unlisted;
-        to.push(from.pop());
-      } else {
-        response.writeHead(400).end();
-        return;
-      }
-    }
-    if (request.method === "POST" && request.url === "/v1/library/suggest") {
-      let payload = "";
-      for await (const chunk of request) payload += chunk;
-      const { root, path } = JSON.parse(payload);
-      if (root !== candidate.root || path !== candidate.path) {
-        response.writeHead(400).end();
-        return;
-      }
-      body = {
-        status: "match",
-        reason: null,
-        compared: 1,
-        incomplete: false,
-        matches: [
-          {
-            person_id: people[0].id,
-            confidence: "strong_similarity",
-            shared_sites: 875,
-            chromosomes: 12,
-            relatedness: 0.99,
-            opposing_genotypes: 2,
-          },
-        ],
+        void handleRealFixtureRequest(activeRealEditsState, token, request, response);
+      });
+      fake.listen(0, "127.0.0.1");
+      await once(fake, "listening");
+      fileCleanups.push(
+        () =>
+          new Promise((resolve) => {
+            fake.closeAllConnections?.();
+            fake.close(resolve);
+          })
+      );
+      const privateDir = `${output}real-shared-${randomBytes(8).toString("hex")}`;
+      await mkdir(privateDir, { recursive: true, mode: 0o700 });
+      fileCleanups.push(() => rm(privateDir, { recursive: true, force: true }));
+      const discovery = `${privateDir}/server.json`;
+      await writeFile(
+        discovery,
+        JSON.stringify({
+          url: `http://127.0.0.1:${fake.address().port}/v1`,
+          pid: process.pid,
+          token,
+        }),
+        { mode: 0o600 }
+      );
+      activeRealEditsState = createRealFixtureState();
+      const fileAbort = new AbortController();
+      const fileScope = {
+        signal: fileAbort.signal,
+        after: (fn) => fileCleanups.push(fn),
       };
-    }
-    if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
-      body = { ok: true };
-    }
-    if (!body) {
-      response.writeHead(500).end();
-      return;
-    }
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+      const url = await startPreview(
+        fileScope,
+        ["--api", "real", "--server-json", discovery, "--library-edits"],
+        {},
+        { reuse: false }
+      );
+      activeRealEditsState = null;
+      return { url };
+    })();
+  }
+  return sharedRealEditsHarnessPromise;
+}
+
+async function sharedRealEditsPreview(t, options = {}) {
+  const { url } = await ensureSharedRealEditsHarness();
+  const state = createRealFixtureState(options);
+  activeRealEditsState = state;
+  t.after(() => {
+    if (activeRealEditsState === state) activeRealEditsState = null;
   });
+  return { url, disk: state.disk, people: state.people };
+}
+
+async function realFixture(t, options = {}) {
+  const token = randomBytes(32).toString("hex");
+  const password = randomBytes(32).toString("hex");
+  const state = createRealFixtureState(options);
+  const fake = createHttpServer((request, response) => void handleRealFixtureRequest(state, token, request, response));
   fake.listen(0, "127.0.0.1");
   await once(fake, "listening");
   t.after(() => fake.close());
@@ -2280,14 +2446,22 @@ async function realFixture(
     { mode: 0o600 }
   );
   await writeFile(review, password, { mode: 0o600 });
-  return { token, password, discovery, review, disk, people };
+  return {
+    token,
+    password,
+    discovery,
+    review,
+    disk: state.disk,
+    people: state.people,
+    getDiskReads: state.getDiskReads,
+  };
 }
 
 test(
   "Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs",
   { timeout: 45_000 },
   async (t) => {
-    const { token, password, discovery, review, disk, people } = await realFixture(t);
+    const { token, password, discovery, review, disk, people, getDiskReads } = await realFixture(t);
     const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
     const url = await startPreview(
       t,
@@ -2324,6 +2498,7 @@ test(
 
     const browser = await openBrowser(t);
     const page = await browser.newPage({ httpCredentials: { username: "review", password } });
+    await page.clock.install();
     const exposed = [];
     page.on("request", (request) => {
       if (JSON.stringify(request.headers()).includes(token)) exposed.push(request.url());
@@ -2335,6 +2510,7 @@ test(
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
+    await advancePoll(page, getDiskReads, 5_000);
     await page
       .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }) // locator-guard: dynamic — composed fixture disk measurements
       .waitFor();
@@ -2357,8 +2533,7 @@ test(
   "Add files browses behind the loopback opt-in and returns to the selected person (#2004)",
   { timeout: 45_000 },
   async (t) => {
-    const { discovery } = await realFixture(t);
-    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const { url } = await sharedRealEditsPreview(t);
     const post = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
     assert.equal((await fetch(`${url}/v1/library/register`, post)).status, 404);
     assert.equal(
@@ -2447,8 +2622,7 @@ test(
 );
 
 test("#1992: Add keeps saved files visible when the next registration is stale", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { batch: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { batch: true });
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
@@ -2481,8 +2655,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
 });
 
 test("#2051: Add counts overlapping roots once and does not offer gVCF comparison", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { overlapping: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { overlapping: true });
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
@@ -2514,8 +2687,7 @@ test(
   "#2061: a flagged file assigned to Bob keeps its receipt and placement after reload",
   { timeout: 45_000 },
   async (t) => {
-    const { discovery } = await realFixture(t, { assignable: true });
-    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const { url } = await sharedRealEditsPreview(t, { assignable: true });
     const browser = await openBrowser(t);
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
@@ -2533,9 +2705,8 @@ test(
 );
 
 test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout: 45_000 }, async (t) => {
-  const { discovery, disk } = await realFixture(t, { paired: true });
+  const { url, disk } = await sharedRealEditsPreview(t, { paired: true });
   disk.name = "/private/review/genomes";
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const page = await (await openBrowser(t)).newPage();
   await page.goto(`${url}/next/`);
   const pairName = "reads_R1/R2_001.fastq.gz";
@@ -2579,8 +2750,7 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
 });
 
 test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { paired: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { paired: true });
   const page = await (await openBrowser(t)).newPage();
   await page.goto(`${url}/next/add`);
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -3313,8 +3483,7 @@ test(
 );
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t);
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const second = await browser.newPage();
@@ -3360,8 +3529,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
 });
 
 test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994)", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t);
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`${url}${personPage}`);
@@ -3512,7 +3680,9 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
+  await page.clock.install();
   let indexed = false;
+  let jobsPolls = 0;
   await page.route("**/v1/library", (route) =>
     route.fulfill({
       json: {
@@ -3536,8 +3706,9 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
       },
     })
   );
-  await page.route("**/v1/jobs?detail=1", (route) =>
-    route.fulfill({
+  await page.route("**/v1/jobs?detail=1", (route) => {
+    jobsPolls += 1;
+    return route.fulfill({
       json: {
         jobs: indexed
           ? [
@@ -3550,14 +3721,15 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
             ]
           : [],
       },
-    })
-  );
+    });
+  });
   const firstSnapshot = page.waitForResponse((response) => response.url().endsWith("/v1/jobs?detail=1"));
   await page.goto(`${url}/next/`);
   const row = page.getByRole("row").filter({ hasText: "Example Sample" });
   await row.getByText("1 file needs a fix", { exact: true }).waitFor();
   assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
   indexed = true;
+  await advancePoll(page, () => jobsPolls);
   await row.getByText("Ready", { exact: true }).waitFor();
 });
 
