@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from typing import Literal
+from typing import Any, Literal, TypeVar, cast
 
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.execution_context import current
@@ -13,6 +14,17 @@ from wgsextract_cli.core.runtime import (
     default_thread_tuning_profile,
 )
 from wgsextract_cli.core.thread_count import parse_thread_count
+
+_Fn = TypeVar("_Fn", bound=Callable[..., Any])
+
+
+def _live_resource_policy_fn(name: str, default: _Fn) -> _Fn:
+    """Delegate through live ``core.resource_policy`` patches when loaded."""
+    rp_mod = sys.modules.get(f"{__package__}.resource_policy")
+    patched = getattr(rp_mod, name, None) if rp_mod is not None else None
+    if callable(patched) and patched is not default:
+        return cast(_Fn, patched)
+    return default
 
 
 @dataclass(frozen=True)
@@ -58,7 +70,8 @@ def get_resource_threads(
     """Resolve and record the thread plan without budgeting sort buffers."""
     if threads_arg is not None and str(threads_arg).strip().lower() != "auto":
         threads_arg = max(1, int(threads_arg))
-    plan = stage_thread_plan(threads_arg, thread_profile_factory=thread_profile_factory)
+    plan_fn = _live_resource_policy_fn("stage_thread_plan", stage_thread_plan)
+    plan = plan_fn(threads_arg, thread_profile_factory=thread_profile_factory)
     plan.record()
     return str(getattr(plan, stage))
 
@@ -155,7 +168,8 @@ def get_resource_defaults(
     Calculate default CPU threads and memory if not provided.
     Memory defaults to at most 25% of effective RAM split across threads.
     """
-    threads = get_resource_threads(threads_arg, thread_profile_factory, stage=stage)
+    threads_fn = _live_resource_policy_fn("get_resource_threads", get_resource_threads)
+    threads = threads_fn(threads_arg, thread_profile_factory, stage=stage)
 
     if memory_arg is not None and str(memory_arg).strip().lower() != "auto":
         memory = str(memory_arg)

@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from wgsextract_cli.core import _managed_binary_paths, runtime
+from wgsextract_cli.core._context_state import active_settings
 from wgsextract_cli.core._managed_jar_dir import _managed_jar_dir_impl
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import (
@@ -52,9 +53,7 @@ def get_tool_runtime(path: str | None) -> str:
 
 def get_jar_dir() -> str:
     """Returns the directory where JAR tools are expected to live."""
-    from wgsextract_cli.core.config import settings
-
-    configured = settings.get("jar_directory")
+    configured = active_settings().get("jar_directory")
     if configured and isinstance(configured, str):
         expanded_path = expand_path(configured)
         if Path(expanded_path).is_dir():
@@ -152,9 +151,7 @@ def managed_executable(tool: str) -> str | None:
 
 
 def _configured_file(key: str) -> str | None:
-    from wgsextract_cli.core.config import settings
-
-    configured = settings.get(key)
+    configured = active_settings().get(key)
     if isinstance(configured, str) and configured.strip():
         resolved = Path(expand_path(configured.strip()))
         if resolved.is_file():

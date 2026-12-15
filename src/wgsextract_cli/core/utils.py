@@ -123,58 +123,6 @@ def get_resource_defaults(
     )
 
 
-def _resolve_missing_executable(executable: str) -> str | None:
-    """Resolve an off-PATH bare tool name without statically pulling core.dependencies.
-
-    Uses ``core.dependencies.get_tool_path`` whenever ``core.dependencies`` is
-    loaded (CLI, API, server, and test sessions, honoring live patches and
-    configured overrides). In a cold standalone import of ``core.utils`` alone,
-    checks any already-loaded config overrides, unpacked managed binaries, and
-    Pixi tool environments.
-    """
-    deps_mod = sys.modules.get(f"{__package__}.dependencies")
-    get_tool = (
-        getattr(deps_mod, "get_tool_path", None) if deps_mod is not None else None
-    )
-    if callable(get_tool):
-        resolved = get_tool(executable)
-        return resolved if isinstance(resolved, str) else None
-
-    from wgsextract_cli.core import _managed_binary_paths, pixi_tools, runtime
-    from wgsextract_cli.core.tool_catalog import ENV_ONLY_TOOLS
-
-    cfg_mod = sys.modules.get(f"{__package__}.config")
-    loaded_settings = (
-        getattr(cfg_mod, "settings", None) if cfg_mod is not None else None
-    )
-    if executable in {"granite", "rgatk", "java17"} and loaded_settings is not None:
-        configured_exe = loaded_settings.get(f"{executable}_executable")
-        if isinstance(configured_exe, str) and configured_exe.strip():
-            candidate = Path(expand_path(configured_exe.strip()))
-            if candidate.is_file():
-                return str(candidate.resolve())
-    if executable not in ENV_ONLY_TOOLS and executable != "multiqc":
-        jar_dir: Path | None = None
-        if loaded_settings is not None:
-            configured = loaded_settings.get("jar_directory")
-            if isinstance(configured, str) and configured.strip():
-                jar_dir = Path(expand_path(configured.strip()))
-            elif (install := runtime.machine_install()) is not None:
-                jar_dir = install.data_root / "jartools"
-            else:
-                reflib = loaded_settings.get("reference_library")
-                if isinstance(reflib, str) and reflib.strip():
-                    jar_dir = Path(expand_path(reflib.strip()), "jartools")
-        if jar_dir is None:
-            if (install := runtime.machine_install()) is not None:
-                jar_dir = install.data_root / "jartools"
-            else:
-                jar_dir = runtime.app_data_root() / "jartools"
-        if managed := _managed_binary_paths.managed_executable_in(executable, jar_dir):
-            return managed
-    return pixi_tools._host_pixi_tool_command(executable)
-
-
 def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
     """Expand shell-style command strings and configured Pixi tool wrappers."""
     # Wrapper commands are built with each platform's quoting (list2cmdline on
@@ -228,7 +176,9 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
             and Path(executable).name == executable
             and shutil.which(executable) is None
         ):
-            resolved = _resolve_missing_executable(executable)
+            from wgsextract_cli.core.dependencies import get_tool_path
+
+            resolved = get_tool_path(executable)
             if resolved:
                 if command_is_path(resolved):
                     cmd_list = [resolved] + cmd_list[1:]
@@ -236,8 +186,19 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
                     cmd_list = _tool_command_parts(resolved) + cmd_list[1:]
 
     if "--java-options" in cmd_list:
+        pixi_mod = sys.modules.get(f"{__package__}.pixi_tools")
+        patched_gatk_options = (
+            getattr(pixi_mod, "windows_gatk_java_options", None)
+            if pixi_mod is not None
+            else None
+        )
+        gatk_options_fn = (
+            patched_gatk_options
+            if callable(patched_gatk_options)
+            else windows_gatk_java_options
+        )
         try:
-            cmd_list = windows_gatk_java_options(cmd_list)
+            cmd_list = gatk_options_fn(cmd_list)
         except ValueError as e:
             raise WGSExtractError(str(e)) from e
     if cmd_list:

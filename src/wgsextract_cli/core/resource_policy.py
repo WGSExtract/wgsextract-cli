@@ -23,7 +23,14 @@ from wgsextract_cli.core._resource_budget import (
 from wgsextract_cli.core._resource_budget import (
     stage_thread_plan as stage_thread_plan,
 )
+from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.runtime import (
+    ThreadTuningProfile as ThreadTuningProfile,
+)
+from wgsextract_cli.core.runtime import (
+    default_thread_tuning_profile as default_thread_tuning_profile,
+)
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 

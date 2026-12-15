@@ -61,6 +61,10 @@ def _tarjan_sccs(edges: dict[str, set[str]]) -> list[list[str]]:
 def test_2606_p10_core_leaf_modules_stay_decoupled() -> None:
     graph = import_graph(ROOT)
 
+    assert graph.edges[PKG_PREFIX + "core._context_state"] == {
+        "wgsextract_cli",
+        PKG_PREFIX + "core",
+    }
     assert graph.edges[PKG_PREFIX + "core._managed_binary_paths"] == {
         "wgsextract_cli",
         PKG_PREFIX + "core",
@@ -71,7 +75,7 @@ def test_2606_p10_core_leaf_modules_stay_decoupled() -> None:
     assert graph.edges[PKG_PREFIX + "core._managed_jar_dir"] == {
         "wgsextract_cli",
         PKG_PREFIX + "core",
-        PKG_PREFIX + "core.config",
+        PKG_PREFIX + "core._context_state",
         PKG_PREFIX + "core.paths",
         PKG_PREFIX + "core.runtime",
     }
@@ -93,6 +97,10 @@ def test_2606_p10_core_leaf_modules_stay_decoupled() -> None:
     }
 
     for mod, forbidden_list in (
+        (
+            "core.dependencies",
+            ("core.config", "core.managed_binary_catalog", "policy"),
+        ),
         (
             "core.progress",
             ("core.result_context", "core.docs_links", "core.config", "policy"),
@@ -121,10 +129,12 @@ def test_2606_p10_core_leaf_modules_stay_decoupled() -> None:
 def test_2606_p10_broken_scc_back_edges_stay_absent() -> None:
     graph = import_graph(ROOT)
     forbidden_edges = [
+        ("core.dependencies", "core.config"),
+        ("core._managed_jar_dir", "core.config"),
         ("core.managed_binary_catalog", "core.dependencies"),
         ("core.dependencies", "core.managed_binary_catalog"),
         ("core.pixi_tools", "core.managed_binary_catalog"),
-        ("core.utils", "core.dependencies"),
+        ("core.utils", "core.pixi_tools"),
         ("core.utils", "core.resource_policy"),
         ("core.progress", "core.result_context"),
         ("core.resource_policy", "core.result_context"),
@@ -149,6 +159,7 @@ def test_2606_p10_config_scc_bound_and_freed_modules_acyclic() -> None:
     )
 
     freed_core_modules = (
+        "core._context_state",
         "core._managed_binary_paths",
         "core._managed_jar_dir",
         "core._resource_budget",

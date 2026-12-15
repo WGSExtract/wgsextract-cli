@@ -25,6 +25,7 @@ from wgsextract_cli.core._managed_binary_paths import (
     _is_link as _is_link,
 )
 from wgsextract_cli.core._managed_jar_dir import managed_jar_dir
+from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.policy import dorado_license_policy
 
 ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads

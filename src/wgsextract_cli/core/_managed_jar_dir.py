@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import cast
 
 from wgsextract_cli.core import runtime
+from wgsextract_cli.core._context_state import active_settings
 from wgsextract_cli.core.paths import expand_path
 
 
 def _managed_jar_dir_impl() -> Path:
     """Writable directory where CLI-installed optional JAR tools are stored."""
-    from wgsextract_cli.core.config import settings
-
+    settings = active_settings()
     configured = settings.get("jar_directory")
     if isinstance(configured, str) and configured.strip():
         return Path(expand_path(configured.strip()))

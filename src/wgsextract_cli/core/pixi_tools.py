@@ -475,13 +475,34 @@ def pixi_install_command(tool: str) -> str | None:
     env = PIXI_TOOL_ENVS.get(tool)
     if env is None:
         return None
-    from wgsextract_cli.core import _managed_binary_paths
+    catalog_mod = sys.modules.get(f"{__package__}.managed_binary_catalog")
+    catalog_binary = (
+        getattr(catalog_mod, "managed_binary", None)
+        if catalog_mod is not None
+        else None
+    )
+    catalog_map = (
+        getattr(catalog_mod, "MANAGED_BINARIES", None)
+        if catalog_mod is not None
+        else None
+    )
+    if callable(catalog_binary) and isinstance(catalog_map, dict):
+        if catalog_binary(tool):
+            return f"wgsextract deps install {tool}"
+        if tool in catalog_map and runtime.is_windows_host():
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
+    else:
+        from wgsextract_cli.core import _managed_binary_paths
 
-    if _managed_binary_paths.has_managed_binary(tool):
-        return f"wgsextract deps install {tool}"
-    if _managed_binary_paths.is_managed_binary_tool(tool) and runtime.is_windows_host():
-        # A release replaces the Pixi build only where Pixi has none.
-        return None
+        if _managed_binary_paths.has_managed_binary(tool):
+            return f"wgsextract deps install {tool}"
+        if (
+            _managed_binary_paths.is_managed_binary_tool(tool)
+            and runtime.is_windows_host()
+        ):
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
     pixi_cmd = _resolve_pixi_command()
     if pixi_cmd and not _locked_package_available(pixi_cmd, env, tool):
         return None
