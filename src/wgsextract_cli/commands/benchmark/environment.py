@@ -33,6 +33,9 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import chromosome_aliases
 
 from ..qc.fake_data import fake_contig_name
+from ._subprocess import (
+    _tool_active_for_benchmark,
+)
 from .datasets import (
     _download_file,
     _download_filename,
@@ -42,9 +45,6 @@ from .datasets import (
     _prepare_direct_real_benchmark_dataset,
     _real_dataset_cache_dir,
     _verify_digest,
-)
-from .execution import (
-    _tool_active_for_benchmark,
 )
 
 

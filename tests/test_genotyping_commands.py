@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions

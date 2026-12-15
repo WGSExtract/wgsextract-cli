@@ -19,7 +19,7 @@ from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
 from tests.network_helpers import blocked_network as blocked_network
 from tests.test_clinvar_matching import SEQ, vcf
-from tests.test_vcf_annotations import SAMPLE_ROWS, _sample, _tsv
+from tests.vcf_annotation_helpers import SAMPLE_ROWS, _sample, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.core import release_recheck
 from wgsextract_cli.core.run_delta import human_lines

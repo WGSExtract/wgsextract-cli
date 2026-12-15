@@ -157,3 +157,22 @@ def test_dbsnp_delete_refuses_active_installer_lock(tmp_path: Path) -> None:
     run_wgsextract("ref", "dbsnp", "--delete", "--build", "hg38", "--ref", str(reflib))
     assert not vcf.exists()
     assert not sqlite_db.exists()
+
+
+def test_2606_vcf_reference_honors_patched_dbsnp_find_dbsnp_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patching wgsextract_cli.core.dbsnp.find_dbsnp_sqlite still intercepts vcf_reference."""
+    from wgsextract_cli.core import dbsnp, vcf_reference
+
+    seen: list[tuple[str | Path, str]] = []
+
+    def fake_find(reflib: str | Path, build: str) -> Path | None:
+        seen.append((reflib, build))
+        return None
+
+    monkeypatch.setattr(dbsnp, "find_dbsnp_sqlite", fake_find)
+    site = vcf_reference.SampledVcfSite(chrom="1", pos=100, rsid="rs123", ref="A")
+    result = vcf_reference._match_rsids([site], str(tmp_path))
+    assert result is None
+    assert seen == [(str(tmp_path), "hg38"), (str(tmp_path), "hg19")]

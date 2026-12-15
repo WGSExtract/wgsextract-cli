@@ -15,15 +15,11 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    _CompletedProcess,
-    _deliver_stream,
-    run_cli_in_process,
-)
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import (
     _PYSAM_LOCK,
     _pysam,
@@ -36,7 +32,7 @@ from tests.prepared_data import cacheable_tool
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core import process_registry
@@ -163,15 +159,7 @@ def _run_samtools_pysam_query(
 
 
 def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        with patch.object(cli_parser, "build_parser", real_build_parser):
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None:
         return

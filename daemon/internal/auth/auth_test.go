@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,17 +42,23 @@ func FastTestPasswordCrypto() PasswordCrypto {
 }
 
 func TestScryptNodeCompatibilityVector(t *testing.T) {
+	t.Parallel()
 	// Generated with Node.js crypto.scryptSync(N=32768, r=8, p=1, keylen=32) matching remote-access-config.ts.
 	const nodeHash = "scrypt$ln=15,r=8,p=1$ASNFZ4mrze8BI0VniavN7w$qclfEeo3QY-d5eK-_h30FZWD3M-Z0hMki_QzOysyBo4"
 	if !IsValidPasswordHash(nodeHash) {
 		t.Fatal("IsValidPasswordHash rejected valid Node scrypt hash")
 	}
-	if !VerifyRemotePassword("wgse-poc-password-2026", nodeHash) {
-		t.Fatal("VerifyRemotePassword failed on Node-generated scrypt hash")
-	}
-	if VerifyRemotePassword("wrong-password-2026", nodeHash) {
-		t.Fatal("VerifyRemotePassword accepted wrong password")
-	}
+	var validOK, wrongOK bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		validOK = VerifyRemotePassword("wgse-poc-password-2026", nodeHash)
+	}()
+	go func() {
+		defer wg.Done()
+		wrongOK = VerifyRemotePassword("wrong-password-2026", nodeHash)
+	}()
 	if VerifyRemotePassword("", nodeHash) {
 		t.Fatal("VerifyRemotePassword accepted empty password")
 	}
@@ -61,9 +68,17 @@ func TestScryptNodeCompatibilityVector(t *testing.T) {
 	if _, err := HashRemotePassword("bad\x00password"); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("expected ErrInvalidPassword for NUL byte, got %v", err)
 	}
+	wg.Wait()
+	if !validOK {
+		t.Fatal("VerifyRemotePassword failed on Node-generated scrypt hash")
+	}
+	if wrongOK {
+		t.Fatal("VerifyRemotePassword accepted wrong password")
+	}
 }
 
 func TestRemoteAccessConfigTOMLRoundTripAndPermissions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.toml")
 	initial := strings.Join([]string{
@@ -128,6 +143,7 @@ func TestRemoteAccessConfigTOMLRoundTripAndPermissions(t *testing.T) {
 }
 
 func TestLoopbackCookieTrustBoundary2647(t *testing.T) {
+	t.Parallel()
 	const desktopPort = 48120
 	const remotePort = 48121
 	const cookieVal = "0123456789abcdef0123456789abcdef.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -181,6 +197,7 @@ func TestLoopbackCookieTrustBoundary2647(t *testing.T) {
 }
 
 func TestGuardRequestHostOriginCSRFAndContentType(t *testing.T) {
+	t.Parallel()
 	token := strings.Repeat("t", 32)
 	const port = 48120
 
@@ -244,6 +261,7 @@ func TestGuardRequestHostOriginCSRFAndContentType(t *testing.T) {
 }
 
 func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storeFile := filepath.Join(dir, "remote-sessions.json")
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
@@ -364,6 +382,7 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 }
 
 func TestNonASCIIPasswordUTF16CodeUnitBoundaries(t *testing.T) {
+	t.Parallel()
 	// 4x "é" = 8 UTF-8 bytes, 4 UTF-16 code units -> too short (Node parity).
 	if err := ValidateRemotePassword(strings.Repeat("é", 4)); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("expected password_too_short for 4x 'é', got %v", err)
@@ -386,12 +405,17 @@ func TestNonASCIIPasswordUTF16CodeUnitBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashRemotePassword(200x 'é'): %v", err)
 	}
-	if !VerifyRemotePassword(longNonASCII, hash) {
-		t.Fatal("VerifyRemotePassword rejected valid 200x 'é' password (>256 UTF-8 bytes, <=256 UTF-16 units)")
-	}
-	if VerifyRemotePassword(longNonASCII+"x", hash) {
-		t.Fatal("VerifyRemotePassword accepted mismatched non-ASCII password")
-	}
+	var matchOK, mismatchOK bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		matchOK = VerifyRemotePassword(longNonASCII, hash)
+	}()
+	go func() {
+		defer wg.Done()
+		mismatchOK = VerifyRemotePassword(longNonASCII+"x", hash)
+	}()
 	// 256x "é" (256 UTF-16 units) accepted; 257x "é" (257 UTF-16 units) rejected.
 	if err := ValidateRemotePassword(strings.Repeat("é", 256)); err != nil {
 		t.Fatalf("expected 256x 'é' valid, got %v", err)
@@ -406,9 +430,17 @@ func TestNonASCIIPasswordUTF16CodeUnitBoundaries(t *testing.T) {
 	if err := ValidateRemotePassword(strings.Repeat("🔐", 129)); !errors.Is(err, ErrInvalidPassword) {
 		t.Fatalf("expected 129x emoji rejected, got %v", err)
 	}
+	wg.Wait()
+	if !matchOK {
+		t.Fatal("VerifyRemotePassword rejected valid 200x 'é' password (>256 UTF-8 bytes, <=256 UTF-16 units)")
+	}
+	if mismatchOK {
+		t.Fatal("VerifyRemotePassword accepted mismatched non-ASCII password")
+	}
 }
 
 func TestRemoteAccessConfigTOMLPreservesArraysOfTablesSymlinksAndRejectsMalformed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	realCfg := filepath.Join(dir, "real-config.toml")
 	linkCfg := filepath.Join(dir, "config.toml")
@@ -604,6 +636,7 @@ func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
 }
 
 func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T) {
+	t.Parallel()
 	// Multi-header Cookie parsing (P2-1): cookie in second header is seen; split duplicate is rejected.
 	const validVal = "0123456789abcdef0123456789abcdef.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)

@@ -1,14 +1,13 @@
 import os
-import platform
+import platform as platform
 import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
 from pathlib import Path
-from typing import IO, Any, TextIO
 
-from wgsextract_cli.api._runtime import Cancelled, checkpoint
+from wgsextract_cli.api._runtime import Cancelled as Cancelled
+from wgsextract_cli.api._runtime import checkpoint as checkpoint
 from wgsextract_cli.core import online_only
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
@@ -17,10 +16,27 @@ from wgsextract_cli.core.benchmark_models import (
 )
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.process_registry import (
-    proc_registry,
-    terminate_trees,
+    proc_registry as proc_registry,
 )
-from wgsextract_cli.core.workspace_activity import forward_workspace_admission
+from wgsextract_cli.core.process_registry import (
+    terminate_trees as terminate_trees,
+)
+from wgsextract_cli.core.workspace_activity import (
+    forward_workspace_admission as forward_workspace_admission,
+)
+
+from ._subprocess import (
+    _BenchmarkStepDraining as _BenchmarkStepDraining,
+)
+from ._subprocess import (
+    _run_cli_subprocess as _run_cli_subprocess,
+)
+from ._subprocess import (
+    _subprocess_env as _subprocess_env,
+)
+from ._subprocess import (
+    _tool_active_for_benchmark as _tool_active_for_benchmark,
+)
 
 
 def _cli_command(job: BenchmarkJob, command_args: list[str]) -> list[str]:
@@ -43,14 +59,6 @@ def _cli_command(job: BenchmarkJob, command_args: list[str]) -> list[str]:
     if job.memory is not None:
         command += ["--memory", str(job.memory)]
     return command
-
-
-def _subprocess_env() -> dict[str, str]:
-    env = os.environ.copy()
-    src_dir = Path(__file__).resolve().parents[2]
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing}" if existing else str(src_dir)
-    return env
 
 
 def _cli_step_context(
@@ -132,73 +140,6 @@ def _completed_cli_step_result(
         returncode=completed.returncode,
         expected_outputs=expected_outputs,
     )
-
-
-class _BenchmarkStepDraining(Cancelled):
-    def __init__(self, process: subprocess.Popen[Any]) -> None:
-        super().__init__("Cancelled.")
-        self.process = process
-
-
-def _run_cli_subprocess(
-    command: list[str],
-    stderr_log: Path,
-    *,
-    stdout_log: Path | None = None,
-    stdin_file: Path | None = None,
-    stdout_file: Path | None = None,
-    text: bool = False,
-) -> subprocess.CompletedProcess[object]:
-    with ExitStack() as stack:
-        stdin: IO[bytes] | None = (
-            stack.enter_context(open(stdin_file, "rb")) if stdin_file else None
-        )
-        if stdout_file:
-            stdout: IO[bytes] | TextIO | None = stack.enter_context(
-                open(stdout_file, "wb")
-            )
-        elif stdout_log:
-            stdout = stack.enter_context(
-                open(stdout_log, "w", encoding="utf-8", newline="\n")
-            )
-        else:
-            stdout = None
-        stderr = stack.enter_context(
-            open(stderr_log, "w", encoding="utf-8", newline="\n")
-        )
-        checkpoint()
-        key = f"benchmark {stderr_log.resolve()}"
-        process = proc_registry.spawn(
-            key,
-            forward_workspace_admission(command),
-            stdin=stdin,
-            stdout=stdout,
-            stderr=stderr,
-            text=text,
-            env=_subprocess_env(),
-        )
-        try:
-            while True:
-                checkpoint()
-                try:
-                    returncode = process.wait(timeout=0.1)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-            if sys.platform == "win32":
-                proc_registry.wait_for_descendants(process, checkpoint)
-                checkpoint()
-        except BaseException as error:
-            terminate_trees([process])
-            if isinstance(error, Cancelled) and proc_registry.has_live_windows_job(
-                process
-            ):
-                raise _BenchmarkStepDraining(process) from error
-            raise
-        finally:
-            proc_registry.unregister_process(key, process)
-        checkpoint()
-        return subprocess.CompletedProcess(command, returncode)
 
 
 def _run_cli_step_with_io(
@@ -322,11 +263,3 @@ def _missing_optional_tool_result(
         output_dir,
         f"Optional tool is not installed or not active for this platform: {tool}.",
     )
-
-
-def _tool_active_for_benchmark(tool: str, path: str | None) -> bool:
-    if path is None:
-        return False
-    if tool == "sambamba":
-        return platform.system() != "Darwin"
-    return True

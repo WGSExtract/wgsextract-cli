@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import plistlib
 import shlex
 import subprocess
@@ -32,22 +34,37 @@ def _power_module() -> ModuleType:
     return module
 
 
+def _run_power_in_process(*argv: str) -> subprocess.CompletedProcess[str]:
+    module = _power_module()
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        rc = module.main(list(argv))
+    return subprocess.CompletedProcess(
+        [str(POWER), *argv], rc, stdout.getvalue(), stderr.getvalue()
+    )
+
+
 # Stands in for powermetrics, which needs root: emits `-f plist` samples every
 # `-i` ms whose CPU power is 3 W while the marker file exists, and 1 W otherwise,
 # with a constant 0.5 W GPU. Options before powermetrics' own: "stop=N" exits
-# after N samples, "nogpu" leaves out the GPU fields, "ready=PATH" creates PATH
-# once after enough active samples have been flushed to dominate pre-active idle.
+# after N samples, "nogpu" leaves out the GPU fields, "pace=MS" paces wall-clock
+# sampling at MS ms while recording actual elapsed time, "fast" emits `-n`
+# one-shot check samples without sleeping, and "ready=PATH" creates PATH once
+# after enough active samples have been flushed to dominate pre-active idle.
 FAKE_POWERMETRICS = textwrap.dedent(
     """
     import plistlib, sys, time, os
     marker = sys.argv[1]
     options = sys.argv[2:sys.argv.index("--samplers")]
     stop = [int(o[5:]) for o in options if o.startswith("stop=")]
+    pace = [int(o[5:]) / 1000 for o in options if o.startswith("pace=")]
     ready = [o[6:] for o in options if o.startswith("ready=")]
     ready_path = ready[0] if ready else None
     ready_written = False
     interval = int(sys.argv[sys.argv.index("-i") + 1]) / 1000
+    step = pace[0] if pace else interval
     count = int(sys.argv[sys.argv.index("-n") + 1]) if "-n" in sys.argv else None
+    fast_oneshot = "fast" in options and count is not None and not stop
     last = time.monotonic()
     idle_s = 0.0
     post_first_active_s = 0.0
@@ -55,9 +72,12 @@ FAKE_POWERMETRICS = textwrap.dedent(
     if stop:
         count = stop[0]
     while count is None or count > 0:
-        time.sleep(interval)
-        now = time.monotonic()
-        seconds, last = now - last, now
+        if fast_oneshot:
+            seconds = interval
+        else:
+            time.sleep(step)
+            now = time.monotonic()
+            seconds, last = now - last, now
         elapsed_ns = int(seconds * 1e9)
         elapsed_s = elapsed_ns / 1e9
         active = os.path.exists(marker)
@@ -76,7 +96,7 @@ FAKE_POWERMETRICS = textwrap.dedent(
                 ready_path
                 and not ready_written
                 and active_n >= 4
-                and post_first_active_s >= max(1.0, 2.5 * idle_s)
+                and post_first_active_s >= max(0.3, 2.5 * idle_s)
             ):
                 open(ready_path, "w", encoding="utf-8").close()
                 ready_written = True
@@ -156,7 +176,7 @@ def test_integrate_and_report_compute_exact_gross_and_net_energy() -> None:
 
 def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
     ready = tmp_path / "ready"
-    cmd, marker = fake_powermetrics(tmp_path, f"ready={ready}")
+    cmd, marker = fake_powermetrics(tmp_path, "pace=20", f"ready={ready}")
     # Touch the marker immediately and wait until fake_powermetrics publishes
     # the one-shot ready marker once active (3 W) samples dominate any startup
     # idle delay, then hold active briefly so power.py's pipe reader drains the
@@ -175,7 +195,7 @@ def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
                 if time.monotonic() > deadline:
                     raise SystemExit("timed out waiting for active power samples")
                 time.sleep(0.01)
-            time.sleep(0.2)
+            time.sleep(0.1)
             print("alignments")
             raise SystemExit(3)
             """
@@ -185,7 +205,7 @@ def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
     out = tmp_path / "run"
     result = subprocess.run(
         [sys.executable, str(POWER), "run", "--cmd", cmd, "--interval", "100"]
-        + ["--idle", "0.5", "--out", str(out), "--"]
+        + ["--idle", "0.12", "--out", str(out), "--"]
         + [sys.executable, "-S", str(workload), str(marker), str(ready)],
         capture_output=True,
         text=True,
@@ -209,26 +229,12 @@ def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
 
 
 def test_check_reports_a_sampler_that_cannot_run(tmp_path: Path) -> None:
-    cmd, _ = fake_powermetrics(tmp_path)
-    working = subprocess.run(
-        [sys.executable, str(POWER), "check", "--cmd", cmd],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
-    failing = subprocess.run(
-        [
-            sys.executable,
-            str(POWER),
-            "check",
-            "--cmd",
-            shlex.join([sys.executable, "-c", "exit(1)"]),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
+    cmd, _ = fake_powermetrics(tmp_path, "fast")
+    working = _run_power_in_process("check", "--cmd", cmd)
+    failing = _run_power_in_process(
+        "check",
+        "--cmd",
+        shlex.join([sys.executable, "-c", "exit(1)"]),
     )
 
     assert working.returncode == 0
@@ -239,40 +245,71 @@ def test_check_reports_a_sampler_that_cannot_run(tmp_path: Path) -> None:
 
 def test_sampler_that_stops_while_waiting_for_quiet_does_not_hold_up_the_run(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     # PR #565 review: an exited sampler made the quiet wait spin for 30 minutes.
-    cmd, _ = fake_powermetrics(tmp_path, "stop=5")
+    module = _power_module()
+    Sample = module.Sample
+
+    class _StoppedInQuietWaitSampler:
+        """Scripted sampler whose timestamps span the idle window and stops on wait_for_next."""
+
+        def __init__(self, command: object, interval_ms: int, log: object) -> None:
+            self.samples = [
+                Sample(10.0, 0.1, 100.0, 50.0, 0.0),
+                Sample(10.5, 0.5, 500.0, 250.0, 0.0),
+            ]
+            self.error: str | None = None
+            self.stopped = False
+            self.wait_for_next_calls = 0
+
+        def wait_for(self, done: object, timeout: float) -> bool:
+            assert callable(done)
+            return bool(done(self.samples))
+
+        def wait_for_next(self, timeout: float) -> bool:
+            self.wait_for_next_calls += 1
+            self.stopped = True
+            return False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    created: list[_StoppedInQuietWaitSampler] = []
+
+    def _make_sampler(
+        command: object, interval_ms: int, log: object
+    ) -> _StoppedInQuietWaitSampler:
+        instance = _StoppedInQuietWaitSampler(command, interval_ms, log)
+        created.append(instance)
+        return instance
+
+    monkeypatch.setattr(module, "Sampler", _make_sampler)
+    cmd = shlex.join([sys.executable, "-c", "pass"])
     out = tmp_path / "run"
     started = time.monotonic()
-    result = subprocess.run(
-        [sys.executable, str(POWER), "run", "--cmd", cmd, "--interval", "100"]
-        + ["--idle", "0.2", "--quiet", "0", "--out", str(out), "--"]
-        + [sys.executable, "-c", "print('alignments')"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
+    rc = module.main(
+        ["run", "--cmd", cmd, "--interval", "100", "--idle", "0.2", "--quiet", "0"]
+        + ["--out", str(out), "--", sys.executable, "-c", "print('alignments')"]
     )
+    captured = capfd.readouterr()
 
     assert time.monotonic() - started < 30
-    assert result.returncode == 0
-    assert result.stdout == "alignments\n"
-    assert "running without power data" in result.stderr
+    assert len(created) == 1 and created[0].wait_for_next_calls == 1
+    assert rc == 0
+    assert captured.out == "alignments\n"
+    assert "running without power data" in captured.err
+    assert "stopped while waiting for a quiet window" in captured.err
     report = read_report(out / "power.txt")
     assert report["status"] == "failed"
-    assert "stopped" in report["error"]
+    assert "stopped while waiting for a quiet window" in report["error"]
     assert "package_wh" not in report
 
 
 def test_check_rejects_a_sampler_without_gpu_power(tmp_path: Path) -> None:
-    cmd, _ = fake_powermetrics(tmp_path, "nogpu")
-    result = subprocess.run(
-        [sys.executable, str(POWER), "check", "--cmd", cmd],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=60,
-    )
+    cmd, _ = fake_powermetrics(tmp_path, "nogpu", "fast")
+    result = _run_power_in_process("check", "--cmd", cmd)
 
     assert result.returncode == 1
     assert "no GPU energy" in result.stderr

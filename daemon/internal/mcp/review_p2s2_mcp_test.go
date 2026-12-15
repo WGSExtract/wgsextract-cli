@@ -23,6 +23,7 @@ import (
 // P1-2: Read-only MCP lookups refuse cloud placeholders before opening or reading them,
 // including report_section when given a directory containing multiple *_personal_report.json files.
 func TestMCPLookupsRefuseCloudPlaceholdersWithoutOpening(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	manifestFile := filepath.Join(allowedDir, "sample.manifest.json")
 	variantsFile := filepath.Join(allowedDir, "sample_variants.sqlite")
@@ -147,6 +148,7 @@ func (c *countingLookupPreflight) RunLookup(_ context.Context, name string, args
 // hides guarded removal/receipt ops even when AllowDestructive=true, and streams notifications/progress
 // when a query call includes _meta.progressToken.
 func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
@@ -299,6 +301,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 
 // P1-6: Verify stalled/incomplete MCP POST body reads time out cleanly via InputTimeout.
 func TestMCPBodyReadTimeoutClosesSlowIncompleteRequest(t *testing.T) {
+	t.Parallel()
 	handler := NewHandler(Config{
 		InputTimeout: 120 * time.Millisecond,
 	})
@@ -325,9 +328,17 @@ func TestMCPBodyReadTimeoutClosesSlowIncompleteRequest(t *testing.T) {
 	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	rawResp, _ := io.ReadAll(conn)
-	respStr := string(rawResp)
-	if !strings.Contains(respStr, "408 Request Timeout") || !strings.Contains(respStr, `"timeout"`) {
-		t.Fatalf("expected 408 Request Timeout for stalled MCP body read, got: %q", respStr)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read 408 response: %v", err)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	_ = conn.Close()
+	if err != nil {
+		t.Fatalf("read 408 body: %v", err)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout || !resp.Close || !strings.Contains(string(bodyBytes), `"timeout"`) {
+		t.Fatalf("expected 408 Request Timeout with Connection: close for stalled MCP body read, got status=%d close=%v body=%q", resp.StatusCode, resp.Close, string(bodyBytes))
 	}
 }

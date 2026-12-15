@@ -191,6 +191,44 @@ SCHEMA_SCRIPT_READERS = (
 )
 SCHEMA_LOADER = "load_schema"
 
+# Packaged runtime data files whose committed Python readers are enforced by
+# tests/test_load_schema_guard.py (#2292). Changes select every test reaching
+# these readers (plus direct test_inputs) instead of failing open to 'all'.
+PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
+    "src/wgsextract_cli/assets/reference/seed_genomes.csv": (
+        "src/wgsextract_cli/core/ref_library/catalog.py",
+        "src/wgsextract_cli/core/issue_report/runs.py",
+        "scripts/gen_reference_ncounts.py",
+        "scripts/mirror_reference_genomes.py",
+        "scripts/reference_signatures.py",
+    ),
+    "src/wgsextract_cli/assets/reference/reference_ncounts.tsv": (
+        "src/wgsextract_cli/core/ref_library/ncount_table.py",
+        "scripts/gen_reference_ncounts.py",
+    ),
+    "src/wgsextract_cli/assets/resource_terms/rights.json": (
+        "src/wgsextract_cli/core/ref_library/catalog.py",
+    ),
+    "src/wgsextract_cli/assets/resource_mirrors.json": (
+        "src/wgsextract_cli/core/_resource_mirror_catalog.py",
+        "src/wgsextract_cli/core/resource_mirrors.py",
+        "scripts/check_remote_resources.py",
+        "scripts/mirror_download_resources.py",
+    ),
+    "src/wgsextract_cli/ydna/yleaf_native/trees.json": (
+        "src/wgsextract_cli/ydna/yleaf_native/trees.py",
+        "scripts/build_y_polarity.py",
+        "scripts/build_yfull_tree.py",
+    ),
+    "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json": (
+        "src/wgsextract_cli/ydna/yleaf_native/data.py",
+        "scripts/sync_yleaf.py",
+    ),
+    "src/wgsextract_cli/core/haplogrep_trees.json": (
+        "src/wgsextract_cli/core/haplogrep_trees.py",
+    ),
+}
+
 # Repository-root tool configuration that pytest neither imports nor loads;
 # dev_setup.yml exercises the justfile and pre-commit setup. The CLI suite
 # needs only the root tests that read these files.

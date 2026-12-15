@@ -1,12 +1,13 @@
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from tests.e2e_base import E2EBase
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
-from wgsextract_cli.cli import parser as cli_parser
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+)
 
 pytestmark = pytest.mark.shared_fake_data
 
@@ -26,21 +27,7 @@ class TestE2EFocused(E2EBase):
     ) -> None:
         """Reuse fingerprinted tool versions and lazy CLI parser across chrM E2E invocations."""
         del reuse_tool_versions
-
-        real_build_parser = cli_parser.build_parser
-        building = False
-
-        def fast_build_parser(*, lazy: bool = False) -> Any:
-            nonlocal building
-            if not lazy or building:
-                return real_build_parser(lazy=lazy)
-            building = True
-            try:
-                return cached_lazy_parser()
-            finally:
-                building = False
-
-        monkeypatch.setattr(cli_parser, "build_parser", fast_build_parser)
+        install_cached_build_parser(monkeypatch)
 
     def test_34_vcf_trio_denovo(self, tmp_path: Path) -> None:
         header = (

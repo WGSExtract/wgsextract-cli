@@ -701,7 +701,7 @@ Path(sys.argv[2]).write_text(str(child.pid))
 def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
     tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands.benchmark.execution import _run_cli_subprocess
+    from wgsextract_cli.commands.benchmark._subprocess import _run_cli_subprocess
 
     marker = tmp_path / "started"
     launcher = python_tool(
@@ -1073,7 +1073,7 @@ def test_2711_mixed_batch_terminates_valid_children_before_raising_value_error(
     # Also verify Windows unowned mixed batch terminates & reaps valid handles first.
     win_registry = process_registry.ProcessRegistry()
     good_win = Mock(pid=1234)
-    good_win.poll.side_effect = [None, 0]
+    good_win.poll.side_effect = [None, 0, 0]
     bad_win = Mock(pid=1)
     bad_win.poll.return_value = None
     win_registry.register_process("bad", bad_win)
@@ -1096,6 +1096,77 @@ def test_2711_mixed_batch_terminates_valid_children_before_raising_value_error(
     good_win.wait.assert_called_once()
     bad_win.kill.assert_not_called()
     bad_win.wait.assert_not_called()
+
+
+def test_2711_mixed_batch_keeps_valid_survivor_owned_and_drops_invalid_handle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When cleanup() raises on an invalid handle, detached cleanup runs, a valid
+    surviving process stays owned, and the invalid handle stays removed."""
+    from unittest.mock import MagicMock, Mock
+
+    registry = process_registry.ProcessRegistry()
+    scope = object()
+    cleaned_scopes: list[object | None] = []
+
+    class _StubPosixRun:
+        def cleanup(
+            self, target_scope: object | None = None, *, rescan: bool = False
+        ) -> None:
+            del rescan
+            cleaned_scopes.append(target_scope)
+
+    registry._posix_run = _StubPosixRun()  # type: ignore[assignment]
+    survivor = Mock(pid=4242)
+    survivor.poll.return_value = None
+    bad_mock = MagicMock()
+    bad_mock.poll.return_value = None
+    with execution_context.bound(process_scope=scope):
+        registry.register_process("bad", bad_mock)
+        registry.register_process("good", survivor)
+
+    def _stub_terminate(processes: list[object]) -> None:
+        assert survivor in processes
+        assert bad_mock in processes
+        raise ValueError("Refusing to signal invalid POSIX process group id")
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _stub_terminate)
+
+    with pytest.raises(ValueError, match="Refusing to signal invalid"):
+        registry.cleanup(scope)
+
+    assert cleaned_scopes == [scope]
+    assert registry.processes == {"good": {survivor}}
+    assert registry._scopes == {survivor: scope}
+    assert "bad" not in registry.processes
+    assert bad_mock not in registry._scopes
+
+
+def test_2711_refused_non_reconcilable_handles_are_removed_from_registry() -> None:
+    """Refusing a non-reconcilable handle after cancel() must drop it from both
+    registry maps, both for completed pid=0 stand-ins and live invalid PIDs."""
+    from unittest.mock import MagicMock, Mock
+
+    registry = process_registry.ProcessRegistry()
+    scope = object()
+    registry.cancel(scope)
+
+    completed_standin = Mock(pid=0, returncode=0)
+    completed_standin.poll.return_value = 0
+    with execution_context.bound(process_scope=scope):
+        assert registry.register_process("completed", completed_standin) is False
+    assert "completed" not in registry.processes
+    assert completed_standin not in registry._scopes
+
+    invalid_live = MagicMock()
+    invalid_live.poll.return_value = None
+    with (
+        execution_context.bound(process_scope=scope),
+        pytest.raises(ValueError, match="Refusing to signal invalid"),
+    ):
+        registry.register_process("bad", invalid_live)
+    assert "bad" not in registry.processes
+    assert invalid_live not in registry._scopes
 
 
 if __name__ == "__main__":

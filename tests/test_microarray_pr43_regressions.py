@@ -10,14 +10,16 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fast_htslib_queries import _PYSAM_LOCK, _pysam
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     sam_to_bam,
     vcf_calls,
     write_fasta,
 )
 from tests.microarray_helpers import microarray_params
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.commands._microarray import combined as _microarray_combined
@@ -105,6 +107,10 @@ def test_convert_microarray_outputs_preserves_vendor_wgsextract_error(tmp_path):
             )
 
 
+def bgzip_index(plain: str | Path, dest: str | Path | None = None) -> str:
+    return bgzip_index_fast(Path(plain), Path(dest) if dest is not None else None)
+
+
 def _vcf(path: Path, contigs: tuple[str, ...], records: list[str]) -> str:
     """Write a plain single-sample VCF; records are space-separated columns."""
     path.write_text(
@@ -128,10 +134,20 @@ def _targets(path: Path, rows: list[str], header: str = "#CHROM\tPOS\tID") -> st
 
 def _indexed_targets(path: Path, rows: list[str]) -> str:
     """A bgzipped, tabix-indexed CHROM/POS/ID/REF target tab, as libraries ship."""
+    content = "".join(r.replace(" ", "\t") + "\n" for r in rows)
+    if _pysam is not None:
+        fast_bgzip_bytes(path, content.encode("utf-8"))
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                _pysam.tabix_index(
+                    str(path), seq_col=0, start_col=1, end_col=1, force=True
+                )
+            finally:
+                _pysam.set_verbosity(prev)
+        return str(path)
     plain = path.with_suffix("")
-    plain.write_text(
-        "".join(r.replace(" ", "\t") + "\n" for r in rows), encoding="utf-8"
-    )
+    plain.write_text(content, encoding="utf-8")
     run_command([get_tool_path("bgzip"), "-f", str(plain)])
     run_command([get_tool_path("tabix"), "-f", "-s1", "-b2", "-e2", str(path)])
     return str(path)
@@ -339,8 +355,12 @@ def test_microarray_vcf_targets_normalize_to_input_vcf_chromosomes(tmp_path):
 
     with gzip.open(normalized, "rt", encoding="utf-8") as handle:
         assert handle.read().splitlines() == ["1\t100\trs1\tA", "MT\t200\trsM\tC"]
-    tabix = [get_tool_path("tabix"), "-l", normalized]
-    assert run_command(tabix, capture_output=True).stdout.split() == ["1", "MT"]
+    if _pysam is not None:
+        with _PYSAM_LOCK, _pysam.TabixFile(normalized) as tbx:
+            assert list(tbx.contigs) == ["1", "MT"]
+    else:
+        tabix = [get_tool_path("tabix"), "-l", normalized]
+        assert run_command(tabix, capture_output=True).stdout.split() == ["1", "MT"]
 
 
 def _covering_reads(chrom: str, seq: str, pos: int, base: str) -> list[str]:
@@ -390,8 +410,18 @@ def test_microarray_alignment_targets_normalize_to_input_chromosomes(tmp_path):
 
     with gzip.open(normalized, "rt", encoding="utf-8") as handle:
         assert [line.split("\t")[0] for line in handle] == ["chr1", "chrM"]
-    query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS [%GT]\n"]
-    calls = run_command([*query, out_vcf], capture_output=True).stdout.splitlines()
+    if _pysam is not None:
+        with _PYSAM_LOCK, _pysam.VariantFile(out_vcf) as vf:
+            calls = []
+            for rec in vf:
+                assert len(rec.samples) == 1
+                sample = rec.samples[0]
+                sep = "|" if sample.phased else "/"
+                gt = sep.join("." if a is None else str(a) for a in sample["GT"])
+                calls.append(f"{rec.id} {rec.chrom} {rec.pos} {gt}")
+    else:
+        query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS [%GT]\n"]
+        calls = run_command([*query, out_vcf], capture_output=True).stdout.splitlines()
     assert calls == ["rs1 chr1 100 1/1", "rsM chrM 200 1/1"]
 
 
@@ -424,8 +454,13 @@ def test_microarray_vcf_returns_original_targets_for_reference_filling(tmp_path)
 
     # The kit fills absent targets from the full target list, not the renamed one.
     assert combined_targets == targets
-    query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS\n", out_vcf]
-    assert run_command(query, capture_output=True).stdout.splitlines() == ["rs1 1 100"]
+    if _pysam is not None:
+        with _PYSAM_LOCK, _pysam.VariantFile(out_vcf) as vf:
+            hits = [f"{rec.id} {rec.chrom} {rec.pos}" for rec in vf]
+    else:
+        query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS\n", out_vcf]
+        hits = run_command(query, capture_output=True).stdout.splitlines()
+    assert hits == ["rs1 1 100"]
 
 
 @needs_htslib

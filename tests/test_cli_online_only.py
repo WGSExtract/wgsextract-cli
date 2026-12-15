@@ -14,8 +14,7 @@ import pytest
 from tests.consent_disclosure import record_consent_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
-from tests.online_only_helpers import _forbid_reads
-from tests.test_online_only_approvals import _offline
+from tests.online_only_helpers import _forbid_reads, _offline
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
 from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,

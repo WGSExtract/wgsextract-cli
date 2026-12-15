@@ -235,13 +235,17 @@ test("injectPreviewFlagsHtml safely escapes script breakout and preserves String
 
   const html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
   const injected = injectPreviewFlagsHtml(html, flags);
-  const scriptMatches = [...injected.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(scriptMatches.length, 1, `Expected exactly one <script> block, got ${scriptMatches.length}`);
+  const openParts = injected.split("<script>");
+  assert.equal(openParts.length, 2, `Expected exactly one <script> block, got ${openParts.length - 1}`);
+  const afterOpen = openParts[1];
+  assert.ok(afterOpen !== undefined);
+  const closeParts = afterOpen.split("</script>");
+  assert.equal(closeParts.length, 2, `Expected exactly one </script> closing tag, got ${closeParts.length - 1}`);
   assert.equal(injected.includes("<img src=x>"), false);
 
   const sandbox: { __WGSE_PREVIEW_FLAGS__?: unknown; globalThis?: unknown } = {};
   sandbox.globalThis = sandbox;
-  const scriptBody = scriptMatches[0]?.[1];
+  const scriptBody = closeParts[0];
   assert.ok(scriptBody);
   vm.runInNewContext(scriptBody, sandbox);
   assert.deepEqual(structuredClone(sandbox.__WGSE_PREVIEW_FLAGS__), flags);

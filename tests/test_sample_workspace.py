@@ -2,11 +2,14 @@
 file is detected again, the user's override wins downstream, and a corrupt,
 older or newer wgsextract.sample.toml degrades gracefully."""
 
+import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
-from contextlib import redirect_stdout
+import tempfile
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,12 +17,17 @@ import jsonschema
 import pytest
 import tomli_w
 
-from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib
+from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics
-from wgsextract_cli.core import genotype_qc, sample_workspace
+from wgsextract_cli.core import genotype_qc, sample_workspace, sex_inference
 from wgsextract_cli.core.alignment.sequencing import input_platform
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.sample_ploidy import sex_samples_args
 from wgsextract_cli.core.sample_workspace import (
     WORKSPACE_FILE,
@@ -28,22 +36,97 @@ from wgsextract_cli.core.sample_workspace import (
 )
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 LENGTHS = {"chr1": 1000, "chr7": 1000, "chrX": 1000, "chrY": 1000}
 MALE = {"chr1": 20, "chr7": 20, "chrX": 10, "chrY": 4}
 FEMALE = {"chr1": 20, "chr7": 20, "chrX": 20}
 QUAL = "I" * 50
 
+_SAMPLED_DEPTH_MEM: dict[str, dict[str, tuple[float, float]]] = {}
+
+
+def _atomic_write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+@pytest.fixture(autouse=True)
+def _fast_workspace_hooks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sample-workspace-sex-depth")
+    real_sampled_depth = sex_inference.sampled_depth
+
+    def cached_sampled_depth(
+        alignment: str,
+        contigs: dict[str, tuple[str, int]],
+        *,
+        reference: str | None = None,
+        output=None,
+    ) -> dict[str, tuple[float, float]]:
+        bam_path = Path(alignment)
+        bai_path = Path(f"{alignment}.bai")
+        if (
+            output is not None
+            or reference is not None
+            or not bam_path.is_file()
+            or not bai_path.is_file()
+        ):
+            return real_sampled_depth(
+                alignment, contigs, reference=reference, output=output
+            )
+        bam_bytes = bam_path.read_bytes()
+        bai_bytes = bai_path.read_bytes()
+        hasher = hashlib.sha256()
+        hasher.update(f"{len(bam_bytes)}:".encode("ascii"))
+        hasher.update(bam_bytes)
+        hasher.update(f":{len(bai_bytes)}:".encode("ascii"))
+        hasher.update(bai_bytes)
+        hasher.update(b":")
+        hasher.update(
+            json.dumps(sorted(contigs.items()), separators=(",", ":")).encode("utf-8")
+        )
+        key = hasher.hexdigest()
+        hit = _SAMPLED_DEPTH_MEM.get(key)
+        if hit is not None:
+            return dict(hit)
+        entry = cache_dir / f"{key}.json"
+        if entry.is_file():
+            try:
+                raw = json.loads(entry.read_text(encoding="utf-8"))
+                hit = {k: (float(v[0]), float(v[1])) for k, v in raw.items()}
+                _SAMPLED_DEPTH_MEM[key] = hit
+                return dict(hit)
+            except (OSError, ValueError, TypeError):
+                pass
+        result = real_sampled_depth(
+            alignment, contigs, reference=reference, output=output
+        )
+        _SAMPLED_DEPTH_MEM[key] = dict(result)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not entry.is_file():
+                _atomic_write_json(entry, {k: [v[0], v[1]] for k, v in result.items()})
+        return dict(result)
+
+    monkeypatch.setattr(sex_inference, "sampled_depth", cached_sampled_depth)
+
 
 @pytest.fixture(scope="module")
-def seqs(tmp_path_factory):
-    import random
-
-    rng = random.Random(7)
-    seqs = {
-        c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in LENGTHS.items()
-    }
-    write_fasta(tmp_path_factory.mktemp("ref") / "ref.fa", seqs)
-    return seqs
+def seqs():
+    return {}
 
 
 def _bam(seqs, path: Path, counts: dict[str, int]) -> str:
@@ -258,15 +341,14 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
 
 
 def test_typed_sample_schema_does_not_ship_stale_contracts():
-    root = Path(__file__).resolve().parents[1]
-    result = subprocess.run(
-        [sys.executable, "scripts/gen_output_schemas.py", "--check"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert result.returncode == 0, result.stderr
+    prev_sys_path = list(sys.path)
+    try:
+        from scripts import gen_output_schemas
+    finally:
+        sys.path[:] = prev_sys_path
+
+    with patch.object(sys, "argv", ["gen_output_schemas.py", "--check"]):
+        gen_output_schemas.main()
 
 
 def test_depths_missing_a_target_are_estimated_again(folder):

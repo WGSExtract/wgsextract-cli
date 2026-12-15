@@ -62,8 +62,7 @@ from tests.tool_version_cache import (
     _platform_key,
     _worker_cache_key,
 )
-from tests.vcf_pipeline_helpers import cached_lazy_parser
-from wgsextract_cli.cli import parser as cli_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import steps as realign_steps
@@ -185,20 +184,7 @@ def _share_realign_tool_versions(
 @pytest.fixture(autouse=True)
 def _cached_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reuse the settings-keyed lazy parser across in-process CLI resume calls."""
-    real_build_parser = cli_parser.build_parser
-    building = False
-
-    def fast_build_parser(*, lazy: bool = False) -> Any:
-        nonlocal building
-        if not lazy or building:
-            return real_build_parser(lazy=lazy)
-        building = True
-        try:
-            return cached_lazy_parser()
-        finally:
-            building = False
-
-    monkeypatch.setattr(cli_parser, "build_parser", fast_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _fast_records(bam: Path | str) -> tuple[list[str], str]:

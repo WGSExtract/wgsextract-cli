@@ -28,10 +28,10 @@ from tests.consent_worker import (
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
 from tests.online_only_helpers import (
-    _CLOUD_REPARSE_TAG,
-    _cloud_stat_key,
     _forbid_reads,
-    _patch_cloud_stats,
+)
+from tests.online_only_helpers import (
+    _offline as _offline,
 )
 from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files_jobs import _write_bam_with_m5
@@ -90,10 +90,6 @@ from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.microarray import targets, templates
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
-from wgsextract_cli.core.paths import (
-    FILE_ATTRIBUTE_OFFLINE,
-    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-)
 from wgsextract_cli.core.ref_library import download_manifest
 from wgsextract_cli.core.ref_library.assets import (
     refuse_unapproved_online_only_reference,
@@ -104,7 +100,8 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
-from wgsextract_cli.server.operations import PathGuard, RequestError, find
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import y_mt_reference
 
@@ -116,19 +113,6 @@ _HG19_CHR1 = 249_250_621
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     install_tool_version_cache(monkeypatch)
     yield
-
-
-def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
-    _patch_cloud_stats(
-        monkeypatch,
-        {
-            _cloud_stat_key(path.stat()): (
-                FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-                _CLOUD_REPARSE_TAG,
-            )
-            for path in paths
-        },
-    )
 
 
 @pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="os.open needs dir_fd")

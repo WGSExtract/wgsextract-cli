@@ -17,7 +17,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve
+from tests.server_preflight_client import _serve
 from tests.test_server_preflight_yfull import (
     _HG38_HEADER,
     _cram_from_bam,

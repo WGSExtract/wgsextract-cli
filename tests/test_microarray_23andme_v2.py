@@ -1,4 +1,5 @@
 import gzip
+import re
 from pathlib import Path
 
 from wgsextract_cli.commands.microarray import (
@@ -30,14 +31,18 @@ def test_2609_shipped_template_is_the_build36_marker_list():
     assert "build 36" in head and head.endswith(
         "# rsid\tchromosome\tposition\tgenotype\n"
     )
-    with gzip.open(
-        TEMPLATES / "body" / "23andMe_V2.txt.gz", "rt", encoding="utf-8"
-    ) as f:
-        rows = [line.rstrip("\n").split("\t") for line in f]
-    assert len(rows) == 579070
-    assert rows[0] == ["rs3094315", "1", "742429"]
-    assert all(len(row) == 3 for row in rows)
-    assert {row[1] for row in rows} == {*map(str, range(1, 23)), "X", "Y", "MT"}
+    raw = gzip.decompress((TEMPLATES / "body" / "23andMe_V2.txt.gz").read_bytes())
+    assert raw.endswith(b"\n") and b"\r" not in raw
+    assert raw.count(b"\n") == 579070
+    assert raw[: raw.index(b"\n")] == b"rs3094315\t1\t742429"
+    chroms = re.findall(rb"^[^\t\n]*\t([^\t\n]*)\t[^\t\n]*$", raw, re.MULTILINE)
+    assert len(chroms) == 579070
+    assert {c.decode("ascii") for c in set(chroms)} == {
+        *map(str, range(1, 23)),
+        "X",
+        "Y",
+        "MT",
+    }
 
 
 def test_packaged_templates_are_searched_last(tmp_path):
@@ -60,21 +65,23 @@ def test_conversion_reads_the_gzipped_body(tmp_path):
     # and written at the template's Build 36 positions.
     # Every template site is tallied: two called (one het), the rest "--".
     assert tally.called == 2 and tally.het == 1
-    rows = [
-        row.split("\t")
-        for row in out.read_text(encoding="utf-8").splitlines()
-        if row[0] != "#"
-    ]
-    assert tally.sites == sum(1 for row in rows if row[1].isdigit())
-
     text = out.read_text(encoding="utf-8")
     head = (TEMPLATES / "head" / "23andMe_V2.txt").read_text(encoding="utf-8")
     assert text.startswith(head)
-    body = text[len(head) :].splitlines()
-    assert len(body) == 579070
-    assert body[0] == "rs3094315\t1\t742429\tAG"
-    assert "rs3934834\t1\t995669\tCC" in body[:5]
-    assert body[1] == "rs12562034\t1\t758311\t--"
+    body_text = text[len(head) :]
+    assert body_text.endswith("\n") and body_text.count("\n") == 579070
+    chroms = re.findall(
+        r"^[^#\t\r\n][^\t\r\n]*\t([^\t\r\n]+)\t[^\t\r\n]+\t[^\t\r\n]+\r?$",
+        body_text,
+        re.MULTILINE,
+    )
+    assert len(chroms) == 579070
+    assert tally.sites == sum(1 for chrom in chroms if chrom.isdigit())
+
+    first5 = [line.rstrip("\r") for line in body_text.split("\n", 5)[:5]]
+    assert first5[0] == "rs3094315\t1\t742429\tAG"
+    assert "rs3934834\t1\t995669\tCC" in first5
+    assert first5[1] == "rs12562034\t1\t758311\t--"
 
 
 def test_a_library_template_wins_over_the_shipped_one(tmp_path):

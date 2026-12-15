@@ -1,10 +1,13 @@
 import logging
 import sys
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.vcf_pipeline_helpers import _command_names_snapshot
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import dispatch
@@ -47,11 +50,40 @@ def genome(tmp_path: Path) -> Path:
     return folder
 
 
+# Settings keys verified never read by build_parser or command registration
+# (phylop_tsv_path IS a Params config_key and stays in the snapshot).
+_PARSER_IGNORED_SETTINGS = frozenset(
+    {"state_directory", "reference_library", "genome_library"}
+)
+
+
+def _parser_settings_snapshot() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key not in _PARSER_IGNORED_SETTINGS
+        )
+    )
+
+
+@lru_cache(maxsize=8)
+def _cached_lazy_parser(
+    settings_snapshot: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_snapshot, command_names
+    return build_parser(lazy=True)
+
+
 def _dispatch(
     argv: list[str], platform: str, monkeypatch: pytest.MonkeyPatch
 ) -> int | str | None:
     """Run a command line through dispatch as `platform`; its exit code."""
-    args, explicit = parse_args(*build_parser(), argv)
+    args, explicit = parse_args(
+        *_cached_lazy_parser(_parser_settings_snapshot(), _command_names_snapshot()),
+        argv,
+    )
     monkeypatch.setattr(sys, "platform", platform)
     try:
         dispatch.dispatch_command(args, explicit)
@@ -112,7 +144,10 @@ def _passes_platform_check(
     """The command line gets past the platform check: dispatch refuses
     nothing for it. Running the command itself would need the platform's tools,
     which a faked sys.platform can't find."""
-    args, _ = parse_args(*build_parser(), argv)
+    args, _ = parse_args(
+        *_cached_lazy_parser(_parser_settings_snapshot(), _command_names_snapshot()),
+        argv,
+    )
     monkeypatch.setattr(sys, "platform", platform)
     verify_platform_support(args)
 

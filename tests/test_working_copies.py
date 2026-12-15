@@ -1237,3 +1237,17 @@ def test_2082_cloud_sync_folder_is_not_a_confirmed_local_or_slow_volume(tmp_path
     folder = tmp_path / "OneDrive"
     folder.mkdir()
     assert drives.drive_speed(folder) == "unknown"
+
+
+def test_2606_config_args_honors_patched_working_copies_working_copy_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Patching working_copies.working_copy_args still intercepts config.config_args()."""
+    from wgsextract_cli.core import config as core_config
+
+    monkeypatch.setattr(
+        working_copies, "working_copy_args", lambda: ["--working-copies", "never"]
+    )
+    args = core_config.config_args()
+    assert "--working-copies" in args
+    assert args[args.index("--working-copies") + 1] == "never"

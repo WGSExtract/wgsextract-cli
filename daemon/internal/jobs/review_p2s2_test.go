@@ -48,6 +48,7 @@ func findRepoPython(t *testing.T) string {
 // P0-1: Verify absent/empty WorkspaceLease encodes as JSON null (never "") and real
 // WorkspaceLease markers are acquired, held across queueing+execution, and released on finish.
 func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
+	t.Parallel()
 	// 1. Nil and empty-string WorkspaceLease MUST marshal as JSON null, never "".
 	empty := ""
 	for name, leasePtr := range map[string]*string{"nil": nil, "empty": &empty} {
@@ -190,6 +191,7 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 // P1-4: Verify cross-server job-admission interlock rejects ordinary jobs while another server holds
 // an active exclusive remove-* lease, and guarded removal/receipt ops are rejected in native mode.
 func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
+	t.Parallel()
 	serverActDir := filepath.Join(t.TempDir(), "server-activity")
 	exclLease, err := AcquireJobAdmissionInDir(serverActDir, true)
 	if err != nil {
@@ -281,6 +283,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 
 // P1-7: Verify network and device roots are rejected lexically before touching the filesystem.
 func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T) {
+	t.Parallel()
 	badRoots := []string{
 		`\\server\share`,
 		`//server/share`,
@@ -310,6 +313,7 @@ func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T)
 
 // P1-8: Verify unrestricted paths (Allowed == nil) keep destructive-operation authorization independent.
 func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
+	t.Parallel()
 	sub := &PreparedSubmission{
 		Op:      "vep/delete",
 		Kind:    KindJob,
@@ -356,6 +360,7 @@ func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
 
 // P1-6: Verify LimitPreflightEvaluator enforces a shared non-blocking concurrency bound with 429 busy.
 func TestLimitPreflightEvaluatorEnforcesSharedConcurrencyBound(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	inner := &blockingStubPreflight{entered: entered, release: release}

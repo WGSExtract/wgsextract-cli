@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 from urllib.parse import quote
@@ -34,6 +33,13 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
+from tests.server_contract_validation import (
+    _response_schema_doc as _response_schema_doc,
+)
+from tests.server_contract_validation import (
+    _response_validator as _response_validator,
+)
+from tests.server_contract_validation import validate as validate
 from tests.server_helpers import Client, Mcp, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
@@ -427,27 +433,6 @@ def test_929_empty_writer_enum_does_not_emit_invalid_typescript() -> None:
 
     with pytest.raises(TypeError, match="at least one"):
         typescript_records({Document: "Document"})
-
-
-@cache
-def _response_schema_doc() -> dict[str, Any]:
-    schema: dict[str, Any] = json.loads(
-        (SCHEMAS / "wgsextract.server.responses.1.schema.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    Draft202012Validator.check_schema(schema)
-    return schema
-
-
-@cache
-def _response_validator(name: str) -> Draft202012Validator:
-    schema = {**_response_schema_doc(), "$ref": f"#/$defs/{name}"}
-    return Draft202012Validator(schema)
-
-
-def validate(value: object, name: str) -> None:
-    _response_validator(name).validate(value)
 
 
 @needs_htslib

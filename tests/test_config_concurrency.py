@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -225,198 +224,298 @@ def test_1713_save_config_expands_paths_but_preserves_literal_settings(tmp_path)
 
 
 def test_2294_concurrent_save_config_threads_preserve_nested_table_updates(
-    temp_config: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """Two threads racing on save_config synchronize at lock creation and keep
-    both top-level and nested-table updates on disk and in settings."""
-    temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
-    lock_path = temp_config.resolve().with_name(".config.toml.lock")
-    barrier = threading.Barrier(2, timeout=5)
-    synced_threads: set[int] = set()
-    synced_lock = threading.Lock()
-    real_open = os.open
+    """Exhaustively interleave three concurrent save_config writers across
+    lock acquisition, staging, unlock, and reload: every schedule keeps all
+    top-level and nested-table updates on disk and in settings."""
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
 
-    def sync_first_lock_attempt(
-        target_path: os.PathLike[str] | str,
-        flags: int,
-        mode: int = 0o777,
-        **kwargs: Any,
-    ) -> int:
-        if Path(target_path) == lock_path and (flags & os.O_EXCL):
-            tid = threading.get_ident()
-            wait_now = False
-            with synced_lock:
-                if tid not in synced_threads:
-                    synced_threads.add(tid)
-                    wait_now = True
-            if wait_now:
-                barrier.wait()
-        return real_open(target_path, flags, mode, **kwargs)
+    previous_path = config.get_config_path()
+    saved_settings = dict(config.settings)
+    run_index = 0
 
-    monkeypatch.setattr(os, "open", sync_first_lock_attempt)
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"merge-{run_index}"
+        run_dir.mkdir()
+        config_path = run_dir / "config.toml"
+        config_path.write_text('output_directory = "/out"\n', encoding="utf-8")
+        lock_path = config_path.resolve().with_name(".config.toml.lock")
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(
-            config.save_config, {"cpu_threads": 4, "server": {"port": 9001}}
+        real_fsync = os.fsync
+        real_unlink = Path.unlink
+        real_sleep = time.sleep
+        staged: set[str] = set()
+        unlocked: set[str] = set()
+
+        def hooked_fsync(fd: int) -> None:
+            real_fsync(fd)
+            op = scheduler.current_op()
+            if op == "a" and op not in staged:
+                staged.add(op)
+                scheduler.hold("a:before_replace")
+
+        def hooked_unlink(self: Path, missing_ok: bool = False) -> None:
+            real_unlink(self, missing_ok=missing_ok)
+            op = scheduler.current_op()
+            if op is not None and self == lock_path:
+                scheduler.unblock()
+                if op == "b" and op not in unlocked:
+                    unlocked.add(op)
+                    scheduler.hold("b:after_unlock")
+
+        def hooked_sleep(seconds: float) -> None:
+            op = scheduler.current_op()
+            if op is not None:
+                scheduler.yield_blocked(f"{op}:wait_lock")
+                return
+            real_sleep(seconds)
+
+        config.select_process_config(config_path)
+        patch = pytest.MonkeyPatch()
+        patch.setattr(os, "fsync", hooked_fsync)
+        patch.setattr(Path, "unlink", hooked_unlink)
+        patch.setattr(time, "sleep", hooked_sleep)
+
+        def cleanup() -> None:
+            patch.undo()
+            config.select_process_config(previous_path)
+            config.settings.clear()
+            config.settings.update(saved_settings)
+
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            expected = {
+                "output_directory": "/out",
+                "cpu_threads": 4,
+                "memory_limit": "8G",
+                "keep_awake": True,
+                "storage": {"working_copies": "always", "working_copy_idle_hours": 12},
+            }
+            assert tomllib.loads(config_path.read_text(encoding="utf-8")) == expected
+            assert dict(config.settings) == expected
+            assert sorted(p.name for p in run_dir.iterdir()) == ["config.toml"]
+
+        return ScenarioSpec(
+            operations={
+                "a": lambda: config.save_config(
+                    {"cpu_threads": 4, "storage": {"working_copies": "always"}}
+                ),
+                "b": lambda: config.save_config(
+                    {"memory_limit": "8G", "storage": {"working_copy_idle_hours": 12}}
+                ),
+                "c": lambda: config.save_config({"keep_awake": True}),
+            },
+            check=check,
+            cleanup=cleanup,
         )
-        second = pool.submit(
-            config.save_config, {"memory_limit": "8G", "server": {"host": "127.0.0.1"}}
-        )
-        first.result(timeout=10)
-        second.result(timeout=10)
 
-    expected = {
-        "output_directory": "/out",
-        "cpu_threads": 4,
-        "memory_limit": "8G",
-        "server": {"port": 9001, "host": "127.0.0.1"},
-    }
-    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == expected
-    assert dict(config.settings) == expected
-    assert not lock_path.exists()
+    explored = explore_schedules(scenario, max_schedules=150)
+    assert explored >= 20
 
 
 def test_2294_save_config_refuses_stale_publish_after_lock_takeover(
-    temp_config: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """A save_config whose lock is deleted and taken over before os.replace
-    refuses to publish, cleans up its staged copy, and leaves the replacement
-    writer's lock and committed update intact."""
-    temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
-    lock_path = temp_config.resolve().with_name(".config.toml.lock")
+    """Exhaustively interleave two save_config writers and an out-of-band lock
+    deletion: every writer whose lock is taken over before os.replace refuses
+    to publish, cleans up its staged file, and never clobbers committed
+    updates."""
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
 
-    a_staged = threading.Event()
-    release_a = threading.Event()
-    b_holding = threading.Event()
-    release_b = threading.Event()
-    real_fsync = os.fsync
-    a_tid: list[int] = []
-    b_tid: list[int] = []
+    previous_path = config.get_config_path()
+    saved_settings = dict(config.settings)
+    run_index = 0
+    saw_refusal = False
 
-    def orchestrate_fsync(fd: int) -> None:
-        real_fsync(fd)
-        tid = threading.get_ident()
-        if a_tid and tid == a_tid[0]:
-            a_staged.set()
-            assert release_a.wait(5)
-        elif b_tid and tid == b_tid[0]:
-            b_holding.set()
-            assert release_b.wait(5)
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"takeover-{run_index}"
+        run_dir.mkdir()
+        config_path = run_dir / "config.toml"
+        config_path.write_text('output_directory = "/out"\n', encoding="utf-8")
+        lock_path = config_path.resolve().with_name(".config.toml.lock")
 
-    monkeypatch.setattr(os, "fsync", orchestrate_fsync)
+        real_fsync = os.fsync
+        real_unlink = Path.unlink
+        real_sleep = time.sleep
+        staged: set[str] = set()
 
-    a_error: list[BaseException] = []
+        def hooked_fsync(fd: int) -> None:
+            real_fsync(fd)
+            op = scheduler.current_op()
+            if op in ("a", "b") and op not in staged:
+                staged.add(op)
+                scheduler.hold(f"{op}:staged")
 
-    def run_a() -> None:
-        a_tid.append(threading.get_ident())
-        try:
-            config.save_config({"cpu_threads": 4})
-        except BaseException as error:  # noqa: BLE001 - asserted below
-            a_error.append(error)
+        def hooked_unlink(self: Path, missing_ok: bool = False) -> None:
+            real_unlink(self, missing_ok=missing_ok)
+            if scheduler.is_tracked() and self == lock_path:
+                scheduler.unblock()
 
-    def run_b() -> None:
-        b_tid.append(threading.get_ident())
-        config.save_config({"memory_limit": "8G"})
+        def hooked_sleep(seconds: float) -> None:
+            op = scheduler.current_op()
+            if op is not None:
+                scheduler.yield_blocked(f"{op}:wait_lock")
+                return
+            real_sleep(seconds)
 
-    thread_a = threading.Thread(target=run_a)
-    thread_b = threading.Thread(target=run_b)
-    try:
-        thread_a.start()
-        assert a_staged.wait(5)
+        config.select_process_config(config_path)
+        patch = pytest.MonkeyPatch()
+        patch.setattr(os, "fsync", hooked_fsync)
+        patch.setattr(Path, "unlink", hooked_unlink)
+        patch.setattr(time, "sleep", hooked_sleep)
 
-        # Simulate the lock being deleted out of band and acquired by writer B.
-        lock_path.unlink()
-        thread_b.start()
-        assert b_holding.wait(5)
+        def delete_lock() -> None:
+            lock_path.unlink(missing_ok=True)
+            scheduler.unblock()
 
-        # Writer A resumes while writer B holds the lock: A must refuse to publish
-        # and must not unlink B's live lock.
-        release_a.set()
-        thread_a.join(5)
-        assert not thread_a.is_alive()
-        assert len(a_error) == 1
-        assert isinstance(a_error[0], WGSExtractError)
-        assert "Lost the lock" in str(a_error[0])
-        assert lock_path.exists()
+        def cleanup() -> None:
+            patch.undo()
+            config.select_process_config(previous_path)
+            config.settings.clear()
+            config.settings.update(saved_settings)
 
-        # Writer B finishes cleanly and commits its update without interference.
-        release_b.set()
-        thread_b.join(5)
-        assert not thread_b.is_alive()
-    finally:
-        release_a.set()
-        release_b.set()
-        if thread_a.is_alive():
-            thread_a.join(5)
-        if thread_b.is_alive():
-            thread_b.join(5)
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            nonlocal saw_refusal
+            assert outcomes["intruder"].status == "returned"
+            on_disk = tomllib.loads(config_path.read_text(encoding="utf-8"))
+            expected: dict[str, object] = {"output_directory": "/out"}
+            for name, key, expected_value in (
+                ("a", "cpu_threads", 4),
+                ("b", "memory_limit", "8G"),
+            ):
+                out = outcomes[name]
+                if out.status == "raised":
+                    assert isinstance(out.error, WGSExtractError)
+                    assert "Lost the lock" in str(out.error)
+                    saw_refusal = True
+                else:
+                    expected[key] = expected_value
+            # Exact equality proves both that every succeeded write persisted
+            # and that refused writers' updates are absent from disk.
+            assert on_disk == expected
+            assert sorted(p.name for p in run_dir.iterdir()) == ["config.toml"]
 
-    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {
-        "output_directory": "/out",
-        "memory_limit": "8G",
-    }
-    assert sorted(p.name for p in temp_config.parent.iterdir()) == ["config.toml"]
+        return ScenarioSpec(
+            operations={
+                "a": lambda: config.save_config({"cpu_threads": 4}),
+                "b": lambda: config.save_config({"memory_limit": "8G"}),
+                "intruder": delete_lock,
+            },
+            check=check,
+            cleanup=cleanup,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 12
+    assert saw_refusal
 
 
 def test_2294_save_config_racing_select_process_config_never_publishes_stale_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """If another thread switches the process config after save_config commits
-    config_a.toml and releases its lock, save_config's reload never reverts
-    the selected path or publishes config_a's settings over config_b."""
-    config_a = tmp_path / "config_a.toml"
-    config_b = tmp_path / "config_b.toml"
-    config_a.write_text('output_directory = "/a"\n', encoding="utf-8")
-    config_b.write_text(
-        'output_directory = "/b"\nmemory_limit = "16G"\n', encoding="utf-8"
+    """Exhaustively interleave two save_config writers and a concurrent
+    select_process_config switch: across every ordering, the final selected
+    path and loaded settings belong to config_b and no committed update is
+    dropped."""
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
     )
+
     previous_path = config.get_config_path()
     previous_settings = dict(config.settings)
-    lock_a = config_a.resolve().with_name(".config_a.toml.lock")
+    run_index = 0
 
-    unlocked = threading.Event()
-    switched = threading.Event()
-    real_unlink = Path.unlink
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        nonlocal run_index
+        run_index += 1
+        run_dir = tmp_path / f"switch-{run_index}"
+        run_dir.mkdir()
+        config_a = run_dir / "config_a.toml"
+        config_b = run_dir / "config_b.toml"
+        config_a.write_text('output_directory = "/a"\n', encoding="utf-8")
+        config_b.write_text(
+            'output_directory = "/b"\nmemory_limit = "16G"\n', encoding="utf-8"
+        )
+        locks = {
+            config_a.resolve().with_name(".config_a.toml.lock"),
+            config_b.resolve().with_name(".config_b.toml.lock"),
+        }
 
-    def pause_after_unlock(self: Path, missing_ok: bool = False) -> None:
-        real_unlink(self, missing_ok=missing_ok)
-        if self == lock_a and not unlocked.is_set():
-            unlocked.set()
-            assert switched.wait(5)
+        real_unlink = Path.unlink
+        real_sleep = time.sleep
+        unlocked: set[str] = set()
 
-    try:
+        def hooked_unlink(self: Path, missing_ok: bool = False) -> None:
+            real_unlink(self, missing_ok=missing_ok)
+            op = scheduler.current_op()
+            if op is not None and self in locks:
+                scheduler.unblock()
+                if op in ("save_1", "save_2") and op not in unlocked:
+                    unlocked.add(op)
+                    scheduler.hold(f"{op}:after_unlock")
+
+        def hooked_sleep(seconds: float) -> None:
+            op = scheduler.current_op()
+            if op is not None:
+                scheduler.yield_blocked(f"{op}:wait_lock")
+                return
+            real_sleep(seconds)
+
         config.select_process_config(config_a)
-        monkeypatch.setattr(Path, "unlink", pause_after_unlock)
+        patch = pytest.MonkeyPatch()
+        patch.setattr(Path, "unlink", hooked_unlink)
+        patch.setattr(time, "sleep", hooked_sleep)
 
-        errors: list[BaseException] = []
+        def cleanup() -> None:
+            patch.undo()
+            config.select_process_config(previous_path)
+            config.settings.clear()
+            config.settings.update(previous_settings)
 
-        def save_a() -> None:
-            try:
-                config.save_config({"cpu_threads": 4})
-            except BaseException as error:  # noqa: BLE001 - asserted below
-                errors.append(error)
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            data_a = tomllib.loads(config_a.read_text(encoding="utf-8"))
+            data_b = tomllib.loads(config_b.read_text(encoding="utf-8"))
+            assert data_a["output_directory"] == "/a"
+            assert data_b["output_directory"] == "/b"
+            assert config.get_config_path() == config_b.resolve()
+            assert dict(config.settings) == data_b
+            assert data_a.get("cpu_threads") == 4 or data_b.get("cpu_threads") == 4
+            assert data_a.get("keep_awake") is True or data_b.get("keep_awake") is True
+            assert sorted(p.name for p in run_dir.iterdir()) == [
+                "config_a.toml",
+                "config_b.toml",
+            ]
 
-        worker = threading.Thread(target=save_a)
-        worker.start()
-        assert unlocked.wait(5)
+        return ScenarioSpec(
+            operations={
+                "save_1": lambda: config.save_config({"cpu_threads": 4}),
+                "save_2": lambda: config.save_config({"keep_awake": True}),
+                "switch": lambda: config.select_process_config(config_b),
+            },
+            check=check,
+            cleanup=cleanup,
+        )
 
-        config.select_process_config(config_b)
-        switched.set()
-        worker.join(5)
-        assert not worker.is_alive()
-        assert not errors
-
-        assert config.get_config_path() == config_b.resolve()
-        assert dict(config.settings) == {
-            "output_directory": "/b",
-            "memory_limit": "16G",
-        }
-        assert tomllib.loads(config_a.read_text(encoding="utf-8")) == {
-            "output_directory": "/a",
-            "cpu_threads": 4,
-        }
-    finally:
-        monkeypatch.undo()
-        config.select_process_config(previous_path)
-        config.settings.clear()
-        config.settings.update(previous_settings)
+    explored = explore_schedules(scenario, max_schedules=200)
+    assert explored >= 12

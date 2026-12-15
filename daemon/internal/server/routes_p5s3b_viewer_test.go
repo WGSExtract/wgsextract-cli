@@ -266,6 +266,7 @@ conn.close()
 }
 
 func TestViewerAssets_CSP_TokenInjection_And_DesktopOnlyGuard(t *testing.T) {
+	t.Parallel()
 	f := newViewerTestFixture(t, nil)
 
 	// 1. /viewer injects desktop token and applies exact Viewer CSP.
@@ -345,6 +346,7 @@ func TestViewerAssets_CSP_TokenInjection_And_DesktopOnlyGuard(t *testing.T) {
 }
 
 func TestViewerLocalLifecycle_OpenCheckRsidClose_And_SettingsInvalidation(t *testing.T) {
+	t.Parallel()
 	var readBytes atomic.Int64
 	f := newViewerTestFixture(t, func(cfg *Config, _ *viewerTestFixture) {
 		cfg.ViewerReadHook = func(r viewer.ByteRead) {
@@ -501,6 +503,7 @@ func TestViewerLocalLifecycle_OpenCheckRsidClose_And_SettingsInvalidation(t *tes
 }
 
 func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *testing.T) {
+	t.Parallel()
 	fileID := strings.Repeat("a", 64)
 	onlineFileID := strings.Repeat("b", 64)
 	var (
@@ -704,6 +707,7 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 }
 
 func TestViewerRemoteRoutes_NetworkMode_Consent_Picker_And_CancelInFlight(t *testing.T) {
+	t.Parallel()
 	remoteToken := "remote-server-bearer-token-0123456789abcdef"
 	files := map[string][]byte{
 		"/srv/sample.bam":     []byte("0123456789"),

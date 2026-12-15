@@ -28,7 +28,7 @@ import jsonschema as jsonschema
 import pytest as pytest
 from markdown_it import MarkdownIt as MarkdownIt
 
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib as needs_htslib
 from tests.htslib_helpers import needs_tools as needs_tools
@@ -36,12 +36,11 @@ from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
-    fast_bgzip_index_text,
+    fast_bgzip_index as bgzip_index,
 )
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index as bgzip_index,
+    fast_bgzip_index_text,
+    install_cached_build_parser,
 )
 from wgsextract_cli import api as api
 from wgsextract_cli.core import gene_lists as gene_lists
@@ -372,23 +371,15 @@ def sample(tmp_path: Path) -> Path:
 
 
 def _cli(*argv: str) -> tuple[int, str]:
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        with patch.object(cli_parser, "build_parser", real_build_parser):
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-
     out = io.StringIO()
     code = 0
     with (
         redirect_stdout(out),
-        patch.object(sys, "argv", ["wgsextract", *argv]),
-        patch.object(cli_parser, "build_parser", _cached_build_parser),
+        pytest.MonkeyPatch.context() as mp,
     ):
+        install_cached_build_parser(mp)
         try:
-            main()
+            main(list(argv))
         except SystemExit as e:
             code = int(e.code or 0)
     return code, out.getvalue()

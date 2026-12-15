@@ -3,16 +3,32 @@ package policy_test
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-func TestToolLicenseHelpersAndGates(t *testing.T) {
-	resolved, err := policy.ResolveFor("default", "en")
-	if err != nil {
-		t.Fatalf("ResolveFor(default, en): %v", err)
+var (
+	cachedDefaultPolicyOnce sync.Once
+	cachedDefaultPolicyVal  *policy.ResolvedPolicy
+	cachedDefaultPolicyErr  error
+)
+
+func cachedDefaultPolicy(t *testing.T) *policy.ResolvedPolicy {
+	t.Helper()
+	cachedDefaultPolicyOnce.Do(func() {
+		cachedDefaultPolicyVal, cachedDefaultPolicyErr = policy.ResolveFor("default", "en")
+	})
+	if cachedDefaultPolicyErr != nil {
+		t.Fatalf("ResolveFor(default, en): %v", cachedDefaultPolicyErr)
 	}
+	return cachedDefaultPolicyVal
+}
+
+func TestToolLicenseHelpersAndGates(t *testing.T) {
+	t.Parallel()
+	resolved := cachedDefaultPolicy(t)
 
 	// Dorado acceptance gate.
 	dorado := resolved.DoradoLicense()
@@ -78,10 +94,8 @@ func TestToolLicenseHelpersAndGates(t *testing.T) {
 }
 
 func TestPGSCatalogCuratedScoresAndAuthorLicenseDetection(t *testing.T) {
-	resolved, err := policy.ResolveFor("default", "en")
-	if err != nil {
-		t.Fatalf("ResolveFor: %v", err)
-	}
+	t.Parallel()
+	resolved := cachedDefaultPolicy(t)
 
 	bmi, ok := resolved.CuratedPGSScore("bmi")
 	if !ok || bmi != "PGS005198" {
@@ -117,10 +131,8 @@ func TestPGSCatalogCuratedScoresAndAuthorLicenseDetection(t *testing.T) {
 }
 
 func TestResourceLicenseLookupAliasesAndLocalizedSummaries(t *testing.T) {
-	resolvedEN, err := policy.ResolveFor("default", "en")
-	if err != nil {
-		t.Fatalf("ResolveFor(en): %v", err)
-	}
+	t.Parallel()
+	resolvedEN := cachedDefaultPolicy(t)
 
 	// Alias resolution matches canonical entries.
 	if policy.CanonicalResourceLicenseID("gene-map") != "gene_map" {
@@ -196,10 +208,8 @@ func TestResourceLicenseLookupAliasesAndLocalizedSummaries(t *testing.T) {
 }
 
 func TestUseTypePolicyEnforcement(t *testing.T) {
-	resolved, err := policy.ResolveFor("default", "en")
-	if err != nil {
-		t.Fatalf("ResolveFor: %v", err)
-	}
+	t.Parallel()
+	resolved := cachedDefaultPolicy(t)
 	if resolved.DefaultUseType() != policy.UseTypePersonal {
 		t.Fatalf("DefaultUseType() = %q, want personal", resolved.DefaultUseType())
 	}

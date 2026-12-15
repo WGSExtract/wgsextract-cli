@@ -21,7 +21,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import RequestError, params_from_json
 
 

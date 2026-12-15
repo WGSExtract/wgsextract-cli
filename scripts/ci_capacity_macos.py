@@ -129,7 +129,6 @@ READY_MAC = {
             "packaging/glimpse2-arm64/**",
             "packaging/windows/**",
             "tests/fixtures/imputation_hg002/**",
-            "tests/test_imputation.py",
             ".github/workflows/glimpse2.yml",
             ".github/actions/setup-pixi/**",
             ".github/actions/compiler-cache/**",

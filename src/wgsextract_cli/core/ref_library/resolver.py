@@ -2,6 +2,7 @@ import functools
 import logging
 import os
 import subprocess
+import sys
 from collections.abc import Collection, Iterator
 from contextlib import nullcontext
 from pathlib import Path
@@ -822,18 +823,34 @@ class ReferenceLibrary:
     @property
     def gtex_file(self) -> str | None:
         """Return the installed pinned GTEx track, if available."""
-        from wgsextract_cli.core import gtex_data
+        core_pkg = (__package__ or "").rpartition(".")[0]
+        gtex_mod = sys.modules.get(f"{core_pkg}.gtex_data")
+        if gtex_mod is not None:
+            gtex_path = getattr(gtex_mod, "path", None)
+            gtex_installed = getattr(gtex_mod, "installed", None)
+            if gtex_path is not None and gtex_installed is not None:
+                table = gtex_path(self.root)
+                return str(table) if gtex_installed(table) else None
+        from wgsextract_cli.core import _gtex_track
 
-        table = gtex_data.path(self.root)
-        return str(table) if gtex_data.installed(table) else None
+        table = _gtex_track.path(self.root)
+        return str(table) if _gtex_track.installed(table) else None
 
     @property
     def regulatory_file(self) -> str | None:
         """Complete installed SCREEN track, before its content verification."""
-        from wgsextract_cli.core import regulatory_data
+        core_pkg = (__package__ or "").rpartition(".")[0]
+        reg_mod = sys.modules.get(f"{core_pkg}.regulatory_data")
+        if reg_mod is not None:
+            reg_path = getattr(reg_mod, "path", None)
+            reg_provenance = getattr(reg_mod, "provenance", None)
+            if reg_path is not None and reg_provenance is not None:
+                table = reg_path(self.root)
+                return str(table) if reg_provenance(table) else None
+        from wgsextract_cli.core import _regulatory_track
 
-        table = regulatory_data.path(self.root)
-        return str(table) if regulatory_data.provenance(table) else None
+        table = _regulatory_track.path(self.root)
+        return str(table) if _regulatory_track.provenance(table) else None
 
     @property
     def ploidy_file(self) -> str | None:

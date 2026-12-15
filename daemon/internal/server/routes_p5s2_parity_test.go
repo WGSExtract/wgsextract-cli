@@ -296,6 +296,7 @@ func doParityRequest(t *testing.T, method, targetURL string, body any, headers m
 }
 
 func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	planDigest := strings.Repeat("a", 64)
 	spawner := &recordingWorkerSpawner{}
@@ -505,6 +506,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 }
 
 func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	planDigest := strings.Repeat("b", 64)
 	var netMu sync.Mutex
@@ -610,6 +612,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 }
 
 func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
@@ -753,7 +756,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 		if st == http.StatusOK && statusView["state"] == "done" {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	if statusView["state"] != "done" || statusView["plan"] == nil {
 		t.Fatalf("deep scan did not finish: %v", statusView)
@@ -775,6 +778,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 }
 
 func TestNativeGuardedConversionRemovalAndLabFileProtected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	personDir := filepath.Join(root, "Dave")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
@@ -898,6 +902,7 @@ origin = "generated"
 }
 
 func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	genBAM := filepath.Join(root, "gen.bam")
 	_ = os.WriteFile(genBAM, []byte("bam-gen"), 0o644)
@@ -970,6 +975,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 }
 
 func TestConversionReceiptPreservesNonRepresentableNanosecondInt64(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	personDir := filepath.Join(root, "Eve")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
@@ -1071,6 +1077,7 @@ origin = "generated"
 }
 
 func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
@@ -1135,6 +1142,7 @@ func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 }
 
 func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {

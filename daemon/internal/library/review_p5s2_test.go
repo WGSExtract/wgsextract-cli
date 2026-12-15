@@ -102,6 +102,7 @@ func (r *endlessHeaderLineReader) Read(p []byte) (int, error) {
 }
 
 func TestVCFHeaderAndOrderProbeBoundAllocationBeforeReadingLongLine(t *testing.T) {
+	t.Parallel()
 	// 1. readVCFHeaderLines must stop at the budget without reading a 64 MiB unterminated line.
 	const testLimit int64 = 256 << 10 // 256 KiB
 	longReader := &endlessHeaderLineReader{prefix: '#', maxEmitted: 64 << 20}
@@ -131,16 +132,33 @@ func TestVCFHeaderAndOrderProbeBoundAllocationBeforeReadingLongLine(t *testing.T
 	tmp := t.TempDir()
 	gzPath := filepath.Join(tmp, "long_unterminated.vcf.gz")
 	var gzBuf bytes.Buffer
-	gzw := gzip.NewWriter(&gzBuf)
-	_, _ = gzw.Write([]byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
-	// Write a 20 MiB single unterminated data line (compresses tiny in gzip, > 16 MiB decompressed).
-	chunk := bytes.Repeat([]byte("A"), 1<<20)
-	_, _ = gzw.Write([]byte("chr1\t100\t.\tA\tG\t.\tPASS\tINFO="))
-	for i := 0; i < 20; i++ {
-		_, _ = gzw.Write(chunk)
+	gzw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
 	}
+	_, _ = gzw.Write([]byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+	_, _ = gzw.Write([]byte("chr1\t100\t.\tA\tG\t.\tPASS\tINFO="))
 	if err := gzw.Close(); err != nil {
 		t.Fatal(err)
+	}
+	// Assemble a 20 MiB single unterminated data line via RFC 1952 multistream concatenation
+	// (compresses tiny in gzip, > 16 MiB decompressed) without compressing 20 MiB at level 6.
+	const aChunkSize = 64 << 10
+	const aChunkCount = (20 << 20) / aChunkSize
+	var aMemberBuf bytes.Buffer
+	gzA, err := gzip.NewWriterLevel(&aMemberBuf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gzA.Write(bytes.Repeat([]byte("A"), aChunkSize)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzA.Close(); err != nil {
+		t.Fatal(err)
+	}
+	aMember := aMemberBuf.Bytes()
+	for i := 0; i < aChunkCount; i++ {
+		gzBuf.Write(aMember)
 	}
 	if err := os.WriteFile(gzPath, gzBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
@@ -161,6 +179,7 @@ func TestVCFHeaderAndOrderProbeBoundAllocationBeforeReadingLongLine(t *testing.T
 }
 
 func TestVariantVerdictsCacheDoesNotRecallOnlineOnlyOrFollowSymlink(t *testing.T) {
+	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
