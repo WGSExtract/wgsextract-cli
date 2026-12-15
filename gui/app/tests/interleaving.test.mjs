@@ -1326,7 +1326,7 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
       }
     };
 
-    const action = { id: "align", title: "Align", command: { executable: "wgsextract", arguments: ["align"] } };
+    const action = { id: "inspect", title: "Inspect", command: { executable: "wgsextract", arguments: ["qc", "info"] } };
     const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
     let stopRequests = 0;
     let askOpenedDialog = false;
@@ -1349,7 +1349,7 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
             return;
           }
           controller.enqueue(encoder.encode(`${JSON.stringify({ type: "stop-available" })}\n`));
-          controller.enqueue(encoder.encode(`${JSON.stringify({ type: "start", command: "wgsextract align", jobID: "j1" })}\n`));
+          controller.enqueue(encoder.encode(`${JSON.stringify({ type: "start", command: "wgsextract qc info", jobID: "j1" })}\n`));
           await hold("event:complete");
           completeSent = true;
           if (init?.signal?.aborted) {
@@ -1358,7 +1358,7 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
           }
           const finalEvent = stopRequests > 0
             ? { type: "cancelled" }
-            : { type: "complete", result: { exitCode: 0, command: "wgsextract align" } };
+            : { type: "complete", result: { exitCode: 0, command: "wgsextract qc info" } };
           controller.enqueue(encoder.encode(`${JSON.stringify(finalEvent)}\n`));
           controller.close();
         },
@@ -1367,7 +1367,7 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
     };
 
     const runPromise = streamCommand(action, context, "/api/run/stream", {
-      action: { pageID: "main", sectionID: "s", actionID: "align" },
+      action: { pageID: "main", sectionID: "s", actionID: "inspect" },
       context,
     });
     const tabID = state.terminalEntries.at(-1)?.id;
