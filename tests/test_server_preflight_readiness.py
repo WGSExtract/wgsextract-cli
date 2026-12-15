@@ -308,7 +308,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
     tmp_path: Path,
 ) -> None:
     reads = distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0)
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         assets = make_data(tmp_path / "assets")
         params = {
             "input": reads,
@@ -340,7 +340,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
 @needs_tools("samtools")
 def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -> None:
     reads = low_pass_alignment(tmp_path / "female.bam", x_spacing=4000, y_spacing=0)
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         assets = make_data(tmp_path / "assets")
         params = {
             "input": reads,
@@ -422,7 +422,7 @@ def test_1993_relatedness_preflight_counts_samples_in_a_joint_vcf(
     )
     joint.write_text(header + "\tone\ttwo\n", encoding="utf-8")
     single.write_text(header + "\tone\n", encoding="utf-8")
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for paths, required, ready in (
             ([joint], True, True),
             ([single], True, False),
@@ -454,7 +454,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
     reads = tmp_path / "sample.bam"
     _readiness_bam(reads)
     index = Path(f"{reads}.bai")
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, missing = client.request(
             "POST",
             "/estimate",
@@ -525,7 +525,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
     _readiness_bam(reads, sort="queryname")
     truncated = tmp_path / "truncated.bam"
     truncated.write_bytes(reads.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
             (reads, "alignment_not_coordinate_sorted", "reads/sort"),
             (truncated, "alignment_quickcheck_failed", None),
@@ -572,7 +572,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
     _readiness_bam(bam)
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", source, "-o", cram, bam])
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
 
         def result(ref: Path | None) -> dict[str, object]:
             params = {"input": str(cram)}
@@ -672,7 +672,7 @@ def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
         else Path(f"{reference}{sidecar}")
     )
     missing.unlink()
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, result = client.request(
             "POST",
             "/estimate",
@@ -709,7 +709,7 @@ def test_2003_preflight_offers_reference_lookup_for_a_different_build(
     ref = tmp_path / "other-build.fa"
     ref.touch()
     Path(f"{ref}.fai").write_text("chr1\t249250621\t6\t60\t61\n", encoding="ascii")
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, result = client.request(
             "POST",
             "/estimate",
@@ -818,7 +818,7 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     damaged.write_bytes(bcf.read_bytes()[:-28])
     zipped = tmp_path / "ordinary.vcf.gz"
     zipped.write_bytes(gzip.compress(variants.read_bytes()))
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
             (variants, "variant_not_indexable", "vcf/compress"),
             (zipped, "variant_not_indexable", "vcf/compress"),
@@ -895,7 +895,7 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
     compressed = tmp_path / "synthetic.vcf.gz"
     original = compressed.read_bytes()[:-28]
     compressed.write_bytes(original)
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -938,7 +938,7 @@ def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
     _bgzip_file(source, tmp_path / "calls.vcf.gz")
     compressed = tmp_path / "calls.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -1013,7 +1013,7 @@ def test_2104_trailing_grch38_contigs_must_be_substantial_to_suggest_a_cut_off(
         json.dumps({legacy_key: ["variant_truncated", "Old cut-off verdict"]}),
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, preflight = client.request(
             "POST",
             "/estimate",
@@ -1152,7 +1152,7 @@ def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) ->
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for params, code in (
             ({}, "missing_input"),
             ({"vcf_input": str(missing)}, "input_unavailable"),
@@ -1183,7 +1183,7 @@ def test_2003_preflight_accepts_structural_callers_reference_subset(
     _readiness_bam(bam, decoy=True)
     fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
     params = {"input": str(bam), "ref": str(fasta)}
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for operation, ready in (("call/cnv", True), ("call/small", False)):
             status, body = client.request(
                 "POST", "/estimate", {"op": operation, "params": params}
@@ -1202,7 +1202,7 @@ def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
     )
     first.write_text(header.format(1000), encoding="utf-8")
     second.write_text(header.format(1001), encoding="utf-8")
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         _, plain = client.request(
             "POST",
             "/estimate",
@@ -1240,7 +1240,7 @@ def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None
         "op": "vcf/trio",
         "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
     }
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, result = client.request("POST", "/estimate", request)
         assert status == 200 and result["ready"]
         child.unlink()
@@ -1253,7 +1253,7 @@ def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None
 def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
     reads = tmp_path / "sample.bam"
     _readiness_bam(reads, copies=100)
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         base = {"input": str(reads)}
         status, bam = client.request(
             "POST", "/estimate", {"op": "reads/realign", "params": base}

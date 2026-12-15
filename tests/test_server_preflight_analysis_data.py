@@ -90,7 +90,7 @@ def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
 ) -> None:
     bam = tmp_path / "reads.bam"
     _indexed_bam(bam, [("1", 1000)], 0)
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         for op, requires_fasta in (
             ("info/coverage-sample", False),
             ("lineage/y", False),
@@ -124,7 +124,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         "1\t2\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
+    with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, name in (
             ("lineage/mt", "Haplogrep tree"),
             ("lineage/y", "Yleaf"),
@@ -184,7 +184,7 @@ def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
     bam = tmp_path / "whole.bam"
     _indexed_bam(bam, [("1", 1000), ("MT", 16569)], 1)
     mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 16569})
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, body = client.request(
             "POST",
             "/estimate",
@@ -217,7 +217,7 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
         )
     reload_settings()
     mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
 
         def diagnostics() -> set[str]:
             status, body = client.request(
@@ -394,7 +394,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
     )
     save_record(jobs_dir, failed_y.record())
 
-    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
+    with _serve(tmp_path, [tmp_path], network="off") as client:
         # Lineage and ancestry (including RAW kit) report analysis download
         # targets; microarray chains ship with the reference bootstrap (#2609).
         for op, req_params, expected_id in (
@@ -698,7 +698,7 @@ def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]
     with get_config_path().open("a", encoding="utf-8") as settings_file:
         settings_file.write(f"\nreference_library = {json.dumps(str(library))}\n")
     reload_settings()
-    with _serve(tmp_path, [tmp_path], in_process=True) as client:
+    with _serve(tmp_path, [tmp_path]) as client:
         status, body = client.request(
             "POST",
             "/estimate",
