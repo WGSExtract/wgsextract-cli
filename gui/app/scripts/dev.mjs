@@ -1,5 +1,7 @@
+import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { watch } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, watch } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -27,19 +29,162 @@ export function uiArgument(argv) {
   return { ui, args };
 }
 
+const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+const TRANSIENT_SNAPSHOT_ERRORS = new Set(["EBUSY", "EACCES", "EPERM"]);
+const ROOT_MISSING_ERRORS = new Set(["ENOENT", "ENOTDIR"]);
+const MID_SCAN_INCONSISTENT_ERRORS = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
+const MAX_SNAPSHOT_RETRIES = 5;
+
+function isIgnoredBundlePart(part) {
+  return part.startsWith(".") || part === "__pycache__";
+}
+
+function isIgnoredBundlePath(name) {
+  if (!name) return false;
+  return String(name).split(/[\\/]/).some(isIgnoredBundlePart);
+}
+
+function classifyEntryError(error) {
+  if (error && (MID_SCAN_INCONSISTENT_ERRORS.has(error.code) || TRANSIENT_SNAPSHOT_ERRORS.has(error.code))) {
+    return "retry";
+  }
+  return "error";
+}
+
+function hashFileInto(hash, relPath, fullPath, chunk) {
+  const fileHash = createHash("sha256");
+  let totalBytes = 0;
+  const fd = openSync(fullPath, "r");
+  try {
+    for (;;) {
+      const bytesRead = readSync(fd, chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      fileHash.update(bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  hash.update(`f\0${relPath}\0${totalBytes}\0${fileHash.digest("hex")}\n`);
+}
+
+/**
+ * Digest the bundle's non-ignored directory entries and file contents so delayed
+ * duplicate or metadata-only fs.watch notifications do not trigger extra reloads.
+ */
+function trySnapshotBundle(bundleDir) {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
+
+  const walk = (dir, relDir, isRoot) => {
+    let names;
+    try {
+      names = readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    } catch (error) {
+      if (isRoot && error && ROOT_MISSING_ERRORS.has(error.code)) return "missing";
+      return classifyEntryError(error);
+    }
+    if (!isRoot) hash.update(`d\0${relDir}\n`);
+    for (const name of names) {
+      if (isIgnoredBundlePart(name)) continue;
+      const relPath = relDir ? `${relDir}/${name}` : name;
+      const fullPath = path.join(dir, name);
+      let stat;
+      try {
+        stat = lstatSync(fullPath);
+      } catch (error) {
+        return classifyEntryError(error);
+      }
+      if (stat.isDirectory()) {
+        const childStatus = walk(fullPath, relPath, false);
+        if (childStatus !== "ok") return childStatus;
+      } else if (stat.isSymbolicLink()) {
+        try {
+          hash.update(`l\0${relPath}\0${readlinkSync(fullPath)}\n`);
+        } catch (error) {
+          return classifyEntryError(error);
+        }
+      } else if (stat.isFile()) {
+        try {
+          hashFileInto(hash, relPath, fullPath, chunk);
+        } catch (error) {
+          return classifyEntryError(error);
+        }
+      }
+    }
+    return "ok";
+  };
+
+  const status = walk(bundleDir, "", true);
+  return status === "ok" ? { status, digest: hash.digest("hex") } : { status };
+}
+
 /**
  * Call `onChange` once a burst of edits under the bundle folder settles. Dotfiles
  * and Python caches are not the bundle's content. Returns the watcher, to close.
  */
-export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
+export function watchBundle(
+  bundleDir,
+  onChange,
+  { debounceMs = 300, watchImpl = watch, snapshotImpl = trySnapshotBundle } = {},
+) {
   let timer;
-  const watcher = watch(bundleDir, { recursive: true }, (_event, name) => {
-    const parts = String(name ?? "").split(/[\\/]/);
-    if (parts.some((part) => part.startsWith(".") || part === "__pycache__")) return;
+  let closed = false;
+  let retries = 0;
+  let lastSnapshot = null;
+
+  const flush = () => {
+    timer = undefined;
+    if (closed) return;
+    const result = snapshotImpl(bundleDir);
+    if (result.status === "retry") {
+      if (retries < MAX_SNAPSHOT_RETRIES) {
+        retries += 1;
+        timer = setTimeout(flush, debounceMs);
+        return;
+      }
+      retries = 0;
+      lastSnapshot = null;
+      onChange();
+      return;
+    }
+    retries = 0;
+    if (result.status === "missing") return;
+    if (result.status === "ok") {
+      if (result.digest === lastSnapshot) return;
+      lastSnapshot = result.digest;
+    } else {
+      lastSnapshot = null;
+    }
+    onChange();
+  };
+
+  const schedule = () => {
+    if (closed) return;
     clearTimeout(timer);
-    timer = setTimeout(onChange, debounceMs);
+    retries = 0;
+    timer = setTimeout(flush, debounceMs);
+  };
+
+  const watcher = watchImpl(bundleDir, { recursive: true }, (_event, name) => {
+    if (isIgnoredBundlePath(name)) return;
+    schedule();
   });
-  watcher.on("close", () => clearTimeout(timer));
+
+  const initial = snapshotImpl(bundleDir);
+  if (initial.status === "ok") lastSnapshot = initial.digest;
+
+  const stopTimer = () => {
+    closed = true;
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  watcher.on("close", stopTimer);
+  const closeWatcher = watcher.close.bind(watcher);
+  watcher.close = () => {
+    stopTimer();
+    return closeWatcher();
+  };
   return watcher;
 }
 
