@@ -83,9 +83,11 @@ export async function resolveSetupPreflight(signal: AbortSignal, bundleToken: Bu
     if (!precheck || !isBundleTokenCurrent(bundleToken)) {
         return null;
     }
+    const key = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
     backgroundPreflight?.abort();
     backgroundPreflight = undefined;
     const generation = ++preflightGeneration;
+    state.setupPreflightKey = key;
     state.loadingSetupPreflight = true;
     try {
         const result = await api<PrecheckResult>("/api/precheck", {
@@ -97,7 +99,7 @@ export async function resolveSetupPreflight(signal: AbortSignal, bundleToken: Bu
         if (signal.aborted || generation !== preflightGeneration || !isBundleTokenCurrent(bundleToken)) return null;
         state.setupPreflight = result;
         state.setupPreflightError = "";
-        state.setupPreflightKey = JSON.stringify({ precheck, bundleRootPath: state.bundleRootPath });
+        state.setupPreflightKey = key;
         return result;
     }
     catch (error) {

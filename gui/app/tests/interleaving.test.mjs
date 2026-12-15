@@ -181,9 +181,17 @@ const fakeApp = new FakeElement("div");
 fakeApp.id = "app";
 fakeBody.append(fakeApp);
 
+const normalizeListenerOptions = (options) => (typeof options === "boolean" ? { capture: options } : options);
+
 const fakeDocument = Object.assign(new EventTarget(), {
   body: fakeBody,
   activeElement: null,
+  addEventListener(type, listener, options) {
+    EventTarget.prototype.addEventListener.call(this, type, listener, normalizeListenerOptions(options));
+  },
+  removeEventListener(type, listener, options) {
+    EventTarget.prototype.removeEventListener.call(this, type, listener, normalizeListenerOptions(options));
+  },
   createElement(tag) {
     if (tag === "input") return new FakeInputElement();
     if (tag === "select") return new FakeSelectElement();
@@ -199,10 +207,24 @@ const fakeDocument = Object.assign(new EventTarget(), {
   },
 });
 
+const queuedFrames = [];
+globalThis.requestAnimationFrame = (callback) => {
+  queuedFrames.push(callback);
+  return queuedFrames.length;
+};
+
+function drainAnimationFrames() {
+  while (queuedFrames.length > 0) {
+    const batch = queuedFrames.splice(0);
+    for (const callback of batch) callback();
+  }
+}
+
 const fakeWindow = Object.assign(new EventTarget(), {
   innerHeight: 900,
   setTimeout,
   clearTimeout,
+  requestAnimationFrame: globalThis.requestAnimationFrame,
 });
 
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -239,7 +261,7 @@ const { bindNetworkSettings, syncNetworkSettingsControls } =
 const { missingPrerequisites } = await import("../dist/web/src/client/operations-prerequisites.js");
 const { closeResultCard, openHistoryResultCard, openResultCard } =
   await import("../dist/web/src/client/result-card-dialog.js");
-const { checkForUpdates, downloadUpdate, installUpdate } =
+const { applyMenuCheckResult, checkForUpdates, downloadUpdate, installUpdate } =
   await import("../dist/web/src/client/tauri-updater.js");
 const { registerSetupStopper } = await import("../dist/web/src/client/setup-stop.js");
 const { createGenePrerequisitesController } =
@@ -300,7 +322,10 @@ function resetClientState(extra = {}) {
             {
               id: "inputs",
               title: "Inputs",
-              controls: [{ id: "bam_path", kind: "path", label: "BAM" }],
+              controls: [
+                { id: "bam_path", kind: "path", label: "BAM" },
+                { id: "vcf_path", kind: "path", label: "VCF" },
+              ],
             },
           ],
         },
@@ -331,9 +356,11 @@ function resetClientState(extra = {}) {
   fakeApp.inert = false;
   fakeApp.style = {};
   delete fakeApp.dataset.bundleSwitching;
+  drainAnimationFrames();
 }
 
 function assertAllFulfilled(outcomes) {
+  drainAnimationFrames();
   for (const [name, outcome] of Object.entries(outcomes)) {
     assert.equal(outcome.status, "fulfilled", `${name} rejected: ${outcome.reason?.stack ?? outcome.reason}`);
   }
@@ -410,10 +437,12 @@ test("#2294: ensureStorageSummary ABA key interleaving never lets a stale first 
   assert.ok(schedules >= 6, `expected >= 6 schedules, got ${schedules}`);
 });
 
-test("#2294: resolveSetupPreflight supersedes an in-flight ensureSetupPreflight across every reply ordering", async (t) => {
+test("#2294: resolveSetupPreflight and ensureSetupPreflight preserve foreground warning across both start orders", async (t) => {
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
 
+  let sawBgFirst = false;
+  let sawFgFirst = false;
   const schedules = await exploreSchedules(({ hold }) => {
     resetClientState({
       manifest: {
@@ -423,50 +452,53 @@ test("#2294: resolveSetupPreflight supersedes an in-flight ensureSetupPreflight 
         setup: { initialInstallSizeGB: 8 },
       },
     });
-    let callIndex = 0;
-    const bgDispatched = Promise.withResolvers();
     const bgSettled = Promise.withResolvers();
     const fgController = new AbortController();
+    let fgResult = null;
+    let bgStarted = false;
 
     handleFetch = async (url, init) => {
       assert.equal(url, "/api/precheck");
-      const id = ++callIndex;
-      if (id === 1) {
-        bgDispatched.resolve();
+      const isForeground = init?.signal === fgController.signal;
+      if (!isForeground) {
+        bgStarted = true;
         try {
           await abortableHold(hold, "bg:reply", init?.signal);
-          return jsonResponse({ severity: "warning", message: "stale background warning" });
+          return jsonResponse({ severity: "info", message: "stale background ok" });
         } finally {
           queueMicrotask(() => bgSettled.resolve());
         }
       }
       await abortableHold(hold, "fg:reply", init?.signal);
-      return jsonResponse({ severity: "info", message: "fresh foreground ok" });
+      return jsonResponse({ severity: "warning", message: "Low disk space" });
     };
 
     return {
       operations: {
         background: async () => {
           ensureSetupPreflight();
-          await bgDispatched.promise;
-          await bgSettled.promise;
+          if (bgStarted) await bgSettled.promise;
         },
         foreground: async () => {
-          await bgDispatched.promise;
-          const result = await resolveSetupPreflight(fgController.signal);
-          assert.equal(result?.message, "fresh foreground ok");
+          fgResult = await resolveSetupPreflight(fgController.signal);
         },
       },
-      check(outcomes) {
+      check(outcomes, trace) {
         assertAllFulfilled(outcomes);
-        assert.equal(state.setupPreflight?.severity, "info");
-        assert.equal(state.setupPreflight?.message, "fresh foreground ok");
+        if (trace.indexOf("background:start") < trace.indexOf("foreground:start")) sawBgFirst = true;
+        else sawFgFirst = true;
+        assert.equal(fgResult?.severity, "warning", "foreground preflight warning must never be discarded as null");
+        assert.equal(fgResult?.message, "Low disk space");
+        assert.equal(state.setupPreflight?.severity, "warning");
+        assert.equal(state.setupPreflight?.message, "Low disk space");
         assert.equal(state.setupPreflightError, "");
         assert.equal(state.loadingSetupPreflight, false);
       },
     };
   });
-  assert.ok(schedules >= 2, `expected >= 2 schedules, got ${schedules}`);
+  assert.equal(sawBgFirst, true, "must explore background-first schedules");
+  assert.equal(sawFgFirst, true, "must explore foreground-first schedules");
+  assert.ok(schedules >= 4, `expected >= 4 schedules, got ${schedules}`);
 });
 
 test("#2294: bundle switch aborting runSetup during fetchNetworkSettings never blocks the replacement bundle's runSetup", async (t) => {
@@ -721,6 +753,141 @@ test("#2294: closeResultCard invalidates in-flight openResultCard / openHistoryR
   assert.ok(schedules >= 20, `expected >= 20 schedules, got ${schedules}`);
 });
 
+test("#2294: dismissing an open result card via Close button or Escape invalidates a pending replacement card", async (t) => {
+  let handleFetch;
+  t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
+
+  for (const dismissal of ["close-button", "escape"]) {
+    const schedules = await exploreSchedules(({ hold }) => {
+      resetClientState();
+      const cardAOpened = Promise.withResolvers();
+
+      handleFetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        if (url === "/api/result/card") {
+          return jsonResponse({ path: body.path, name: "a.card.html", html: "<p>A</p>" });
+        }
+        await hold("cardB:reply");
+        return jsonResponse({ path: "/history/b.card.html", name: "b.card.html", html: "<p>B</p>" });
+      };
+
+      return {
+        operations: {
+          openA: async () => {
+            await openResultCard("/results/a.card.html", state.labels);
+            cardAOpened.resolve();
+          },
+          openB: async () => {
+            await cardAOpened.promise;
+            await openHistoryResultCard("job-2", state.labels);
+          },
+          dismissA: async () => {
+            await cardAOpened.promise;
+            const modal = fakeBody.children.find((node) => node.className.includes("result-card-backdrop"));
+            if (!modal) return;
+            if (dismissal === "close-button") {
+              const closeBtn = modal.querySelectorAll("button").find((btn) => btn.textContent === "Close");
+              assert.ok(closeBtn, "expected Close button in open result card");
+              closeBtn.dispatchEvent(new Event("click"));
+            } else {
+              const ev = new Event("keydown");
+              ev.key = "Escape";
+              fakeDocument.dispatchEvent(ev);
+            }
+          },
+        },
+        check(outcomes, trace) {
+          assertAllFulfilled(outcomes);
+          const modals = fakeBody.children.filter((node) => node.className.includes("result-card-backdrop"));
+          assert.equal(getEventListeners(fakeDocument, "keydown").length, modals.length);
+          const dismissAt = trace.indexOf("dismissA:start");
+          const openBAt = trace.indexOf("openB:start");
+          if (dismissAt > openBAt) {
+            assert.equal(modals.length, 0, `${dismissal} after openB started must invalidate pending card B`);
+          } else {
+            assert.equal(modals.length, 1, "openB started after dismissA must display card B");
+            assert.equal(modals[0].children[0]?.children[1]?.title, "b.card.html");
+          }
+        },
+      };
+    });
+    assert.ok(schedules >= 3, `expected >= 3 schedules for ${dismissal}, got ${schedules}`);
+  }
+});
+
+test("#2294: Tauri updater applyMenuCheckResult during checkForUpdates never defeats download exclusion or leaks bytesRid", async (t) => {
+  let handleFetch;
+  t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
+  t.after(() => { delete fakeWindow.__TAURI__; });
+
+  const schedules = await exploreSchedules(({ hold }) => {
+    resetClientState();
+    Object.assign(state.update, {
+      supported: true,
+      checked: true,
+      status: "available",
+      currentVersion: "1.0.0",
+      availableVersion: "1.1.0",
+      updateRid: 7,
+      bytesRid: null,
+    });
+    let activeNativeOps = 0;
+    let maxNativeOverlap = 0;
+    const allocatedBytesRids = [];
+
+    handleFetch = async () => {
+      await hold("network:reply");
+      return jsonResponse(state.networkSettings);
+    };
+
+    fakeWindow.__TAURI__ = {
+      core: {
+        invoke: async (command, args) => {
+          activeNativeOps += 1;
+          maxNativeOverlap = Math.max(maxNativeOverlap, activeNativeOps);
+          try {
+            if (command === "gfc_update_download") {
+              await hold("download:reply");
+              const bytesRid = args.updateRid * 10;
+              allocatedBytesRids.push({ updateRid: args.updateRid, bytesRid });
+              return { bytesRid };
+            }
+            if (command === "gfc_update_check") {
+              await hold("check:reply");
+              return { currentVersion: "1.0.0", availableVersion: "1.2.0", updateRid: 11, body: "v1.2" };
+            }
+            throw new Error(`Unexpected Tauri command: ${command}`);
+          } finally {
+            activeNativeOps -= 1;
+          }
+        },
+      },
+      event: { listen: async () => () => {} },
+    };
+
+    return {
+      operations: {
+        recheck: () => checkForUpdates(),
+        menuNoUpdate: () => {
+          applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
+        },
+        download: () => downloadUpdate("user"),
+      },
+      check(outcomes) {
+        assertAllFulfilled(outcomes);
+        assert.ok(maxNativeOverlap <= 1, "native check and download must never overlap even if a menu check result arrives mid-check");
+        if (state.update.bytesRid != null) {
+          assert.equal(state.update.bytesRid, state.update.updateRid * 10, "retained bytesRid must match active updateRid");
+        } else {
+          const downloadedAfterReplace = allocatedBytesRids.filter((entry) => entry.updateRid !== 7);
+          assert.equal(downloadedAfterReplace.length, 0);
+        }
+      },
+    };
+  });
+  assert.ok(schedules >= 12, `expected >= 12 schedules, got ${schedules}`);
+});
+
 test("#2294: Tauri updater checkForUpdates never clobbers an active downloadUpdate or mismatches updateRid/bytesRid", async (t) => {
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
@@ -806,8 +973,10 @@ test("#2294: Tauri updater checkForUpdates never clobbers an active downloadUpda
 test("#2294: Tauri updater installUpdate awaiting stopRunningSetup never races with checkForUpdates to install mismatched resources", async (t) => {
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
+  let previousStopper;
+  let capturedPreviousStopper = false;
   t.after(() => {
-    registerSetupStopper(() => undefined);
+    if (capturedPreviousStopper) registerSetupStopper(previousStopper);
     delete fakeWindow.__TAURI__;
   });
 
@@ -824,9 +993,13 @@ test("#2294: Tauri updater installUpdate awaiting stopRunningSetup never races w
     });
     const installs = [];
 
-    registerSetupStopper(async () => {
+    const replaced = registerSetupStopper(async () => {
       await hold("stop-setup:done");
     });
+    if (!capturedPreviousStopper) {
+      previousStopper = replaced;
+      capturedPreviousStopper = true;
+    }
 
     handleFetch = async () => {
       await hold("network:reply");
@@ -876,76 +1049,94 @@ test("#2294: gene-page prerequisites controller drops stale responses across sup
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
 
-  const schedules = await exploreSchedules(({ hold }) => {
-    resetClientState({
-      manifest: {
-        id: "wgs-extract",
-        displayName: "WGS Extract",
-        pages: [],
-        prerequisites: {
-          command: { executable: "wgsextract", arguments: ["ref", "needs"] },
-          executables: { wgsextract: [] },
-          kindLabels: {},
+  for (const interruption of ["cancel", "switch"]) {
+    let totalReady = 0;
+    const schedules = await exploreSchedules(({ hold }) => {
+      resetClientState({
+        manifest: {
+          id: "wgs-extract",
+          displayName: "WGS Extract",
+          pages: [],
+          prerequisites: {
+            command: { executable: "wgsextract", arguments: ["ref", "needs"] },
+            executables: { wgsextract: [] },
+            kindLabels: {},
+          },
         },
-      },
-    });
-    const readyGenes = [];
-    const pendingGenes = [];
-    let switched = false;
+      });
+      const readyGenes = [];
+      const pendingGenes = [];
+      let switched = false;
 
-    handleFetch = async (url, init) => {
-      assert.equal(url, "/api/gene/prerequisites");
-      const body = JSON.parse(init.body);
-      await abortableHold(hold, `gene-${body.gene}:reply`, init?.signal);
-      return jsonResponse({ missing: [] });
-    };
+      handleFetch = async (url, init) => {
+        assert.equal(url, "/api/gene/prerequisites");
+        const body = JSON.parse(init.body);
+        await abortableHold(hold, `gene-${body.gene}:reply`, init?.signal);
+        return jsonResponse({ missing: [] });
+      };
 
-    const controller = createGenePrerequisitesController({
-      onChecking: () => {},
-      onPending: (pending) => { if (pending) pendingGenes.push(pending.inputs.gene); },
-      onInstallStart: () => {},
-      onInstallOutput: () => {},
-      onInstallEnd: () => {},
-      onProblem: () => {},
-      onReady: (inputs) => {
-        if (switched) throw new Error(`stale onReady(${inputs.gene}) fired after bundle switch`);
-        readyGenes.push(inputs.gene);
-      },
-    });
-
-    return {
-      operations: {
-        runFirst: () => controller.run({ gene: "BRCA1", alignment: "", vcf: "", minDepth: null }),
-        runSecond: () => controller.run({ gene: "BRCA2", alignment: "", vcf: "", minDepth: null }),
-        switchBundle: () => {
-          const guard = beginBundleSwitch();
-          guard.commit();
-          switched = true;
-          state.bundleRootPath = "/bundle-b";
-          state.bundleGeneration = 1;
-          guard.finish(true);
+      const controller = createGenePrerequisitesController({
+        onChecking: () => {},
+        onPending: (pending) => { if (pending) pendingGenes.push(pending.inputs.gene); },
+        onInstallStart: () => {},
+        onInstallOutput: () => {},
+        onInstallEnd: () => {},
+        onProblem: () => {},
+        onReady: (inputs) => {
+          if (switched) throw new Error(`stale onReady(${inputs.gene}) fired after bundle switch`);
+          readyGenes.push(inputs.gene);
         },
-      },
-      check(outcomes, trace) {
-        assertAllFulfilled(outcomes);
-        assert.deepEqual(pendingGenes, []);
-        const firstAt = trace.indexOf("runFirst:start");
-        const secondAt = trace.indexOf("runSecond:start");
-        const switchAt = trace.indexOf("switchBundle:start");
-        const brca1Reply = trace.indexOf("gene-BRCA1:reply");
-        const brca2Reply = trace.indexOf("gene-BRCA2:reply");
-        if (readyGenes.includes("BRCA1")) {
-          assert.ok(brca1Reply !== -1 && brca1Reply < switchAt, "BRCA1 must not fire ready after bundle switch");
-          assert.ok(!(secondAt > firstAt && secondAt < brca1Reply), "BRCA1 must not fire ready after BRCA2 superseded it");
-        }
-        if (readyGenes.includes("BRCA2")) {
-          assert.ok(brca2Reply !== -1 && brca2Reply < switchAt, "BRCA2 must not fire ready after bundle switch");
-          assert.ok(!(firstAt > secondAt && firstAt < brca2Reply), "BRCA2 must not fire ready after BRCA1 superseded it");
-        }
-      },
-    };
-  });
-  assert.ok(schedules >= 12, `expected >= 12 schedules, got ${schedules}`);
+      });
+
+      return {
+        operations: {
+          runFirst: () => controller.run({ gene: "BRCA1", alignment: "", vcf: "", minDepth: null }),
+          runSecond: () => controller.run({ gene: "BRCA2", alignment: "", vcf: "", minDepth: null }),
+          interrupt: () => {
+            if (interruption === "cancel") {
+              controller.cancel();
+              return;
+            }
+            const guard = beginBundleSwitch();
+            guard.commit();
+            switched = true;
+            state.bundleRootPath = "/bundle-b";
+            state.bundleGeneration = 1;
+            guard.finish(true);
+          },
+        },
+        check(outcomes, trace) {
+          assertAllFulfilled(outcomes);
+          assert.deepEqual(pendingGenes, []);
+          totalReady += readyGenes.length;
+          const firstAt = trace.indexOf("runFirst:start");
+          const secondAt = trace.indexOf("runSecond:start");
+          const interruptAt = trace.indexOf("interrupt:start");
+          const brca1Reply = trace.indexOf("gene-BRCA1:reply");
+          const brca2Reply = trace.indexOf("gene-BRCA2:reply");
+          const expectedReady = (startAt, otherStartAt, replyAt) => {
+            if (replyAt === -1) return false;
+            if (otherStartAt > startAt && otherStartAt < replyAt) return false;
+            if (interruption === "switch" && interruptAt < replyAt) return false;
+            if (interruption === "cancel" && interruptAt > startAt && interruptAt < replyAt) return false;
+            return true;
+          };
+          assert.equal(
+            readyGenes.includes("BRCA1"),
+            expectedReady(firstAt, secondAt, brca1Reply),
+            `BRCA1 readiness mismatch for ${interruption}`,
+          );
+          assert.equal(
+            readyGenes.includes("BRCA2"),
+            expectedReady(secondAt, firstAt, brca2Reply),
+            `BRCA2 readiness mismatch for ${interruption}`,
+          );
+        },
+      };
+    });
+    assert.ok(totalReady > 0, `expected at least one non-interrupted request to become ready in ${interruption} mode`);
+    assert.ok(schedules >= 12, `expected >= 12 schedules for ${interruption}, got ${schedules}`);
+  }
 });
 
 test("#2294: openBrowserPathPicker overlapping directory loads never let an older listing overwrite a newer directory", async () => {
@@ -1097,14 +1288,39 @@ test("#2294: stream-slots reserveStream admission, release, and abort preserve t
 test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/stop-available/complete preserves stop and terminal invariants", async (t) => {
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
+  const cleanupSlots = [];
+  t.after(() => {
+    while (cleanupSlots.length) cleanupSlots.pop()();
+  });
+
+  let sawQueuedAbort = 0;
+  let sawServerStop = 0;
+  let sawSuccess = 0;
 
   const schedules = await exploreSchedules(({ hold }) => {
     resetClientState();
+    const holders = [];
+    for (let i = 0; i < 4; i++) {
+      const release = reserveStream();
+      assert.equal(typeof release, "function");
+      holders.push(release);
+      cleanupSlots.push(release);
+    }
+    const releaseHolders = () => {
+      while (holders.length) {
+        const fn = holders.pop();
+        const idx = cleanupSlots.indexOf(fn);
+        if (idx >= 0) cleanupSlots.splice(idx, 1);
+        fn();
+      }
+    };
+
     const action = { id: "align", title: "Align", command: { executable: "wgsextract", arguments: ["align"] } };
     const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} };
-    const streamStarted = Promise.withResolvers();
     let stopRequests = 0;
-    let tabID;
+    let askOpenedDialog = false;
+    let confirmedBeforeComplete = false;
+    let completeSent = false;
 
     handleFetch = async (url, init) => {
       if (url === "/api/run/stop") {
@@ -1113,9 +1329,6 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
         return jsonResponse({});
       }
       assert.equal(url, "/api/run/stream");
-      const { runID } = JSON.parse(init.body);
-      tabID = runID;
-      streamStarted.resolve();
       const encoder = new TextEncoder();
       const body = new ReadableStream({
         async start(controller) {
@@ -1127,6 +1340,7 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
           controller.enqueue(encoder.encode(`${JSON.stringify({ type: "stop-available" })}\n`));
           controller.enqueue(encoder.encode(`${JSON.stringify({ type: "start", command: "wgsextract align", jobID: "j1" })}\n`));
           await hold("event:complete");
+          completeSent = true;
           if (init?.signal?.aborted) {
             controller.error(new DOMException("Aborted", "AbortError"));
             return;
@@ -1135,37 +1349,62 @@ test("#2294: streamCommand + requestStopJob confirmation across queue/onRequest/
             ? { type: "cancelled" }
             : { type: "complete", result: { exitCode: 0, command: "wgsextract align" } };
           controller.enqueue(encoder.encode(`${JSON.stringify(finalEvent)}\n`));
-          if (finalEvent.type === "cancelled") {
-            controller.enqueue(encoder.encode(`${JSON.stringify({ type: "complete", result: { exitCode: 130, command: "wgsextract align" } })}\n`));
-          }
           controller.close();
         },
       });
       return new Response(body, { status: 200 });
     };
 
+    const runPromise = streamCommand(action, context, "/api/run/stream", {
+      action: { pageID: "main", sectionID: "s", actionID: "align" },
+      context,
+    });
+    const tabID = state.terminalEntries.at(-1)?.id;
+    assert.ok(tabID, "queued job must create a terminal entry synchronously");
+
     return {
       operations: {
-        run: () => streamCommand(action, context, "/api/run/stream", { action: { pageID: "main", sectionID: "s", actionID: "align" }, context }),
-        askStop: async () => {
-          await streamStarted.promise;
+        admitAndRun: async () => {
+          releaseHolders();
+          await runPromise;
+        },
+        askStop: () => {
           requestStopJob(tabID);
+          if (state.pendingConfirmation) askOpenedDialog = true;
         },
         confirmStop: async () => {
-          await streamStarted.promise;
+          if (state.pendingConfirmation && !completeSent) confirmedBeforeComplete = true;
           await confirmPending();
         },
       },
-      check(outcomes) {
+      check(outcomes, trace) {
+        releaseHolders();
         assertAllFulfilled(outcomes);
         assert.equal(runningJobControls.size, 0, "runningJobControls must not leak after streamCommand finishes");
         const entry = state.terminalEntries.find((item) => item.id === tabID);
         assert.ok(entry, "job terminal entry must exist");
-        assert.ok(["success", "cancelled", "error"].includes(entry.kind), `unexpected final job kind: ${entry.kind}`);
         assert.ok(stopRequests <= 1, `at most one /api/run/stop request may fire, saw ${stopRequests}`);
+        const admitAt = trace.indexOf("admitAndRun:start");
+        const confirmAt = trace.indexOf("confirmStop:start");
+        if (askOpenedDialog && confirmedBeforeComplete) {
+          if (confirmAt < admitAt) {
+            assert.equal(entry.kind, "cancelled", "confirming stop while queued must cancel locally");
+            assert.equal(stopRequests, 0, "queued local abort must not call /api/run/stop");
+            sawQueuedAbort += 1;
+          } else {
+            assert.equal(stopRequests, 1, "confirming stop after admission (including before stop-available) must send /api/run/stop");
+            assert.equal(entry.kind, "cancelled", "server-stopped job must end cancelled");
+            sawServerStop += 1;
+          }
+        } else if (entry.kind === "success") {
+          sawSuccess += 1;
+        }
       },
     };
   });
+  assert.ok(sawQueuedAbort > 0, "must prove queued local stop cancellation path");
+  assert.ok(sawServerStop > 0, "must prove admitted server /api/run/stop path (including onRequest -> stop-available handoff)");
+  assert.ok(sawSuccess > 0, "must prove unconfirmed/post-completion job succeeds cleanly");
   assert.ok(schedules >= 12, `expected >= 12 schedules, got ${schedules}`);
 });
 
@@ -1178,6 +1417,7 @@ test("#2294: setFieldValues multi-field selection queue preserves order on faile
       resetClientState();
       let serverGeneration = 0;
       const committed = [];
+      const enqueueOrder = [];
 
       handleFetch = async (url, init) => {
         if (url === "/api/path/pick") return jsonResponse({ path: "/bundle-b" });
@@ -1189,24 +1429,31 @@ test("#2294: setFieldValues multi-field selection queue preserves order on faile
         }
         assert.equal(url, "/api/state/save");
         const { state: patch, bundleGeneration } = JSON.parse(init.body);
-        const bam = patch.fieldValues?.bam_path;
-        await hold(`save-${bam || "empty"}:reply`);
+        const bam = patch.fieldValues?.bam_path ?? "";
+        const vcf = patch.fieldValues?.vcf_path ?? "";
+        await hold(`save-${bam}-${vcf}:reply`);
         if (bundleGeneration !== serverGeneration) {
           return jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412);
         }
-        committed.push(bam);
+        committed.push({ bam_path: bam, vcf_path: vcf });
         return jsonResponse({});
+      };
+
+      const pick = (tag) => () => {
+        if (state.bundleGeneration !== 0) return Promise.resolve();
+        enqueueOrder.push(tag);
+        return setFieldValues({ bam_path: `/a/${tag}.bam`, vcf_path: `/a/${tag}.vcf` });
       };
 
       return {
         operations: {
-          select1: () => (state.bundleGeneration === 0 ? setFieldValues({ bam_path: "/a/first.bam" }) : Promise.resolve()),
-          select2: () => (state.bundleGeneration === 0 ? setFieldValues({ bam_path: "/a/second.bam" }) : Promise.resolve()),
+          select1: pick("1"),
+          select2: pick("2"),
           switchBundle: () => loadBundleFromPicker(async () => {
             state.bundleRootPath = "/bundle-b";
             state.sourceRootPath = "/bundle-b";
             state.bundleGeneration = 1;
-            state.fieldValues = { bam_path: "/b/initial.bam" };
+            state.fieldValues = { bam_path: "/b/initial.bam", vcf_path: "/b/initial.vcf" };
             completeBundleInstall();
             return true;
           }),
@@ -1215,12 +1462,26 @@ test("#2294: setFieldValues multi-field selection queue preserves order on faile
           assertAllFulfilled(outcomes);
           assert.equal(state.bundleStateStale, false);
           if (outcome === "commit") {
-            assert.equal(state.fieldValues.bam_path, "/b/initial.bam", "bundle A selection must never overwrite bundle B");
+            assert.deepEqual(
+              state.fieldValues,
+              { bam_path: "/b/initial.bam", vcf_path: "/b/initial.vcf" },
+              "bundle A multi-field selection must never overwrite bundle B",
+            );
           } else {
             assert.equal(state.bundleRootPath, "/bundle-a");
-            assert.ok(committed.length >= 2, `expected both selections to commit on failed switch, saw ${committed.length}`);
-            const lastCommitted = committed.at(-1);
-            assert.equal(state.fieldValues.bam_path, lastCommitted, "final committed value must match final live field value");
+            assert.equal(enqueueOrder.length, 2);
+            const latest = enqueueOrder.at(-1);
+            const expected = { bam_path: `/a/${latest}.bam`, vcf_path: `/a/${latest}.vcf` };
+            assert.deepEqual(
+              { bam_path: state.fieldValues.bam_path, vcf_path: state.fieldValues.vcf_path },
+              expected,
+              "live multi-field state must match the latest user selection without mixing fields",
+            );
+            assert.deepEqual(
+              committed.at(-1),
+              expected,
+              "final committed multi-field snapshot must match the latest user selection (never a stale reversed write)",
+            );
           }
         },
       };
