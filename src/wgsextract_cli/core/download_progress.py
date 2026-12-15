@@ -33,7 +33,9 @@ def retryable_http_status(code: int) -> bool:
 
 # Malformed URLs can contain spaces/quotes; do not expose their query tails.
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
-_SCHEME_PREFIX_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://")
+_SCHEME_TAIL_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"
+)
 _URL_PATTERN = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\r\n<>]+?"
     r"(?=\b[a-zA-Z][a-zA-Z0-9+.-]*://|[\r\n<>]|$)"
@@ -45,22 +47,46 @@ def _is_control_char(ch: str) -> bool:
     return code <= 0x1F or code == 0x7F
 
 
+def _find_scheme_spans(text: str) -> list[tuple[int, int]]:
+    """Locate ``scheme://`` prefixes in strict O(N) time without regex backtracking."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    prev_end = 0
+    while True:
+        sep = text.find("://", pos)
+        if sep == -1:
+            return spans
+        pos = sep + 3
+        start = sep
+        while start > prev_end and text[start - 1] in _SCHEME_TAIL_CHARS:
+            start -= 1
+        if (
+            start < sep
+            and text[start].isascii()
+            and text[start].isalpha()
+            and (
+                start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
+            )
+        ):
+            spans.append((start, sep + 3))
+        prev_end = sep + 3
+
+
 def _redact_split_userinfo_urls(text: str) -> str:
     """Single-pass O(N) scan removing URLs whose userinfo contains control chars."""
     if not _CONTROL_CHAR_RE.search(text):
         return text
-    matches = list(_SCHEME_PREFIX_RE.finditer(text))
-    if not matches:
+    spans = _find_scheme_spans(text)
+    if not spans:
         return text
     out: list[str] = []
     pos = 0
     n = len(text)
-    for i, match in enumerate(matches):
-        start = match.start()
+    for i, (start, end_prefix) in enumerate(spans):
         if start < pos:
             continue
-        next_start = matches[i + 1].start() if i + 1 < len(matches) else n
-        idx = match.end()
+        next_start = spans[i + 1][0] if i + 1 < len(spans) else n
+        idx = end_prefix
         saw_control = False
         at_idx = -1
         while idx < next_start:
