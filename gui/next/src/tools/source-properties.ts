@@ -51,7 +51,7 @@ const FILENAME_BUILD_TOKEN_RE =
   /(?:^|[._\-\s])(grch38|hg38|hs38(?:dh|d1(?:v0)?)?|b38|grch37|hg19|hg37|hs37(?:d5)?|b37|t2t(?:[-_.\s]?chm13)?(?:[-_.\s]?v?\d+(?:\.\d+)?)?|chm13(?:[-_.\s]?v?\d+(?:\.\d+)?)?)(?=$|[._\-\s])/gi;
 
 const INCOMPATIBLE_T2T_VERSION_RE =
-  /(?:(?:t2t|chm13)[\s._-]*(?:chm13[\s._-]*)?(?:v(?:0(?:\.\d+)?|1(?:\.\d+)?|10|11)(?![0-9])|draft(?![a-z0-9]))|(?:^|[\s._-])(?:t2t|chm13)(?:$|[\s._-]).*(?:^|[\s._-])(?:v(?:0(?:\.\d+)?|1(?:\.\d+)?)(?![0-9])|draft(?![a-z0-9])))/i;
+  /(?:(?:t2t|chm13)[\s._-]*(?:chm13[\s._-]*)?(?:v(?:0(?:\.\d+|\d+)?|1(?:\.\d+|\d+)?)(?![0-9])|draft(?![a-z0-9]))|(?:^|[\s._-])(?:t2t|chm13)(?:$|[\s._-]).*(?:^|[\s._-])(?:v(?:0(?:\.\d+|\d+)?|1(?:\.\d+|\d+)?)(?![0-9])|draft(?![a-z0-9])))/i;
 
 export function hasIncompatibleT2tVersion(raw: string | null | undefined): boolean {
   if (!raw) return false;

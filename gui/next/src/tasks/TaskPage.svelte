@@ -15,7 +15,7 @@
     type PreservedToolManualDrafts,
   } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
-  import { navigate } from "../router.ts";
+  import { currentPath, navigate, routeHref } from "../router.ts";
   import { text } from "../strings.ts";
   import { allOperationsDisallowed } from "../use-type.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
@@ -128,6 +128,7 @@
   let reportedFormats = $state<readonly string[] | undefined>(undefined);
   let probedFormats = $state<readonly string[] | undefined>(undefined);
   let manualDraftsGetter: (() => PreservedToolManualDrafts | undefined) | undefined;
+  let sameRoutePickHandler: ((choice: LibrarySourceChoice) => void) | undefined;
   let pendingManualDrafts: PreservedToolManualDrafts | undefined;
   let lastTaskId: string | undefined;
 
@@ -183,22 +184,24 @@
       navigate(taskHref(task.id, { person: choice.person, file: choice.file }));
       return;
     }
-    pendingManualDrafts = manualDraftsGetter?.();
-    if (forcedTool === "gene" && !requestedOp) {
-      navigate(geneHref({ person: choice.person, file: choice.file }));
-      return;
-    }
     const nextOptions = { person: choice.person, file: choice.file };
     const slug = active?.tool.slug;
-    navigate(
-      taskHref(task.id, {
-        ...nextOptions,
-        tool: slug && slug !== defaultTool(task, nextOptions) ? slug : undefined,
-        op: requestedOp ?? undefined,
-        selector: requestedSelector ?? undefined,
-        callers: query.get("callers") ?? undefined,
-      })
-    );
+    const target =
+      forcedTool === "gene" && !requestedOp
+        ? geneHref(nextOptions)
+        : taskHref(task.id, {
+            ...nextOptions,
+            tool: slug && slug !== defaultTool(task, nextOptions) ? slug : undefined,
+            op: requestedOp ?? undefined,
+            selector: requestedSelector ?? undefined,
+            callers: query.get("callers") ?? undefined,
+          });
+    if (routeHref(target) === currentPath()) {
+      sameRoutePickHandler?.(choice);
+      return;
+    }
+    pendingManualDrafts = manualDraftsGetter?.();
+    navigate(target);
   }
 
   provideTaskSourceNavigation({
@@ -213,9 +216,12 @@
     },
     consumeManualDrafts: (op, slug) => {
       if (!pendingManualDrafts || pendingManualDrafts.op !== op || pendingManualDrafts.slug !== slug) return undefined;
-      const saved = { ...pendingManualDrafts.drafts };
+      const saved = { drafts: { ...pendingManualDrafts.drafts }, mode: pendingManualDrafts.mode };
       pendingManualDrafts = undefined;
       return saved;
+    },
+    registerSameRoutePick: (handler) => {
+      sameRoutePickHandler = handler;
     },
   });
 

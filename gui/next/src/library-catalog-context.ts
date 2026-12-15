@@ -16,6 +16,7 @@ export interface PreservedToolManualDrafts {
   op: string;
   slug: string;
   drafts: Record<string, Draft>;
+  mode?: string;
 }
 
 export interface TaskSourceNavigationContext {
@@ -24,7 +25,8 @@ export interface TaskSourceNavigationContext {
   selectSource: (choice: LibrarySourceChoice) => void;
   setPrimaryFormats: (formats: readonly string[] | undefined) => void;
   registerManualDrafts: (getter: (() => PreservedToolManualDrafts | undefined) | undefined) => void;
-  consumeManualDrafts: (op: string, slug: string) => Record<string, Draft> | undefined;
+  consumeManualDrafts: (op: string, slug: string) => Pick<PreservedToolManualDrafts, "drafts" | "mode"> | undefined;
+  registerSameRoutePick: (handler: ((choice: LibrarySourceChoice) => void) | undefined) => void;
 }
 
 const emptyCatalog: LibraryCatalogContext = {

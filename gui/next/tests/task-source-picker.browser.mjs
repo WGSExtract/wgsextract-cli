@@ -466,3 +466,114 @@ test(
     assert.ok(estimateBuilds.includes("GRCh37"), `Expected fresh GRCh37 estimate, saw ${estimateBuilds.join(", ")}`);
   }
 );
+
+test(
+  "R3 edge cases: re-picking already-routed file after manual path edit, preserving recipe mode across switch, and multi-source reads/merge header picker",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const mergeReadsOp = {
+      op: "reads/merge",
+      kind: "job",
+      params: {
+        properties: {
+          inputs: { type: "array", items: { type: "string", format: "path" }, minItems: 2 },
+          output: { type: "string", format: "path" },
+        },
+        required: ["inputs", "output"],
+      },
+    };
+    const submittedPgs = [];
+    await page.route(`${url}/api/next/settings*`, (route) =>
+      route.fulfill({ json: { remote: false, values: { use_type: "personal" } } })
+    );
+    await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
+    await page.route(`${url}/v1/ops`, (route) => route.fulfill({ json: { ops: [pgsOp, mergeReadsOp] } }));
+    await page.route(`${url}/v1/ops/health/pgs`, (route) => {
+      if (route.request().method() === "POST") {
+        submittedPgs.push(route.request().postDataJSON());
+        return route.fulfill({
+          status: 202,
+          json: { id: `pgs-r3-${submittedPgs.length}`, op: "health/pgs", status: "running" },
+        });
+      }
+      return route.fulfill({ json: pgsOp });
+    });
+    await page.route(`${url}/v1/ops/reads/merge`, (route) => route.fulfill({ json: mergeReadsOp }));
+    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route(`${url}/v1/estimate*`, (route) =>
+      route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
+    );
+
+    // 1. Manually edit primary path on already-routed canonical URL, then re-pick the same routed file via From Library….
+    const canonicalByronPgs = `${url}/next/task/pgs/byron-${slugFor("byron-1")}/byron-calls-vcf-gz-${slugFor("byron-vcf")}?tool=pgs`;
+    await page.goto(canonicalByronPgs);
+    const buildGroup = page.getByRole("group", { name: "Reference build" });
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+
+    const sourceSection = page.getByRole("region", { name: "Source" });
+    await sourceSection.getByRole("button", { name: "Change" }).click();
+    const inputBox = sourceSection.getByRole("textbox");
+    await inputBox.fill("/data/manual_hg19.vcf.gz");
+    await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
+
+    await sourceSection.getByRole("button", { name: /From Library/ }).click();
+    const fieldDialog = page.getByRole("dialog", { name: /Choose/ });
+    await fieldDialog.waitFor();
+    await fieldDialog.getByRole("button", { name: /byron_calls\.vcf\.gz/ }).click();
+
+    assert.equal(page.url(), canonicalByronPgs);
+    assert.equal(await inputBox.inputValue(), "/data/byron_calls.vcf.gz");
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
+    const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
+    await runBtn.and(page.locator(":enabled")).click();
+    assert.equal(submittedPgs.length, 1);
+    assert.equal(submittedPgs[0].input, "/data/byron_calls.vcf.gz");
+    assert.equal(submittedPgs[0].build, "GRCh38");
+
+    // 2. Populate Trait, then switch mode to Local file + fill scoring_file, then switch person -> Local file stays active & submits scoring_file.
+    await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}/${slugFor("byron-vcf")}`);
+    await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
+    await page.getByText("Local file", { exact: true }).click();
+    await page.getByRole("textbox", { name: "Local scoring file" }).fill("/data/custom_weights.tsv");
+
+    await page.getByRole("button", { name: "Change person or file…" }).click();
+    const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+    await headerDialog.waitFor();
+    await headerDialog.getByRole("button", { name: /ken_hg19\.vcf\.gz/ }).click();
+    await page.waitForURL(
+      new RegExp(`/next/task/pgs/ken-mcdonald-${slugFor("ken-2")}/ken-hg19-vcf-gz-${slugFor("ken-vcf")}`)
+    );
+
+    await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
+    assert.equal(
+      await page.getByRole("textbox", { name: "Local scoring file" }).inputValue(),
+      "/data/custom_weights.tsv"
+    );
+    await runBtn.and(page.locator(":enabled")).click();
+    assert.equal(submittedPgs.length, 2);
+    assert.equal(submittedPgs[1].input, "/data/ken_hg19.vcf.gz");
+    assert.equal(submittedPgs[1].scoring_file, "/data/custom_weights.tsv");
+    assert.equal(submittedPgs[1].trait, undefined);
+
+    // 3. Multi-source reads/merge form keeps TaskPage header picker visible with BAM/CRAM formats (not VCF/FASTQ).
+    await page.goto(`${url}/next/task/combine-split/${slugFor("byron-1")}?tool=merge-reads`);
+    const mergeHeaderBtn = page.getByRole("button", { name: "Change person or file…" });
+    await mergeHeaderBtn.waitFor();
+    await mergeHeaderBtn.click();
+    await headerDialog.waitFor();
+    await headerDialog.getByRole("button", { name: /byron\.cram/ }).waitFor();
+    assert.equal(await headerDialog.getByRole("button", { name: /byron_calls\.vcf\.gz/ }).count(), 0);
+    assert.equal(await headerDialog.getByRole("button", { name: /ladan_R1\.fastq\.gz/ }).count(), 0);
+    await page.keyboard.press("Escape");
+    await headerDialog.waitFor({ state: "hidden" });
+  }
+);

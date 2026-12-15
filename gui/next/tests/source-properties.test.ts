@@ -228,6 +228,9 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
     "CHM13 v1.0",
     "T2T-CHM13v1.0",
     "T2T v0.9",
+    "T2Tv09",
+    "T2Tv10",
+    "T2Tv11",
     "t2tv11",
     "T2T CHM13 Draft",
   ]) {
@@ -260,24 +263,27 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
     {}
   );
 
-  // Generic T2T build with an older explicit ref metadata is also rejected
-  assert.deepEqual(
-    inferredToolProperties({
-      op: "lookup",
-      schema: lookupSchema,
-      file: {
-        id: "draft-ref",
-        name: "draft_ref.vcf.gz",
-        path: "/data/draft_ref.vcf.gz",
-        tag: "VCF",
-        build: "T2T CHM13",
-        ref: "chm13v1.1",
-        size_gb: 1,
-        status: "ready",
-      },
-    }),
-    {}
-  );
+  // Generic T2T build with an older explicit ref metadata (including compact codes like T2Tv09) is also rejected
+  for (const ref of ["chm13v1.1", "T2Tv09", "T2Tv10", "T2Tv11"]) {
+    assert.deepEqual(
+      inferredToolProperties({
+        op: "lookup",
+        schema: lookupSchema,
+        file: {
+          id: `draft-ref-${ref}`,
+          name: "draft_ref.vcf.gz",
+          path: "/data/draft_ref.vcf.gz",
+          tag: "VCF",
+          build: "T2T CHM13",
+          ref,
+          size_gb: 1,
+          status: "ready",
+        },
+      }),
+      {},
+      `Expected ref ${ref} + build T2T CHM13 not to map to CHM13v2.0`
+    );
+  }
 
   // Filename with an older T2T draft version is rejected
   assert.equal(inferBuildFromFilename("/data/sample_chm13_v1.1_calls.vcf.gz"), undefined);

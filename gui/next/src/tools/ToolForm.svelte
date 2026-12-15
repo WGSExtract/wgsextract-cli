@@ -325,10 +325,13 @@
       );
       const preserved = taskNav?.consumeManualDrafts(op, slug);
       if (preserved) {
-        for (const [name, value] of Object.entries(preserved)) {
+        for (const [name, value] of Object.entries(preserved.drafts)) {
           if (!Object.hasOwn(operation.params.properties, name)) continue;
           drafts[name] = value;
           manualFields.add(name);
+        }
+        if (preserved.mode && recipeMode(op, operation.params)?.options.some((opt) => opt.value === preserved.mode)) {
+          selectedMode = preserved.mode;
         }
       }
     } catch (error) {
@@ -387,7 +390,7 @@
 
   $effect(() => {
     if (!taskNav || !operation) return;
-    const formats = primary.flatMap((field) => sourceFormats(op, field.name));
+    const formats = primaryInputs(op, operation.params).flatMap((field) => sourceFormats(op, field.name));
     taskNav.setPrimaryFormats(formats);
     return () => taskNav.setPrimaryFormats(undefined);
   });
@@ -402,9 +405,18 @@
         const draft = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
         if (draft !== undefined) saved[name] = draft;
       }
-      return Object.keys(saved).length > 0 ? { op, slug, drafts: saved } : undefined;
+      const modeChoice = selectedMode || undefined;
+      return Object.keys(saved).length > 0 || modeChoice ? { op, slug, drafts: saved, mode: modeChoice } : undefined;
     });
     return () => taskNav.registerManualDrafts(undefined);
+  });
+
+  $effect(() => {
+    if (!taskNav) return;
+    taskNav.registerSameRoutePick((choice) => {
+      if (singlePrimaryField && drafts[singlePrimaryField] !== choice.path) update(singlePrimaryField, choice.path);
+    });
+    return () => taskNav.registerSameRoutePick(undefined);
   });
 
   $effect(() => {
