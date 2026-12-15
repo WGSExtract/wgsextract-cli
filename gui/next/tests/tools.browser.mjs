@@ -1081,12 +1081,18 @@ test(
     });
     await page.clock.install();
     let aadrState = "installed";
+    let holdReferences = null;
     const jobList = [];
     const estimates = [];
     const submissions = [];
-    await page.route("**/api/next/references", (route) =>
-      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
-    );
+    await page.route("**/api/next/references", async (route) => {
+      if (holdReferences) {
+        const gate = holdReferences;
+        holdReferences = null;
+        await gate.promise;
+      }
+      return route.fulfill({ json: microarrayReferencesFixture(aadrState) }).catch(() => undefined);
+    });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
       route.fulfill({
@@ -1147,6 +1153,8 @@ test(
 
     // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Start.
     const countBeforeReinstall = estimates.length;
+    const reinstallRefresh = Promise.withResolvers();
+    holdReferences = reinstallRefresh;
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
@@ -1156,13 +1164,25 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
-    await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
-    await triggerDebouncedEstimate(page, url, async () => undefined, {
-      waitForReady: async () => {
-        await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-        await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
-      },
-    });
+    try {
+      await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
+      await triggerDebouncedEstimate(
+        page,
+        url,
+        () => {
+          reinstallRefresh.resolve();
+        },
+        {
+          waitForReady: async () => {
+            await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+            await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+          },
+        }
+      );
+    } finally {
+      holdReferences = null;
+      reinstallRefresh.resolve();
+    }
     await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     assert.equal(await aadr2m.isChecked(), true);
     assert.ok(estimates.length > countBeforeReinstall);
