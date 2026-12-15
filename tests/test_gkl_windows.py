@@ -7,40 +7,28 @@ import runpy
 import sys
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _GKL_TESTS_DIR = (
     Path(__file__).resolve().parents[1] / "packaging/windows/recipes/gkl/tests"
 )
+_GKL_BASELINE = _GKL_TESTS_DIR / "linux-avx2-golden.tsv"
 
 
 @cache
-def _compare_jni_probe() -> tuple[
-    Callable[[Path, Path], dict[str, object]],
-    Path,
-    tuple[tuple[tuple[str, str], ...], ...],
-]:
+def _baseline_rows() -> tuple[tuple[tuple[str, str], ...], ...]:
     probe = runpy.run_path(str(_GKL_TESTS_DIR / "compare_jni.py"))
-    baseline = _GKL_TESTS_DIR / "linux-avx2-golden.tsv"
-    frozen_rows = tuple(tuple(row.items()) for row in probe["rows"](baseline))
-    return probe["compare"], baseline, frozen_rows
+    return tuple(tuple(row.items()) for row in probe["rows"](_GKL_BASELINE))
 
 
 @pytest.fixture(scope="module")
 def genome(tmp_path_factory: pytest.TempPathFactory) -> Any:
-    """Lazily build the shared caller fixture so non-Windows runs skip test_vcf_callers import."""
-    from tests.htslib_helpers import require_runnable, snp_sample
-    from tests.test_vcf_callers import SNP, SNP2
+    """Deferred fixture wrapper avoiding collection-time ``test_vcf_callers`` import."""
+    from tests import test_vcf_callers
 
-    require_runnable("samtools")
-    sample = snp_sample(tmp_path_factory.mktemp("callers"), snps=(SNP, SNP2))
-    sample.call = sample.calls[0]
-    return sample
+    return test_vcf_callers.genome.__wrapped__(tmp_path_factory)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows kernel gate")
@@ -96,8 +84,8 @@ def test_windows_gatk_accepts_launcher_java_options():
 
 @pytest.mark.parametrize("regression", ["likelihood", "sw", "missing"])
 def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
-    compare_fn, baseline, frozen_rows = _compare_jni_probe()
-    records = [dict(row) for row in frozen_rows]
+    probe = runpy.run_path(str(_GKL_TESTS_DIR / "compare_jni.py"))
+    records = [dict(row) for row in _baseline_rows()]
     if regression == "missing":
         records.pop()
     elif regression == "sw":
@@ -110,4 +98,4 @@ def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
         writer = csv.DictWriter(stream, fieldnames=list(records[0]), delimiter="\t")
         writer.writeheader()
         writer.writerows(records)
-    assert not compare_fn(candidate, baseline)["pass"]
+    assert not probe["compare"](candidate, _GKL_BASELINE)["pass"]

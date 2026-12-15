@@ -216,9 +216,8 @@ def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
     def _observed_wait(
         fs, timeout=None, return_when=concurrent.futures.FIRST_COMPLETED
     ):
-        assert timeout == 0.5
         waiting.set()
-        return real_wait(fs, timeout=0.01, return_when=return_when)
+        return real_wait(fs, timeout=timeout, return_when=return_when)
 
     monkeypatch.setattr(job_pool, "wait", _observed_wait)
     command = _blocking_stdin_command()

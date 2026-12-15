@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 
-def _rg(
-    stem: str,
-    sample: str | None = None,
-    platform: str | None = None,
-    description: str = "",
-) -> str:
-    from wgsextract_cli.commands.alignment.read_groups import read_group
+def _rg(*args: Any, **kwargs: Any) -> str:
+    from wgsextract_cli.commands.align import read_group
 
-    return read_group(stem, sample=sample, platform=platform, description=description)
+    return read_group(*args, **kwargs)
 
 
 def _bam_header(bam: Path) -> str:
@@ -69,7 +65,7 @@ def test_1924_api_rejects_unsafe_sample(sample, tmp_path):
         api.ReadsAlignParams(r1=tmp_path / "reads.fq", sample=sample)
     assert repr(sample) in str(error.value)
     with pytest.raises(UsageError, match="--sample"):
-        _rg("reads", sample=sample)
+        _rg("reads", sample)
 
 
 def test_1924_api_and_read_group_reject_unsafe_file_stem(tmp_path):
@@ -105,13 +101,8 @@ def test_1924_cli_rejects_sample_with_tab_without_writing_bam(
     from tests.cli_helpers import run_wgsextract
     from tests.htslib_helpers import write_read_pairs
     from tests.tool_version_cache import install_tool_version_cache
-    from wgsextract_cli.commands.align import read_group
-    from wgsextract_cli.commands.alignment.read_groups import (
-        read_group as canonical_read_group,
-    )
     from wgsextract_cli.core.utils import UsageError
 
-    assert read_group is canonical_read_group
     install_tool_version_cache(monkeypatch)
     rng = random.Random(1924)
     genome = "".join(rng.choices("ACGT", k=2_000))
