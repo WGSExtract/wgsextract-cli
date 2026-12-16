@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { appDocumentTitle } from "../src/references/routes.ts";
 import { searchDestinations } from "../src/search.ts";
 import { DesktopResponseError, HttpStatusError } from "../src/settings/api.ts";
 import {
@@ -126,15 +127,35 @@ test("classifyProblemReportOpenError prioritizes server codes and preserves desk
   });
 });
 
+test("appDocumentTitle uses Report issue title for the dedicated /next/report-issue route", () => {
+  assert.equal(
+    appDocumentTitle({
+      route: "report-issue",
+      viewerOpen: false,
+      toolSettings: false,
+      settings: false,
+      reportIssue: true,
+      refSection: null,
+      statesRoute: false,
+      jobsRoute: false,
+      tasks: false,
+      learn: false,
+      access: null,
+      adding: false,
+    }),
+    "Report issue · WGS Extract"
+  );
+});
+
 test("searchDestinations gates Report issue on installed non-remote desktop sessions", () => {
   const demoTargets = searchDestinations([], false, false);
   assert.equal(
-    demoTargets.some((entry) => entry.href === "/next/settings#report-issue"),
+    demoTargets.some((entry) => entry.href === "/next/report-issue"),
     false
   );
   const desktopTargets = searchDestinations([], false, true);
   assert.equal(
-    desktopTargets.some((entry) => entry.href === "/next/settings#report-issue"),
+    desktopTargets.some((entry) => entry.href === "/next/report-issue"),
     true
   );
 });

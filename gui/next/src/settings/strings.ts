@@ -612,6 +612,53 @@ export const settingsText = {
   get reportOpenNetworkLink() {
     return message("next.settings.reportOpenNetworkLink");
   },
+  get reportPageIntro() {
+    return message("next.settings.reportPageIntro");
+  },
+  get reportScreenshots() {
+    return message("next.settings.reportScreenshots");
+  },
+  get reportScreenshotsPrivacy() {
+    return message("next.settings.reportScreenshotsPrivacy");
+  },
+  get reportCaptureScreen() {
+    return message("next.settings.reportCaptureScreen");
+  },
+  get reportCapturingScreen() {
+    return message("next.settings.reportCapturingScreen");
+  },
+  get reportAttachImage() {
+    return message("next.settings.reportAttachImage");
+  },
+  reportPasteHint: (max: number, maxSize: string) => message("next.settings.reportPasteHint", { max, maxSize }),
+  get reportScreenshotCopy() {
+    return message("next.settings.reportScreenshotCopy");
+  },
+  get reportScreenshotCopied() {
+    return message("next.settings.reportScreenshotCopied");
+  },
+  get reportScreenshotCopyFailed() {
+    return message("next.settings.reportScreenshotCopyFailed");
+  },
+  get reportScreenshotSave() {
+    return message("next.settings.reportScreenshotSave");
+  },
+  get reportScreenshotRemove() {
+    return message("next.settings.reportScreenshotRemove");
+  },
+  reportScreenshotRemoveLabel: (name: string) => message("next.settings.reportScreenshotRemoveLabel", { name }),
+  get reportScreenshotErrorType() {
+    return message("next.settings.reportScreenshotErrorType");
+  },
+  reportScreenshotErrorSize: (maxSize: string) => message("next.settings.reportScreenshotErrorSize", { maxSize }),
+  get reportScreenshotErrorEmpty() {
+    return message("next.settings.reportScreenshotErrorEmpty");
+  },
+  reportScreenshotErrorLimit: (max: number) => message("next.settings.reportScreenshotErrorLimit", { max }),
+  get reportScreenshotCaptureError() {
+    return message("next.settings.reportScreenshotCaptureError");
+  },
+  reportScreenshotPreviewAlt: (name: string) => message("next.settings.reportScreenshotPreviewAlt", { name }),
   get about() {
     return message("next.settings.about");
   },

@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { tick } from "svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { message } from "../locale.ts";
-  import { onRouteChange } from "../router.ts";
-  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { desktop, type DesktopSettings } from "./api.ts";
   import { parityText } from "./parity-text.ts";
   import {
@@ -22,7 +20,6 @@
   const { localDesktop, remote } = desktopLocation();
   const labels = $derived(parityText(settings.parityLabels));
   const consentId = $props.id();
-  let open = $state(false);
   let lastFailed = $state(false);
   let title = $state("");
   let description = $state("");
@@ -41,35 +38,10 @@
   let openedDraftUrl = $state<string>();
   let openedUnconfirmed = $state(false);
   let openFailure = $state<ProblemReportOpenFailure>();
-  let detailsEl: HTMLDetailsElement | undefined = $state();
-  let summaryEl: HTMLElement | undefined = $state();
   let openButton: HTMLButtonElement | undefined = $state();
   let previewButton: HTMLButtonElement | undefined = $state();
   let previewField: HTMLTextAreaElement | undefined = $state();
   let confirmBox: HTMLDivElement | undefined = $state();
-
-  async function revealIfTargeted() {
-    if (typeof window === "undefined" || window.location.hash !== "#report-issue") return;
-    open = true;
-    await tick();
-    scrollIntoScrollParent(detailsEl, { block: "start" });
-    summaryEl?.focus({ preventScroll: true });
-  }
-
-  onMount(() => {
-    void revealIfTargeted();
-    const stopRoute = onRouteChange(() => {
-      void revealIfTargeted();
-    });
-    const onHash = () => {
-      void revealIfTargeted();
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => {
-      stopRoute();
-      window.removeEventListener("hashchange", onHash);
-    };
-  });
 
   function clear() {
     draft = undefined;
@@ -177,8 +149,7 @@
   }
 </script>
 
-<details id="report-issue" class="utility-disclosure" bind:this={detailsEl} bind:open>
-  <summary bind:this={summaryEl}>{t.report}</summary>
+<div id="report-issue" class="problem-report">
   {#if settings.remote}
     <p>{message("next.settings.problemReportOnDesktop")}</p>
   {:else}
@@ -192,16 +163,16 @@
             <option value={true}>{labels.reportFailed}</option>
           </select>
         </label>
+        <label class="utility-field" for="report-title">
+          <span>{labels.reportTitle}</span>
+          <input id="report-title" bind:value={title} maxlength="250" />
+        </label>
+        <label class="utility-field report-description-field" for="report-description">
+          <span>{labels.reportDescription}</span>
+          <textarea id="report-description" bind:value={description} maxlength="5000" rows="3"></textarea>
+        </label>
         <details class="report-options">
           <summary>{labels.reportOptions}</summary>
-          <label class="utility-field" for="report-title">
-            <span>{labels.reportTitle}</span>
-            <input id="report-title" bind:value={title} maxlength="250" />
-          </label>
-          <label class="utility-field" for="report-description">
-            <span>{labels.reportDescription}</span>
-            <textarea id="report-description" bind:value={description} maxlength="5000" rows="2"></textarea>
-          </label>
           <label class="utility-field" for="report-log-lines">
             <span>{labels.reportLogLines}</span>
             <input id="report-log-lines" type="number" min="0" max="500" placeholder="40" bind:value={logLines} />
@@ -219,9 +190,11 @@
           </label>
         </details>
       </fieldset>
-      <button bind:this={previewButton} class="utility-button" type="submit" disabled={busy || opening}>
-        {draft ? t.refreshReport : t.previewReport}
-      </button>
+      <div class="utility-actions">
+        <button bind:this={previewButton} class="primary" type="submit" disabled={busy || opening}>
+          {draft ? t.refreshReport : t.previewReport}
+        </button>
+      </div>
     </form>
     {#if busy}<p role="status">{labels.reportBusy}</p>{/if}
     {#if previewError}
@@ -308,15 +281,31 @@
       </div>
     {/if}
   {/if}
-</details>
+</div>
 
 <style>
+  .problem-report p {
+    max-width: none;
+    max-inline-size: none;
+  }
+  .report-description-field {
+    align-items: start;
+  }
+  .report-description-field #report-description {
+    margin: 0;
+  }
+  .report-options > summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
   .report-open-recovery {
     display: grid;
     gap: var(--sp-2);
     padding: var(--sp-3);
+    margin-top: var(--sp-3);
     border: 1px solid var(--c-border);
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--v2-r);
+    background: var(--c-surface);
   }
   .report-open-recovery p {
     margin: 0;

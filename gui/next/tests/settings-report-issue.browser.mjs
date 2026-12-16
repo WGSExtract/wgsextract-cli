@@ -29,14 +29,7 @@ async function stubDesktopSettings(page, origin) {
   );
 }
 
-async function assertReportIssuePinnedInsideMain(page, label) {
-  const reportDisclosure = page.locator("details#report-issue");
-  await reportDisclosure.waitFor();
-  await page.waitForFunction(() => {
-    const details = document.querySelector("details#report-issue");
-    const main = document.querySelector("main");
-    return Boolean(details && details.hasAttribute("open") && main && main.scrollTop > 0);
-  });
+async function assertViewportPinned(page, label) {
   await waitForLayoutSettled(page);
   await assertMainFits(page);
 
@@ -44,15 +37,11 @@ async function assertReportIssuePinnedInsideMain(page, label) {
     const app = document.querySelector(".app");
     const sidebar = document.querySelector(".sidebar");
     const main = document.querySelector("main");
-    const details = document.querySelector("details#report-issue");
-    const summary = details?.querySelector("summary");
     const htmlStyle = globalThis.getComputedStyle(document.documentElement);
     const bodyStyle = globalThis.getComputedStyle(document.body);
     const appRect = app?.getBoundingClientRect();
     const sidebarRect = sidebar?.getBoundingClientRect();
     const mainRect = main?.getBoundingClientRect();
-    const detailsRect = details?.getBoundingClientRect();
-    const summaryRect = summary?.getBoundingClientRect();
     return {
       windowScrollY: globalThis.scrollY,
       htmlScrollTop: document.documentElement.scrollTop,
@@ -62,17 +51,12 @@ async function assertReportIssuePinnedInsideMain(page, label) {
       mainScrollTop: main?.scrollTop ?? 0,
       mainScrollHeight: main?.scrollHeight ?? 0,
       mainClientHeight: main?.clientHeight ?? 0,
-      detailsOpen: details instanceof globalThis.HTMLDetailsElement ? details.open : false,
       appTop: appRect?.top ?? -1,
       appBottom: appRect?.bottom ?? -1,
       sidebarTop: sidebarRect?.top ?? -1,
       sidebarBottom: sidebarRect?.bottom ?? -1,
       mainTop: mainRect?.top ?? -1,
       mainBottom: mainRect?.bottom ?? -1,
-      detailsTop: detailsRect?.top ?? -1,
-      detailsBottom: detailsRect?.bottom ?? -1,
-      summaryTop: summaryRect?.top ?? -1,
-      summaryBottom: summaryRect?.bottom ?? -1,
     };
   });
 
@@ -87,57 +71,69 @@ async function assertReportIssuePinnedInsideMain(page, label) {
     Math.abs(metrics.sidebarBottom - metrics.appBottom) <= 0.5,
     `${label}: .sidebar bottom (${metrics.sidebarBottom}) must align with .app bottom (${metrics.appBottom}) with no blank gap`
   );
-  assert.equal(metrics.detailsOpen, true, `${label}: #report-issue disclosure must be open`);
-  assert.ok(
-    metrics.mainScrollHeight > metrics.mainClientHeight && metrics.mainScrollTop > 0,
-    `${label}: <main> must scroll internally to reveal #report-issue (scrollTop=${metrics.mainScrollTop}, scrollHeight=${metrics.mainScrollHeight}, clientHeight=${metrics.mainClientHeight})`
-  );
-  assert.ok(
-    metrics.summaryTop >= metrics.mainTop - 1 && metrics.summaryBottom <= metrics.mainBottom + 1,
-    `${label}: #report-issue summary (${metrics.summaryTop}..${metrics.summaryBottom}) must be visible inside <main> (${metrics.mainTop}..${metrics.mainBottom})`
-  );
-  assert.ok(
-    metrics.detailsBottom > metrics.mainTop && metrics.detailsTop < metrics.mainBottom,
-    `${label}: #report-issue (${metrics.detailsTop}..${metrics.detailsBottom}) must be visible inside <main> (${metrics.mainTop}..${metrics.mainBottom})`
-  );
+  return metrics;
 }
 
 test(
-  "Report issue hash navigation scrolls only <main> and never displaces the viewport or sidebar",
+  "Settings hash navigation and Report issue route scroll only <main> and never displace the viewport or sidebar",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
     const origin = new URL(url).origin;
     const browser = await launchBrowser(t);
 
-    // 1. Click sidebar "Report issue" link from Library at a viewport where Settings overflows <main>.
-    const navPage = await browser.newPage({ viewport: { width: 1280, height: 700 } });
-    await stubDesktopSettings(navPage, origin);
-    await navPage.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-    const nav = navPage.getByRole("navigation", { name: "WGS Extract" });
-    await nav.getByRole("link", { name: "Report issue", exact: true }).click();
-    await navPage.waitForFunction(() => globalThis.location.hash === "#report-issue");
-    await assertReportIssuePinnedInsideMain(navPage, "sidebar click");
+    // 1. Direct-load /next/settings#network at a viewport where Settings overflows <main>.
+    const hashPage = await browser.newPage({ viewport: { width: 1280, height: 600 } });
+    await stubDesktopSettings(hashPage, origin);
+    await hashPage.goto(`${url}/next/settings#network`, { waitUntil: "domcontentloaded" });
+    await hashPage.locator("#network").waitFor();
+    await hashPage.waitForFunction(() => {
+      const main = document.querySelector("main");
+      return Boolean(main && main.scrollTop > 0);
+    });
+    const hashMetrics = await assertViewportPinned(hashPage, "settings #network hash load");
+    assert.ok(
+      hashMetrics.mainScrollHeight > hashMetrics.mainClientHeight && hashMetrics.mainScrollTop > 0,
+      `settings #network: <main> must scroll internally (scrollTop=${hashMetrics.mainScrollTop})`
+    );
+    const networkRect = await hashPage.locator("#network").boundingBox();
+    assert.ok(
+      networkRect && networkRect.y >= hashMetrics.mainTop - 1 && networkRect.y < hashMetrics.mainBottom,
+      "settings #network: #network heading must be visible inside <main>"
+    );
 
     // Programmatic attempts to scroll the document viewport remain clipped at 0.
-    await navPage.evaluate(() => {
+    await hashPage.evaluate(() => {
       globalThis.scrollTo(0, 200);
       document.documentElement.scrollTop = 200;
       document.body.scrollTop = 200;
     });
-    const afterAttempt = await navPage.evaluate(() => ({
+    const afterAttempt = await hashPage.evaluate(() => ({
       windowScrollY: globalThis.scrollY,
       htmlScrollTop: document.documentElement.scrollTop,
       bodyScrollTop: document.body.scrollTop,
     }));
     assert.deepEqual(afterAttempt, { windowScrollY: 0, htmlScrollTop: 0, bodyScrollTop: 0 });
+    await hashPage.close();
+
+    // 2. Click sidebar "Report issue" link and verify /next/report-issue keeps viewport pinned.
+    const navPage = await browser.newPage({ viewport: { width: 1280, height: 700 } });
+    await stubDesktopSettings(navPage, origin);
+    await navPage.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    const nav = navPage.getByRole("navigation", { name: "WGS Extract" });
+    await nav.getByRole("link", { name: "Report issue", exact: true }).click();
+    await navPage.waitForURL(/\/next\/report-issue$/);
+    await navPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
+    await assertViewportPinned(navPage, "sidebar Report issue click");
     await navPage.close();
 
-    // 2. Direct-load /next/settings#report-issue.
+    // 3. Legacy /next/settings#report-issue redirects cleanly to /next/report-issue without viewport shift.
     const directPage = await browser.newPage({ viewport: { width: 1280, height: 700 } });
     await stubDesktopSettings(directPage, origin);
     await directPage.goto(`${url}/next/settings#report-issue`, { waitUntil: "domcontentloaded" });
-    await assertReportIssuePinnedInsideMain(directPage, "direct hash load");
+    await directPage.waitForURL(/\/next\/report-issue$/);
+    await directPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
+    await assertViewportPinned(directPage, "legacy #report-issue redirect");
     await directPage.close();
   }
 );
