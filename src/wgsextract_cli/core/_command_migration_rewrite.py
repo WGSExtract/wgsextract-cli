@@ -779,17 +779,23 @@ def _is_remote_cohort_path(value: str) -> bool:
     )
 
 
-def _file_sha256(path: Path) -> str | None:
+def _file_sha256_checked(path: Path) -> tuple[str | None, bool]:
+    """Return ``(sha256, unreadable_or_error)`` for ``path``."""
     try:
         if not path.is_file():
-            return None
+            return None, True
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1 << 20):
                 digest.update(chunk)
-        return digest.hexdigest()
+        return digest.hexdigest(), False
     except OSError:
-        return None
+        return None, True
+
+
+def _file_sha256(path: Path) -> str | None:
+    digest, _ = _file_sha256_checked(path)
+    return digest
 
 
 def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -813,9 +819,15 @@ def _rewrite_cohort_bindings(
     document: dict[str, Any],
     rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
-) -> bool:
-    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched."""
+) -> tuple[bool, bool]:
+    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched.
+
+    Returns ``(changed, had_unreadable_target)`` where ``had_unreadable_target``
+    is ``True`` when a binding matching ``prior_digests`` could not resolve or
+    read its referenced result file.
+    """
     changed = False
+    had_unreadable_target = False
     base = cohort_path.parent
     for binding in _cohort_result_bindings(document):
         raw_path, raw_sha = binding.get("path"), binding.get("sha256")
@@ -832,6 +844,8 @@ def _rewrite_cohort_bindings(
         try:
             target = (base / Path(raw_path).expanduser()).resolve()
         except (OSError, ValueError, RuntimeError):
+            if recorded_sha in prior_digests:
+                had_unreadable_target = True
             continue
         if _is_remote_cohort_path(str(target)):
             continue
@@ -844,10 +858,13 @@ def _rewrite_cohort_bindings(
                 changed = True
         elif recorded_sha in prior_digests:
             expected_new = prior_digests[recorded_sha]
-            if _file_sha256(target) == expected_new:
+            actual_sha, unreadable = _file_sha256_checked(target)
+            if unreadable:
+                had_unreadable_target = True
+            elif actual_sha == expected_new:
                 binding["sha256"] = expected_new
                 changed = True
-    return changed
+    return changed, had_unreadable_target
 
 
 def _is_network_root(raw: str | os.PathLike[str]) -> bool:
@@ -1362,10 +1379,23 @@ def _write_cohort_updates(
     skipped_files: list[str] = []
     has_digests = bool(rewritten_by_path or prior_digests)
     for cohort_path, document in cohort_docs:
-        if not has_digests or not _rewrite_cohort_bindings(
-            cohort_path, document, rewritten_by_path, prior_digests
-        ):
+        if not has_digests:
             unchanged += 1
+            continue
+        changed, had_unreadable_target = _rewrite_cohort_bindings(
+            cohort_path, document, rewritten_by_path, prior_digests
+        )
+        if not changed:
+            if had_unreadable_target:
+                logging.warning(
+                    "Could not verify referenced result file(s) for cohort manifest %s "
+                    "during migration; retaining pending cohort repair.",
+                    cohort_path,
+                )
+                skipped += 1
+                skipped_files.append(str(cohort_path))
+            else:
+                unchanged += 1
             continue
         resolved_cohort: Path | None = None
         with contextlib.suppress(OSError):
@@ -1394,6 +1424,14 @@ def _write_cohort_updates(
             skipped_files.append(str(cohort_path))
             continue
         rewritten += 1
+        if had_unreadable_target:
+            logging.warning(
+                "Could not verify all referenced result file(s) for cohort manifest %s "
+                "during migration; retaining pending cohort repair.",
+                cohort_path,
+            )
+            skipped += 1
+            skipped_files.append(str(cohort_path))
     return rewritten, unchanged, skipped, skipped_files
 
 
@@ -1482,7 +1520,14 @@ def _repair_cohorts_in_roots(
 
             try:
                 document = json.loads(raw_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError, RecursionError):
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                logging.warning(
+                    "Skipping corrupt cohort manifest during cohort repair %s: %s",
+                    path,
+                    exc,
+                )
+                read_skipped += 1
+                all_skipped_files.append(str(path))
                 continue
 
             if isinstance(document, dict) and document.get("schema") == _COHORT_SCHEMA:

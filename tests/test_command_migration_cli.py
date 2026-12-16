@@ -1546,12 +1546,12 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
             }
         ],
     }
-    assert not rewrite_mod._rewrite_cohort_bindings(
+    assert rewrite_mod._rewrite_cohort_bindings(
         cohort_path,  # type: ignore[arg-type]
         untouched_doc,
         rewritten_by_path,
         prior_digests={},
-    )
+    ) == (False, False)
     assert untouched_doc["participants"][0]["ancestry"]["sha256"] == old_sha
 
     rewritten_doc: dict[str, Any] = {
@@ -1569,7 +1569,7 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
         rewritten_doc,
         rewritten_by_path,
         prior_digests={},
-    )
+    ) == (True, False)
     assert rewritten_doc["participants"][0]["ancestry"]["sha256"] == new_sha
 
     # End-to-end check on case-sensitive volumes: Ref excluded, ref rewritten,
@@ -2059,3 +2059,138 @@ def test_nested_custom_jobs_dir_inside_canonical_jobs_store_migrates_in_pass1(
     )
     marker_doc = json.loads((ws / MARKER_FILENAME).read_text(encoding="utf-8"))
     assert str(nested_profile_jobs.resolve()) in marker_doc["migrated_roots"]
+
+
+def test_pending_cohort_repair_retained_on_corrupt_cohort_and_unreadable_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2767: pending_cohort_repairs must NOT be discarded when a cohort JSON
+    fails to parse or a referenced result file cannot be read during repair."""
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    for d in (jobs_dir, root_a, root_b):
+        d.mkdir(parents=True)
+
+    target_manifest = root_b / "sample.result.json"
+    target_manifest.write_text(
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
+    )
+    old_sha = hashlib.sha256(target_manifest.read_bytes()).hexdigest()
+
+    cohort_file = root_a / "family.cohort.json"
+    valid_cohort_text = json.dumps(
+        {
+            "schema": "wgsextract.cohort/1",
+            "participants": [
+                {
+                    "id": "p1",
+                    "ancestry": {
+                        "path": str(target_manifest),
+                        "sha256": old_sha,
+                    },
+                }
+            ],
+        },
+        indent=2,
+    )
+    cohort_file.write_text(valid_cohort_text, encoding="utf-8")
+
+    # 1. Migrate root_a first so root_a is recorded as migrated.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=(root_a,),
+            include_ambient_roots=False,
+        )
+        is not None
+    )
+
+    # 2. Migrate root_b (isolated) -> rewrites target_manifest & records pending repair for root_a.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=(root_b,),
+            include_ambient_roots=False,
+        )
+        is not None
+    )
+    new_sha = hashlib.sha256(target_manifest.read_bytes()).hexdigest()
+    assert new_sha != old_sha
+    resolved_a = str(root_a.resolve())
+    marker_after_b = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert marker_after_b["pending_cohort_repairs"][resolved_a][old_sha] == new_sha
+
+    # 3a. Temporarily corrupt cohort JSON (still contains cohort schema marker) -> pending must remain.
+    cohort_file.write_text(
+        '{"schema": "wgsextract.cohort/1", "participants": [', encoding="utf-8"
+    )
+    run_corrupt = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        extra_roots=(root_a,),
+        include_ambient_roots=False,
+    )
+    assert run_corrupt is not None
+    assert run_corrupt.skipped >= 1
+    marker_after_corrupt = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert (
+        marker_after_corrupt["pending_cohort_repairs"][resolved_a][old_sha] == new_sha
+    )
+
+    # 3b. Restore valid cohort JSON, but make referenced target_manifest unreadable during repair -> pending must remain.
+    cohort_file.write_text(valid_cohort_text, encoding="utf-8")
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite_mod
+
+    real_checked = rewrite_mod._file_sha256_checked
+
+    def _fail_target(path: Path) -> tuple[str | None, bool]:
+        if path.resolve() == target_manifest.resolve():
+            return None, True
+        return real_checked(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rewrite_mod, "_file_sha256_checked", _fail_target)
+        run_unreadable = ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=(root_a,),
+            include_ambient_roots=False,
+        )
+    assert run_unreadable is not None
+    assert run_unreadable.skipped >= 1
+    marker_after_unreadable = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert (
+        marker_after_unreadable["pending_cohort_repairs"][resolved_a][old_sha]
+        == new_sha
+    )
+
+    # 4. Once both cohort JSON and target_manifest are readable, retry succeeds and clears pending entry.
+    run_ok = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        extra_roots=(root_a,),
+        include_ambient_roots=False,
+    )
+    assert run_ok is not None
+    assert run_ok.rewritten == 1
+    assert run_ok.skipped == 0
+    assert (
+        json.loads(cohort_file.read_text(encoding="utf-8"))["participants"][0][
+            "ancestry"
+        ]["sha256"]
+        == new_sha
+    )
+    marker_after_ok = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert resolved_a not in marker_after_ok.get("pending_cohort_repairs", {})
