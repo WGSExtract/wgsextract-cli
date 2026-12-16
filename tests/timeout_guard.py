@@ -26,6 +26,10 @@ import pytest
 DEFAULT_TEST_TIMEOUT_SECONDS: float = 420.0
 _HARD_EXIT_GRACE_SECONDS: float = 5.0
 _INTERRUPT_RETRY_INTERVAL_SECONDS: float = 0.25
+# Capture real clock/timer callables at import time so tests that monkeypatch
+# ``time.monotonic`` or ``threading.Timer`` cannot break teardown timeout guards.
+_REAL_MONOTONIC = time.monotonic
+_REAL_TIMER = threading.Timer
 
 _DEBUGGER_MODULES = (
     "bdb",
@@ -371,7 +375,7 @@ class _PhaseTimerGuard:
 
     def start(self) -> None:
         self._token = _register_canceller(self._target_ident, self.cancel)
-        timer = threading.Timer(self._timeout, self._fire)
+        timer = _REAL_TIMER(self._timeout, self._fire)
         timer.daemon = True
         with self._lock:
             if self._exited or self._cancelled:
@@ -455,9 +459,9 @@ class _PhaseTimerGuard:
         if self._hard_exit_grace <= 0:
             return
 
-        escalation_deadline = time.monotonic() + self._hard_exit_grace
+        escalation_deadline = _REAL_MONOTONIC() + self._hard_exit_grace
         while True:
-            remaining = escalation_deadline - time.monotonic()
+            remaining = escalation_deadline - _REAL_MONOTONIC()
             if remaining <= 0:
                 break
             if self._done.wait(min(remaining, _INTERRUPT_RETRY_INTERVAL_SECONDS)):
@@ -569,7 +573,7 @@ def _get_or_create_item_budget(item: pytest.Item) -> ItemTimeoutBudget:
         total_timeout = resolve_test_timeout(item)
         budget = ItemTimeoutBudget(
             total_timeout=total_timeout,
-            deadline=time.monotonic() + total_timeout,
+            deadline=_REAL_MONOTONIC() + total_timeout,
             cleanup_grace=_default_cleanup_grace(total_timeout),
         )
         item.stash[_ITEM_BUDGET_KEY] = budget
@@ -595,7 +599,7 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
             yield
             return
 
-        remaining = budget.deadline - time.monotonic()
+        remaining = budget.deadline - _REAL_MONOTONIC()
         if phase == "teardown":
             if budget.expired:
                 # An earlier phase already failed with timeout; give fixtures a

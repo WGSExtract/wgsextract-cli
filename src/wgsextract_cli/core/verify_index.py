@@ -1562,7 +1562,7 @@ def verify_alignment_index(
 
             cram_opts = [
                 "--input-fmt-option",
-                "required_fields=0x001f",
+                "required_fields=31",
                 "--input-fmt-option",
                 "ignore_md5=1",
             ]
