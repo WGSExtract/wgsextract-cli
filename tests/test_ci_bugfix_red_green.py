@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,6 +34,7 @@ from scripts.ci_bugfix_red_green import (
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
 from tests.test_ci_required import LINUX_BASH, workflow_shell
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -374,14 +376,15 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 
 
 _FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
+_WARM_PYCACHE_LOCK = threading.Lock()
+_WARM_PYCACHE_RESOLVED: dict[Path, Path | None] = {}
 
 
-def _shared_basetemp_cache(
-    tmp_path_factory: pytest.TempPathFactory, namespace: str
-) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
+def _remove_tree_if_present(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
 
 
 def _unique_resolved_prefixes() -> tuple[Path, ...]:
@@ -398,7 +401,7 @@ def _unique_resolved_prefixes() -> tuple[Path, ...]:
 
 
 def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
-    """Pre-compile stdlib/pytest/xdist bytecode once per pytest run (POSIX).
+    """Pre-compile stdlib/pytest/plugin bytecode once per pytest run (POSIX).
 
     Each child ``run_pytest`` still receives its own fresh ``PYTHONPYCACHEPREFIX``
     so fixture-repo sources under ``tmp_path`` are always compiled from scratch
@@ -409,16 +412,16 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
         return None
     cache_dir.mkdir(parents=True, exist_ok=True)
     warm_dir = cache_dir / "warm-pycache"
-    marker = warm_dir / "complete"
-    if marker.is_file():
+    ready = warm_dir / ".ready"
+    if ready.is_file():
         return warm_dir
     with build_lock(str(warm_dir) + ".lock"):
-        if marker.is_file():
+        if ready.is_file():
             return warm_dir
         staging = cache_dir / f"warm-pycache-staging.{os.getpid()}"
         work = cache_dir / f"warm-pycache-work.{os.getpid()}"
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(work, ignore_errors=True)
+        _remove_tree_if_present(staging)
+        _remove_tree_if_present(work)
         staging.mkdir(parents=True)
         work.mkdir(parents=True)
         try:
@@ -432,11 +435,10 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
             base_env = {
                 k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")
             }
-            base_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
             base_env["PYTHONPYCACHEPREFIX"] = str(staging)
-            # Compile stdlib + pytest (and xdist when available) with plugin
-            # autoload disabled; fall back cleanly to unseeded execution on any
-            # timeout or failure so unit tests never abort in setup.
+            # Warm stdlib + pytest + autoloaded plugins (and xdist when available)
+            # once per pytest run so tests that clear PYTEST_DISABLE_PLUGIN_AUTOLOAD
+            # also hit precompiled bytecode; fall back cleanly on any failure.
             warm_cmd = [
                 sys.executable,
                 "-m",
@@ -447,9 +449,7 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
                 "no:cacheprovider",
             ]
             if bugfix_red_green_mod._python_has_xdist(sys.executable):
-                warm_cmd.extend(
-                    ["-p", "xdist", "-n", "2", "--dist", "loadgroup", *dummy_files]
-                )
+                warm_cmd.extend(["-n", "1", "--dist", "loadgroup", dummy_files[0]])
             else:
                 warm_cmd.append(dummy_files[0])
             try:
@@ -466,15 +466,15 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
                 return None
             if completed.returncode != 0:
                 return None
-            marker_staging = staging / "complete"
-            marker_staging.touch()
-            if warm_dir.exists():
-                shutil.rmtree(warm_dir)
+            _remove_tree_if_present(warm_dir)
             staging.rename(warm_dir)
+            tmp_ready = warm_dir / f".ready.{os.getpid()}.tmp"
+            tmp_ready.write_text("ok\n", encoding="utf-8")
+            tmp_ready.replace(ready)
             return warm_dir
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(work, ignore_errors=True)
+            _remove_tree_if_present(staging)
+            _remove_tree_if_present(work)
 
 
 def _seed_pycache_prefixes(
@@ -501,16 +501,16 @@ def _seed_pycache_prefixes(
 def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     template_dir = cache_dir / "fixture-repo-template"
-    marker = template_dir / "complete"
+    ready = template_dir / ".ready"
     sha_file = template_dir / "base_sha.txt"
     repo_dir = template_dir / "fixture-repo"
-    if marker.is_file() and sha_file.is_file() and repo_dir.is_dir():
+    if ready.is_file() and sha_file.is_file() and repo_dir.is_dir():
         return repo_dir, sha_file.read_text(encoding="utf-8").strip()
     with build_lock(str(template_dir) + ".lock"):
-        if marker.is_file() and sha_file.is_file() and repo_dir.is_dir():
+        if ready.is_file() and sha_file.is_file() and repo_dir.is_dir():
             return repo_dir, sha_file.read_text(encoding="utf-8").strip()
         staging = cache_dir / f"fixture-repo-staging.{os.getpid()}"
-        shutil.rmtree(staging, ignore_errors=True)
+        _remove_tree_if_present(staging)
         template = staging / "fixture-repo"
         template.mkdir(parents=True)
         try:
@@ -541,35 +541,52 @@ def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
             )
             base_sha = _commit(template, "base with bug")
             (staging / "base_sha.txt").write_text(base_sha + "\n", encoding="utf-8")
-            (staging / "complete").touch()
-            if template_dir.exists():
-                shutil.rmtree(template_dir)
+            _remove_tree_if_present(template_dir)
             staging.rename(template_dir)
+            tmp_ready = template_dir / f".ready.{os.getpid()}.tmp"
+            tmp_ready.write_text("ok\n", encoding="utf-8")
+            tmp_ready.replace(ready)
             return repo_dir, base_sha
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            _remove_tree_if_present(staging)
 
 
 @pytest.fixture(scope="module")
 def _shared_bugfix_cache(
     tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path | None, tuple[Path, ...]]:
+) -> tuple[Path, tuple[Path, ...], Path]:
     global _FIXTURE_REPO_TEMPLATE
-    cache_dir = _shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")
     _FIXTURE_REPO_TEMPLATE = _ensure_shared_fixture_template(cache_dir)
-    warm_dir = _ensure_warm_pycache(cache_dir)
-    return warm_dir, _unique_resolved_prefixes()
+    node_cache_dir = cache_dir / "node-compile-cache"
+    node_cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir, _unique_resolved_prefixes(), node_cache_dir
+
+
+def _get_warm_pycache(cache_dir: Path) -> Path | None:
+    if cache_dir in _WARM_PYCACHE_RESOLVED:
+        return _WARM_PYCACHE_RESOLVED[cache_dir]
+    with _WARM_PYCACHE_LOCK:
+        if cache_dir not in _WARM_PYCACHE_RESOLVED:
+            _WARM_PYCACHE_RESOLVED[cache_dir] = _ensure_warm_pycache(cache_dir)
+        return _WARM_PYCACHE_RESOLVED[cache_dir]
 
 
 @pytest.fixture(autouse=True)
 def _fast_child_pytest(
     monkeypatch: pytest.MonkeyPatch,
-    _shared_bugfix_cache: tuple[Path | None, tuple[Path, ...]],
+    _shared_bugfix_cache: tuple[Path, tuple[Path, ...], Path],
 ) -> None:
     # Child pytest runs execute tiny synthetic demo repos that only need built-in plugins.
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-    warm_dir, prefixes = _shared_bugfix_cache
-    if warm_dir is None:
+    cache_dir, prefixes, node_cache_dir = _shared_bugfix_cache
+    monkeypatch.setenv("NODE_COMPILE_CACHE", str(node_cache_dir))
+    monkeypatch.setenv("npm_config_offline", "true")
+    monkeypatch.setenv("npm_config_audit", "false")
+    monkeypatch.setenv("npm_config_fund", "false")
+    monkeypatch.setenv("npm_config_update_notifier", "false")
+    monkeypatch.setenv("npm_config_progress", "false")
+    if sys.platform == "win32":
         return
     real_exec_pytest = bugfix_red_green_mod._exec_pytest
 
@@ -588,7 +605,9 @@ def _fast_child_pytest(
             and list(command[1:3]) == ["-m", "pytest"]
             and Path(pycache).is_dir()
         ):
-            _seed_pycache_prefixes(Path(pycache), cwd, warm_dir, prefixes)
+            warm_dir = _get_warm_pycache(cache_dir)
+            if warm_dir is not None:
+                _seed_pycache_prefixes(Path(pycache), cwd, warm_dir, prefixes)
         return real_exec_pytest(command, cwd=cwd, env=env, timeout=timeout)
 
     monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", _seeded_exec_pytest)
@@ -1418,15 +1437,6 @@ def test_2607_helper_declared_subtests_inherit_outer_ancestry_and_file_identity(
             ),
         },
     )
-    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
-    assert verdict.passed, verdict.summary
-    assert verdict.classification == "red-green"
-    assert verdict.red_tests == (
-        "tests/helper-parent.browser.mjs.3:1::outer parity :: helper check",
-    )
-    assert _worktree_count(repo) == 1
-
-    # Two different helper files at the exact same line/column/name must not match.
     repo_diff, parent_diff, head_diff = _seed_gui_repo(
         tmp_path / "distinct-helpers",
         monkeypatch,
@@ -1450,9 +1460,25 @@ def test_2607_helper_declared_subtests_inherit_outer_ancestry_and_file_identity(
             ),
         },
     )
-    diff_verdict = verify_red_green(
-        repo=repo_diff, base=parent_diff, head=head_diff, bug_issues=[2592]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verdict_fut = pool.submit(
+            verify_red_green, repo=repo, base=parent, head=head, bug_issues=[2592]
+        )
+        diff_fut = pool.submit(
+            verify_red_green,
+            repo=repo_diff,
+            base=parent_diff,
+            head=head_diff,
+            bug_issues=[2592],
+        )
+        verdict = verdict_fut.result()
+        diff_verdict = diff_fut.result()
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (
+        "tests/helper-parent.browser.mjs.3:1::outer parity :: helper check",
     )
+    assert _worktree_count(repo) == 1
     assert not diff_verdict.passed
     assert diff_verdict.classification == "green-green"
     assert _worktree_count(repo_diff) == 1
@@ -4243,15 +4269,6 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
     head_cosmetic = _commit(
         repo_cosmetic, "cosmetic test edit with failing head build script"
     )
-    cosmetic_verdict = verify_red_green(
-        repo=repo_cosmetic,
-        base=parent_cosmetic,
-        head=head_cosmetic,
-        bug_issues=[2722],
-    )
-    assert not cosmetic_verdict.passed
-    assert cosmetic_verdict.classification == "no-head-passes"
-    assert _worktree_count(repo_cosmetic) == 1
 
     # Case 2: head tampering with gui/next's typescript dependency does not affect
     # case selection because changed_gui_cases loads typescript from trusted parent.
@@ -4289,12 +4306,26 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
         },
     )
     head_tamper = _commit(repo_tamper, "fix app and poison head ts parser")
-    tamper_verdict = verify_red_green(
-        repo=repo_tamper,
-        base=parent_tamper,
-        head=head_tamper,
-        bug_issues=[2722],
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cosmetic_fut = pool.submit(
+            verify_red_green,
+            repo=repo_cosmetic,
+            base=parent_cosmetic,
+            head=head_cosmetic,
+            bug_issues=[2722],
+        )
+        tamper_fut = pool.submit(
+            verify_red_green,
+            repo=repo_tamper,
+            base=parent_tamper,
+            head=head_tamper,
+            bug_issues=[2722],
+        )
+        cosmetic_verdict = cosmetic_fut.result()
+        tamper_verdict = tamper_fut.result()
+    assert not cosmetic_verdict.passed
+    assert cosmetic_verdict.classification == "no-head-passes"
+    assert _worktree_count(repo_cosmetic) == 1
     assert tamper_verdict.passed, tamper_verdict.summary
     assert tamper_verdict.classification == "red-green"
     assert tamper_verdict.red_tests == (f"{test_path}.4:1::real fix",)
