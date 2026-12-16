@@ -23,7 +23,7 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 
 	scanStarted := make(chan struct{})
 	releaseScan := make(chan struct{})
-	followerJoined := make(chan struct{}, 1)
+	followerDecision := make(chan string, 1)
 	var pauseOnce sync.Once
 
 	svc.onScanAndBuildStart = func() {
@@ -34,13 +34,20 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 	}
 	svc.onSingleflightJoin = func() {
 		select {
-		case followerJoined <- struct{}{}:
+		case followerDecision <- "joined":
+		default:
+		}
+	}
+	svc.onSingleflightWait = func() {
+		select {
+		case followerDecision <- "waited":
 		default:
 		}
 	}
 	defer func() {
 		svc.onScanAndBuildStart = nil
 		svc.onSingleflightJoin = nil
+		svc.onSingleflightWait = nil
 	}()
 
 	covLookup := func(_ context.Context, targets []CoverageFileTarget, _ func(string, FileStamp) string) map[string]*CoverageSummary {
@@ -103,11 +110,15 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 		followerDone <- snapResult{lib: lib, err: err}
 	}()
 
-	// If the bug is present, follower joins the leader immediately and signals followerJoined.
-	// If fixed, follower parks waiting on <-other.done and never triggers onSingleflightJoin.
+	// Wait deterministically until the follower reaches Snapshot in-flight
+	// coalescing: if the bug is present it triggers onSingleflightJoin; when
+	// fixed it rejects coalescing and triggers onSingleflightWait.
+	var decision string
 	select {
-	case <-followerJoined:
-	case <-time.After(50 * time.Millisecond):
+	case decision = <-followerDecision:
+	case <-time.After(2 * time.Second):
+		close(releaseScan)
+		t.Fatal("timed out waiting for follower to reach in-flight coalescing")
 	}
 	close(releaseScan)
 
@@ -118,6 +129,9 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 	}
 	if followerRes.err != nil {
 		t.Fatalf("follower Snapshot failed: %v", followerRes.err)
+	}
+	if decision != "waited" {
+		t.Fatalf("expected follower requesting SexLookup to wait for unenriched leader, got %q", decision)
 	}
 
 	if sexLookupCalls.Load() == 0 {

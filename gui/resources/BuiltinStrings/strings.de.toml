@@ -1448,6 +1448,7 @@
 "next.data.field.to" = "Zielformat"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Werkzeugname"  # i18n-source-hash:76237a51
 "next.data.field.touch" = "Index-Zeitstempel aktualisieren"  # i18n-source-hash:1aabb4d8
+"next.data.field.touch-help" = "Aktualisiert beim Prüfen den Änderungszeitpunkt eines gültigen Index, falls er älter als die Datei ist; zum reinen Lesen deaktivieren."  # i18n-source-hash:e654e434
 "next.data.field.trait" = "Kuratiertes Merkmal"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Baumdatei"  # i18n-source-hash:1c6f23d5
 "next.data.field.tree-file-help" = "Ein Baum im Yleaf-Format anstelle des gewählten Baums, mit seinen Markern in der Positionsdatei. Die Backbone-Prüfungen (QC1) entfallen."  # i18n-source-hash:f1a44eb9

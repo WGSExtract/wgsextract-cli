@@ -208,6 +208,7 @@ type Service struct {
 	onPolicyLockAcquired func(op string)
 	onScanAndBuildStart  func()
 	onSingleflightJoin   func()
+	onSingleflightWait   func()
 }
 
 // NewService constructs a native Go library scanning service.
@@ -618,6 +619,9 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		s.inflightMu.Unlock()
 
 		if other != nil {
+			if s.onSingleflightWait != nil {
+				s.onSingleflightWait()
+			}
 			select {
 			case <-other.done:
 				continue

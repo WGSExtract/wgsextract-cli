@@ -332,7 +332,6 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 func TestFindExistingOutputSeparatesQuickAndExactCoverage(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

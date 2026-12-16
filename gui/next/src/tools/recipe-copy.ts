@@ -221,6 +221,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
     "next.data.recipe.also-export-a-searchable-variant-table",
     "next.data.recipe.save-both-a-variant-table-and",
   ],
+  touch: ["next.data.field.touch", "next.data.field.touch-help"],
   tree: ["next.data.recipe.reference-tree", "next.data.recipe.choose-the-tree-used-to-name"],
   tree_file: ["next.data.field.tree-file", "next.data.field.tree-file-help"],
   uncalled: ["next.data.recipe.uncalled-positions", "next.data.recipe.choose-how-to-show-missing-calls"],

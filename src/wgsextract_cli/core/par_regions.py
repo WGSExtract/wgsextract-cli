@@ -109,6 +109,7 @@ PAR_REGIONS: dict[str, ParRegions] = {
 ALIGNMENT_PAR_BUILDS: tuple[str, ...] = ("GRCh37", "GRCh38", "T2T-CHM13v2.0")
 
 _CANONICAL_TO_PAR_BUILD: dict[str, str] = {
+    "hg18": "NCBI36",
     "hg19": "GRCh37",
     "hg38": "GRCh38",
     "t2t": "T2T-CHM13v2.0",

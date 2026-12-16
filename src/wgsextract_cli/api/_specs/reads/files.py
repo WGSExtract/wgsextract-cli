@@ -253,20 +253,18 @@ class ReadsSortParams(_ConvertParams):
 
 @dataclass(frozen=True, kw_only=True)
 class ReadsIndexParams(_InputParams):
-    """Index the input in place (``.bai`` or ``.crai``), or verify an existing
-    companion index without rebuilding it."""
+    """Index input (``.bai``/``.crai``) in place, or verify an existing index."""
 
     COMMAND = "reads index"
 
     verify: bool = param(
         False,
-        help="Verify the existing companion index instead of rebuilding it.",
+        help="Verify existing companion index instead of rebuilding.",
         action="store_true",
     )
     touch: bool = param(
         True,
-        help="With --verify, refresh a valid index's modification time when "
-        "older than the file (use --no-touch to check read-only).",
+        help="With --verify, refresh valid index mtime (--no-touch for read-only).",
         action="boolean_optional",
     )
 

@@ -80,7 +80,7 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	idFirst := "ffffffff-0000-4000-8000-000000000001"
 	idSecond := "00000000-0000-4000-8000-000000000002"
 
-	s1, err := mgr.Submit(SubmitRequest{ID: idFirst, Op: "info/coverage-sample", Kind: KindJob})
+	s1, err := mgr.Submit(SubmitRequest{ID: idFirst, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit first: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	}
 
 	setClock(time.Date(2026, 12, 16, 12, 0, 0, 250_000_000, time.UTC))
-	s2, err := mgr.Submit(SubmitRequest{ID: idSecond, Op: "info/coverage-sample", Kind: KindJob})
+	s2, err := mgr.Submit(SubmitRequest{ID: idSecond, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit second: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	defer func() { _ = reopened.Close(context.Background()) }()
 
 	idThird := "00000000-0000-4000-8000-000000000001"
-	s3, err := reopened.Submit(SubmitRequest{ID: idThird, Op: "info/coverage-sample", Kind: KindJob})
+	s3, err := reopened.Submit(SubmitRequest{ID: idThird, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit third after restart: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	idFirst := "ffffffff-0000-4000-8000-000000000001"
 	idSecond := "00000000-0000-4000-8000-000000000002"
 
-	s1, err := mgr.Submit(SubmitRequest{ID: idFirst, Op: "info/coverage-sample", Kind: KindJob})
+	s1, err := mgr.Submit(SubmitRequest{ID: idFirst, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit first: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	}
 
 	setClock(time.Date(2026, 12, 16, 12, 0, 0, 300_000_000, time.UTC))
-	s2, err := mgr.Submit(SubmitRequest{ID: idSecond, Op: "info/coverage-sample", Kind: KindJob})
+	s2, err := mgr.Submit(SubmitRequest{ID: idSecond, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit second: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	// Prune must now reclaim idSecond and retain idThird!
 	setClock(time.Date(2026, 12, 16, 11, 0, 0, 50_000_000, time.UTC))
 	idThird := "00000000-0000-4000-8000-000000000001"
-	s3, err := prunedMgr.Submit(SubmitRequest{ID: idThird, Op: "info/coverage-sample", Kind: KindJob})
+	s3, err := prunedMgr.Submit(SubmitRequest{ID: idThird, Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		_ = prunedMgr.Close(context.Background())
 		t.Fatalf("Submit third: %v", err)
@@ -354,7 +354,7 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 
 	s1, err := mgr.Submit(SubmitRequest{
 		ID:     idFirst,
-		Op:     CoverageExactOp,
+		Op:     CoverageOp,
 		Kind:   KindJob,
 		Params: map[string]any{"input": inputPath, "_depth": 15.0},
 	})
@@ -368,7 +368,7 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 	setClock(time.Date(2026, 12, 16, 12, 0, 0, 400_000_000, time.UTC))
 	s2, err := mgr.Submit(SubmitRequest{
 		ID:     idSecond,
-		Op:     CoverageExactOp,
+		Op:     CoverageOp,
 		Kind:   KindJob,
 		Params: map[string]any{"input": inputPath, "_depth": 31.5},
 	})
@@ -416,7 +416,7 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 	idThird := "00000000-0000-4000-8000-000000000001"
 	s3, err := reopened.Submit(SubmitRequest{
 		ID:     idThird,
-		Op:     CoverageExactOp,
+		Op:     CoverageOp,
 		Kind:   KindJob,
 		Params: map[string]any{"input": inputPath, "_depth": 45.0},
 	})
@@ -618,7 +618,7 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			id := fmt.Sprintf("%08x-0000-4000-8000-%012d", n-idx, idx)
-			snap, serr := mgr.Submit(SubmitRequest{ID: id, Op: "info/coverage-sample", Kind: KindJob})
+			snap, serr := mgr.Submit(SubmitRequest{ID: id, Op: "qc/coverage", Kind: KindJob})
 			if serr != nil {
 				errs <- serr
 				return
@@ -718,7 +718,7 @@ func TestSubmitBatchPreservesSubmissionOrderWithinSameSecond(t *testing.T) {
 	}
 	reqs := make([]SubmitRequest, len(wantIDs))
 	for i, id := range wantIDs {
-		reqs[i] = SubmitRequest{ID: id, Op: "info/coverage-sample", Kind: KindJob}
+		reqs[i] = SubmitRequest{ID: id, Op: "qc/coverage", Kind: KindJob}
 	}
 	if _, err := mgr.SubmitBatch(reqs); err != nil {
 		t.Fatalf("SubmitBatch: %v", err)

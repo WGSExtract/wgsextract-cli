@@ -1448,6 +1448,7 @@
 "next.data.field.to" = "Target format"
 "next.data.field.tool" = "Tool name"
 "next.data.field.touch" = "Refresh index timestamp"
+"next.data.field.touch-help" = "When verifying, updates a valid index’s modification time if older than the file; uncheck to check read-only."
 "next.data.field.trait" = "Curated trait"
 "next.data.field.tree-file" = "Tree file"
 "next.data.field.tree-file-help" = "A Yleaf-format tree to use instead of the chosen tree, with its markers in the position file. Backbone (QC1) checks are skipped."

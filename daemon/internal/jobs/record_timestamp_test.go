@@ -208,7 +208,7 @@ func TestOrphanRecoveryPreservesMonotonicSequenceAcrossRestart(t *testing.T) {
 	if err := SaveRecord(jobsDir, &JobRecord{
 		Schema:     RecordSchema,
 		ID:         orphanID,
-		Op:         "info/coverage-sample",
+		Op:         "qc/coverage",
 		Kind:       KindJob,
 		Params:     map[string]any{},
 		Status:     StatusRunning,
@@ -220,7 +220,7 @@ func TestOrphanRecoveryPreservesMonotonicSequenceAcrossRestart(t *testing.T) {
 	if err := SaveRecord(jobsDir, &JobRecord{
 		Schema:      RecordSchema,
 		ID:          doneID,
-		Op:          "info/coverage-sample",
+		Op:          "qc/coverage",
 		Kind:        KindJob,
 		Params:      map[string]any{},
 		Status:      StatusSucceeded,
@@ -253,7 +253,7 @@ func TestOrphanRecoveryPreservesMonotonicSequenceAcrossRestart(t *testing.T) {
 		t.Fatalf("History.MaxSeq = %d, want %d", mgr.History().MaxSeq(), recovered.FinishedSeq)
 	}
 
-	newSnap, err := mgr.Submit(SubmitRequest{Op: "info/coverage-sample", Kind: KindJob})
+	newSnap, err := mgr.Submit(SubmitRequest{Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit after recovery: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 
-	s1, err := mgr.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000001", Op: "info/coverage-sample", Kind: KindJob})
+	s1, err := mgr.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000001", Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit 1: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait 1: %v", err)
 	}
-	s2, err := mgr.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000002", Op: "info/coverage-sample", Kind: KindJob})
+	s2, err := mgr.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000002", Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit 2: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager partial reopen: %v", err)
 	}
-	s3, err := reopenedPartial.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000003", Op: "info/coverage-sample", Kind: KindJob})
+	s3, err := reopenedPartial.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000003", Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		_ = reopenedPartial.Close(context.Background())
 		t.Fatalf("Submit 3: %v", err)
@@ -354,7 +354,7 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 	if got := reopenedEmpty.History().MaxSeq(); got != 0 {
 		t.Fatalf("empty reopened History.MaxSeq = %d, want 0", got)
 	}
-	s4, err := reopenedEmpty.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000004", Op: "info/coverage-sample", Kind: KindJob})
+	s4, err := reopenedEmpty.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000004", Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit 4: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait 4: %v", err)
 	}
-	s5, err := reopenedEmpty.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000005", Op: "info/coverage-sample", Kind: KindJob})
+	s5, err := reopenedEmpty.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000005", Op: "qc/coverage", Kind: KindJob})
 	if err != nil {
 		t.Fatalf("Submit 5: %v", err)
 	}

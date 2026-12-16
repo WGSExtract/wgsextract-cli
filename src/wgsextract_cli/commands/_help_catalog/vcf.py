@@ -35,9 +35,7 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract vcf info {_VCF_IN}",
     ),
     "vcf index": _h(
-        "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF. "
-        "With --verify, validates the existing index and refreshes its timestamp "
-        "if valid.",
+        "<input>.tbi/.csi beside VCF (or verifies existing index with --verify).",
         f"wgsextract vcf index {_VCF_IN}",
         f"wgsextract vcf index {_VCF_IN} --verify",
     ),

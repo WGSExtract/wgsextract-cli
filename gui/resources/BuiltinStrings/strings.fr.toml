@@ -1448,6 +1448,7 @@
 "next.data.field.to" = "Format cible"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Nom de l’outil"  # i18n-source-hash:76237a51
 "next.data.field.touch" = "Mettre à jour l’horodatage de l’index"  # i18n-source-hash:1aabb4d8
+"next.data.field.touch-help" = "Lors de la vérification, met à jour la date de modification d’un index valide s’il est plus ancien que le fichier ; décochez pour vérifier en lecture seule."  # i18n-source-hash:e654e434
 "next.data.field.trait" = "Trait sélectionné"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Fichier d’arbre"  # i18n-source-hash:1c6f23d5
 "next.data.field.tree-file-help" = "Un arbre au format Yleaf à utiliser à la place de l’arbre choisi, avec ses marqueurs dans le fichier de positions. Les contrôles du tronc (QC1) sont ignorés."  # i18n-source-hash:f1a44eb9

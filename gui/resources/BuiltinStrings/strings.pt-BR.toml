@@ -1448,6 +1448,7 @@
 "next.data.field.to" = "Formato de destino"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Nome da ferramenta"  # i18n-source-hash:76237a51
 "next.data.field.touch" = "Atualizar data do índice"  # i18n-source-hash:1aabb4d8
+"next.data.field.touch-help" = "Ao verificar, atualiza a data de modificação de um índice válido se for mais antigo que o arquivo; desmarque para verificar somente leitura."  # i18n-source-hash:e654e434
 "next.data.field.trait" = "Característica curada"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Arquivo de árvore"  # i18n-source-hash:1c6f23d5
 "next.data.field.tree-file-help" = "Uma árvore no formato Yleaf a usar no lugar da árvore escolhida, com seus marcadores no arquivo de posições. As verificações do tronco (QC1) são ignoradas."  # i18n-source-hash:f1a44eb9

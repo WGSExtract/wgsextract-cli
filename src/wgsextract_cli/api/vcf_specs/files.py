@@ -45,23 +45,20 @@ class VcfInfoParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfIndexParams(_VcfFileParams):
-    """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
-    or a BCF (``.csi``) in place, replacing any index it has, or verify an
-    existing companion index without rebuilding it. A plain or gzip (not BGZF)
-    VCF can't be indexed: ``vcf compress`` recompresses it."""
+    """Index a bgzipped VCF (``.tbi``, or ``.csi`` >512 Mb) or BCF (``.csi``)
+    in place, or verify an existing index. Use ``vcf compress`` for plain/gzip VCFs."""
 
     COMMAND = "vcf index"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     verify: bool = param(
         False,
-        help="Verify the existing companion index instead of rebuilding it.",
+        help="Verify existing companion index instead of rebuilding.",
         action="store_true",
     )
     touch: bool = param(
         True,
-        help="With --verify, refresh a valid index's modification time when "
-        "older than the file (use --no-touch to check read-only).",
+        help="With --verify, refresh valid index mtime (--no-touch for read-only).",
         action="boolean_optional",
     )
 
