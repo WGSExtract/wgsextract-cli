@@ -100,7 +100,7 @@ test("#2774 disables PowerShell and .NET background startup hooks in the child t
             assert.equal(process.env.POWERSHELL_UPDATECHECK, "Off");
             assert.equal(process.env.DOTNET_CLI_TELEMETRY_OPTOUT, "1");
             assert.equal(process.env.DOTNET_EnableDiagnostics, "0");
-            assert.equal(process.env.DOTNET_ENABLEDIAGNOSTICS, undefined);
+            assert.equal(Object.keys(process.env).includes("DOTNET_ENABLEDIAGNOSTICS"), false);
             assert.equal(process.env.DOTNET_NOLOGO, "1");
         });
     `);
