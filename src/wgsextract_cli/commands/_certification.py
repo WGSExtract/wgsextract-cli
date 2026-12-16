@@ -1025,15 +1025,22 @@ def certification_paths() -> Iterator[str]:
         yield from group
 
 
-def record_certification(result: CommandResult, path: str) -> None:
+def record_certification(
+    result: CommandResult, path: str, *, species: str | None = None
+) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.settings_schema import SETTINGS
 
     # Internal/non-command result producers do not have registration metadata.
     if (certification := find_certification(path)) is None:
         return
-    result.certification = certification.level.value
-    if certification.level in {
+    level = (
+        CertificationLevel.TESTED
+        if path == "reads align" and species in ("dog", "cat")
+        else certification.level
+    )
+    result.certification = level.value
+    if level in {
         CertificationLevel.TESTED,
         CertificationLevel.EXPERIMENTAL,
     } and settings.get(
@@ -1042,6 +1049,6 @@ def record_certification(result: CommandResult, path: str) -> None:
         logging.info(
             "%s: %s certification. %s",
             path,
-            certification.level.value,
-            LEVEL_CRITERIA[certification.level],
+            level.value,
+            LEVEL_CRITERIA[level],
         )

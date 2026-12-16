@@ -12,7 +12,7 @@ import {
   sourceFormats,
 } from "../src/tools/context.ts";
 import { taskById } from "../src/tasks/registry.ts";
-import { partForFiles, taskParts } from "../src/tasks/task-tools.ts";
+import { inferenceFilesForTask, partForFiles, taskParts } from "../src/tasks/task-tools.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
 import { toolTaskHref } from "../src/tasks/routes.ts";
@@ -679,6 +679,25 @@ test("#2181: opForFiles and partForFiles route FASTQ to Merge FASTQ and BAM to M
   const parts = taskParts(task);
   assert.equal((await partForFiles(parts, [fastq], signal))?.tool.slug, "merge-fastq");
   assert.equal((await partForFiles(parts, [bam], signal))?.tool.slug, "merge-reads");
+
+  // /next/task/combine-split/unassigned/<file>: unassigned FASTQ resolves via catalog.unassigned() -> Merge FASTQ.
+  const unassignedFastqFiles = inferenceFilesForTask({
+    fileSlug: fastq.id,
+    fileId: fastq.id,
+    person: undefined,
+    personSlug: "unassigned",
+    unassigned: [bam, fastq],
+  });
+  assert.deepEqual(unassignedFastqFiles, [fastq]);
+  assert.equal((await partForFiles(parts, unassignedFastqFiles, signal))?.tool.slug, "merge-fastq");
+  const unassignedBamFiles = inferenceFilesForTask({
+    fileSlug: bam.id,
+    fileId: bam.id,
+    person: undefined,
+    personSlug: "unassigned",
+    unassigned: [bam, fastq],
+  });
+  assert.equal((await partForFiles(parts, unassignedBamFiles ?? [], signal))?.tool.slug, "merge-reads");
 });
 
 test("#2181: literal_region satisfies custom extraction without sending both region fields", () => {

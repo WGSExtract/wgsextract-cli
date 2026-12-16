@@ -1,7 +1,7 @@
 import type { BatchPlan } from "../batch/plan.ts";
 import type { createBatchRun } from "../batch/run.svelte.ts";
 import type { Job, JobsApi } from "../jobs/api.ts";
-import type { GenomeFile, Library } from "../library.ts";
+import type { GenomeFile, Library, Person } from "../library.ts";
 import type { OpenViewer } from "../routes/access/viewer.ts";
 import { catalog } from "../tools/catalog.ts";
 import { opForFiles } from "../tools/context.ts";
@@ -26,6 +26,26 @@ export const taskParts = (task: TaskDefinition) =>
     const tool = wrappedTool(part.tool);
     return tool ? [{ part, tool, ops: partOps(part) }] : [];
   });
+
+/** Resolve the file(s) used to infer which part of a multi-part task fits the route. */
+export function inferenceFilesForTask(options: {
+  fileSlug?: string;
+  fileId?: string;
+  person?: Person;
+  personSlug?: string;
+  unassigned?: readonly GenomeFile[];
+}): readonly GenomeFile[] | undefined {
+  const { fileSlug, fileId, person, personSlug, unassigned } = options;
+  if (fileSlug) {
+    const matched = person
+      ? person.files.find((file) => file.id === fileId)
+      : personSlug === "unassigned" && fileId
+        ? unassigned?.find((file) => file.id === fileId)
+        : undefined;
+    return matched ? [matched] : undefined;
+  }
+  return person?.files;
+}
 
 /** Use declared main inputs: field names like vcf_input alone do not identify an operation's source. */
 export async function partForFiles(

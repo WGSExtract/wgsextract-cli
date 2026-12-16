@@ -516,3 +516,53 @@ def test_pet_align_records_tested_certification_on_result(tmp_path, tmp_path_fac
     ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=50, aligner="bwa")
     result = _align(reads, ref, outdir=tmp_path / "out")
     assert result.certification == "Tested"
+
+
+def test_pet_align_failed_preflight_still_records_tested_certification(
+    tmp_path, capsys
+):
+    """P2: species-specific Tested certification is recorded before preflight in API and CLI."""
+    import json
+
+    from wgsextract_cli.main import main
+
+    reads = tmp_path / "cat_R1.fastq.gz"
+    reads.write_bytes(b"")
+    ref = tmp_path / "cat.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+
+    # Python API: failing preflight with explicit native_aligners still reports Tested.
+    api_result = api.reads.align(
+        api.ReadsAlignParams(
+            r1=reads, ref=ref, species="cat", native_aligners="off", outdir=tmp_path
+        ),
+        check=False,
+    )
+    assert api_result.error is not None
+    assert (
+        "--native-aligners does not apply to --species cat" in api_result.error.message
+    )
+    assert api_result.certification == "Tested"
+
+    # CLI dispatch: failing preflight in --json mode still reports Tested, never Validated.
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "--json",
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(reads),
+                "--ref",
+                str(ref),
+                "--native-aligners",
+                "off",
+                "--outdir",
+                str(tmp_path),
+            ]
+        )
+    assert exc.value.code == 2
+    cli_doc = json.loads(capsys.readouterr().out)
+    assert cli_doc["certification"] == "Tested"

@@ -506,7 +506,11 @@ def _run(
         local_reference_lookup(),
         network_options(params.network, params.allow_large_download),
     ):
-        record_certification(result, params.certification_path())
+        record_certification(
+            result,
+            params.certification_path(),
+            species=getattr(params, "species", None),
+        )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
         )

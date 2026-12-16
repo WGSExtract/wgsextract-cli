@@ -26,7 +26,7 @@
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
   import { defaultTool, geneHref, taskHref, tasksHref } from "./routes.ts";
-  import { partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
+  import { inferenceFilesForTask, partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
   let {
@@ -65,6 +65,12 @@
   const parts = $derived(task ? taskParts(task) : []);
   const requested = $derived(forcedTool ?? query.get("tool"));
   const preselected = $derived(person?.files.find((file) => file.id === fileId));
+  const catalog = useLibraryCatalog();
+  const unassignedFile = $derived(
+    !person && personSlug === "unassigned" && fileId
+      ? catalog.unassigned().find((file) => file.id === fileId)
+      : undefined
+  );
   const requestedOp = $derived(query.get("op"));
   const explicit = $derived(
     requested
@@ -91,9 +97,13 @@
       parts.length > 1 &&
       (!guidedKind || linkedTool) &&
       (!task?.health || healthTasks.acknowledged)
-      ? fileSlug
-        ? preselected && [preselected]
-        : person?.files
+      ? inferenceFilesForTask({
+          fileSlug,
+          fileId,
+          person,
+          personSlug,
+          unassigned: catalog.unassigned(),
+        })
       : undefined
   );
   const inferKey = $derived(infer?.length ? JSON.stringify(infer.map(fileInferenceKey)) : undefined);
@@ -117,12 +127,6 @@
   });
   const missingPerson = $derived(
     Boolean(guidedKind) && ((Boolean(personSlug) && personSlug !== "unassigned" && !person) || ambiguous)
-  );
-  const catalog = useLibraryCatalog();
-  const unassignedFile = $derived(
-    !person && personSlug === "unassigned" && fileId
-      ? catalog.unassigned().find((file) => file.id === fileId)
-      : undefined
   );
   let headerPickerOpen = $state(false);
   let reportedFormats = $state<readonly string[] | undefined>(undefined);

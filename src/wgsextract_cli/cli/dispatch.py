@@ -144,7 +144,9 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
                 _rendering_progress(line),
                 local_reference_lookup(),
             ):
-                record_certification(result, result.command)
+                record_certification(
+                    result, result.command, species=getattr(args, "species", None)
+                )
                 _run(args, explicit_dests, result)
         finally:
             root.removeHandler(tail)
