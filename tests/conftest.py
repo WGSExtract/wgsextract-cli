@@ -282,6 +282,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         )
 
 
+_REAL_HOME = Path.home()
 _REAL_CONFIG_LAYERS: tuple[Path, ...] = tuple(
     path for path in config_module.config_layer_paths() if path.is_file()
 )
@@ -354,7 +355,7 @@ def _isolate_user_config(
     saved = dict(settings)
     real = ""
     if request.node.get_closest_marker("real_config") is not None:
-        real = merged_real_config_text(_REAL_CONFIG_LAYERS)
+        real = merged_real_config_text(_REAL_CONFIG_LAYERS, real_home=_REAL_HOME)
     _isolate(monkeypatch, _new_home(request.config, tmp_path_factory), real)
     try:
         yield

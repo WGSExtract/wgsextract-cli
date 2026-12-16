@@ -681,14 +681,18 @@ func New(cfg Config) (*Server, error) {
 					allowed = append([]string(nil), cfg.PreflightAllowed...)
 				}
 				var mcpConfigPath string
+				var mcpWorkspaceDir string
 				if cfg.ExplicitConfigFile {
 					mcpConfigPath = cfg.ConfigFilePath
+				} else {
+					mcpWorkspaceDir = cfg.WorkspaceDir
 				}
 				mcpOpts = jobs.ManagerOptions{
-					JobsDir:    tmpDir,
-					ConfigPath: mcpConfigPath,
-					Allowed:    allowed,
-					Card:       cardOverride,
+					JobsDir:      tmpDir,
+					ConfigPath:   mcpConfigPath,
+					WorkspaceDir: mcpWorkspaceDir,
+					Allowed:      allowed,
+					Card:         cardOverride,
 				}
 			}
 			var merr error

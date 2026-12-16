@@ -351,9 +351,14 @@ def _allows_downloads(params: Params) -> bool:
     )
 
 
-def use_config(path: str | os.PathLike[str] | None = None) -> None:
-    """Read settings for later calls from ``path``, or from the user's
-    config.toml when None. Raises ``WGSExtractError`` for an invalid file.
+def use_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Read settings for later calls from ``path``, or from default layered
+    discovery when None (optionally anchored at ``workspace_dir``). Raises
+    ``WGSExtractError`` for an invalid file.
 
     This sets the process's configuration, even when called inside a
     ``scoped_config`` block or a progress callback; ``scoped_config`` gives one
@@ -361,17 +366,22 @@ def use_config(path: str | os.PathLike[str] | None = None) -> None:
     from wgsextract_cli.core.config import select_process_config
 
     with _LOCK:
-        select_process_config(path)
+        select_process_config(path, workspace_dir=workspace_dir)
 
 
 @contextlib.contextmanager
-def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
+def scoped_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> Iterator[None]:
     """Run the calls made in the block, and the worker threads they start,
-    with settings read from ``path`` (the user's config.toml when None), while
-    other threads keep theirs. Raises ``WGSExtractError`` for an invalid file."""
+    with settings read from ``path`` (default layered discovery when None,
+    optionally anchored at ``workspace_dir``), while other threads keep theirs.
+    Raises ``WGSExtractError`` for an invalid file."""
     from wgsextract_cli.core.config import scoped_config as config_scope
 
-    with config_scope(path):
+    with config_scope(path, workspace_dir=workspace_dir):
         yield
 
 

@@ -605,9 +605,9 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		return
 	}
 	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
-	cfgPath := s.activeConfigFilePath()
+	cfgLayers := s.effectiveConfigLayerPaths()
 
-	snap, herr := s.refProbeCache.getOrProbe(r.Context(), ws, cfgPath, body.Force, func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	snap, herr := s.refProbeCache.getOrProbeLayers(r.Context(), ws, cfgLayers, body.Force, func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
 		status, serr := s.runReferenceJob(probeCtx, ws, caps, "ref/status", map[string]any{"inventory_only": true})
 		if serr != nil {
 			return referenceProbeSnapshot{}, serr
@@ -637,7 +637,7 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 			ListingJSON: listingJSON,
 			LibAvail:    libAvail,
 			Folders:     s.buildReferenceFoldersPayload(status),
-			Paths:       extractReferenceWatchedPaths(cfgPath, statusJSON),
+			Paths:       extractReferenceWatchedPathsWithLayers(cfgLayers, statusJSON),
 		}, nil
 	})
 	if herr != nil {

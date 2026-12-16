@@ -84,21 +84,56 @@ def test_2753_guard_detects_symlink_target_writes_and_repoints(tmp_path: Path) -
     assert str(link_cfg) in set(target_write_violations(repoint_baseline))
 
 
-def test_2753_merged_real_config_text_preserves_layered_settings_without_state_dir(
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_2753_guard_detects_nested_symlink_directory_and_file_writes(
     tmp_path: Path,
 ) -> None:
-    legacy = tmp_path / "legacy.toml"
-    workspace = tmp_path / "workspace.toml"
+    backing_file = tmp_path / "backing" / "real.toml"
+    backing_file.parent.mkdir(parents=True)
+    backing_file.write_text("cpu_threads = 4\n", encoding="utf-8")
+
+    real_cfg_dir = tmp_path / "store" / "cfgdir"
+    real_cfg_dir.mkdir(parents=True)
+    (real_cfg_dir / "config.toml").symlink_to(backing_file)
+
+    linked_cfg_dir = tmp_path / "home" / ".config" / "wgsextract"
+    linked_cfg_dir.parent.mkdir(parents=True)
+    linked_cfg_dir.symlink_to(real_cfg_dir)
+
+    baseline = snapshot_targets([linked_cfg_dir])
+    assert target_write_violations(baseline) == []
+
+    # Mutating the doubly-indirected backing file in-place must be caught.
+    backing_file.write_text("cpu_threads = 12\n", encoding="utf-8")
+    assert str(backing_file.resolve()) in set(target_write_violations(baseline))
+
+
+def test_2753_merged_real_config_text_preserves_layered_settings_without_state_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orig_home = tmp_path / "real-home"
+    legacy_dir = orig_home / ".config" / "wgsextract"
+    ws_dir = orig_home / "wgs-extract"
+    legacy_dir.mkdir(parents=True)
+    ws_dir.mkdir(parents=True)
+    legacy = legacy_dir / "config.toml"
+    workspace = ws_dir / "config.toml"
     legacy.write_text(
         'state_directory = "/real/state"\n'
+        'reference_library = "~/wgs-ref"\n'
         "threads = 2\n"
         'memory_limit = "4G"\n'
+        "[dev]\n"
+        'pet_r1_fastq = "~/reads/r1.fq"\n'
         "[storage]\n"
         'working_copies = "never"\n'
         "working_copy_max_size = 10.0\n"
         "[y_trees.mytree]\n"
         'name = "Legacy"\n'
-        'version = "1.0"\n',
+        'version = "1.0"\n'
+        'tree = "trees/mytree.json"\n'
+        "[y_trees.mytree.positions]\n"
+        'hg38 = { path = "trees/hg38.txt" }\n',
         encoding="utf-8",
     )
     workspace.write_text(
@@ -111,7 +146,9 @@ def test_2753_merged_real_config_text_preserves_layered_settings_without_state_d
         encoding="utf-8",
     )
 
-    merged_toml = merged_real_config_text([legacy, workspace])
+    # Even after HOME is pointed elsewhere, real_home and origin dirs are honored.
+    monkeypatch.setenv("HOME", str(tmp_path / "throwaway-home"))
+    merged_toml = merged_real_config_text([legacy, workspace], real_home=orig_home)
     out_cfg = tmp_path / "isolated.toml"
     out_cfg.write_text(merged_toml, encoding="utf-8")
     parsed = config.read_toml(out_cfg)
@@ -119,8 +156,70 @@ def test_2753_merged_real_config_text_preserves_layered_settings_without_state_d
     assert "state_directory" not in parsed
     assert parsed["cpu_threads"] == 8
     assert parsed["memory_limit"] == "4G"
+    assert parsed["reference_library"] == str(orig_home / "wgs-ref")
+    assert parsed["dev"]["pet_r1_fastq"] == str(orig_home / "reads" / "r1.fq")
     assert parsed["storage"] == {
         "working_copies": "never",
         "working_copy_max_size": 50.0,
     }
-    assert parsed["y_trees"]["mytree"] == {"name": "Workspace", "version": "1.0"}
+    assert parsed["y_trees"]["mytree"] == {
+        "name": "Workspace",
+        "version": "1.0",
+        "tree": str(legacy_dir / "trees" / "mytree.json"),
+        "positions": {"hg38": {"path": str(legacy_dir / "trees" / "hg38.txt")}},
+    }
+
+
+def test_2753_library_suggest_resolves_reference_in_discovery_and_explicit_modes(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from wgsextract_cli.server import library_suggest
+
+    config.set_config_path(None)
+    legacy = config.legacy_config_paths()[-1]
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy_ref = tmp_path / "legacy-ref"
+    ws_a = tmp_path / "workspace-a"
+    ws_b = tmp_path / "workspace-b"
+    ws_a_ref = tmp_path / "ws-a-ref"
+    explicit_ref = tmp_path / "explicit-ref"
+    for d in (legacy_ref, ws_a, ws_b, ws_a_ref, explicit_ref):
+        d.mkdir(parents=True, exist_ok=True)
+
+    legacy.write_text(
+        f"reference_library = {json.dumps(str(legacy_ref))}\n", encoding="utf-8"
+    )
+    (ws_a / "config.toml").write_text(
+        f"reference_library = {json.dumps(str(ws_a_ref))}\n", encoding="utf-8"
+    )
+    (ws_b / "config.toml").write_text("cpu_threads = 4\n", encoding="utf-8")
+    explicit_cfg = tmp_path / "explicit.toml"
+    explicit_cfg.write_text(
+        f"reference_library = {json.dumps(str(explicit_ref))}\n", encoding="utf-8"
+    )
+
+    # 1. Default discovery with empty config_path + workspace_dir=ws_b inherits legacy_ref.
+    req_inherited: library_suggest.ComparisonRequest = {
+        "config_path": "",
+        "workspace_dir": str(ws_b),
+        "reference": None,
+    }
+    assert library_suggest.resolve_request_reference(req_inherited) == str(legacy_ref)
+
+    # 2. Default discovery with empty config_path + workspace_dir=ws_a overrides legacy_ref.
+    req_override: library_suggest.ComparisonRequest = {
+        "config_path": "",
+        "workspace_dir": str(ws_a),
+        "reference": None,
+    }
+    assert library_suggest.resolve_request_reference(req_override) == str(ws_a_ref)
+
+    # 3. Explicit config_path isolates strictly to explicit_cfg.
+    req_explicit: library_suggest.ComparisonRequest = {
+        "config_path": str(explicit_cfg),
+        "workspace_dir": str(ws_a),
+        "reference": None,
+    }
+    assert library_suggest.resolve_request_reference(req_explicit) == str(explicit_ref)

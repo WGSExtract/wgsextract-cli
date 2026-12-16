@@ -208,10 +208,26 @@ def _resolve(path: str | os.PathLike[str] | None) -> Path | None:
     return relocated_config_path(Path(path).expanduser().resolve()) if path else None
 
 
-def set_config_path(path: str | os.PathLike[str] | None) -> None:
-    """Use this config.toml instead of the per-user one (None restores it)."""
+def _resolve_workspace_dir(
+    workspace_dir: str | os.PathLike[str] | None,
+) -> Path | None:
+    return Path(workspace_dir).expanduser().resolve() if workspace_dir else None
+
+
+def set_config_path(
+    path: str | os.PathLike[str] | None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Use this config.toml instead of the per-user one (None restores default
+    layered discovery, optionally anchored at ``workspace_dir``)."""
     with _load_lock:
-        _state().path = _resolve(path)
+        resolved = _resolve(path)
+        state = _state()
+        state.path = resolved
+        state.workspace_dir = (
+            None if resolved is not None else _resolve_workspace_dir(workspace_dir)
+        )
 
 
 def config_args(*, keep_awake: bool | None = None) -> list[str]:
@@ -282,7 +298,10 @@ def active_legacy_config_path() -> Path | None:
 
 
 def workspace_config_path() -> Path:
-    """config.toml in the users workspace."""
+    """config.toml in the active users workspace (or scoped workspace_dir)."""
+    ws_override = _state().workspace_dir
+    if ws_override is not None:
+        return ws_override / "config.toml"
     from wgsextract_cli.core.users_workspace import users_workspace
 
     return users_workspace() / "config.toml"
@@ -604,28 +623,42 @@ def snapshot_config() -> ConfigState:
             values=dict(state.values),
             loaded=True,
             origins=dict(state.origins),
+            workspace_dir=state.workspace_dir,
         )
 
 
-def select_process_config(path: str | os.PathLike[str] | None) -> None:
-    """Select and load the process's config.toml (the user's when None), even
+def select_process_config(
+    path: str | os.PathLike[str] | None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Select and load the process's config.toml (the user's when None,
+    optionally using ``workspace_dir`` as the top discovery workspace), even
     from inside a ``scoped_config`` or a call running on its own snapshot."""
     from wgsextract_cli.core.execution_context import bound
 
     with _load_lock, bound(config=None):
-        set_config_path(path)
+        set_config_path(path, workspace_dir=workspace_dir)
         reload_settings()
 
 
 @contextmanager
-def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
+def scoped_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> Iterator[None]:
     """Run the block, and the worker threads it starts, with settings read
-    from ``path`` (the user's config.toml when None), leaving the process's
-    and other threads' settings alone. Raises ``WGSExtractError`` for an
-    invalid file."""
+    from ``path`` (default layered discovery when None, optionally anchored at
+    ``workspace_dir``), leaving the process's and other threads' settings
+    alone. Raises ``WGSExtractError`` for an invalid file."""
     from wgsextract_cli.core.execution_context import bound
 
-    with bound(config=ConfigState(path=_resolve(path))):
+    resolved = _resolve(path)
+    resolved_ws = (
+        None if resolved is not None else _resolve_workspace_dir(workspace_dir)
+    )
+    with bound(config=ConfigState(path=resolved, workspace_dir=resolved_ws)):
         _load()
         yield
 
@@ -828,17 +861,14 @@ def save_config(updates: dict[str, Any]) -> None:
 
     from wgsextract_cli.core._atomic_write import atomic_write
     from wgsextract_cli.core.file_lock import shared_file_lock_at
-    from wgsextract_cli.core.users_workspace import (
-        claim_users_workspace,
-        users_workspace,
-    )
+    from wgsextract_cli.core.users_workspace import claim_users_workspace
 
     with _load_lock:
         state = _state()
         selected = state.path
         config_path = get_config_path()
     config_path = relocated_config_path(config_path)
-    if config_path == users_workspace() / "config.toml":
+    if config_path == workspace_config_path():
         claim_users_workspace(config_path.parent)
     # The app and other commands save this file too: merge into what is there
     # now. Take the workspace lease before the file lock so the target cannot

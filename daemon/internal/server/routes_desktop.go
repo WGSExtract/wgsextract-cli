@@ -277,7 +277,14 @@ func (s *Server) activeConfigFilePath() string {
 		return cfgPath
 	}
 	if wsDir != "" {
-		return filepath.Join(wsDir, "config.toml")
+		wsCfg := filepath.Join(wsDir, "config.toml")
+		if info, err := os.Stat(wsCfg); err == nil && !info.IsDir() {
+			return wsCfg
+		}
+		if legacy := ActiveLegacyConfigPath(); legacy != "" {
+			return legacy
+		}
+		return wsCfg
 	}
 	return ""
 }
@@ -287,6 +294,49 @@ func (s *Server) explicitConfigFilePath() string {
 		return ""
 	}
 	return s.activeConfigFilePath()
+}
+
+func (s *Server) effectiveConfigLayerPaths() []string {
+	primary := s.activeConfigFilePath()
+	if s.cfg.ExplicitConfigFile {
+		if primary == "" {
+			return nil
+		}
+		return []string{primary}
+	}
+	var layers []string
+	seen := make(map[string]struct{}, 3)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		key := filepath.Clean(p)
+		if resolved, err := auth.RealPathAllowingMissing(p); err == nil {
+			key = filepath.Clean(resolved)
+		}
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		layers = append(layers, p)
+	}
+	if machine := s.machineConfigFilePath(); machine != "" {
+		add(machine)
+	}
+	target := primary
+	if primary != "" {
+		if resolved, err := auth.RealPathAllowingMissing(primary); err == nil {
+			target = resolved
+		}
+	}
+	if s.shouldLayerLegacyConfig(target) {
+		if legacy := ActiveLegacyConfigPath(); legacy != "" {
+			add(legacy)
+		}
+	}
+	add(primary)
+	return layers
 }
 
 func (s *Server) activeWorkspaceDir() string {
@@ -456,7 +506,7 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			v := *destructive
 			effectiveDestructive = &v
 		}
-		doc, rerr := readConfigTOMLDoc(target)
+		doc, rerr := s.readEffectiveConfigTOMLDoc(target)
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
@@ -912,7 +962,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if body.Action == "apply" {
-		doc, rerr := readConfigTOMLDoc(expectedTarget)
+		doc, rerr := s.readEffectiveConfigTOMLDoc(expectedTarget)
 		if rerr != nil {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read settings file."}, false)
 			return
@@ -948,11 +998,15 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
 		}
+		baseDoc, berr := s.readBaseConfigTOMLDoc(lockedTarget)
+		if berr != nil {
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read base settings files."}
+		}
 		doc, rerr := readConfigTOMLDoc(lockedTarget)
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
 		}
-		current := extractAllowedRoots(doc)
+		current := extractAllowedRoots(mergeConfigTOMLDocs(baseDoc, doc))
 		if len(current) != len(body.Expected) {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsChanged", Code: "allowedRootsChanged"}
 		}
@@ -1893,6 +1947,62 @@ func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, 
 		return nil, fmt.Errorf("user config %s: %w", userTarget, err)
 	}
 	return mergeConfigTOMLDocs(baseDoc, userDoc), nil
+}
+
+// StartupConfigOptions configures daemon startup config layer loading.
+type StartupConfigOptions struct {
+	ExplicitConfigFile    string
+	WorkspaceDir          string
+	MachineConfigFilePath string
+	PythonExecutable      string
+	AppSupportDir         string
+	RepoResourcesDir      string
+}
+
+// LoadEffectiveStartupConfig reads, validates, normalizes aliases on, and merges
+// all active config layers for daemon startup (explicit single file when
+// ExplicitConfigFile != "", else machine -> active legacy -> workspace).
+// Returns the merged effective document, the primary config path, and any parse error.
+func LoadEffectiveStartupConfig(opts StartupConfigOptions) (map[string]any, string, error) {
+	explicit := strings.TrimSpace(opts.ExplicitConfigFile)
+	if explicit != "" {
+		resolved := explicit
+		if r, err := auth.RealPathAllowingMissing(explicit); err == nil {
+			resolved = r
+		}
+		raw, err := readConfigTOMLDoc(resolved)
+		if err != nil {
+			return nil, explicit, fmt.Errorf("config %s: %w", explicit, err)
+		}
+		return normalizeConfigAliases(raw), explicit, nil
+	}
+
+	probe := &Server{
+		cfg: Config{
+			MachineConfigFilePath: opts.MachineConfigFilePath,
+			PythonExecutable:      opts.PythonExecutable,
+			AppSupportDir:         opts.AppSupportDir,
+			RepoResourcesDir:      opts.RepoResourcesDir,
+		},
+		workspaceDir: strings.TrimSpace(opts.WorkspaceDir),
+	}
+	primary := probe.activeConfigFilePath()
+	target := primary
+	if primary != "" {
+		if r, err := auth.RealPathAllowingMissing(primary); err == nil {
+			target = r
+		}
+	}
+	doc, err := probe.readEffectiveConfigTOMLDoc(target)
+	if err != nil {
+		return nil, primary, err
+	}
+	return doc, primary, nil
+}
+
+// ExtractAllowedRootsFromDoc extracts validated server_allowed_paths from a merged config doc.
+func ExtractAllowedRootsFromDoc(doc map[string]any) []string {
+	return extractAllowedRoots(doc)
 }
 
 // activeUseType resolves effective use_type (user config.toml over machine defaults),

@@ -1,12 +1,18 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
@@ -238,4 +244,399 @@ func Test2753MergeConfigTOMLDocsRecursivelyMergesNestedTables(t *testing.T) {
 	if positions["hg19"] != "trees/hg19.txt" {
 		t.Fatalf("positions.hg19 = %#v, want trees/hg19.txt inherited from legacy", positions["hg19"])
 	}
+}
+
+func Test2753LegacyOnlyDesktopSettingsSavesToLegacyFile(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("temp_directory = \"/legacy/tmp\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if got := srv.ActiveConfigFilePath(); got != legacyCfg {
+		t.Fatalf("legacy-only ActiveConfigFilePath() = %q, want %q", got, legacyCfg)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	resp, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200 (%v)", resp.StatusCode, body)
+	}
+	if body["path"] != legacyCfg {
+		t.Fatalf("settings path = %v, want legacy %q", body["path"], legacyCfg)
+	}
+
+	resp, saveBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   body["path"],
+		"target": body["target"],
+		"values": map[string]any{"keep_awake": true},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+	rawLegacy, err := os.ReadFile(legacyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawLegacy), "keep_awake = true") {
+		t.Fatalf("legacy config missing saved keep_awake = true: %q", string(rawLegacy))
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("workspace config should not be created for legacy-only install")
+	}
+}
+
+func Test2753StartupConfigMergesAliasesAndFailsClosedOnMalformedLayer(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machineCfg := filepath.Join(t.TempDir(), "machine.toml")
+	if err := os.WriteFile(machineCfg, []byte("reflib = \"/machine/ref\"\ngenomes = \"/machine/genomes\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("outdir = \"/legacy/out\"\nreflib = \"/legacy/ref\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("output_directory = \"/ws/out\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, primary, err := LoadEffectiveStartupConfig(StartupConfigOptions{
+		WorkspaceDir:          wsDir,
+		MachineConfigFilePath: machineCfg,
+	})
+	if err != nil {
+		t.Fatalf("LoadEffectiveStartupConfig failed: %v", err)
+	}
+	if primary != wsCfg {
+		t.Fatalf("primary = %q, want %q", primary, wsCfg)
+	}
+	if doc["output_directory"] != "/ws/out" {
+		t.Fatalf("output_directory = %v, want /ws/out (overriding legacy outdir alias)", doc["output_directory"])
+	}
+	if doc["reference_library"] != "/legacy/ref" {
+		t.Fatalf("reference_library = %v, want /legacy/ref (overriding machine reflib alias)", doc["reference_library"])
+	}
+	if doc["mygenomes_library"] != "/machine/genomes" {
+		t.Fatalf("mygenomes_library = %v, want /machine/genomes (normalized from genomes alias)", doc["mygenomes_library"])
+	}
+
+	// Malformed workspace config must fail closed rather than silently falling back to legacy.
+	if err := os.WriteFile(wsCfg, []byte("cpu_threads = [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadEffectiveStartupConfig(StartupConfigOptions{
+		WorkspaceDir:          wsDir,
+		MachineConfigFilePath: machineCfg,
+	}); err == nil {
+		t.Fatal("expected error for malformed workspace config.toml, got nil")
+	}
+}
+
+func Test2753EffectiveConfiguredDataRootsDoNotUnionShadowedLowerLayer(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	legacyRef := filepath.Join(home, "legacy-ref")
+	wsRef := filepath.Join(home, "ws-ref")
+	legacyGenomes := filepath.Join(home, "legacy-genomes")
+	for _, dir := range []string{wsDir, legacyRef, wsRef, legacyGenomes} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reflib = "+mustJSON(t, legacyRef)+"\ngenomes = "+mustJSON(t, legacyGenomes)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("reference_library = "+mustJSON(t, wsRef)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	roots := srv.mergeConfiguredDataRoots(nil)
+	if !slices.Contains(roots, filepath.Clean(wsRef)) {
+		t.Fatalf("expected effective wsRef %q in %v", wsRef, roots)
+	}
+	if !slices.Contains(roots, filepath.Clean(legacyGenomes)) {
+		t.Fatalf("expected inherited legacyGenomes %q in %v", legacyGenomes, roots)
+	}
+	if slices.Contains(roots, filepath.Clean(legacyRef)) {
+		t.Fatalf("shadowed lower-layer legacyRef %q must NOT be unioned into %v", legacyRef, roots)
+	}
+}
+
+func Test2753AllowedRootsUseEffectiveListAndWriteOnlyOverride(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	dirA := filepath.Join(home, "data-a")
+	dirB := filepath.Join(home, "data-b")
+	for _, dir := range []string{wsDir, dirA, dirB} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonA, err := filepath.EvalSymlinks(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonB, err := filepath.EvalSymlinks(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyBody := "server_allowed_paths = [" + mustJSON(t, canonA) + "]\n"
+	if err := os.WriteFile(legacyCfg, []byte(legacyBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	resp, addBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/allowed-roots", map[string]any{
+		"path":                   settingsBody["path"],
+		"target":                 settingsBody["target"],
+		"action":                 "add",
+		"expected":               []string{canonA},
+		"folder":                 canonB,
+		"confirmedCanonicalPath": canonB,
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/allowed-roots = %d, want 200 (%v)", resp.StatusCode, addBody)
+	}
+	gotLegacy, err := os.ReadFile(legacyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotLegacy) != legacyBody {
+		t.Fatalf("legacy config was mutated by allowed-roots save")
+	}
+	wsDoc, err := readConfigTOMLDoc(wsCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRoots := extractAllowedRoots(wsDoc)
+	if !slices.Equal(gotRoots, []string{canonA, canonB}) {
+		t.Fatalf("workspace server_allowed_paths = %v, want [%s %s]", gotRoots, canonA, canonB)
+	}
+}
+
+func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
+	home := t.TempDir()
+	wsCfg := filepath.Join(home, "wgs-extract", "config.toml")
+	legacyCfg := filepath.Join(home, ".config", "wgsextract", "config.toml")
+	for _, p := range []string{wsCfg, legacyCfg} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = \"/ref/v1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wsCfg, []byte("cpu_threads = 4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newReferenceProbeCache()
+	ws := workspaceSnapshot{generation: 1}
+	layers := []string{legacyCfg, wsCfg}
+	probes := 0
+	probeFn := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		probes++
+		return referenceProbeSnapshot{
+			StatusJSON: json.RawMessage(`{"ok":true}`),
+			Paths:      extractReferenceWatchedPathsWithLayers(layers, json.RawMessage(`{}`)),
+		}, nil
+	}
+
+	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+		t.Fatalf("first probe failed: %v", herr)
+	}
+	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+		t.Fatalf("cached probe failed: %v", herr)
+	}
+	if probes != 1 {
+		t.Fatalf("expected 1 probe before legacy edit, got %d", probes)
+	}
+
+	// Edit inherited legacy config (different size + future mtime).
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = \"/ref/version-two\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(legacyCfg, future, future)
+
+	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+		t.Fatalf("post-edit probe failed: %v", herr)
+	}
+	if probes != 2 {
+		t.Fatalf("expected cache invalidation after legacy config edit (probes=2), got %d", probes)
+	}
+}
+
+func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
+	pyBin := strings.TrimSpace(os.Getenv("WGSE_PYTHON"))
+	if pyBin == "" {
+		var err error
+		pyBin, err = exec.LookPath("python3")
+		if err != nil {
+			t.Skip("python interpreter unavailable")
+		}
+	}
+
+	home := t.TempDir()
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wsA := filepath.Join(home, "workspace-a")
+	wsB := filepath.Join(home, "workspace-b")
+	legacyRef := filepath.Join(home, "legacy-ref")
+	refA := filepath.Join(home, "ref-a")
+	refExplicit := filepath.Join(home, "ref-explicit")
+	for _, dir := range []string{wsA, wsB, legacyRef, refA, refExplicit} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = "+mustJSON(t, legacyRef)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Workspace A overrides reference_library; Workspace B leaves it unset (inheriting legacy).
+	if err := os.WriteFile(filepath.Join(wsA, "config.toml"), []byte("reference_library = "+mustJSON(t, refA)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsB, "config.toml"), []byte("cpu_threads = 4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	explicitCfg := filepath.Join(home, "explicit.toml")
+	if err := os.WriteFile(explicitCfg, []byte("reference_library = "+mustJSON(t, refExplicit)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runStatus := func(wsDir, cfgPath string) string {
+		t.Helper()
+		spawner := &jobs.ExecWorkerSpawner{
+			Executable: pyBin,
+			Args:       []string{"-m", "wgsextract_cli.server.worker"},
+		}
+		mgr, err := jobs.NewManager(jobs.ManagerOptions{
+			JobsDir:      t.TempDir(),
+			WorkspaceDir: wsDir,
+			ConfigPath:   cfgPath,
+			Allowed:      []string{home},
+			Spawner:      spawner,
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer mgr.Close(context.Background())
+
+		snap, err := mgr.Submit(jobs.SubmitRequest{
+			Op:     "ref/status",
+			Kind:   jobs.KindQuery,
+			Params: map[string]any{"inventory_only": true},
+		})
+		if err != nil {
+			t.Fatalf("Submit: %v", err)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, gerr := mgr.Get(snap.ID())
+			if gerr == nil && cur != nil && cur.Done() {
+				rec := cur.Record()
+				if cur.Status() != jobs.StatusSucceeded {
+					t.Fatalf("job failed (%s): %+v", cur.Status(), rec.Error)
+				}
+				raw, _ := json.Marshal(rec.Result)
+				return string(raw)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for ref/status job")
+		return ""
+	}
+
+	outA := runStatus(wsA, "")
+	if !strings.Contains(outA, refA) {
+		t.Fatalf("workspace A worker result did not use workspace A ref %q: %s", refA, outA)
+	}
+	outB := runStatus(wsB, "")
+	if !strings.Contains(outB, legacyRef) {
+		t.Fatalf("workspace B worker result did not inherit legacy ref %q: %s", legacyRef, outB)
+	}
+	outExplicit := runStatus(wsA, explicitCfg)
+	if !strings.Contains(outExplicit, refExplicit) || strings.Contains(outExplicit, refA) {
+		t.Fatalf("explicit config worker result did not isolate to %q: %s", refExplicit, outExplicit)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

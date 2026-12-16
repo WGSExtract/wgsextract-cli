@@ -345,18 +345,35 @@ func runServe(args []string) error {
 
 	explicitCfgPath := strings.TrimSpace(*configFile)
 	explicitConfig := explicitCfgPath != ""
-	effectiveCfgPath := explicitCfgPath
-	if effectiveCfgPath == "" && *workspaceDir != "" {
-		effectiveCfgPath = filepath.Join(*workspaceDir, "config.toml")
+	var resolvedPyExec string
+	if *pythonBin != "" {
+		pyExec := *pythonBin
+		if !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
+			absPy, aerr := filepath.Abs(pyExec)
+			if aerr != nil {
+				return fmt.Errorf("resolve --python path: %w", aerr)
+			}
+			pyExec = absPy
+		}
+		resolvedPyExec = pyExec
 	}
-	cfgLayers := startupConfigPaths(effectiveCfgPath, explicitConfig)
+	effectiveDoc, effectiveCfgPath, cfgErr := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+		ExplicitConfigFile: explicitCfgPath,
+		WorkspaceDir:       *workspaceDir,
+		PythonExecutable:   resolvedPyExec,
+		AppSupportDir:      *appSupportDir,
+		RepoResourcesDir:   *resourcesDir,
+	})
+	if cfgErr != nil {
+		return fmt.Errorf("load configuration: %w", cfgErr)
+	}
 
 	if *nativeJobs && resolvedJobsDir == "" {
 		return errors.New("--native-jobs requires --jobs-dir, --workspace-dir, or --app-support-dir")
 	}
 
 	if *nativeJobs || *mcpEnabled || *nativeLibraryFlag || *cliOnly {
-		cfgAllowed := readAllowedPathsFromConfigLayers(cfgLayers)
+		cfgAllowed := server.ExtractAllowedRootsFromDoc(effectiveDoc)
 		if err := jobs.ValidateAllowedRoots(allowedFlags); err != nil {
 			return fmt.Errorf("invalid --allow root: %w", err)
 		}
@@ -411,7 +428,7 @@ func runServe(args []string) error {
 		}
 		mgDir := *myGenomesDirFlag
 		if mgDir == "" {
-			mgDir = readStringFromConfigLayers(cfgLayers, "mygenomes_library")
+			mgDir = stringFromConfigDoc(effectiveDoc, "mygenomes_library")
 		}
 		if mgDir != "" {
 			if err := jobs.ValidateAllowedRoots([]string{mgDir}); err != nil {
@@ -433,20 +450,15 @@ func runServe(args []string) error {
 
 	jobAllowed := nativeAllowed
 	if !*cliOnly && (*nativeJobs || *mcpEnabled || *nativeLibraryFlag) {
-		jobAllowed = server.MergeAllowedRoots(nativeAllowed, server.ConfiguredDataRootsFromConfig(effectiveCfgPath, *workspaceDir))
+		cfgDir := ""
+		if effectiveCfgPath != "" {
+			cfgDir = filepath.Dir(effectiveCfgPath)
+		}
+		jobAllowed = server.MergeAllowedRoots(nativeAllowed, server.ConfiguredDataRootsFromDoc(effectiveDoc, cfgDir, *workspaceDir))
 	}
 
-	var resolvedPyExec string
 	if *nativeJobs || *mcpEnabled {
-		pyExec := *pythonBin
-		if pyExec != "" && !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
-			absPy, aerr := filepath.Abs(pyExec)
-			if aerr != nil {
-				return fmt.Errorf("resolve --python path: %w", aerr)
-			}
-			pyExec = absPy
-		}
-		resolvedPyExec = pyExec
+		pyExec := resolvedPyExec
 		var resolvePy func() (string, []string)
 		if pyExec == "" {
 			supportDir := *appSupportDir
@@ -467,7 +479,7 @@ func runServe(args []string) error {
 			Args:          []string{"-m", "wgsextract_cli.server.worker"},
 		}
 
-		defaultOutdir := resolveConfiguredDefaultOutdirLayers(cfgLayers)
+		defaultOutdir := resolveConfiguredDefaultOutdirFromDoc(effectiveDoc)
 
 		var cardDefault *bool
 		switch strings.ToLower(strings.TrimSpace(*cardFlag)) {
@@ -493,6 +505,7 @@ func runServe(args []string) error {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              resolvedJobsDir,
 				ConfigPath:           explicitCfgPath,
+				WorkspaceDir:         *workspaceDir,
 				DefaultOutdir:        defaultOutdir,
 				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
@@ -534,6 +547,7 @@ func runServe(args []string) error {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              mcpTempDir,
 				ConfigPath:           explicitCfgPath,
+				WorkspaceDir:         *workspaceDir,
 				DefaultOutdir:        defaultOutdir,
 				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
@@ -557,8 +571,8 @@ func runServe(args []string) error {
 	}
 
 	effectiveRefRemoval := *allowReferenceRemoval
-	if !effectiveRefRemoval && !*cliOnly && len(cfgLayers) > 0 {
-		effectiveRefRemoval = readServerBoolFromConfigLayers(cfgLayers, "allow_reference_removal")
+	if !effectiveRefRemoval && !*cliOnly {
+		effectiveRefRemoval = serverBoolFromConfigDoc(effectiveDoc, "allow_reference_removal")
 	}
 
 	serverCfg := server.Config{
@@ -680,98 +694,26 @@ func runServe(args []string) error {
 	return httpSrv.Shutdown(ctx)
 }
 
-func startupConfigPaths(effectiveCfgPath string, explicit bool) []string {
-	var paths []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		clean := filepath.Clean(p)
-		for _, existing := range paths {
-			if existing == clean {
-				return
-			}
-		}
-		paths = append(paths, clean)
-	}
-	add(effectiveCfgPath)
-	if !explicit {
-		add(server.ActiveLegacyConfigPath())
-	}
-	return paths
-}
-
-func readAllowedPathsFromConfigLayers(paths []string) []string {
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc map[string]any
-		if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
-			continue
-		}
-		if _, ok := doc["server_allowed_paths"]; ok {
-			return readAllowedPathsFromConfig(p)
-		}
-	}
-	return []string{}
-}
-
-func readStringFromConfigLayers(paths []string, key string) string {
-	for _, p := range paths {
-		if v := readStringFromConfig(p, key); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func readServerBoolFromConfigLayers(paths []string, key string) bool {
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc map[string]any
-		if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
-			continue
-		}
-		if srvTbl, ok := doc["server"].(map[string]any); ok {
-			if v, ok := srvTbl[key].(bool); ok {
-				return v
-			}
-		}
-	}
-	return false
-}
-
-func resolveConfiguredDefaultOutdirLayers(paths []string) string {
-	for _, p := range paths {
-		if out := resolveConfiguredDefaultOutdir(p); out != "" {
-			return out
-		}
-	}
-	return ""
-}
-
-func readStringFromConfig(configPath, key string) string {
-	if configPath == "" || key == "" {
-		return ""
-	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return ""
-	}
-	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+func stringFromConfigDoc(doc map[string]any, key string) string {
+	if len(doc) == 0 || key == "" {
 		return ""
 	}
 	if v, ok := doc[key].(string); ok {
 		return v
 	}
 	return ""
+}
+
+func serverBoolFromConfigDoc(doc map[string]any, key string) bool {
+	if len(doc) == 0 || key == "" {
+		return false
+	}
+	if srvTbl, ok := doc["server"].(map[string]any); ok {
+		if v, ok := srvTbl[key].(bool); ok {
+			return v
+		}
+	}
+	return false
 }
 
 func readServerBoolFromConfig(configPath, key string) bool {
@@ -786,16 +728,11 @@ func readServerBoolFromConfig(configPath, key string) bool {
 	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return false
 	}
-	if srvTbl, ok := doc["server"].(map[string]any); ok {
-		if v, ok := srvTbl[key].(bool); ok {
-			return v
-		}
-	}
-	return false
+	return serverBoolFromConfigDoc(doc, key)
 }
 
-func resolveConfiguredDefaultOutdir(configPath string) string {
-	raw := readStringFromConfig(configPath, "output_directory")
+func resolveConfiguredDefaultOutdirFromDoc(doc map[string]any) string {
+	raw := stringFromConfigDoc(doc, "output_directory")
 	if raw == "" || jobs.ValidateAllowedRoots([]string{raw}) != nil {
 		return ""
 	}
