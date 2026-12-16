@@ -24,6 +24,14 @@ from tests.home_isolation import (
 )
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
+from tests.timeout_guard import (
+    DEFAULT_TEST_TIMEOUT_SECONDS,
+    cancel_active_timeouts,
+    configure_stderr_fd,
+    enforce_item_phase_timeout,
+    parse_test_timeout,
+    unconfigure_stderr_fd,
+)
 from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
@@ -170,6 +178,44 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="dog",
         help="Species for the real non-human reads align test.",
     )
+    group.addoption(
+        "--test-timeout",
+        type=parse_test_timeout,
+        default=DEFAULT_TEST_TIMEOUT_SECONDS,
+        help="Per-test timeout in seconds (0 disables it; default: 420).",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    configure_stderr_fd(config)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    unconfigure_stderr_fd(config)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_enter_pdb() -> None:
+    """Disarm per-test timeout guards before entering an interactive debugger."""
+    cancel_active_timeouts()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="setup"):
+        yield
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="call"):
+        yield
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="teardown"):
+        yield
 
 
 def pytest_collection_modifyitems(
