@@ -161,3 +161,20 @@ def test_2181_tools_model_clair3_onnx_preserves_card_output_behavior() -> None:
     ):
         assert is_cli_read_only(read_only_cmd)
         assert card_wanted(read_only_cmd, True) is False
+
+
+def test_2181_tools_list_cli_card_flag_writes_no_card_or_manifest(
+    tmp_path: Path,
+) -> None:
+    from tests.vcf_pipeline_helpers import run_cli_in_process
+
+    bam = tmp_path / "existing.bam"
+    bam.write_bytes(b"")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    code, _stdout, stderr = run_cli_in_process(
+        ["tools", "list", "--input", str(bam), "--outdir", str(out), "--card"]
+    )
+    assert code == 0, stderr
+    assert list(out.rglob("*")) == []

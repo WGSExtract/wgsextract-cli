@@ -181,7 +181,7 @@ def _to_stdout(text: str) -> None:
 def _card_path(args: argparse.Namespace, result: CommandResult) -> Path | None:
     """Where this run's card goes, or None when it gets none. A run with a
     card always writes its manifest too, for the full paths."""
-    command = str(getattr(args, "command", None) or "")
+    command = result.command or str(getattr(args, "command", None) or "")
     # A --status run only reports on existing outputs; it writes nothing.
     if reports_status(args) or not card_wanted(command, getattr(args, "card", None)):
         return None
