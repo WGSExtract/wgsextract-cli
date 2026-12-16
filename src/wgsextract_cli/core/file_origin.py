@@ -166,9 +166,11 @@ def _tokenize_command_line(raw: str) -> list[str]:
     except ValueError:
         return []
     # Some VCF writers wrap the entire command string in outer quotes, e.g.
-    # `##commandline="bash /opt/run_clair3.sh --bam_fn=a.bam"`. If the whole
-    # value parsed as one space-containing token and was wrapped in matching
-    # quotes, unwrap once while keeping quoted executable paths intact.
+    # `##commandline="bash /opt/run_clair3.sh --bam_fn=a.bam"` or
+    # `##commandline="/opt/run_clair3.sh --bam_fn=a.bam"`. Only unwrap when the
+    # inner tokenization is unambiguously a command + arguments (a shell/python
+    # wrapper or an executable followed by a CLI flag), NEVER splitting a lone
+    # quoted path containing spaces like `"/opt/Clair3 tools/bcftools"`.
     if (
         len(tokens) == 1
         and " " in tokens[0]
@@ -181,7 +183,13 @@ def _tokenize_command_line(raw: str) -> list[str]:
             inner = shlex.split(tokens[0])
         except ValueError:
             return tokens
-        if len(inner) > 1:
+        if len(inner) > 1 and (
+            _exe_basename(inner[0]) in _SHELL_OR_PYTHON_WRAPPERS
+            or (
+                _exe_basename(inner[0]) in _CLAIR3_EXE_BASENAMES
+                and inner[1].startswith("-")
+            )
+        ):
             return inner
     return tokens
 
