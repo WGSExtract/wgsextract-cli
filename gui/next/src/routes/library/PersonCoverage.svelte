@@ -7,6 +7,7 @@
   import { jobHref, bytes } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
+  import { sampleSex } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
   import { buildReference, toolFileHref } from "./model.ts";
   import { canCalculateCoverage } from "./person-calc.ts";
@@ -45,12 +46,30 @@
       ? message(coverage.sampled ? "next.coverage.sampled" : "next.coverage.measured")
       : coverageState(file.depth, file.depth_estimated)
   );
-  const evidence = $derived(file.sex_evidence);
+  const evidence = $derived(file.sex_evidence ?? sampleSex(person));
   const hasSexDepths = $derived.by(() => {
     if (evidence?.value.toLowerCase() !== "male" || (!evidence.declared && evidence.confidence === "low")) return false;
     const names = measuredChromosomes(coverage?.chromosomes ?? []).map(({ name }) => name.replace(/^chr/i, ""));
     return names.includes("X") && names.includes("Y") && names.some((name) => /^\d+$/.test(name));
   });
+  const sexDepthNote = $derived(hasSexDepths ? message("next.coverage.maleChromosomes") : undefined);
+  const hasFemaleYDepth = $derived.by(() => {
+    if (evidence?.value.toLowerCase() !== "female" || (!evidence.declared && evidence.confidence === "low")) {
+      return false;
+    }
+    return measuredChromosomes(coverage?.chromosomes ?? []).some(
+      ({ name, depth }) => /^(?:chr)?y$/i.test(name) && depth > 0
+    );
+  });
+  const femaleYNote = $derived(
+    hasFemaleYDepth
+      ? {
+          text: message("next.coverage.femaleYNote"),
+          linkLabel: message("next.coverage.femaleYLearn"),
+          href: "/next/learn/sequencing#female-y-coverage",
+        }
+      : undefined
+  );
 
   function boundCoverageCallbacks(boundScopeKey: string, boundSource: string | undefined) {
     const launchPersonId = person.id;
@@ -145,9 +164,8 @@
     />
     {#if coverage?.chromosomes.length}
       {#key file.id}
-        <ChromosomeDepth summary={coverage} compact />
+        <ChromosomeDepth summary={coverage} compact {sexDepthNote} {femaleYNote} />
       {/key}
-      {#if hasSexDepths}<p>{message("next.coverage.maleChromosomes")}</p>{/if}
     {:else}
       <p>{message("next.coverage.measurePrompt")}</p>
     {/if}

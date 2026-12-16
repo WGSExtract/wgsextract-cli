@@ -485,7 +485,7 @@ test(
         await page.goto(`${url}/next/tasks`);
         const main = page.getByRole("main");
         for (const name of [
-          "Microarray files",
+          "Make microarray files",
           "Generate dFASTA",
           "Upload to YFull",
           "Haplogroups and Ancestral Roots",
@@ -495,7 +495,7 @@ test(
         const taskSearch = main.getByRole("searchbox", { name: "Find a task" });
         await taskSearch.fill("yFull");
         await main.getByRole("link", { name: /^Upload to YFull/ }).waitFor();
-        assert.equal(await main.getByRole("link", { name: /^Microarray files/ }).count(), 0);
+        assert.equal(await main.getByRole("link", { name: /^Make microarray files/ }).count(), 0);
         await taskSearch.fill("Generate dFASTA");
         await main.getByRole("link", { name: /^Generate dFASTA/ }).waitFor();
         await taskSearch.fill("");
@@ -511,7 +511,7 @@ test(
         const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
         const searchBox = searchDialog.getByRole("searchbox");
         await searchBox.fill("Generate Microarray files");
-        await searchDialog.getByRole("link", { name: /Microarray files/ }).waitFor();
+        await searchDialog.getByRole("link", { name: /^Make microarray files/ }).waitFor();
         await searchBox.fill("Pet FastQ");
         await searchDialog.getByRole("link", { name: /Dog or cat genome/ }).waitFor();
         await searchBox.fill("Reference Genomes");

@@ -971,7 +971,10 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
     (async () => {
       await withFixturePage(async (page) => {
         await gotoWithSavedResults(page, `${url}/next/people/${slugFor("alice")}`, { waitUntil: "domcontentloaded" });
-        await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor(); // locator-guard: dynamic — fixture result value
+        await page.locator(".person-sex-fact").getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+        await page.getByRole("button", { name: "Sample sex source", exact: true }).click();
+        await page.getByRole("tooltip").getByText("from chrX/chrY depth", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+        await page.keyboard.press("Escape");
         const history = page.getByRole("region", { name: "Ancestry and lineage results" });
         // Saved Y-DNA result is always shown alongside its sex-mismatch context notice (#2652).
         await history.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
@@ -1233,12 +1236,12 @@ test(
         await page.getByText("R1b1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
         const yGroup = page.getByRole("group", { name: "External links for M-leaf" });
         const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
-        const yYfull = yGroup.getByRole("button", { name: "Open on YFull" });
-        const yHras = yGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
-        const yFtdna = yGroup.getByRole("button", { name: "Open on FTDNA" });
-        const mtYfull = mtGroup.getByRole("button", { name: "Open on YFull" });
-        const mtHras = mtGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
-        const mtFtdna = mtGroup.getByRole("button", { name: "Open on FTDNA" });
+        const yYfull = yGroup.getByRole("button", { name: "YFull", exact: true });
+        const yHras = yGroup.getByRole("button", { name: "HRAS", exact: true });
+        const yFtdna = yGroup.getByRole("button", { name: "FTDNA", exact: true });
+        const mtYfull = mtGroup.getByRole("button", { name: "YFull", exact: true });
+        const mtHras = mtGroup.getByRole("button", { name: "HRAS", exact: true });
+        const mtFtdna = mtGroup.getByRole("button", { name: "FTDNA", exact: true });
         await yYfull.waitFor();
         await mtHras.waitFor();
         await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup M-leaf");
@@ -1270,18 +1273,18 @@ test(
         await gotoAndLoadSavedResults(page, `${url}/next/task/haplogroups/${slugFor("reginald")}/${slugFor("empty")}`, {
           ready: () => page.getByRole("heading", { name: /Paternal line/ }).waitFor(),
         });
-        assert.equal(await page.getByRole("button", { name: "Open on YFull" }).count(), 0);
-        assert.equal(await page.getByRole("button", { name: "Where it’s found (HRAS)" }).count(), 0);
-        assert.equal(await page.getByRole("button", { name: "Open on FTDNA" }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "YFull", exact: true }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "HRAS", exact: true }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "FTDNA", exact: true }).count(), 0);
       }),
       // Job result page for Y without a valid marker falls back to metrics.haplogroup.
       withLinkPage(async ({ page, opened, clickExternal }) => {
         await page.goto(`${url}/next/jobs/y-fallback`);
         const ySaved = page.getByRole("region", { name: "Saved Y haplogroup" });
         await ySaved.getByText("J-ZS241", { exact: true }).waitFor();
-        const yFallbackHras = ySaved.getByRole("button", { name: "Where it’s found (HRAS)" });
+        const yFallbackHras = ySaved.getByRole("button", { name: "HRAS", exact: true });
         await assertDisclosure(yFallbackHras, "Opens hras.yseq.net with haplogroup J-ZS241");
-        await clickExternal(ySaved.getByRole("button", { name: "Open on YFull" }));
+        await clickExternal(ySaved.getByRole("button", { name: "YFull", exact: true }));
         await clickExternal(yFallbackHras);
         assert.deepEqual(opened, [
           "https://www.yfull.com/tree/J-ZS241/",
@@ -1293,8 +1296,8 @@ test(
         await page.goto(`${url}/next/jobs/mt-res`);
         const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
         await mtSaved.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-        await clickExternal(mtSaved.getByRole("button", { name: "Open on YFull" }));
-        await clickExternal(mtSaved.getByRole("button", { name: "Where it’s found (HRAS)" }));
+        await clickExternal(mtSaved.getByRole("button", { name: "YFull", exact: true }));
+        await clickExternal(mtSaved.getByRole("button", { name: "HRAS", exact: true }));
         assert.deepEqual(opened, [
           "https://www.yfull.com/mtree/H1a%2B152/",
           "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
@@ -1936,5 +1939,233 @@ test(
     } finally {
       await page.close();
     }
+  }
+);
+
+test(
+  "#2735: Person Lineage and Ancestral Roots cards keep external link chips on one row and tuck file/evidence/disclaimer notes into Details disclosures",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, SHARED_PREVIEW_ARGS);
+    const browser = await launchBrowser(t);
+    const personId = "d".repeat(32);
+    const fileId = "e".repeat(64);
+    const filePath = "/data/reginald.cram";
+    const person = {
+      id: personId,
+      name: "Reginald",
+      files: [
+        {
+          id: fileId,
+          location: filePath,
+          name: "reginald.cram",
+          kind: "CRAM",
+          size_bytes: 500_000_000,
+          status: "ready",
+          build: "GRCh38",
+        },
+      ],
+    };
+    const jobsById = {
+      "y-reginald": {
+        id: "y-reginald",
+        op: "lineage/y",
+        status: "succeeded",
+        result: {
+          metrics: {
+            haplogroup: "J-L26",
+            haplogroup_marker: "L26",
+            qc_score: 0.96,
+          },
+          details: { tree: { name: "ISOGG", version: "2019-2020" } },
+        },
+      },
+      "mt-reginald": {
+        id: "mt-reginald",
+        op: "lineage/mt",
+        status: "succeeded",
+        result: {
+          metrics: {
+            haplogroup: "H1a+152",
+            haplogroup_quality: 0.98,
+          },
+          details: { tree: { name: "PhyloTree", version: "17" } },
+        },
+      },
+      "admix-reginald": {
+        id: "admix-reginald",
+        op: "ancestry/admixture",
+        status: "succeeded",
+        result: {
+          metrics: {
+            ancestry_k7_european: 0.468,
+            ancestry_k7_middle_eastern: 0.372,
+            ancestry_k7_central_and_south_asian: 0.135,
+            ancestry_k7_indigenous_american: 0.025,
+          },
+        },
+      },
+    };
+    const savedList = Object.values(jobsById).map(({ id, op, status }) => ({ id, op, status }));
+
+    const withPersonFixture = async (options, fn) => {
+      const page = await browser.newPage(options);
+      try {
+        await page.clock.install();
+        await page.addInitScript(() => {
+          globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+        });
+        await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [person], unassigned: [] } }));
+        await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: savedList } }));
+        await page.route(/\/v1\/jobs\/(y-reginald|mt-reginald|admix-reginald)$/, (route) => {
+          const id = route.request().url().split("/").at(-1);
+          return route.fulfill({ json: jobsById[id] });
+        });
+        await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+        await gotoAndLoadSavedResults(page, `${url}/next/people/${slugFor(personId)}`, {
+          ready: () => page.getByRole("heading", { name: "Reginald", exact: true }).waitFor(), // locator-guard: dynamic — fixture person name
+        });
+        await fn(page);
+      } finally {
+        await page.close();
+      }
+    };
+
+    await runConcurrent([
+      withPersonFixture({ viewport: { width: 1280, height: 860 }, colorScheme: "light" }, async (page) => {
+        const summary = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+        await summary.getByText("J-L26", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+        await summary.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+
+        // Lineage external links: YFull / HRAS / FTDNA stay compact on ONE single row on desktop.
+        for (const hg of ["L26", "H1a+152"]) {
+          const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
+          const yfull = group.getByRole("button", { name: "YFull", exact: true });
+          const hras = group.getByRole("button", { name: "HRAS", exact: true });
+          const ftdna = group.getByRole("button", { name: "FTDNA", exact: true });
+          await yfull.waitFor();
+          const [yBox, hBox, fBox] = await Promise.all([yfull.boundingBox(), hras.boundingBox(), ftdna.boundingBox()]);
+          assert.ok(yBox && hBox && fBox, `Expected measurable external link chips for ${hg}`);
+          assert.ok(
+            Math.abs(yBox.y - hBox.y) <= 2 && Math.abs(yBox.y - fBox.y) <= 2,
+            `Expected all 3 external link chips for ${hg} on one row: yfull=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}`
+          );
+        }
+
+        // Lineage "From <filename>" and evidence are hidden inside Details disclosures until clicked.
+        const lineageSheet = summary.locator("dl.sheet.lineage");
+        const lineageDetails = lineageSheet.locator("details.summary-details");
+        assert.equal(await lineageDetails.count(), 2);
+        const yDetails = lineageDetails.nth(0);
+        const mtDetails = lineageDetails.nth(1);
+        assert.equal(await yDetails.getByRole("link", { name: "reginald.cram", exact: true }).isVisible(), false); // locator-guard: dynamic — fixture filename
+        assert.equal(await yDetails.getByText(/ISOGG · 2019-2020/).isVisible(), false);
+        assert.equal(await mtDetails.getByText(/PhyloTree · 17/).isVisible(), false);
+
+        await yDetails.locator("summary").click();
+        await yDetails.getByRole("link", { name: "reginald.cram", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+        await yDetails.getByText(/ISOGG · 2019-2020 · Marker: L26/).waitFor();
+        await mtDetails.locator("summary").click();
+        await mtDetails.getByText(/PhyloTree · 17/).waitFor();
+
+        // Ancestry proportions disclaimer ("Not an ethnicity.") is tucked inside Details until clicked.
+        const ancestryBody = summary.locator(".ancestry-body");
+        await ancestryBody.getByRole("list", { name: "Largest reported components", exact: true }).waitFor();
+        const ancestryDetails = ancestryBody.locator("details.summary-details");
+        assert.equal(await ancestryDetails.getByText("Not an ethnicity.", { exact: true }).isVisible(), false);
+        await ancestryDetails.locator("summary").click();
+        await ancestryDetails.getByText("Not an ethnicity.", { exact: true }).waitFor();
+        assert.match(
+          await ancestryDetails.innerText(),
+          /Not an ethnicity\.\s+These are shares of reference populations\. From reginald\.cram\./
+        );
+      }),
+      withPersonFixture(
+        { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" },
+        async (page) => {
+          const summary = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+          const group = summary.getByRole("group", { name: "External links for L26", exact: true }); // locator-guard: dynamic — fixture haplogroup label
+          const yfull = group.getByRole("button", { name: "YFull", exact: true });
+          await yfull.waitFor();
+          const box = await yfull.boundingBox();
+          assert.ok(box && box.height >= 44, `Expected mobile touch target >= 44px, got ${box?.height}`);
+        }
+      ),
+      // Saved-only female person (stale index -> no runnable ySource): Maternal line still appears first.
+      (async () => {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, colorScheme: "light" });
+        const femaleId = "f".repeat(32);
+        const staleFileId = "9".repeat(64);
+        const stalePath = "/data/claire-stale.bam";
+        try {
+          await page.clock.install();
+          await page.addInitScript(() => {
+            globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+          });
+          await page.route("**/v1/library*", (route) =>
+            route.fulfill({
+              json: {
+                people: [
+                  {
+                    id: femaleId,
+                    name: "Claire",
+                    sex_evidence: { value: "Female", method: "chrX/chrY depth", confidence: "high", declared: false },
+                    files: [
+                      {
+                        id: staleFileId,
+                        location: stalePath,
+                        name: "claire-stale.bam",
+                        kind: "BAM",
+                        size_bytes: 500_000_000,
+                        status: "ready",
+                        readiness: { index: "stale" },
+                        build: "GRCh38",
+                        sex_evidence: {
+                          value: "Female",
+                          method: "chrX/chrY depth",
+                          confidence: "high",
+                          declared: false,
+                        },
+                      },
+                    ],
+                  },
+                ],
+                unassigned: [],
+              },
+            })
+          );
+          await page.route("**/v1/jobs?source=*", (route) =>
+            route.fulfill({
+              json: {
+                jobs: [
+                  { id: "y-claire", op: "lineage/y", status: "succeeded" },
+                  { id: "mt-claire", op: "lineage/mt", status: "succeeded" },
+                ],
+              },
+            })
+          );
+          await page.route(/\/v1\/jobs\/(y-claire|mt-claire)$/, (route) => {
+            const id = route.request().url().split("/").at(-1);
+            const payload =
+              id === "y-claire"
+                ? { id, op: "lineage/y", status: "succeeded", result: { metrics: { haplogroup: "R1b" } } }
+                : { id, op: "lineage/mt", status: "succeeded", result: { metrics: { haplogroup: "H1a+152" } } };
+            return route.fulfill({ json: payload });
+          });
+          await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+          await gotoAndLoadSavedResults(page, `${url}/next/people/${slugFor(femaleId)}`, {
+            ready: () => page.getByRole("heading", { name: "Claire", exact: true }).waitFor(), // locator-guard: dynamic — fixture person name
+          });
+          const summary = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+          await summary.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+          const headings = await summary
+            .locator("dl.sheet.lineage dt strong")
+            .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim()));
+          assert.deepEqual(headings, ["Maternal line", "Paternal line"]);
+        } finally {
+          await page.close();
+        }
+      })(),
+    ]);
   }
 );

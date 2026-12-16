@@ -717,7 +717,7 @@ test(
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
     await page.goto(`${url}/next/task/haplogroups/${slugFor("example")}/${slugFor("reads")}?tool=y-str`);
-    await strip.getByText(/No Y chromosome detected/).waitFor();
+    await strip.getByText(/Sample sex is recorded as female \(declared\)/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
   }

@@ -334,5 +334,72 @@ test(
       await vcfTag.hover();
       await page.getByRole("tooltip").waitFor();
     });
+
+    // Flow G: "Reads mapped" in CoverageFacts shows its glossary tooltip on hover/focus
+    // and "mapped" appears in /next/learn/glossary.
+    await withPage(browser, { viewport: { width: 1280, height: 860 }, colorScheme: "light" }, async (page) => {
+      await page.route("**/v1/library*", (route) =>
+        route.fulfill({
+          json: {
+            people: [
+              {
+                id: "alice",
+                name: "Alice",
+                files: [
+                  {
+                    id: "mapped-bam",
+                    name: "mapped.bam",
+                    kind: "BAM",
+                    location: "/fixture/alice/mapped.bam",
+                    size_bytes: 4096,
+                    status: "ready",
+                    build: "GRCh38",
+                    ref: "hs38DH",
+                    depth: 32.1,
+                    coverage: {
+                      job_id: "mapped-coverage",
+                      scope: "whole_file",
+                      sampled: false,
+                      depth_method: "read_counts",
+                      breadth_method: "exact",
+                      mean_depth: 32.1,
+                      mapped_pct: 99.1,
+                      read_length: 150,
+                      paired: true,
+                      chromosomes: [{ name: "chr1", depth: 32.1, breadth_pct: 99.3 }],
+                    },
+                  },
+                ],
+              },
+            ],
+            unassigned: [],
+          },
+        })
+      );
+      await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.goto(`${url}/next/people/${slugFor("alice")}`);
+      const coverage = page.getByRole("region", { name: "Coverage", exact: true });
+      const mappedTrigger = coverage.getByRole("button", { name: "Reads mapped", exact: true });
+      await mappedTrigger.waitFor();
+      await mappedTrigger.hover();
+      const mappedTooltip = coverage.getByRole("tooltip");
+      await mappedTooltip.waitFor();
+      assert.match(await mappedTooltip.innerText(), /Share of sequencing reads that aligned to a position/);
+      await page.mouse.move(10, 10);
+      await mappedTooltip.waitFor({ state: "hidden" });
+
+      await mappedTrigger.focus();
+      await mappedTooltip.waitFor();
+      assert.match(await mappedTooltip.innerText(), /reference genome/);
+      await page.keyboard.press("Escape");
+      await mappedTooltip.waitFor({ state: "hidden" });
+
+      await page.goto(`${url}/next/learn/glossary#term-mapped`);
+      const entry = page.locator("#term-mapped");
+      await entry.waitFor();
+      await entry.getByRole("link", { name: "Reads mapped", exact: true }).waitFor();
+      assert.match(await entry.innerText(), /Share of sequencing reads that aligned to a position/);
+      assert.match(await entry.innerText(), /Blood samples usually map above 98%/);
+    });
   }
 );

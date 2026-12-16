@@ -50,7 +50,9 @@
 
   $effect.pre(() => {
     let viewport: HTMLElement | undefined;
-    const id = targetFor(page, anchor);
+    const effectiveAnchor =
+      anchor || (typeof location !== "undefined" ? location.hash.replace(/^#/, "") || undefined : undefined);
+    const id = targetFor(page, effectiveAnchor);
     const path = currentPath();
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = learnHistory();
     const visit =

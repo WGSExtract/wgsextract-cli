@@ -368,7 +368,7 @@ test(
     await opener.press("Enter");
     await analysis.selectOption("lineage/y");
     assert.equal(await batchRegion.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
-    await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
+    await page.getByText(/Sample sex is recorded as female \(declared\)/).waitFor();
     await page
       .getByText(/Sex is unknown/)
       .first()

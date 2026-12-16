@@ -284,7 +284,7 @@ test(
     const search = main.getByRole("searchbox", { name: "Find a task" });
     await search.fill("Analyze & Report");
     await main.getByRole("link", { name: /^Check a genome file/ }).waitFor();
-    assert.equal(await main.getByRole("link", { name: /^Microarray files/ }).count(), 0);
+    assert.equal(await main.getByRole("link", { name: /^Make microarray files/ }).count(), 0);
     await search.fill("no task has this name");
     await main.getByText("No tasks match this search.", { exact: true }).waitFor();
     await search.fill("");
@@ -310,7 +310,7 @@ test(
       .locator(".person-options a")
       .evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
     assert.deepEqual(names, [
-      "Microarray files",
+      "Make microarray files",
       "Haplogroups and Ancestral Roots",
       "Upload to YFull",
       "Convert",

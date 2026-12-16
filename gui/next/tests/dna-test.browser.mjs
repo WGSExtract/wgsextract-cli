@@ -151,7 +151,9 @@ test(
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await page.getByRole("banner").getByRole("link", { name: person.name, exact: true }).click();
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
-    const exportLink = page.getByRole("main").getByRole("link", { name: /^(Microarray files|Make another export)$/ });
+    const exportLink = page
+      .getByRole("main")
+      .getByRole("link", { name: /^(Make microarray files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
     // A person-only link restores the earlier source; a file-specific link can override it.
     await page.evaluate(

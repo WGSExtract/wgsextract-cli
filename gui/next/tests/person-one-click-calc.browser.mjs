@@ -569,6 +569,38 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           const ancestryRegion = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
           await ancestryRegion.getByRole("button", { name: "Find mtDNA", exact: true }).waitFor();
           assert.equal(await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).count(), 0);
+          assert.equal(await ancestryRegion.getByRole("link", { name: "Use mtDNA instead" }).count(), 0);
+
+          // Female Lineage card emphasizes Maternal line FIRST and quiets Paternal line with Details disclosure.
+          const lineHeadings = await ancestryRegion
+            .locator("dl.sheet.lineage dt strong")
+            .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim()));
+          assert.deepEqual(lineHeadings, ["Maternal line", "Paternal line"]);
+          const paternalRow = ancestryRegion.locator("dl.sheet.lineage > div").nth(1);
+          await paternalRow
+            .getByText("Not applicable for female samples — Y-DNA requires a Y chromosome.", { exact: true })
+            .waitFor();
+          const paternalDetails = paternalRow.locator("details.summary-details");
+          assert.equal(await paternalDetails.getByText(/Y-DNA haplogroups need a Y chromosome/).isVisible(), false);
+          await paternalDetails.locator("summary").click();
+          await paternalDetails.getByText(/Y-DNA haplogroups need a Y chromosome/).waitFor();
+
+          // Female PersonTasks keeps primary list actionable ("Make microarray files" + "Find mtDNA haplogroup")
+          // and tucks "Y-DNA unavailable" under collapsed "More tasks".
+          const tasksAside = page.locator("aside.person-section");
+          const primaryOptions = tasksAside.locator("> .person-options");
+          await primaryOptions.getByRole("link", { name: "Make microarray files", exact: true }).waitFor();
+          await primaryOptions.getByRole("link", { name: "Find mtDNA haplogroup", exact: true }).waitFor();
+          assert.equal(await primaryOptions.getByText("Y-DNA unavailable").count(), 0);
+          const moreTasks = tasksAside.locator("details.person-more-tasks");
+          assert.equal(await moreTasks.getByText("Y-DNA unavailable", { exact: true }).isVisible(), false);
+          await moreTasks.locator("summary").click();
+          await moreTasks.getByText("Y-DNA unavailable", { exact: true }).waitFor();
+          await moreTasks
+            .getByText("Not applicable for female samples — Y-DNA requires a Y chromosome; use mtDNA instead", {
+              exact: true,
+            })
+            .waitFor();
 
           await ancestryRegion.getByRole("button", { name: "Estimate Mixture", exact: true }).click();
           const alert = ancestryRegion.getByRole("alert");
