@@ -210,6 +210,13 @@ func expandSymlinksIncludingDangling(cleanAbs string) (string, bool) {
 				if rerr != nil {
 					return "", false
 				}
+				// Fail closed on any raw link target containing a ".." segment: lexical
+				// Join/Clean would collapse ".." before resolving preceding symlinks.
+				for _, tseg := range strings.FieldsFunc(target, func(r rune) bool { return r == '/' || r == '\\' }) {
+					if tseg == ".." {
+						return "", false
+					}
+				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(prefix, target)
 				}
@@ -236,6 +243,17 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 	specs := make([]protectedRootSpec, 0, len(protectedRoots))
 	for _, raw := range protectedRoots {
 		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		hasDotDot := false
+		for _, rseg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if rseg == ".." {
+				hasDotDot = true
+				break
+			}
+		}
+		if hasDotDot {
+			specs = append(specs, protectedRootSpec{uncertain: true})
 			continue
 		}
 		absR, err := filepath.Abs(raw)

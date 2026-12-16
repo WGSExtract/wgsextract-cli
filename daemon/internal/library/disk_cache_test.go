@@ -410,6 +410,31 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		if _, err := os.Stat(unrelatedCache); !os.IsNotExist(err) {
 			t.Fatalf("openSafeCacheDir created dir despite symlink loop in protected root: stat err=%v", err)
 		}
+
+		// Symlink whose raw target contains ".." (e.g. symlink_to_sub/../future) must fail
+		// closed so lexical Clean cannot misproject away from the real filesystem target.
+		dotDotBase := realTempDir(t)
+		realNested := filepath.Join(dotDotBase, "nested", "leaf")
+		if err := os.MkdirAll(realNested, 0o700); err != nil {
+			t.Fatalf("mkdir realNested: %v", err)
+		}
+		subLink := filepath.Join(aliasParent, "sub_link")
+		if err := os.Symlink(realNested, subLink); err != nil {
+			t.Fatalf("symlink subLink: %v", err)
+		}
+		dotDotAlias := filepath.Join(aliasParent, "dotdot_root")
+		if err := os.Symlink(subLink+"/../future", dotDotAlias); err != nil {
+			t.Fatalf("symlink dotDotAlias: %v", err)
+		}
+		realDotDotTarget := filepath.Join(dotDotBase, "nested", "future")
+		cacheInsideDotDot := filepath.Join(realDotDotTarget, "cache")
+		if fd, err := openSafeCacheDir(cacheInsideDotDot, []string{dotDotAlias}, true); err == nil {
+			_ = fd.Close()
+			t.Fatal("openSafeCacheDir must fail closed when protected root symlink target contains '..'")
+		}
+		if _, err := os.Stat(realDotDotTarget); !os.IsNotExist(err) {
+			t.Fatalf("openSafeCacheDir created dir at real '..' symlink target: stat err=%v", err)
+		}
 	})
 
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {
