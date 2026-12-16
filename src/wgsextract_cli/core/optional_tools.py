@@ -624,6 +624,10 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
 
 
+def _qc_multiqc_tools(args: argparse.Namespace) -> list[str]:
+    return [] if getattr(args, "metrics_only", False) is True else ["multiqc"]
+
+
 def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
     if getattr(args, "engine", None) == "variantqc":
         return ["java17", "discvrseq", "bcftools", "tabix", "bgzip"]
@@ -664,6 +668,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
@@ -715,8 +720,6 @@ def command_tools(
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)
-    if command == "qc multiqc" and getattr(args, "metrics_only", False) is True:
-        return []
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

@@ -392,6 +392,7 @@ def _multiqc_metrics(params: MultiqcParams) -> None:
 
 def run_multiqc(params: MultiqcParams) -> None:
     if params.metrics_only:
+        # --metrics-only always refreshes wgsextract_*_mqc.json; --force is a no-op.
         _multiqc_metrics(params)
         return
     current_result().add_metrics(manifests=_multiqc_report(params))

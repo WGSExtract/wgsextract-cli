@@ -44,14 +44,17 @@ export function jobIcon(op?: string): WgseIconName | undefined {
   return undefined;
 }
 
-export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download" | "recipe_selector">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
-  const task = operationLabel(job.op);
+  const task =
+    job.op === "qc/multiqc" && job.recipe_selector === "metrics"
+      ? message("next.jobs.task.multiqcMetrics")
+      : operationLabel(job.op);
   return person ? message("next.jobs.task.forPerson", { task, person }) : task;
 }
 

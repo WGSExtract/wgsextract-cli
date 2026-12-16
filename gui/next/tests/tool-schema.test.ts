@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, pathPicker, type InputSchema } from "../src/tools/schema.ts";
-import { savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import {
   compatibleFile,
   fileInferenceKey,
@@ -592,6 +592,13 @@ test("saved selectors seed modes without their own tool slug", () => {
   assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "other"), {});
   assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: true }), ["force"]);
   assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: false }), []);
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.action, "Build quality report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.output, "MultiQC HTML report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.action, "Summarize quality metrics");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.output, "Combined metrics");
+  assert.equal(jobTitle({ op: "qc/multiqc" }), "Combined quality report");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }), "MultiQC metrics");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }, "Alice"), "MultiQC metrics for Alice");
 });
 
 test("#2181: saved cat alignment preserves selector=cat for New run, and pet-align stays FASTQ-only", () => {

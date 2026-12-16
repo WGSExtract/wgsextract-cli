@@ -2266,6 +2266,9 @@
 "next.data.run.qc-fastqc.output" = "Rapport sur la qualité de lecture"  # i18n-source-hash:102f8242
 "next.data.run.qc-multiqc.action" = "Élaborer un rapport sur la qualité"  # i18n-source-hash:0e22b6ca
 "next.data.run.qc-multiqc.lesson" = "MultiQC résume les rapports d'outils existants. Il ne réexécute pas les vérifications sur les échantillons originaux."  # i18n-source-hash:696cce61
+"next.data.run.qc-multiqc.metrics-action" = "Résumer les paramètres de qualité"  # i18n-source-hash:1b11767c
+"next.data.run.qc-multiqc.metrics-lesson" = "Lire les mesures à partir des rapports existants; les outils manquants signifient des mesures manquantes, et non pas des vérifications."  # i18n-source-hash:4028834a
+"next.data.run.qc-multiqc.metrics-output" = "Métriques combinées"  # i18n-source-hash:314ca3f2
 "next.data.run.qc-multiqc.output" = "Rapport MultiQC HTML"  # i18n-source-hash:f004a5d3
 "next.data.run.qc-relate.action" = "Comparer les échantillons"  # i18n-source-hash:e888042a
 "next.data.run.qc-relate.lesson" = "Les estimations du lien génétique ne sont pas la preuve d'une relation familiale exacte."  # i18n-source-hash:5a9a0ed9
@@ -2785,6 +2788,7 @@
 "next.jobs.task.lineageYPrivate" = "Variants privés du chromosome Y"  # i18n-source-hash:01fdf757
 "next.jobs.task.lookup" = "Recherche de variant"  # i18n-source-hash:089e2caf
 "next.jobs.task.methylationRegions" = "Régions de méthylation"  # i18n-source-hash:3f53c069
+"next.jobs.task.multiqcMetrics" = "Métriques MultiQC"  # i18n-source-hash:a83bdb91
 "next.jobs.task.mygenomesAdd" = "Ajouter des fichiers à la bibliothèque"  # i18n-source-hash:d42990d0
 "next.jobs.task.mygenomesList" = "Lister les entrées de la bibliothèque"  # i18n-source-hash:f1076e16
 "next.jobs.task.mygenomesRemove" = "Retirer de la bibliothèque"  # i18n-source-hash:a3c22664

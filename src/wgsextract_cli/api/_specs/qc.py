@@ -101,9 +101,12 @@ class MultiqcParams(Params):
     outdir: Path | None = outdir_param("the input folder, or the input's folder")
     force: bool = param(
         False,
-        help="Replace an existing MultiQC report.",
+        help="Replace an existing MultiQC HTML report (no-op with --metrics-only, "
+        "which always refreshes wgsextract_*_mqc.json files).",
         action="store_true",
-        doc="Replace an existing report instead of failing.",
+        doc="Replace an existing MultiQC HTML report instead of failing "
+        "(no-op with ``metrics_only``, which always refreshes "
+        "``wgsextract_*_mqc.json`` files).",
     )
     metrics_only: bool = param(
         False,

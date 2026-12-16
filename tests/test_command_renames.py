@@ -91,11 +91,14 @@ _ALLOWED_EXACT = frozenset(
         "src/wgsextract_cli/core/command_migration.py",
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
+        "docs/improvement-audit-2026-12.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
+        "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }

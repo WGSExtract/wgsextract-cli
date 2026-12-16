@@ -4,7 +4,13 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { petAlignRecipe, readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
+import {
+  multiqcMetricsRecipe,
+  petAlignRecipe,
+  readExtractRecipes,
+  recipes,
+  smallCallerRecipes,
+} from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
@@ -22,23 +28,25 @@ const registry: Readonly<Record<string, Recipe | undefined>> = {
   ...fileRecipes,
   ...taskRecipes,
 };
-export const recipeFor = (op: string, slug: string): Recipe | undefined =>
+export const recipeFor = (op: string, slug: string, drafts?: Readonly<Record<string, Draft>>): Recipe | undefined =>
   localizedCopy(
-    op === scoresOp && slug === "scores"
-      ? combinedScores
-      : op === "reads/merge" && slug === "merge-fastq"
-        ? mergeFastqRecipe
-        : op === "reads/align" && slug === "pet-align"
-          ? petAlignRecipe
-          : op === "reads/extract" && slug === "yfull"
-            ? yfullRecipe
-            : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
-              ? readExtractRecipes[slug]
-              : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
-                ? smallCallerRecipes[slug]
-                : Object.hasOwn(registry, op)
-                  ? registry[op]
-                  : undefined
+    op === "qc/multiqc" && drafts?.metrics_only === true
+      ? multiqcMetricsRecipe
+      : op === scoresOp && slug === "scores"
+        ? combinedScores
+        : op === "reads/merge" && slug === "merge-fastq"
+          ? mergeFastqRecipe
+          : op === "reads/align" && slug === "pet-align"
+            ? petAlignRecipe
+            : op === "reads/extract" && slug === "yfull"
+              ? yfullRecipe
+              : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
+                ? readExtractRecipes[slug]
+                : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
+                  ? smallCallerRecipes[slug]
+                  : Object.hasOwn(registry, op)
+                    ? registry[op]
+                    : undefined
   );
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);

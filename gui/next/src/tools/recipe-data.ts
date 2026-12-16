@@ -878,6 +878,15 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
   ),
 };
 
+export const multiqcMetricsRecipe: Recipe = recipe(
+  "next.data.run.qc-multiqc.metrics-action",
+  "next.data.run.qc-multiqc.metrics-output",
+  "next.data.run.qc-multiqc.metrics-lesson",
+  field("input", "next.data.recipe.report-manifest-or-folder"),
+  "metrics_only",
+  "force"
+);
+
 export const petAlignRecipe: Recipe = recipe(
   "next.data.run.pet-align.action",
   "next.data.run.pet-align.output",

@@ -584,8 +584,9 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
         "qc multiqc": tested(
             "2026-11-25",
-            "test_qc_commands.py, test_multiqc_metrics.py",
+            "test_qc_commands.py",
             "MultiQC reports checked on fixtures when installed; --metrics-only custom content checked against fixture manifests.",
+            f"{REPO}/blob/main/tests/test_multiqc_metrics.py",
         ),
         "qc vcf": tested(
             "2026-11-25",
