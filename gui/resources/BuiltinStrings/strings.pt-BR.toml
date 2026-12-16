@@ -3870,7 +3870,7 @@
 "next.library.summary.view" = "Visualização da biblioteca"  # i18n-source-hash:58c2a275
 "next.libraryMeta.batchUnlistConfirm" = "Ocultar arquivos"  # i18n-source-hash:bf4f0962
 "next.libraryMeta.batchUnlistDeleteInstructions" = "Para excluir estes arquivos por conta própria e liberar espaço em disco, remova-os manualmente no seu gerenciador de arquivos (Finder, Explorador de Arquivos ou o gerenciador de arquivos do sistema)."  # i18n-source-hash:bf199299
-"next.libraryMeta.batchUnlistHelp" = "Por medida de segurança, para que arquivos genômicos e de sequenciamento insubstituíveis nunca sejam excluídos do disco por engano, o WGS Extract apenas oculta os arquivos selecionados para esta pessoa e na sua biblioteca, mantendo os arquivos intactos no disco. Você pode restaurá-los depois em Arquivos ocultos."  # i18n-source-hash:b6cb3b51
+"next.libraryMeta.batchUnlistHelp" = "Por medida de segurança, para que arquivos genômicos e de sequenciamento insubstituíveis nunca sejam excluídos do disco por engano, o WGS Extract apenas oculta os arquivos selecionados para esta pessoa e na sua biblioteca, mantendo os arquivos intactos no disco. Você pode restaurá-los depois em Arquivos não listados."  # i18n-source-hash:b6cb3b51
 "next.libraryMeta.batchUnlistTitle.one" = "Ocultar %{count} arquivo da biblioteca?"  # i18n-source-hash:65e8c456
 "next.libraryMeta.batchUnlistTitle.other" = "Ocultar %{count} arquivos da biblioteca?"  # i18n-source-hash:44e3c7a2
 "next.libraryMeta.batchUnlisted.one" = "%{count} arquivo ocultado."  # i18n-source-hash:9eb7126f

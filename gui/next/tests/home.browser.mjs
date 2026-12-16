@@ -178,7 +178,19 @@ test(
             await assertTapTarget(close);
             assert.equal(await menu.getAttribute("aria-expanded"), "true");
             await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-            await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+            const railJob = drawer.getByRole("link", { name: /^Quick coverage estimate/ });
+            await railJob.waitFor();
+            const railJobBox = await railJob.boundingBox();
+            const nextNavBox = await drawer.getByRole("link", { name: "Tasks", exact: true }).boundingBox();
+            assert.ok(railJobBox && nextNavBox, "Expected compact drawer .rail-job and following Tasks nav link boxes");
+            assert.ok(
+              railJobBox.height < 120,
+              `Expected compact drawer .rail-job to stay compact vertically (< 120px), got ${railJobBox.height}px`
+            );
+            assert.ok(
+              nextNavBox.y - (railJobBox.y + railJobBox.height) < 24,
+              `Expected .rail-job not to push following nav link down (gap ${nextNavBox.y - (railJobBox.y + railJobBox.height)}px)`
+            );
             assert.equal(await close.evaluate((element) => element === document.activeElement), true);
             await page.keyboard.press("Shift+Tab");
             assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
@@ -3576,11 +3588,9 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
-  let revealed = false;
-  await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) => {
-    revealed = route.request().method() === "POST";
-    return route.fulfill({ status: 200, json: { ok: true } });
-  });
+  await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) =>
+    route.fulfill({ status: 200, json: { ok: true } })
+  );
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog
@@ -3597,9 +3607,12 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
     .waitFor();
   const showInFolder = dialog.getByRole("button", { name: "Show in folder", exact: true });
   await showInFolder.waitFor();
+  const revealReq = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === `/api/next/files/library/${fileId}/reveal` && request.method() === "POST"
+  );
   await showInFolder.click();
-  await page.waitForFunction(() => true);
-  assert.equal(revealed, true, "Expected Show in folder inside Unlist dialog to POST reveal route");
+  await revealReq;
   await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();

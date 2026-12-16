@@ -87,7 +87,6 @@
   .job-mini {
     display: grid;
     gap: 3px;
-    flex: 1 1 11rem;
     inline-size: 100%;
     min-inline-size: min(100%, 168px);
     max-inline-size: 100%;
@@ -120,6 +119,7 @@
     overflow-wrap: anywhere;
   }
   .rail-job {
+    flex: none;
     gap: 6px;
     padding: 10px;
     margin-block-end: 6px;

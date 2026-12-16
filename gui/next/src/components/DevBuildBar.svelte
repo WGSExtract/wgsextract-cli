@@ -9,6 +9,7 @@
   } from "../dev-build-bar.ts";
 
   let { info }: { info: DevBuildInfo } = $props();
+  let homeAnchor = $state<HTMLSpanElement>();
   let barEl = $state<HTMLDivElement>();
   let nowMs = $state(Date.now());
 
@@ -27,27 +28,53 @@
   }
 
   onMount(() => {
-    promote();
-    if (typeof MutationObserver === "undefined" || !document.body) return;
-    const observer = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.type === "attributes" && record.target instanceof HTMLDialogElement && record.target.open) {
-          promote();
-          return;
-        }
-        if (record.type === "childList") {
-          for (const node of record.addedNodes) {
-            if (
-              node instanceof HTMLDialogElement
-                ? node.open
-                : node instanceof Element && node.querySelector("dialog[open]") !== null
-            ) {
-              promote();
-              return;
-            }
-          }
+    const modalStack: HTMLDialogElement[] = [];
+    let lastTopModal: HTMLDialogElement | null = null;
+
+    const isOpenModal = (dlg: HTMLDialogElement): boolean => {
+      if (!dlg.isConnected || !dlg.open) return false;
+      try {
+        return dlg.matches(":modal");
+      } catch {
+        return false;
+      }
+    };
+
+    const syncLayer = () => {
+      if (!barEl) return;
+      for (let i = modalStack.length - 1; i >= 0; i -= 1) {
+        const dlg = modalStack[i];
+        if (!dlg || !isOpenModal(dlg)) modalStack.splice(i, 1);
+      }
+      for (const candidate of document.querySelectorAll("dialog[open]")) {
+        if (candidate instanceof HTMLDialogElement && isOpenModal(candidate) && !modalStack.includes(candidate)) {
+          modalStack.push(candidate);
         }
       }
+      const topModal = modalStack.at(-1) ?? null;
+      const homeParent = homeAnchor?.parentNode ?? null;
+      const desiredParent = topModal ?? homeParent;
+      let moved = false;
+      if (desiredParent && barEl.parentNode !== desiredParent) {
+        if (topModal) {
+          topModal.appendChild(barEl);
+        } else if (homeAnchor && homeParent) {
+          homeParent.insertBefore(barEl, homeAnchor.nextSibling);
+        }
+        moved = true;
+      }
+      const supportsPopover = typeof barEl.showPopover === "function";
+      const popoverClosed = supportsPopover && !barEl.matches(":popover-open");
+      if (moved || topModal !== lastTopModal || popoverClosed) {
+        lastTopModal = topModal;
+        promote();
+      }
+    };
+
+    syncLayer();
+    if (typeof MutationObserver === "undefined" || !document.body) return;
+    const observer = new MutationObserver(() => {
+      syncLayer();
     });
     observer.observe(document.body, {
       subtree: true,
@@ -57,6 +84,9 @@
     });
     return () => {
       observer.disconnect();
+      if (barEl && homeAnchor?.parentNode && barEl.parentNode !== homeAnchor.parentNode) {
+        homeAnchor.parentNode.insertBefore(barEl, homeAnchor.nextSibling);
+      }
       try {
         if (barEl?.matches(":popover-open")) barEl.hidePopover();
       } catch {
@@ -75,6 +105,7 @@
   });
 </script>
 
+<span bind:this={homeAnchor} class="dev-build-bar-anchor" aria-hidden="true" hidden></span>
 <div
   bind:this={barEl}
   class="dev-build-bar"

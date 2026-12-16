@@ -205,9 +205,23 @@ test(
     );
     await page.evaluate(() => document.querySelector('[data-testid="full-screen-overlay"]')?.remove());
 
-    // 2. When a tall modal <dialog> opens via showModal(), the yellow dev bar re-promotes in the Top Layer
-    // above both the dialog and its ::backdrop, stays full unoccluded yellow, and the dialog clears the bar.
+    // 2. When a tall modal <dialog> opens via showModal(), the yellow dev bar teleports inside the
+    // topmost modal's non-inert subtree + re-promotes in the Top Layer above both dialog and ::backdrop,
+    // stays full unoccluded yellow, receives REAL user clicks on buttons inside it while the modal is open,
+    // restores cleanly on close AND on direct DOM removal of an open modal, and the dialog clears the bar.
     await page.evaluate(() => {
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      globalThis.__devBarButtonClicks = 0;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.testid = "dev-bar-annotate";
+      btn.textContent = "Annotate";
+      btn.style.cssText = "font:inherit;padding:0 6px;height:18px;border:1px solid #854d0e;background:#fef08a;";
+      btn.addEventListener("click", () => {
+        globalThis.__devBarButtonClicks += 1;
+      });
+      barEl?.append(btn);
+
       const dlg = document.createElement("dialog");
       dlg.className = "library-dialog";
       dlg.dataset.testid = "tall-test-modal";
@@ -217,14 +231,20 @@ test(
     });
     const tallModal = page.getByTestId("tall-test-modal");
     await tallModal.waitFor();
+    const annotateBtn = page.getByTestId("dev-bar-annotate");
     const modalLayerCheck = await page.evaluate(() => {
       const barEl = document.querySelector('[data-testid="dev-build-bar"]');
       const dlgEl = document.querySelector('[data-testid="tall-test-modal"]');
-      if (!barEl || !dlgEl) return null;
+      const btnEl = document.querySelector('[data-testid="dev-bar-annotate"]');
+      if (!barEl || !dlgEl || !btnEl) return null;
       const barRect = barEl.getBoundingClientRect();
       const dlgRect = dlgEl.getBoundingClientRect();
+      const btnRect = btnEl.getBoundingClientRect();
+      const hitBtn = document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2);
       return {
         popoverOpen: barEl.matches(":popover-open"),
+        insideModal: dlgEl.contains(barEl),
+        hitIsButton: hitBtn === btnEl,
         barRect: {
           left: barRect.left,
           top: barRect.top,
@@ -235,11 +255,20 @@ test(
         dlgRect: { top: dlgRect.top, bottom: dlgRect.bottom, height: dlgRect.height },
       };
     });
-    assert.ok(modalLayerCheck, "Expected dev bar and tall test modal rects");
+    assert.ok(modalLayerCheck, "Expected dev bar, annotate button, and tall test modal rects");
     assert.equal(modalLayerCheck.popoverOpen, true, "Expected dev build bar to stay :popover-open above modal");
+    assert.equal(modalLayerCheck.insideModal, true, "Expected dev build bar to reparent inside open modal subtree");
+    assert.equal(modalLayerCheck.hitIsButton, true, "Expected dev bar button to be top-most hit target above modal");
     assert.ok(
       modalLayerCheck.dlgRect.bottom <= modalLayerCheck.barRect.top + 0.5,
       `Expected modal dialog bottom (${modalLayerCheck.dlgRect.bottom}) to clear dev bar top (${modalLayerCheck.barRect.top})`
+    );
+    // Real user click on a button inside the dev bar WHILE the modal dialog is open.
+    await annotateBtn.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarButtonClicks),
+      1,
+      "Expected real click on button inside dev bar to succeed while modal <dialog> is open"
     );
     // Sample a single pixel on the bar's center gap (between left/right text) to prove it paints full
     // unoccluded #facc15 yellow on top of the open modal dialog's ::backdrop.
@@ -260,11 +289,40 @@ test(
       [250, 204, 21],
       "Expected dev build bar to paint full undimmed #facc15 yellow above open modal dialog backdrop"
     );
+
+    // Close modal -> dev bar restores to its original mount location and stays clickable.
     await page.evaluate(() => {
       const dlg = document.querySelector('[data-testid="tall-test-modal"]');
       if (dlg instanceof globalThis.HTMLDialogElement && dlg.open) dlg.close();
       dlg?.remove();
     });
+    await annotateBtn.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarButtonClicks),
+      2,
+      "Expected real click on button inside dev bar to succeed after closing modal <dialog>"
+    );
+
+    // Direct DOM removal of an open modal (without calling close()) must rescue dev bar cleanly.
+    await page.evaluate(() => {
+      const dlg = document.createElement("dialog");
+      dlg.dataset.testid = "abrupt-modal";
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+    await page.waitForFunction(() => {
+      const dlg = document.querySelector('[data-testid="abrupt-modal"]');
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      return Boolean(dlg && barEl && dlg.contains(barEl));
+    });
+    await page.evaluate(() => document.querySelector('[data-testid="abrupt-modal"]')?.remove());
+    await annotateBtn.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarButtonClicks),
+      3,
+      "Expected dev bar to be rescued and remain clickable after abrupt removal of open modal"
+    );
+    await page.evaluate(() => document.querySelector('[data-testid="dev-bar-annotate"]')?.remove());
     await page.close();
 
     // Serving the same prebuilt bundle from a fresh server instance keeps the original build-time timestamp.

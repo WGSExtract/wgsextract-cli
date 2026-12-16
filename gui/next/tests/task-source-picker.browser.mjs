@@ -630,24 +630,43 @@ test(
       const groups = [...el.querySelectorAll(".source-picker-group")];
       const files = [...el.querySelectorAll(".source-picker-file")];
       const facts = [...el.querySelectorAll(".source-picker-facts")];
+      const lastGroup = groups.at(-1);
+      if (lastGroup) lastGroup.scrollIntoView({ block: "end" });
+      const bodyRect = body?.getBoundingClientRect();
+      const lastGroupRect = lastGroup?.getBoundingClientRect();
+      const lastGroupFiles = lastGroup ? [...lastGroup.querySelectorAll(".source-picker-file")] : [];
+      const lastGroupFacts = lastGroup ? [...lastGroup.querySelectorAll(".source-picker-facts")] : [];
+      const fitsInScrollport = (node) => {
+        if (!bodyRect) return false;
+        const r = node.getBoundingClientRect();
+        return r.height > 0 && r.top >= bodyRect.top - 1 && r.bottom <= bodyRect.bottom + 1;
+      };
       return {
-        bodyDisplay: body ? globalThis.getComputedStyle(body).display : null,
         bodyScrolls: body ? body.scrollHeight > body.clientHeight : false,
+        scrolledDown: body ? body.scrollTop > 0 : false,
         groupCount: groups.length,
         clippedGroups: groups.filter((node) => node.scrollHeight > node.clientHeight + 1).length,
         fileCount: files.length,
         clippedFiles: files.filter((node) => node.scrollHeight > node.clientHeight + 1).length,
         factCount: facts.length,
         clippedFacts: facts.filter((node) => node.scrollHeight > node.clientHeight + 1).length,
+        lastGroupVisibleInScrollport: Boolean(lastGroup && lastGroupRect && fitsInScrollport(lastGroup)),
+        lastGroupFilesVisible: lastGroupFiles.length === 2 && lastGroupFiles.every(fitsInScrollport),
+        lastGroupFactsVisible: lastGroupFacts.length === 2 && lastGroupFacts.every(fitsInScrollport),
       };
     });
-    assert.equal(layout.bodyDisplay, "flex", "Expected .source-picker-body to use flex column layout");
     assert.equal(layout.bodyScrolls, true, "Expected .source-picker-body to scroll vertically for 7 people");
+    assert.equal(layout.scrolledDown, true, "Expected scrolling the final person card into view to advance scrollTop");
     assert.equal(layout.groupCount, 7, "Expected all 7 person group cards");
     assert.equal(layout.clippedGroups, 0, "Expected zero vertically clipped .source-picker-group cards");
     assert.equal(layout.fileCount, 14, "Expected all 14 file rows across 7 people");
     assert.equal(layout.clippedFiles, 0, "Expected zero vertically clipped .source-picker-file buttons");
     assert.equal(layout.factCount, 14, "Expected all 14 file fact lines");
     assert.equal(layout.clippedFacts, 0, "Expected zero vertically clipped .source-picker-facts lines");
+    assert.equal(layout.lastGroupVisibleInScrollport, true, "Expected final person card to fit cleanly in scrollport");
+    assert.equal(layout.lastGroupFilesVisible, true, "Expected final person file rows to fit cleanly in scrollport");
+    assert.equal(layout.lastGroupFactsVisible, true, "Expected final person facts lines to fit cleanly in scrollport");
+    await dialog.getByRole("button", { name: /person_7_variants\.vcf\.gz/ }).click();
+    await dialog.waitFor({ state: "hidden" });
   }
 );
