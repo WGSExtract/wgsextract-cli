@@ -5,11 +5,22 @@ from __future__ import annotations
 import json
 import zipfile
 
+import pytest
+
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.microarray_cli_helpers import merge_cli as merge_cli
 from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_merge_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
 
 
 def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
@@ -236,25 +247,23 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     #   coordinate with a called SNV stays -- instead of inheriting AG.
     k1 = tmp_path / "k1.txt"
     k2 = tmp_path / "k2.txt"
-    k1.write_text(
-        "# build 37\n"
-        "rs12564807\t1\t734462\t--\n"
-        "i_indel_nc\t1\t734462\tII\n"
-        "rs3131972\t1\t752721\tAG\n"
-        "i_indel_col\t1\t752721\tII\n"
-        "i_alias_a\t1\t871267\tII\n"
-        "rs147226614\t1\t878697\tAG\n"
-        "i6052728\t1\t878697\t--\n",
-        encoding="utf-8",
+    k1.write_bytes(
+        b"# build 37\n"
+        b"rs12564807\t1\t734462\t--\n"
+        b"i_indel_nc\t1\t734462\tII\n"
+        b"rs3131972\t1\t752721\tAG\n"
+        b"i_indel_col\t1\t752721\tII\n"
+        b"i_alias_a\t1\t871267\tII\n"
+        b"rs147226614\t1\t878697\tAG\n"
+        b"i6052728\t1\t878697\t--\n"
     )
-    k2.write_text(
-        "# build 37\n"
-        "rs12564807\t1\t734462\t--\n"
-        "rs3131972\t1\t752721\tGA\n"
-        "i6019299\t1\t871267\tII\n"
-        "rs147226614\t1\t878697\tGA\n"
-        "rs9999999\t2\t50000\tTT\n",
-        encoding="utf-8",
+    k2.write_bytes(
+        b"# build 37\n"
+        b"rs12564807\t1\t734462\t--\n"
+        b"rs3131972\t1\t752721\tGA\n"
+        b"i6019299\t1\t871267\tII\n"
+        b"rs147226614\t1\t878697\tGA\n"
+        b"rs9999999\t2\t50000\tTT\n"
     )
 
     outdir = tmp_path / "out_vendor"
