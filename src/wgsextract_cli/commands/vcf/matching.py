@@ -729,13 +729,9 @@ def normalized_inputs(
     prepare_table: bool = False,
     build_checked: bool = False,
 ) -> tuple[str, str, str]:
-    normalized_query = _normalize_query(query, reference, work)
-    from .resource_cache import normalized_resource
-
     is_vcf = is_vcf_path(resource, bcf=False)
-    if not is_vcf and (
-        "REF" not in columns.split(",") or "ALT" not in columns.split(",")
-    ):
+    col_fields = [c for c in columns.split(",") if c]
+    if not is_vcf and ("REF" not in col_fields or "ALT" not in col_fields):
         if not build_checked:
             check_annotation_build_concordance(
                 query,
@@ -745,7 +741,14 @@ def normalized_inputs(
                 reference=reference,
                 resource_source=resource_source,
             )
-        return normalized_query, resource, columns
+        # Coordinate-only tables (e.g. PhyloP TSV without REF/ALT) look up by
+        # position: do not left-align/shift query indel positions before lookup.
+        if "CHROM" in col_fields and "POS" in col_fields:
+            return query, resource, columns
+        return _normalize_query(query, reference, work), resource, columns
+    normalized_query = _normalize_query(query, reference, work)
+    from .resource_cache import normalized_resource
+
     source = resource
     converted_columns = (
         columns

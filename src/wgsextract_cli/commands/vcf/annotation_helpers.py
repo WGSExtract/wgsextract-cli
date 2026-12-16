@@ -1,10 +1,11 @@
 import gzip
 import hashlib
 import logging
+import re
 import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
@@ -39,6 +40,7 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_threads,
+    popen,
     run_command,
     run_pipeline,
 )
@@ -311,22 +313,91 @@ def _with_original_ad(vcf: str, work: str) -> str:
     return path
 
 
-def _count_unnormalized_non_snvs(vcf: str) -> int:
-    """Count biallelic non-SNV variant records (indels, MNVs, padded alleles)
-    that cannot be left-aligned without a reference FASTA."""
+_GVCF_REF_ALTS = frozenset({b".", b"*", b"<NON_REF>", b"<*>"})
+
+
+def _is_unnormalized_non_snv(ref: bytes, alt: bytes) -> bool:
+    """Whether a biallelic split record is a non-SNV variant (indel, MNV,
+    padded allele, or real symbolic variant such as <DEL>) rather than a
+    gVCF reference placeholder or simple SNV."""
+    if not alt or alt.upper() in _GVCF_REF_ALTS or ref == alt:
+        return False
+    return len(ref) != 1 or len(alt) != 1
+
+
+def _split_and_count_non_snvs(input_vcf: str, split_out: str) -> int:
+    """Split multiallelic records, uppercase sequence alleles, compress to
+    ``split_out``, and count unnormalized non-SNV variant records in a single
+    stream pass without decompressing ``split_out`` a second time."""
+    from wgsextract_cli.core.dependency_checks import get_tool_version
+    from wgsextract_cli.core.vcf_alleles import allele_key
+
+    version = get_tool_version("bcftools") or ""
+    match = re.match(r"bcftools (\d+)\.(\d+)", version)
+    norm_uppercases = bool(match and (int(match[1]), int(match[2])) >= (1, 25))
+    norm_cmd = [
+        "bcftools",
+        "norm",
+        "-m",
+        "-any",
+        "--old-rec-tag",
+        SPLIT_TAG,
+        *(("-c", "C") if norm_uppercases else ()),
+        "-Ov",
+        input_vcf,
+    ]
     count = 0
-    with gzip.open(vcf, "rb") as stream:
-        for line in stream:
-            if not line or line[0] == 35:  # '#'
-                continue
-            fields = line.split(b"\t", 5)
-            if len(fields) < 5:
-                continue
-            ref, alt = fields[3], fields[4]
-            if not alt or alt in (b".", b"*") or alt[0] == 60:  # '<'
-                continue
-            if len(ref) != 1 or len(alt) != 1:
-                count += 1
+    with (
+        tempfile.TemporaryFile() as norm_err,
+        tempfile.TemporaryFile() as bgzip_err,
+        open(split_out, "wb") as sink,
+        popen(norm_cmd, stdout=subprocess.PIPE, stderr=norm_err) as norm,
+        popen(
+            bgzip_command("-c"),
+            stdin=subprocess.PIPE,
+            stdout=sink,
+            stderr=bgzip_err,
+        ) as compressor,
+    ):
+        assert norm.stdout is not None and compressor.stdin is not None
+        try:
+            for line in norm.stdout:
+                if line and line[0] != 35 and line.strip():
+                    fields = line.split(b"\t", 5)
+                    if len(fields) >= 5:
+                        if not norm_uppercases:
+                            fields[3] = fields[3].upper()
+                            alt_text = fields[4].decode(
+                                "utf-8", errors="surrogateescape"
+                            )
+                            fields[4] = ",".join(
+                                map(allele_key, alt_text.split(","))
+                            ).encode("utf-8", errors="surrogateescape")
+                            line = b"\t".join(fields)
+                        if _is_unnormalized_non_snv(fields[3], fields[4]):
+                            count += 1
+                compressor.stdin.write(line)
+        except BaseException:
+            norm.kill()
+            compressor.kill()
+            raise
+        finally:
+            with suppress(OSError):
+                norm.stdout.close()
+            with suppress(OSError):
+                compressor.stdin.close()
+            norm_rc = norm.wait()
+            bgzip_rc = compressor.wait()
+        if norm_rc != 0:
+            norm_err.seek(0)
+            detail = norm_err.read().decode("utf-8", errors="replace").strip()
+            raise WGSExtractError(f"Split VCF for allele annotation failed: {detail}")
+        if bgzip_rc != 0:
+            bgzip_err.seek(0)
+            detail = bgzip_err.read().decode("utf-8", errors="replace").strip()
+            raise WGSExtractError(
+                f"Compressing split VCF for allele annotation failed: {detail}"
+            )
     return count
 
 
@@ -407,7 +478,7 @@ def annotate_vcf(
             # (bcftools transfers only one per multiallelic record). The tag
             # marks split records, whose PL/DP4 confidence labels can't judge.
             split = str(Path(work, "split.vcf.gz"))
-            if reference:
+            if reference and is_allele_matching:
                 from .matching import normalized_inputs
 
                 input_vcf, annotation, columns = normalized_inputs(
@@ -428,17 +499,9 @@ def annotate_vcf(
                 cmd[cmd.index("-c") + 1] = columns
             else:
                 input_vcf = _with_original_ad(input_vcf, work)
-            run_pipeline(
-                uppercase_vcf(
-                    ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG],
-                    split,
-                    source=input_vcf,
-                ),
-                description="Split VCF for allele annotation",
-            )  # fmt: skip
-            ensure_vcf_indexed(split)
             if snv_only_no_ref:
-                skipped_indels = _count_unnormalized_non_snvs(split)
+                skipped_indels = _split_and_count_non_snvs(input_vcf, split)
+                ensure_vcf_indexed(split)
                 if skipped_indels:
                     current_result().add_metrics(
                         unmatched_indels_no_reference=skipped_indels
@@ -453,6 +516,16 @@ def annotate_vcf(
                         label=label,
                         count=skipped_indels,
                     )
+            else:
+                run_pipeline(
+                    uppercase_vcf(
+                        ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG],
+                        split,
+                        source=input_vcf,
+                    ),
+                    description="Split VCF for allele annotation",
+                )  # fmt: skip
+                ensure_vcf_indexed(split)
             normalized = normalize_vcf_chromosomes(
                 split, annotation_chromosomes(annotation), work
             )
