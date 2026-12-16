@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { availableParallelism } from "node:os";
 import test, { after, before, describe } from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, HEALTH_ACKNOWLEDGED_KEY, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const SUITE_CONCURRENCY = Math.min(4, Math.max(2, availableParallelism()));
@@ -373,6 +373,48 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       `Expected gnomAD secondary action row flush right: ${JSON.stringify(gnomadMetrics)}`
     );
 
+    // 3b. Removal confirmation <dialog> inside a right-aligned action cell stays start-aligned (buttons end-aligned).
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+    const removeDialog = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
+    await removeDialog.waitFor();
+    const dialogMetrics = await removeDialog.evaluate((dialog) => {
+      const heading = dialog.querySelector("h2");
+      const impact = dialog.querySelector("p");
+      const actions = dialog.querySelector(".job-dialog-actions");
+      const buttons = actions ? [...actions.querySelectorAll("button")] : [];
+      const actionsRect = actions?.getBoundingClientRect();
+      const firstBtnRect = buttons[0]?.getBoundingClientRect();
+      const lastBtnRect = buttons.at(-1)?.getBoundingClientRect();
+      return {
+        dialogAlign: globalThis.getComputedStyle(dialog).textAlign,
+        headingAlign: heading ? globalThis.getComputedStyle(heading).textAlign : "",
+        impactAlign: impact ? globalThis.getComputedStyle(impact).textAlign : "",
+        actionsLeft: actionsRect?.left ?? 0,
+        actionsRight: actionsRect?.right ?? 0,
+        firstBtnLeft: firstBtnRect?.left ?? 0,
+        lastBtnRight: lastBtnRect?.right ?? 0,
+      };
+    });
+    assert.ok(
+      isStartAligned(dialogMetrics.dialogAlign),
+      `Expected dialog text-align start, got ${dialogMetrics.dialogAlign}`
+    );
+    assert.ok(
+      isStartAligned(dialogMetrics.headingAlign),
+      `Expected dialog h2 start-aligned, got ${dialogMetrics.headingAlign}`
+    );
+    assert.ok(
+      isStartAligned(dialogMetrics.impactAlign),
+      `Expected dialog p start-aligned, got ${dialogMetrics.impactAlign}`
+    );
+    assert.ok(
+      Math.abs(dialogMetrics.actionsRight - dialogMetrics.lastBtnRight) <= 4 &&
+        dialogMetrics.firstBtnLeft > dialogMetrics.actionsLeft + 10,
+      `Expected dialog button row right-aligned: ${JSON.stringify(dialogMetrics)}`
+    );
+    await removeDialog.getByRole("button", { name: "Keep it" }).click();
+    await removeDialog.waitFor({ state: "hidden" });
+
     // 4. Reference genomes table also right-aligns Action header and buttons with vertical-align: top.
     await page.goto(`${sharedUrl}/next/references/genomes`, { waitUntil: "domcontentloaded" });
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
@@ -475,6 +517,8 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       return {
         learnWidth: learn?.getBoundingClientRect().width ?? 0,
         paragraphWidths: paragraphs.slice(0, 6).map((p) => p.getBoundingClientRect().width),
+        hasFigure: Boolean(figure),
+        hasCaption: Boolean(caption),
         figureInnerWidth,
         captionWidth: caption?.getBoundingClientRect().width ?? 0,
       };
@@ -488,6 +532,12 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
         `Expected lesson paragraph (${width}px) to match .learn container (${lessonMetrics.learnWidth}px)`
       );
     }
+    assert.ok(lessonMetrics.hasFigure, "Expected a .v2-diagram figure on /next/learn/dna");
+    assert.ok(lessonMetrics.hasCaption, "Expected a figcaption inside .v2-diagram on /next/learn/dna");
+    assert.ok(
+      lessonMetrics.figureInnerWidth > 0 && lessonMetrics.captionWidth > 0,
+      `Expected positive figure (${lessonMetrics.figureInnerWidth}px) and caption (${lessonMetrics.captionWidth}px) widths`
+    );
     assert.ok(
       Math.abs(lessonMetrics.figureInnerWidth - lessonMetrics.captionWidth) <= 20,
       `Expected diagram caption (${lessonMetrics.captionWidth}px) to match diagram inner width (${lessonMetrics.figureInnerWidth}px)`
@@ -523,6 +573,112 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.ok(
       Math.abs(metrics.innerWidth - metrics.introWidth) <= 20,
       `Expected Jobs heading paragraph (${metrics.introWidth}px) to match narrow container (${metrics.innerWidth}px)`
+    );
+    await assertMainFits(page);
+  });
+
+  test("Narrow 480px viewport keeps zero vertical table shift during held Refresh on Reference pages", async (t) => {
+    const page = await openPage(t, { viewport: { width: 480, height: 860 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let holdRefresh = null;
+    const payload = {
+      status: {
+        referenceLibrary: { path: "/fixtures/ref", exists: true },
+        referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+        genomes: [{ name: "hs38DH.fa.gz", sizeBytes: 3_200_000_000, faiIndex: true, gziIndex: true }],
+        managedResources: {
+          hg38: { "gene-map": "installed" },
+          hg19: { "gene-map": "missing" },
+        },
+        annotations: {},
+        bootstrap: { installed: true, availableVersion: "2", updateAvailable: false },
+        vepCache: { versions: [] },
+      },
+      listing: {
+        genomes: [
+          {
+            code: "hs38DH",
+            file: "hs38DH.fa.gz",
+            build: "hg38",
+            status: "installed",
+            size_bytes: 3_200_000_000,
+          },
+        ],
+      },
+      removalAllowed: false,
+      resourceRemovalAllowed: false,
+      downloadsAvailable: true,
+    };
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/references", async (route) => {
+      if (holdRefresh) await holdRefresh.promise;
+      return route.fulfill({ json: payload });
+    });
+
+    for (const [path, tableName] of [
+      ["/next/references/genomes", "Reference genomes"],
+      ["/next/references/data", "Reference data"],
+    ]) {
+      await page.goto(`${sharedUrl}${path}`, { waitUntil: "domcontentloaded" });
+      const table = page.getByRole("table", { name: tableName });
+      await table.waitFor();
+      const beforeY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      holdRefresh = Promise.withResolvers();
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator(".refresh-status").getByText("Checking the local reference library…").waitFor();
+      const duringY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      assert.equal(
+        duringY,
+        beforeY,
+        `Table shifted vertically during Refresh at 480px on ${path}: before=${beforeY}, during=${duringY}`
+      );
+      holdRefresh.resolve();
+      holdRefresh = null;
+      await page.waitForFunction(() => !document.querySelector(".refresh-status span"));
+      const afterY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      assert.equal(
+        afterY,
+        beforeY,
+        `Table shifted vertically after Refresh at 480px on ${path}: before=${beforeY}, after=${afterY}`
+      );
+      await assertMainFits(page);
+    }
+  });
+
+  test("Standard-width notices stay full-width while capping paragraph prose at 76ch", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1600, height: 900 } });
+    await page.addInitScript((key) => globalThis.localStorage.removeItem(key), HEALTH_ACKNOWLEDGED_KEY);
+    await page.goto(`${sharedUrl}/next/tasks`, { waitUntil: "domcontentloaded" });
+    const notice = page.locator(".notice.health-gate");
+    await notice.waitFor();
+    const metrics = await notice.evaluate((el) => {
+      const p = el.querySelector("p");
+      const pageEl = el.closest(".page");
+      const pageStyle = pageEl ? globalThis.getComputedStyle(pageEl) : null;
+      const pageInnerWidth =
+        pageEl && pageStyle
+          ? pageEl.getBoundingClientRect().width -
+            (Number.parseFloat(pageStyle.paddingLeft) || 0) -
+            (Number.parseFloat(pageStyle.paddingRight) || 0)
+          : 0;
+      return {
+        pageInnerWidth,
+        noticeWidth: el.getBoundingClientRect().width,
+        pWidth: p?.getBoundingClientRect().width ?? 0,
+        pMaxWidth: p ? globalThis.getComputedStyle(p).maxWidth : "",
+      };
+    });
+    assert.ok(metrics.pageInnerWidth > 1100, `Expected wide standard page > 1100px, got ${metrics.pageInnerWidth}`);
+    assert.ok(
+      Math.abs(metrics.pageInnerWidth - metrics.noticeWidth) <= 10,
+      `Expected .notice container (${metrics.noticeWidth}px) to remain full-width (${metrics.pageInnerWidth}px)`
+    );
+    assert.notEqual(metrics.pMaxWidth, "none", "Expected .notice p on standard page to retain 76ch prose cap");
+    assert.ok(
+      metrics.pWidth > 0 && metrics.pWidth < 760,
+      `Expected .notice p (${metrics.pWidth}px) to remain comfortably capped on 1600px viewport`
     );
     await assertMainFits(page);
   });

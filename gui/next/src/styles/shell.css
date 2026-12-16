@@ -303,8 +303,7 @@ p {
   text-wrap: pretty;
 }
 .page[data-width="narrow"] p,
-.data-table p,
-.notice p {
+.data-table p {
   max-width: none;
 }
 .heading {
@@ -316,7 +315,7 @@ p {
   margin-bottom: var(--section-gap);
 }
 .heading > div:first-child {
-  flex: 1 1 20rem;
+  flex: 1 1 16rem;
   min-inline-size: 0;
 }
 .heading p {

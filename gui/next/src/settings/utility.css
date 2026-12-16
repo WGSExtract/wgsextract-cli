@@ -331,6 +331,9 @@
 .data-table.inventory-table :is(th.actions-col, td[data-actions]) {
   text-align: end;
 }
+.data-table.inventory-table :is(th.actions-col, td[data-actions]) dialog {
+  text-align: start;
+}
 .inventory-table .num {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -415,6 +418,7 @@
   align-items: flex-end;
   gap: 4px;
   flex: none;
+  min-inline-size: min(16rem, 100%);
 }
 .refresh-status {
   display: inline-flex;
@@ -441,6 +445,8 @@
 }
 @media (max-width: 720px) {
   .refresh-slot {
+    flex: 1 0 100%;
+    min-inline-size: 0;
     align-items: flex-start;
   }
   .refresh-status {
