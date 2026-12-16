@@ -881,7 +881,7 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     )
     with scoped_config(_config(tmp_path, ssd, "always")):
         if male:
-            sample_api.set_overrides(
+            sample_api.facts_set(
                 sample_api.LibraryFactsSetParams(input=reads, sex="Male")
             )
         result = call_api.small(
