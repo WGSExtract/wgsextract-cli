@@ -6,28 +6,1109 @@ templates), so the genome-wide target is built from the templates. Every marker
 is an A in the reference.
 """
 
+from __future__ import annotations
+
 import gzip
+import hashlib
+import io
+import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
+import threading
+import zlib
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-try:
-    import pysam as _pysam
-except ImportError:
-    _pysam = None
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+_BGZF_BLOCK_SIZE = 65_280
+_BGZF_EOF = (
+    b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+    b"\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+)
+_BGZF_HEADER_PREFIX = b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+
+_QUERY_FULL_FMT = "%ID\t%CHROM\t%POS\t[%TGT\t%DP\t%GQ]\t%REF\t%ALT\t%QUAL\t%FILTER\n"
+_QUERY_SITES_FMT = "%CHROM\t%POS\t[%TGT\t%DP\t%GQ]\t%REF\t%ALT\t%FILTER\n"
+_QUERY_ID_TGT_FMT = "%ID\t%CHROM\t%POS\t[%TGT]\n"
+_QUERY_POS_TGT_FMT = "%CHROM\t%POS\t[%TGT]\t%REF\t%ALT\n"
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if "pysam" in sys.modules and sys.modules["pysam"] is None:
+        return None
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    errors: list[type[BaseException]] = [OSError, ValueError]
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        errors.append(samtools_err)
+    return tuple(errors)
+
+
+def _bgzf_encode(data: bytes) -> bytes:
+    """Encode raw bytes into RFC 1952 BGZF blocks plus empty EOF block."""
+    out = bytearray()
+    for offset in range(0, len(data), _BGZF_BLOCK_SIZE):
+        chunk = data[offset : offset + _BGZF_BLOCK_SIZE]
+        comp = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+        compressed = comp.compress(chunk) + comp.flush()
+        bsize = 18 + len(compressed) + 8 - 1
+        out.extend(_BGZF_HEADER_PREFIX)
+        out.extend(struct.pack("<H", bsize))
+        out.extend(compressed)
+        out.extend(struct.pack("<II", zlib.crc32(chunk) & 0xFFFFFFFF, len(chunk)))
+    out.extend(_BGZF_EOF)
+    return bytes(out)
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
+    return root / f".wgse-{namespace}-cache"
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str | None) -> bool:
+    if expected is None:
+        return False
+    try:
+        located = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(located and Path(located).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    try:
+        return Path(cwd).resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _verified_vcf_readable(target: str) -> bool:
+    if not target or target == "-" or target.startswith("-"):
+        return False
+    path = Path(target)
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return False
+    if head[:2] == b"\x1f\x8b":
+        return True
+    return head.startswith(b"##") or head.startswith(b"#C")
+
+
+def _is_plain_text_file(target: str) -> bool:
+    if not target or target == "-" or target.startswith("-"):
+        return False
+    path = Path(target)
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(2)
+    except OSError:
+        return False
+    return bool(head) and head != b"\x1f\x8b"
+
+
+def _format_single_sample_query(vf: Any, fmt: str, *, allow_undef: bool) -> str | None:
+    """Format single-sample VCF records identically to ``bcftools query``."""
+    if len(vf.header.samples) != 1:
+        return None
+    if fmt in (_QUERY_FULL_FMT, _QUERY_SITES_FMT) and not allow_undef:
+        if "DP" not in vf.header.formats or "GQ" not in vf.header.formats:
+            return None
+    lines: list[str] = []
+    for rec in vf:
+        sample = rec.samples[0]
+        alleles = rec.alleles or ()
+        gt = sample.get("GT")
+        sep = "|" if sample.phased else "/"
+        if gt is None or len(gt) == 0:
+            tgt = "."
+        else:
+            parts: list[str] = []
+            for idx in gt:
+                if idx is None:
+                    parts.append(".")
+                elif 0 <= idx < len(alleles):
+                    parts.append(alleles[idx])
+                else:
+                    return None
+            tgt = sep.join(parts)
+        if fmt == _QUERY_ID_TGT_FMT:
+            lines.append(f"{rec.id or '.'}\t{rec.chrom}\t{rec.pos}\t{tgt}\n")
+            continue
+        alt_s = ",".join(rec.alts) if rec.alts else "."
+        ref_s = rec.ref or "."
+        if fmt == _QUERY_POS_TGT_FMT:
+            lines.append(f"{rec.chrom}\t{rec.pos}\t{tgt}\t{ref_s}\t{alt_s}\n")
+            continue
+        dp_val = sample["DP"] if "DP" in sample else None
+        gq_val = sample["GQ"] if "GQ" in sample else None
+        if isinstance(dp_val, tuple) or isinstance(gq_val, tuple):
+            return None
+        dp_s = "." if dp_val is None else str(dp_val)
+        gq_s = "." if gq_val is None else str(gq_val)
+        flt_s = ";".join(rec.filter.keys()) if len(rec.filter) else "."
+        if fmt == _QUERY_SITES_FMT:
+            lines.append(
+                f"{rec.chrom}\t{rec.pos}\t{tgt}\t{dp_s}\t{gq_s}\t"
+                f"{ref_s}\t{alt_s}\t{flt_s}\n"
+            )
+        else:
+            qual_s = (
+                "." if rec.qual is None or rec.qual != rec.qual else f"{rec.qual:g}"
+            )
+            lines.append(
+                f"{rec.id or '.'}\t{rec.chrom}\t{rec.pos}\t{tgt}\t{dp_s}\t"
+                f"{gq_s}\t{ref_s}\t{alt_s}\t{qual_s}\t{flt_s}\n"
+            )
+    return "".join(lines)
+
+
+def _run_simulation_pysam_op(
+    cmd: Sequence[Any],
+    *,
+    bcftools_expected: Path | None,
+    tabix_expected: Path | None,
+    samtools_expected: Path | None,
+    bgzip_expected: Path | None,
+    path_env: str | None,
+) -> tuple[int, str | bytes, str] | None:
+    """Execute strictly guarded read-only/index htslib commands via pysam."""
+    pysam = _get_pysam()
+    if pysam is None or len(cmd) < 2 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    str_args: list[str] = []
+    for part in cmd[1:]:
+        raw = os.fspath(part) if isinstance(part, os.PathLike) else part
+        if not isinstance(raw, str):
+            return None
+        str_args.append(raw)
+
+    if _matches_tool(exe, samtools_expected, path_env):
+        # `samtools view [-H | --no-PG -H | -H --no-PG | -H -T <ref>] <bam>`
+        bam_header_target: str | None = None
+        if len(str_args) == 3 and str_args[:2] == ["view", "-H"]:
+            bam_header_target = str_args[2]
+        elif (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1:3] in (["--no-PG", "-H"], ["-H", "--no-PG"])
+        ):
+            bam_header_target = str_args[3]
+        elif (
+            len(str_args) == 5
+            and str_args[0] == "view"
+            and str_args[1:3] == ["-H", "-T"]
+        ):
+            bam_header_target = str_args[4]
+        if bam_header_target is not None:
+            target = bam_header_target
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.AlignmentFile(target, "rb") as af:
+                        return (0, str(af.header), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `samtools idxstats <bam>`
+        if len(str_args) == 2 and str_args[0] == "idxstats":
+            target = str_args[1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or not (
+                    Path(f"{target}.bai").is_file()
+                    or Path(target).with_suffix(".bai").is_file()
+                )
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.AlignmentFile(target, "rb") as af:
+                        lines = [
+                            f"{stat.contig}\t{af.get_reference_length(stat.contig)}\t"
+                            f"{stat.mapped}\t{stat.unmapped}\n"
+                            for stat in af.get_index_statistics()
+                        ]
+                        lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                        return (0, "".join(lines), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `samtools faidx <fasta>`
+        if len(str_args) == 2 and str_args[0] == "faidx":
+            target = str_args[1]
+            if not _is_plain_text_file(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.faidx(target)
+                    return (0, "", "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `samtools faidx --region-file <file> <fasta>`
+        if (
+            len(str_args) == 4
+            and str_args[0] == "faidx"
+            and str_args[1] == "--region-file"
+        ):
+            reg_file, fasta = str_args[2], str_args[3]
+            if (
+                not _is_plain_text_file(reg_file)
+                or not _is_plain_text_file(fasta)
+                or not Path(f"{fasta}.fai").is_file()
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    regions = [
+                        ln.strip()
+                        for ln in Path(reg_file)
+                        .read_text(encoding="utf-8")
+                        .splitlines()
+                        if ln.strip()
+                    ]
+                    out_parts: list[str] = []
+                    with pysam.FastaFile(fasta) as ff:
+                        for reg in regions:
+                            seq = ff.fetch(region=reg)
+                            out_parts.append(f">{reg}\n")
+                            for i in range(0, len(seq), 60):
+                                out_parts.append(seq[i : i + 60] + "\n")
+                    return (0, "".join(out_parts), "")
+                except _pysam_errors(pysam) + (KeyError,):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+        return None
+
+    if _matches_tool(exe, bcftools_expected, path_env):
+        # `bcftools view [-h | --no-version -h | -h --no-version] <vcf>`
+        if (len(str_args) == 3 and str_args[:2] == ["view", "-h"]) or (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1:3] in (["--no-version", "-h"], ["-h", "--no-version"])
+        ):
+            target = str_args[-1]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `bcftools query -l <vcf>`
+        if len(str_args) == 3 and str_args[:2] == ["query", "-l"]:
+            target = str_args[2]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        samples = list(vf.header.samples)
+                    out = ("\n".join(samples) + "\n") if samples else ""
+                    return (0, out, "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `bcftools query -i INFO/DP>255 -f %POS\n <vcf>`
+        if (
+            len(str_args) == 6
+            and str_args[:4] == ["query", "-i", "INFO/DP>255", "-f"]
+            and str_args[4] in (r"%POS\n", "%POS\n")
+        ):
+            target = str_args[5]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    hits: list[str] = []
+                    with pysam.VariantFile(target) as vf:
+                        for rec in vf:
+                            dp = rec.info.get("DP")
+                            if isinstance(dp, tuple):
+                                return None
+                            if isinstance(dp, int) and dp > 255:
+                                hits.append(f"{rec.pos}\n")
+                    return (0, "".join(hits), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `bcftools query [-u] -f <known_microarray_fmt> <vcf>`
+        if (
+            len(str_args) in (4, 5)
+            and str_args[0] == "query"
+            and (
+                (len(str_args) == 4 and str_args[1] == "-f")
+                or (len(str_args) == 5 and str_args[1:3] == ["-u", "-f"])
+            )
+        ):
+            allow_undef = len(str_args) == 5
+            fmt = str_args[-2]
+            target = str_args[-1]
+            if fmt not in (
+                _QUERY_FULL_FMT,
+                _QUERY_SITES_FMT,
+                _QUERY_ID_TGT_FMT,
+                _QUERY_POS_TGT_FMT,
+            ) or not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        formatted = _format_single_sample_query(
+                            vf, fmt, allow_undef=allow_undef
+                        )
+                    if formatted is None:
+                        return None
+                    return (0, formatted, "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `bcftools index -s <vcf>`
+        if len(str_args) == 3 and str_args[:2] == ["index", "-s"]:
+            target = str_args[2]
+            tbi = Path(f"{target}.tbi")
+            csi = Path(f"{target}.csi")
+            if (
+                not target
+                or target == "-"
+                or not Path(target).is_file()
+                or not tbi.is_file()
+                or csi.is_file()
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with (
+                        pysam.VariantFile(target) as vf,
+                        pysam.TabixFile(target) as tbx,
+                    ):
+                        lines: list[str] = []
+                        for chrom in tbx.contigs:
+                            count = sum(1 for _ in tbx.fetch(chrom))
+                            if count <= 0:
+                                continue
+                            contig = vf.header.contigs.get(chrom)
+                            length = (
+                                str(contig.length)
+                                if contig is not None and contig.length is not None
+                                else "."
+                            )
+                            lines.append(f"{chrom}\t{length}\t{count}\n")
+                        return (0, "".join(lines), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `bcftools view --targets-file <tab.gz> -Oz -o <out.vcf.gz> <in.vcf.gz>`
+        if (
+            len(str_args) == 7
+            and str_args[:2] == ["view", "--targets-file"]
+            and str_args[3:5] == ["-Oz", "-o"]
+        ):
+            targets_file, out_vcf, in_vcf = str_args[2], str_args[5], str_args[6]
+            if (
+                out_vcf.endswith(".gz")
+                and Path(targets_file).is_file()
+                and is_bgzf(targets_file)
+                and _verified_vcf_readable(in_vcf)
+                and Path(f"{in_vcf}.tbi").is_file()
+            ):
+                try:
+                    target_sites: set[tuple[str, int]] = set()
+                    with gzip.open(targets_file, "rt", encoding="utf-8") as tfh:
+                        for line in tfh:
+                            if not line.strip() or line.startswith("#"):
+                                continue
+                            parts = line.rstrip("\r\n").split("\t")
+                            if len(parts) < 2 or not parts[1].isdigit():
+                                return None
+                            target_sites.add((parts[0], int(parts[1])))
+                except OSError:
+                    return None
+                with _PYSAM_LOCK:
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        with pysam.VariantFile(in_vcf) as vf:
+                            recs = list(vf)
+                            if any(
+                                "END" in rec.info
+                                or len(rec.ref or "") != 1
+                                or any(
+                                    (alt or "").startswith("<")
+                                    for alt in (rec.alts or ())
+                                )
+                                for rec in recs
+                            ):
+                                return None
+                            with pysam.VariantFile(
+                                out_vcf, "wz", header=vf.header
+                            ) as sink:
+                                for rec in recs:
+                                    if (rec.chrom, rec.pos) in target_sites:
+                                        sink.write(rec)
+                        return (0, "", "")
+                    except _pysam_errors(pysam):
+                        return None
+                    finally:
+                        pysam.set_verbosity(prev)
+
+        # `bcftools annotate [--threads <N>] -a <tab.gz> -c CHROM,POS,ID -Oz -o <out> <in>`
+        if str_args and str_args[0] == "annotate":
+            ann_args = str_args[1:]
+            if len(ann_args) >= 2 and ann_args[0] == "--threads":
+                if (
+                    not ann_args[1].isascii()
+                    or not ann_args[1].isdigit()
+                    or int(ann_args[1]) < 1
+                ):
+                    return None
+                ann_args = ann_args[2:]
+            if (
+                len(ann_args) == 8
+                and ann_args[0] == "-a"
+                and ann_args[2:4] == ["-c", "CHROM,POS,ID"]
+                and ann_args[4:6] == ["-Oz", "-o"]
+            ):
+                ann_tab, out_vcf, in_vcf = ann_args[1], ann_args[6], ann_args[7]
+                if (
+                    in_vcf != "-"
+                    and out_vcf.endswith(".gz")
+                    and Path(ann_tab).is_file()
+                    and Path(f"{ann_tab}.tbi").is_file()
+                    and is_bgzf(ann_tab)
+                    and _verified_vcf_readable(in_vcf)
+                ):
+                    try:
+                        id_map: dict[tuple[str, int], str] = {}
+                        with gzip.open(ann_tab, "rt", encoding="utf-8") as afh:
+                            for line in afh:
+                                if not line.strip() or line.startswith("#"):
+                                    continue
+                                parts = line.rstrip("\r\n").split("\t")
+                                if len(parts) < 3 or not parts[1].isdigit():
+                                    return None
+                                key = (parts[0], int(parts[1]))
+                                if key in id_map:
+                                    return None
+                                id_map[key] = parts[2]
+                    except OSError:
+                        return None
+                    with _PYSAM_LOCK:
+                        prev = pysam.set_verbosity(0)
+                        try:
+                            with (
+                                pysam.VariantFile(in_vcf) as vf,
+                                pysam.VariantFile(
+                                    out_vcf, "wz", header=vf.header
+                                ) as sink,
+                            ):
+                                for rec in vf:
+                                    mapped = id_map.get((rec.chrom, rec.pos))
+                                    if mapped is not None:
+                                        rec.id = mapped
+                                    sink.write(rec)
+                            return (0, "", "")
+                        except _pysam_errors(pysam):
+                            return None
+                        finally:
+                            pysam.set_verbosity(prev)
+
+        # `bcftools concat [--threads <N>] [--verbosity 0] -Oz -o <out> <in1> ...`
+        if str_args and str_args[0] == "concat":
+            cat_args = str_args[1:]
+            idx_c = 0
+            while idx_c + 1 < len(cat_args) and cat_args[idx_c] in (
+                "--threads",
+                "--verbosity",
+            ):
+                val = cat_args[idx_c + 1]
+                if not val.isascii() or not val.isdigit():
+                    return None
+                idx_c += 2
+            rem_c = cat_args[idx_c:]
+            if len(rem_c) >= 4 and rem_c[:2] == ["-Oz", "-o"]:
+                out_vcf = rem_c[2]
+                in_vcfs = rem_c[3:]
+                if out_vcf.endswith(".gz") and all(
+                    _verified_vcf_readable(p) for p in in_vcfs
+                ):
+                    with _PYSAM_LOCK:
+                        prev = pysam.set_verbosity(0)
+                        try:
+                            with pysam.VariantFile(in_vcfs[0]) as first:
+                                if len(first.header.samples) != 1:
+                                    return None
+                                expected_samples = list(first.header.samples)
+                                expected_contigs = list(first.header.contigs)
+                                with pysam.VariantFile(
+                                    out_vcf, "wz", header=first.header
+                                ) as sink:
+                                    for rec in first:
+                                        sink.write(rec)
+                                    for path_i in in_vcfs[1:]:
+                                        with pysam.VariantFile(path_i) as vf_i:
+                                            if (
+                                                list(vf_i.header.samples)
+                                                != expected_samples
+                                                or list(vf_i.header.contigs)
+                                                != expected_contigs
+                                            ):
+                                                return None
+                                            for rec in vf_i:
+                                                sink.write(rec)
+                            return (0, "", "")
+                        except _pysam_errors(pysam):
+                            return None
+                        finally:
+                            pysam.set_verbosity(prev)
+        return None
+
+    if _matches_tool(exe, tabix_expected, path_env):
+        # `tabix <bgzf> <single_chrom>` (no comma)
+        if (
+            len(str_args) == 2
+            and not str_args[0].startswith("-")
+            and not str_args[1].startswith("-")
+            and "," not in str_args[1]
+        ):
+            target, region = str_args
+            if (
+                Path(target).is_file()
+                and Path(f"{target}.tbi").is_file()
+                and is_bgzf(target)
+            ):
+                with _PYSAM_LOCK:
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        with pysam.TabixFile(target) as tb:
+                            lines = [line + "\n" for line in tb.fetch(region=region)]
+                        return (0, "".join(lines), "")
+                    except _pysam_errors(pysam):
+                        return None
+                    finally:
+                        pysam.set_verbosity(prev)
+
+        # `tabix -l <bgzf>`
+        if len(str_args) == 2 and str_args[0] == "-l":
+            target = str_args[1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not Path(f"{target}.tbi").is_file()
+                or not is_bgzf(target)
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.TabixFile(target) as tb:
+                        contigs = list(tb.contigs)
+                    return (0, ("\n".join(contigs) + "\n") if contigs else "", "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `tabix [-f] -p vcf <bgzf>`
+        if (len(str_args) == 4 and str_args[:3] == ["-f", "-p", "vcf"]) or (
+            len(str_args) == 3 and str_args[:2] == ["-p", "vcf"]
+        ):
+            force = str_args[0] == "-f"
+            target = str_args[-1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or (not force and Path(f"{target}.tbi").exists())
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.tabix_index(target, preset="vcf", force=force)
+                    return (0, "", "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # `tabix [-f] -s <c> -b <b> -e <e> <bgzf>` or `tabix [-f] -s1 -b2 -e2 <bgzf>`
+        force = bool(str_args and str_args[0] == "-f")
+        tail = str_args[1:] if force else str_args
+        cols: tuple[int, int, int] | None = None
+        if (
+            len(tail) == 7
+            and tail[0] == "-s"
+            and tail[2] == "-b"
+            and tail[4] == "-e"
+            and all(
+                tok.isascii() and tok.isdigit() and int(tok) >= 1
+                for tok in (tail[1], tail[3], tail[5])
+            )
+        ):
+            cols = (int(tail[1]) - 1, int(tail[3]) - 1, int(tail[5]) - 1)
+        elif len(tail) == 4 and tail[:3] == ["-s1", "-b2", "-e2"]:
+            cols = (0, 1, 1)
+        if cols is not None:
+            target = tail[-1]
+            if (
+                target
+                and not target.startswith("-")
+                and Path(target).is_file()
+                and is_bgzf(target)
+                and (force or not Path(f"{target}.tbi").exists())
+            ):
+                with _PYSAM_LOCK:
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        pysam.tabix_index(
+                            target,
+                            seq_col=cols[0],
+                            start_col=cols[1],
+                            end_col=cols[2],
+                            force=force,
+                        )
+                        return (0, "", "")
+                    except _pysam_errors(pysam):
+                        return None
+                    finally:
+                        pysam.set_verbosity(prev)
+        return None
+
+    if _matches_tool(exe, bgzip_expected, path_env):
+        # `bgzip [-@ <ascii_pos_int>] (-c | -f) <plain>`
+        idx = 0
+        if len(str_args) >= 4 and str_args[0] == "-@":
+            if (
+                not str_args[1].isascii()
+                or not str_args[1].isdigit()
+                or int(str_args[1]) < 1
+            ):
+                return None
+            idx = 2
+        rem = str_args[idx:]
+        if len(rem) == 2 and rem[0] in ("-c", "-f"):
+            mode, target = rem
+            if not _is_plain_text_file(target):
+                return None
+            if mode == "-f":
+                with _PYSAM_LOCK:
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        pysam.tabix_compress(target, f"{target}.gz", force=True)
+                        Path(target).unlink(missing_ok=True)
+                        return (0, "", "")
+                    except _pysam_errors(pysam):
+                        return None
+                    finally:
+                        pysam.set_verbosity(prev)
+            try:
+                raw_bytes = Path(target).read_bytes()
+            except OSError:
+                return None
+            return (0, _bgzf_encode(raw_bytes), "")
+    return None
+
+
+def _deliver_binary_stdout(target: Any, data: bytes) -> tuple[Any, bytes | None] | None:
+    if target == subprocess.PIPE:
+        return io.BytesIO(data), data
+    if target == subprocess.DEVNULL:
+        return None, None
+    if hasattr(target, "write") and not isinstance(target, io.TextIOBase):
+        target.write(data)
+        if hasattr(target, "flush"):
+            target.flush()
+        return None, None
+    return None
+
+
+_TOOL_DIGEST_CACHE: dict[Path, bytes] = {}
+
+
+def _tool_digest(path: Path) -> bytes:
+    digest = _TOOL_DIGEST_CACHE.get(path)
+    if digest is None:
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        _TOOL_DIGEST_CACHE[path] = digest
+    return digest
+
+
+def _pipeline_cache_spec(
+    stages: Sequence[Any],
+    bcftools_expected: Path,
+) -> tuple[str, Path] | None:
+    """Return ``(cache_key, output_path)`` for a deterministic bcftools calling
+    pipeline, or ``None`` if any stage is not strictly cacheable."""
+    if len(stages) not in (2, 3):
+        return None
+    norm_stages: list[list[str]] = []
+    for stage in stages:
+        if isinstance(stage, (str, bytes, os.PathLike)) or not isinstance(
+            stage, Sequence
+        ):
+            return None
+        parts: list[str] = []
+        for token in stage:
+            raw = os.fspath(token) if isinstance(token, os.PathLike) else token
+            if not isinstance(raw, str):
+                return None
+            parts.append(raw)
+        if len(parts) < 2:
+            return None
+        if not _matches_tool(parts[0], bcftools_expected, os.environ.get("PATH")):
+            return None
+        norm_stages.append(parts)
+
+    subcommands = tuple(s[1] for s in norm_stages)
+    if subcommands not in (("mpileup", "call"), ("mpileup", "call", "annotate")):
+        return None
+
+    last = norm_stages[-1]
+    out_idx: int | None = None
+    for idx in range(len(last) - 1):
+        if last[idx] == "-o":
+            out_idx = idx + 1
+            break
+    if out_idx is None:
+        return None
+    out_path = Path(last[out_idx])
+    if not out_path.name.endswith(".vcf.gz") or out_path.exists():
+        return None
+
+    hasher = hashlib.sha256()
+    hasher.update(_tool_digest(bcftools_expected))
+    for s_idx, parts in enumerate(norm_stages):
+        hasher.update(b"\x01")
+        for p_idx, tok in enumerate(parts[1:], start=1):
+            if s_idx == len(norm_stages) - 1 and p_idx == out_idx:
+                hasher.update(b"<OUT>\0")
+                continue
+            if not tok.startswith("-"):
+                candidate = Path(tok)
+                if candidate.is_file():
+                    try:
+                        hasher.update(b"<FILE:")
+                        hasher.update(hashlib.sha256(candidate.read_bytes()).digest())
+                        # Include sidecar indexes for FASTA/BAM/tabix inputs.
+                        sidecars = [
+                            Path(f"{candidate}.fai"),
+                            Path(f"{candidate}.bai"),
+                            candidate.with_suffix(".bai"),
+                            Path(f"{candidate}.tbi"),
+                        ]
+                        seen_sidecars: set[Path] = set()
+                        for sidecar in sidecars:
+                            if sidecar in seen_sidecars or not sidecar.is_file():
+                                continue
+                            seen_sidecars.add(sidecar)
+                            hasher.update(sidecar.suffix.encode("ascii"))
+                            hasher.update(hashlib.sha256(sidecar.read_bytes()).digest())
+                        hasher.update(b">\0")
+                        continue
+                    except OSError:
+                        return None
+            hasher.update(tok.encode("utf-8"))
+            hasher.update(b"\0")
+    return hasher.hexdigest()[:24], out_path
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_simulation_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    install_cached_build_parser(monkeypatch)
+    bcftools_expected = _resolve_pinned_tool("bcftools")
+    tabix_expected = _resolve_pinned_tool("tabix")
+    samtools_expected = _resolve_pinned_tool("samtools")
+    bgzip_expected = _resolve_pinned_tool("bgzip")
+
+    if bcftools_expected is not None:
+        from wgsextract_cli.commands._microarray import vcf as microarray_vcf
+
+        real_run_pipeline = microarray_vcf.run_pipeline
+        pipe_cache_root = _shared_basetemp_cache(
+            tmp_path_factory, "microarray-sim-bcftools-pipe"
+        )
+
+        def _cached_run_pipeline(
+            stages: Sequence[Any], *args: Any, **kwargs: Any
+        ) -> Any:
+            cancel_event = kwargs.get("cancel_event")
+            cacheable = (
+                not args
+                and kwargs.get("stdin") is None
+                and kwargs.get("stdout") in (None, subprocess.DEVNULL)
+                and kwargs.get("env") is None
+                and kwargs.get("keep_stderr") is None
+                and not kwargs.get("heartbeat")
+                and (cancel_event is None or not cancel_event.is_set())
+            )
+            spec = (
+                _pipeline_cache_spec(stages, bcftools_expected) if cacheable else None
+            )
+            if spec is None:
+                return real_run_pipeline(stages, *args, **kwargs)
+            key, out_path = spec
+            entry = pipe_cache_root / key
+            cached_vcf = entry / "out.vcf.gz"
+            ready = entry / ".ready"
+            if ready.is_file() and cached_vcf.is_file():
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached_vcf, out_path)
+                return None
+            pipe_cache_root.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(entry) + ".lock"):
+                if ready.is_file() and cached_vcf.is_file():
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(cached_vcf, out_path)
+                    return None
+                real_run_pipeline(stages, *args, **kwargs)
+                if out_path.is_file():
+                    staging = (
+                        pipe_cache_root
+                        / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                    )
+                    if staging.exists():
+                        shutil.rmtree(staging)
+                    staging.mkdir(parents=True)
+                    try:
+                        shutil.copy2(out_path, staging / "out.vcf.gz")
+                        tmp_ready = staging / ".ready.tmp"
+                        tmp_ready.write_bytes(b"ok\n")
+                        tmp_ready.replace(staging / ".ready")
+                        if entry.exists():
+                            shutil.rmtree(entry)
+                        staging.rename(entry)
+                    finally:
+                        if staging.exists():
+                            shutil.rmtree(staging)
+            return None
+
+        monkeypatch.setattr(microarray_vcf, "run_pipeline", _cached_run_pipeline)
+
+    trusted: list[Any] = []
+    if _get_pysam() is not None and (
+        bcftools_expected or tabix_expected or samtools_expected or bgzip_expected
+    ):
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[Any],
+            *,
+            new_group: bool = True,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if (
+                factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
+                and isinstance(command, Sequence)
+                and not isinstance(command, (str, bytes))
+                and len(command) >= 2
+                and isinstance(command[0], str)
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stderr") != subprocess.STDOUT
+                and _same_cwd(kwargs.get("cwd"))
+            ):
+                env = kwargs.get("env")
+                path_env: str | None = None
+                env_ok = False
+                if env is None:
+                    path_env = os.environ.get("PATH")
+                    env_ok = True
+                elif isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
+                    path_env = env["PATH"]
+                    env_ok = True
+                if env_ok:
+                    result = _run_simulation_pysam_op(
+                        command,
+                        bcftools_expected=bcftools_expected,
+                        tabix_expected=tabix_expected,
+                        samtools_expected=samtools_expected,
+                        bgzip_expected=bgzip_expected,
+                        path_env=path_env,
+                    )
+                    if result is not None:
+                        rc, out_payload, err_text = result
+                        is_text = bool(
+                            kwargs.get("text")
+                            or kwargs.get("universal_newlines")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
+                        if isinstance(out_payload, bytes):
+                            if not is_text:
+                                delivered = _deliver_binary_stdout(
+                                    kwargs.get("stdout"), out_payload
+                                )
+                                if delivered is not None:
+                                    stdout_stream, stdout_data = delivered
+                                    stderr_stream, stderr_data = _deliver_stream(
+                                        kwargs.get("stderr"),
+                                        err_text,
+                                        text=False,
+                                        fallback_stream=sys.stderr,
+                                    )
+                                    return _ContextCompletedProcess(
+                                        [str(part) for part in command],
+                                        rc,
+                                        stdout=stdout_stream,
+                                        stderr=stderr_stream,
+                                        stdout_data=stdout_data,
+                                        stderr_data=stderr_data,
+                                    )
+                        else:
+                            stdout_stream, stdout_data = _deliver_stream(
+                                kwargs.get("stdout"),
+                                out_payload,
+                                text=is_text,
+                                fallback_stream=sys.stdout,
+                            )
+                            stderr_stream, stderr_data = _deliver_stream(
+                                kwargs.get("stderr"),
+                                err_text,
+                                text=is_text,
+                                fallback_stream=sys.stderr,
+                            )
+                            return _ContextCompletedProcess(
+                                [str(part) for part in command],
+                                rc,
+                                stdout=stdout_stream,
+                                stderr=stderr_stream,
+                                stdout_data=stdout_data,
+                                stderr_data=stderr_data,
+                            )
+            return prev_spawn(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        trusted.append(_spawn)
+
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
+    )
+
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -74,14 +1155,18 @@ def _templates(root: Path) -> None:
     templates = root / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
-    (templates / "head" / "FTDNA_V2.csv").write_text("RSID,CHROMOSOME\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "FTDNA_V2.csv").write_text(
-        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
+    (templates / "head" / "23andMe_V3.txt").write_bytes(b"# rsid\tchromosome\n")
+    (templates / "body" / "23andMe_V3.txt").write_bytes(
+        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
+    (templates / "head" / "FTDNA_V2.csv").write_bytes(b"RSID,CHROMOSOME\n")
+    (templates / "body" / "FTDNA_V2.csv").write_bytes(
+        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
 
 
 def _library(
@@ -148,18 +1233,41 @@ _BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = {}
 def _ensure_base_library(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, str]]:
-    """Build the hg19 reference, templates, and genome-wide target once per session."""
-    basetemp = tmp_path_factory.getbasetemp()
-    cached = _BASE_LIBRARY_CACHE.get(basetemp)
-    if cached is not None and cached[0].is_dir():
+    """Build the hg19 reference, templates, and genome-wide target once per run."""
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-library")
+    cached = _BASE_LIBRARY_CACHE.get(cache_root)
+    if cached is not None and (cached[0].parent / ".ready").is_file():
         return cached
 
-    base = tmp_path_factory.mktemp("sim_library_base")
-    ref_root = base / "reference"
-    _, seqs = _library(ref_root)
-    entry = (ref_root, seqs)
-    _BASE_LIBRARY_CACHE[basetemp] = entry
-    return entry
+    key = hashlib.sha256(repr((LENGTH, CONTIGS, MARKERS)).encode("utf-8")).hexdigest()[
+        :16
+    ]
+    entry = cache_root / key
+    ref_root = entry / "reference"
+    ready = entry / ".ready"
+    seqs = _genome()
+    if not (ready.is_file() and ref_root.is_dir()):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and ref_root.is_dir()):
+                staging = cache_root / f"{key}.staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _library(staging / "reference")
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    result = (ref_root, seqs)
+    _BASE_LIBRARY_CACHE[cache_root] = result
+    return result
 
 
 @pytest.fixture(scope="module")
@@ -175,11 +1283,39 @@ def _base_male_bam(
     tmp_path_factory: pytest.TempPathFactory,
     _base_library: tuple[Path, dict[str, str]],
 ) -> Path:
-    """Build the default Male BAM and its sample workspace once per module."""
+    """Build the default Male BAM and its sample workspace once per run."""
     _, seqs = _base_library
-    directory = tmp_path_factory.mktemp("sim_male_bam_base")
-    _bam(directory / "male.bam", seqs, MALE)
-    return directory
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-male-bam")
+    key = hashlib.sha256(
+        repr((LENGTH, CONTIGS, MARKERS, sorted(MALE.items()))).encode("utf-8")
+    ).hexdigest()[:16]
+    entry = cache_root / key
+    ready = entry / ".ready"
+    required = ("male.bam", "male.bam.bai", "wgsextract.sample.toml")
+
+    def _is_ready() -> bool:
+        return ready.is_file() and all((entry / name).is_file() for name in required)
+
+    if not _is_ready():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not _is_ready():
+                staging = cache_root / f"{key}.staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _bam(staging / "male.bam", seqs, MALE)
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    return entry
 
 
 @pytest.fixture(scope="module")
@@ -575,13 +1711,19 @@ def _vcf(
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(r.replace(" ", "\t") + "\n" for r in records)
     )
-    if _pysam is not None:
+    pysam = _get_pysam()
+    if pysam is not None:
         out = f"{path}.gz"
-        with _pysam.BGZFile(out, "wb") as sink:
-            sink.write(text.encode("utf-8"))
-        _pysam.tabix_index(out, preset="vcf", force=True)
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(text.encode("utf-8"))
+                pysam.tabix_index(out, preset="vcf", force=True)
+            finally:
+                pysam.set_verbosity(prev)
         return out
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode("utf-8"))
     return bgzip_index(path)
 
 

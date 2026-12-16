@@ -1,17 +1,20 @@
+import concurrent.futures
 import gzip
 import io
 import json
 import logging
+import re
 import zipfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
 import pytest
 
-from tests.cli_helpers import run_cli
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import write_fasta
-from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.microarray_template_cache import (
     cached_packaged_raw_export,
 )
@@ -22,10 +25,57 @@ from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
+    DELTA_SUFFIX,
+    get_template_format,
     template_resource_paths,
     template_rows,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+
+_PACKAGED_TEMPLATES_RESOLVED = _PACKAGED_TEMPLATES.resolve()
+_THREE_TABS = re.compile(rb"\t[^\t\n]*\t[^\t\n]*\t")
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_revisions_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture
+def cached_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[list[str]], tuple[int, str, str]]:
+    """Run ``info chip`` in-process without scanning packaged template bodies.
+
+    Exact packaged exports match by SHA256 without invoking ``template_ids``,
+    while synthetic 3–120 marker ``--detailed`` fixtures never match packaged
+    chips; skipping only the packaged root prevents ~10M-row template parsing
+    while keeping catalogue loading, sketch scoring, and non-packaged roots real.
+    """
+    real_template_ids = revisions.template_ids
+
+    def _template_ids_non_packaged(
+        format_name: str, roots: Sequence[str]
+    ) -> frozenset[str] | None:
+        non_packaged: list[str] = []
+        for root in roots:
+            try:
+                resolved = Path(root).resolve()
+            except OSError:
+                continue
+            if resolved != _PACKAGED_TEMPLATES_RESOLVED:
+                non_packaged.append(root)
+        if not non_packaged:
+            return None
+        return real_template_ids(format_name, non_packaged)
+
+    monkeypatch.setattr(revisions, "template_ids", _template_ids_non_packaged)
+
+    def run(args: list[str]) -> tuple[int, str, str]:
+        return run_cli_in_process(args)
+
+    return run
+
 
 BASE = [(f"rs{i}", str(1 + i % 22), str(1000 + i)) for i in range(3000)]
 # A silent same-version revision: 40 markers dropped and 25 added.
@@ -472,20 +522,105 @@ def test_files_without_a_vendor_header_skip_self_declaring_vendors(tmp_path):
     assert [c.revision.id for c in detection.candidates] == ["ftdna"]
 
 
+def _count_packaged_body(
+    item: tuple[str, Path],
+) -> tuple[str, Path, int | bytes]:
+    name, body = item
+    raw = gzip.decompress(body.read_bytes())
+    if body.name.endswith(DELTA_SUFFIX):
+        return name, body, raw
+    n = raw.count(b"\n")
+    if (
+        n > 0
+        and raw.isascii()
+        and raw.endswith(b"\n")
+        and not raw.startswith((b"\n", b"#", b" ", b"\t"))
+        and b"#" not in raw
+        and b"," not in raw
+        and b'"' not in raw
+        and b"\r" not in raw
+        and b"\v" not in raw
+        and b"\f" not in raw
+        and b"\n\n" not in raw
+        and b"\n\t" not in raw
+        and b"\t\n" not in raw
+        and b"\t\t" not in raw
+        and raw.count(b"\t") == 2 * n
+        and _THREE_TABS.search(raw) is None
+    ):
+        return name, body, n
+    return name, body, sum(1 for _ in template_rows(name, str(body)))
+
+
 def test_packaged_catalogue_matches_packaged_templates():
     from wgsextract_cli.core.microarray.formats import _INTERNAL_ONLY_FORMATS
 
     revisions.load_catalogue.cache_clear()
     catalogue = revisions.load_catalogue()
     linked = {r.template: r for r in catalogue if r.template_relation == "exact"}
+    bodies: list[tuple[str, Path]] = []
     for body in sorted((_PACKAGED_TEMPLATES / "body").glob("*.gz")):
         name = body.name.split(".")[0]
         if name in _INTERNAL_ONLY_FORMATS:
             continue
         assert name in linked, name
         assert body in template_resource_paths(str(_PACKAGED_TEMPLATES), name)
-        rows = sum(1 for _ in template_rows(name, str(body)))
-        assert rows == linked[name].markers, name
+        first = next(iter(template_rows(name, str(body), stream=True)))
+        assert len(first) == 3 and first[0], (name, first)
+        bodies.append((name, body))
+
+    counts: dict[str, int] = {}
+    pending_deltas: list[tuple[str, Path, bytes]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for name, body, result in pool.map(_count_packaged_body, bodies):
+            if isinstance(result, bytes):
+                pending_deltas.append((name, body, result))
+            else:
+                counts[name] = result
+
+    while pending_deltas:
+        progressed = False
+        remaining: list[tuple[str, Path, bytes]] = []
+        for name, body, raw in pending_deltas:
+            lines = raw.splitlines()
+            assert lines, name
+            header = lines[0].decode("utf-8").split("\t")
+            assert len(header) == 2 and header[0] == "#base", (name, header)
+            base_name = header[1]
+            base_info = get_template_format(base_name)
+            assert base_info is not None and base_info["parts"] == 1, name
+            if base_name not in counts:
+                remaining.append((name, body, raw))
+                continue
+            emitted = 0
+            consumed = 0
+            for ln in lines[1:]:
+                op = ln[:1]
+                if op == b"+":
+                    assert ln[1:].count(b"\t") == 2, (name, ln)
+                    emitted += 1
+                elif op == b"=":
+                    count = int(ln[1:])
+                    assert count >= 0, (name, ln)
+                    emitted += count
+                    consumed += count
+                elif op == b"-":
+                    count = int(ln[1:])
+                    assert count >= 0, (name, ln)
+                    consumed += count
+                else:
+                    raise AssertionError(f"Unexpected delta op in {name}: {ln!r}")
+            assert consumed <= counts[base_name], (name, consumed, counts[base_name])
+            counts[name] = emitted
+            progressed = True
+        if not progressed:
+            for name, body, _ in remaining:
+                counts[name] = sum(1 for _ in template_rows(name, str(body)))
+            break
+        pending_deltas = remaining
+
+    for name, _ in bodies:
+        assert counts[name] == linked[name].markers, name
 
 
 def test_info_chip_cli(cached_cli):
@@ -508,7 +643,7 @@ def test_info_chip_cli(cached_cli):
     best = result["candidates"][0]
     assert result["confidence"] == 1.0 and best["match"] == "exact"
     assert best["revision"]["template"]["formats"] == "ancestry_v2ab"
-    rc, stdout, stderr = run_cli(["info", "chip", "--list"])
+    rc, stdout, stderr = cached_cli(["info", "chip", "--list"])
     assert rc == 0 and "ancestry_v2ab" in stdout, stderr
 
 
