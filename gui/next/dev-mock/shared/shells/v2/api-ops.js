@@ -89,7 +89,6 @@
     "workflow/run": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
     "workflow/batch": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],
     "qc/multiqc": ["job", "MultiQC", 2, "Combine existing quality reports"],
-    "qc/multiqc-metrics": ["job", "Export MultiQC metrics", 0.2, "Export custom-content files"],
     "vcf/filter": ["job", "Filter variants", 2, "Keep matching variants in a new VCF"],
     "annotate/custom": ["job", "Copy annotations", 3, "Copy columns from a local source"],
     "annotate/chain": ["job", "Annotation chain", 20, "Apply installed annotation steps"],
@@ -250,8 +249,11 @@
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
     if (op === "workflow/batch") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];
-    if (op === "qc/multiqc") return [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
-    if (op === "qc/multiqc-metrics") return [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }];
+    if (op === "qc/multiqc") {
+      return p.metrics_only
+        ? [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }]
+        : [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
+    }
     if (op === "health/panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
     if (op === "reads/subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";

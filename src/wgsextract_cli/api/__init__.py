@@ -137,7 +137,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "MicroarrayMergeParams": ("._specs.microarray", "MicroarrayMergeParams"),
     "MicroarrayParams": ("._specs.microarray", "MicroarrayParams"),
     "MissingDependencyError": ("wgsextract_cli.core.utils", "MissingDependencyError"),
-    "MultiqcMetricsParams": ("._specs.qc", "MultiqcMetricsParams"),
     "MultiqcParams": ("._specs.qc", "MultiqcParams"),
     "MyGenomesAddParams": ("._specs.mygenomes", "MyGenomesAddParams"),
     "MyGenomesImportParams": ("._specs.mygenomes", "MyGenomesImportParams"),

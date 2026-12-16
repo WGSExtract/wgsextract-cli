@@ -296,7 +296,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.combined-quality-report");
     },
-    ops: ["qc/multiqc", "qc/multiqc-metrics"],
+    ops: ["qc/multiqc"],
   },
   {
     slug: "panel-audit",

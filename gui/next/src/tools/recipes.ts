@@ -199,6 +199,7 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
     if (selector === "indel") return { variants: selector };
   }
   if (op === "qc/vcf" && (selector === "variantqc" || selector === "granite")) return { engine: selector };
+  if (op === "qc/multiqc" && selector === "metrics") return { metrics_only: true };
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };

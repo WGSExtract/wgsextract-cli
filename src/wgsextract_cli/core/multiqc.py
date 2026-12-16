@@ -41,7 +41,7 @@ _SCHEMA_PROBE = re.compile(rb'"schema"\s*:\s*"wgsextract\.result/1"')
 _SAMPLE_ROLES = ("input", "vcf_input", "fastq_r1")
 _GVCF_SUFFIXES = (".g", ".gvcf")
 # These commands' manifests describe reports, not samples.
-_OWN_COMMANDS = {"qc multiqc", "qc multiqc-metrics"}
+_OWN_COMMANDS = {"qc multiqc"}
 
 Scalar = str | int | float | bool | None
 

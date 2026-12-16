@@ -260,7 +260,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
         "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),
-        "qc multiqc-metrics": _n(SECONDS, scale=""),
         "qc vcf": _n(
             MINUTES,
             "bcftools",

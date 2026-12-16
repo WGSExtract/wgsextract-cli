@@ -1303,6 +1303,8 @@
 "next.data.field.methylation-build-help" = "Le build de l’entrée et du FASTA de référence."  # i18n-source-hash:b0a5f0c8
 "next.data.field.methylation-regions-input-help" = "Choisissez un fichier bedMethyl CpG trié à brins combinés, ou un BAM/CRAM indexé avec étiquettes HP et la séparation par haplotype activée."  # i18n-source-hash:8a9ff89c
 "next.data.field.methylation-regions-ref-help" = "Choisissez la FASTA locale indexée utilisée pour aligner les lectures ou générer le fichier bedMethyl."  # i18n-source-hash:5461747a
+"next.data.field.metrics-only" = "Fichiers de métriques uniquement"  # i18n-source-hash:8d8fc7b8
+"next.data.field.metrics-only-help" = "Écrire uniquement les fichiers de contenu MultiQC à partir des manifestes de résultats ; MultiQC n’a pas besoin d’être installé."  # i18n-source-hash:5b7d38ab
 "next.data.field.microarray-formats-help" = "Choisir les formats de puce à ADN à générer."  # i18n-source-hash:7c34b226
 "next.data.field.microarray-min-gq-help" = "Laisser vides les génotypes peu fiables. Un marqueur sans qualité de génotype est aussi laissé vide. 0 désactive ce filtre."  # i18n-source-hash:54d52cd8
 "next.data.field.microarray-ploidy-file-help" = "Utilisé lors de l’appel depuis un BAM ou un CRAM. Les builds autres que GRCh37 et GRCh38 en ont besoin, sauf CHM13, qui utilise le sien et n’en accepte pas."  # i18n-source-hash:91b229d1
@@ -1601,7 +1603,6 @@
 "next.data.recipe.choose-a-pod5-file-or-a" = "Choisissez un fichier POD5 ou un dossier de fichiers POD5."  # i18n-source-hash:271f1c8f
 "next.data.recipe.choose-a-raw-genotype-file-in" = "Choisissez un fichier de génotype brut au format texte simple, gzip ou ZIP."  # i18n-source-hash:b51109af
 "next.data.recipe.choose-a-report-or-result-manifest" = "Choisissez un rapport ou un manifeste de résultats, ou un dossier pour les rechercher."  # i18n-source-hash:64eb9c2a
-"next.data.recipe.choose-a-result-manifest-or-a" = "Choisissez un manifeste de résultat, ou un dossier pour rechercher des manifestes."  # i18n-source-hash:d3a6c582
 "next.data.recipe.choose-a-scoring-tsv-or-tsv" = "Choisissez un score TSV ou TSV.gz pour la construction sélectionnée au lieu d'un score de catalogue."  # i18n-source-hash:40f88262
 "next.data.recipe.choose-a-separate-output-file-or" = "Choisissez un fichier de sortie séparé, ou laissez-le vide pour utiliser le nom habituel."  # i18n-source-hash:df11348f
 "next.data.recipe.choose-a-t1k-allele-index-or" = "Choisissez un index des allèles T1K ou laissez-le vide pour utiliser la bibliothèque de référence."  # i18n-source-hash:7bf28513
@@ -1960,7 +1961,6 @@
 "next.data.recipe.research-classifications" = "Classifications de la recherche"  # i18n-source-hash:e51b38ef
 "next.data.recipe.resources" = "Ressources"  # i18n-source-hash:87df60de
 "next.data.recipe.restrict-reads-to-bundled-y-marker" = "Limiter les lectures aux régions de marqueurs Y intégrées"  # i18n-source-hash:fd2363f8
-"next.data.recipe.result-manifest-or-folder" = "manifeste ou dossier de résultat"  # i18n-source-hash:a185028c
 "next.data.recipe.revel" = "REVEL"  # i18n-ignore
 "next.data.recipe.run-annotations-in-order-on-one" = "Exécutez les annotations dans l'ordre d'un VCF, en transportant des colonnes ajoutées d'une étape à l'autre."  # i18n-source-hash:74b7524c
 "next.data.recipe.run-chain" = "Lancer la chaîne"  # i18n-source-hash:d588b2ed
@@ -2264,9 +2264,6 @@
 "next.data.run.qc-fastqc.action" = "Exécuter FastQC"  # i18n-source-hash:14591e6b
 "next.data.run.qc-fastqc.lesson" = "Les drapeaux FastQC doivent être inspectés; un avertissement n'est pas automatiquement une défaillance de séquençage."  # i18n-source-hash:76ed2dd7
 "next.data.run.qc-fastqc.output" = "Rapport sur la qualité de lecture"  # i18n-source-hash:102f8242
-"next.data.run.qc-multiqc-metrics.action" = "Résumer les paramètres de qualité"  # i18n-source-hash:1b11767c
-"next.data.run.qc-multiqc-metrics.lesson" = "Lire les mesures à partir des rapports existants; les outils manquants signifient des mesures manquantes, et non pas des vérifications."  # i18n-source-hash:4028834a
-"next.data.run.qc-multiqc-metrics.output" = "métriques combinées"  # i18n-source-hash:314ca3f2
 "next.data.run.qc-multiqc.action" = "Élaborer un rapport sur la qualité"  # i18n-source-hash:0e22b6ca
 "next.data.run.qc-multiqc.lesson" = "MultiQC résume les rapports d'outils existants. Il ne réexécute pas les vérifications sur les échantillons originaux."  # i18n-source-hash:696cce61
 "next.data.run.qc-multiqc.output" = "Rapport MultiQC HTML"  # i18n-source-hash:f004a5d3
@@ -5096,8 +5093,6 @@
 "next.tasks.microarray.about" = "Fichiers pour GEDmatch, MyHeritage, FamilyTreeDNA, 23andMe et d’autres sites."  # i18n-source-hash:30f83202
 "next.tasks.microarray.name" = "Fichiers microarray"  # i18n-source-hash:6eeac9bf
 "next.tasks.moreFor" = "Autres tâches pour %{name}"  # i18n-source-hash:03db43b6
-"next.tasks.multiqcMetrics.about" = "Exporter les métriques de qualité de MultiQC sous forme de tableau."  # i18n-source-hash:4a3624fc
-"next.tasks.multiqcMetrics.name" = "Métriques MultiQC"  # i18n-source-hash:a83bdb91
 "next.tasks.noMatch" = "Aucune tâche ne correspond à cette recherche."  # i18n-source-hash:4b8dc4d2
 "next.tasks.noPersonTasks" = "Aucune tâche ne correspond aux types de fichiers de cette personne."  # i18n-source-hash:a3f921f0
 "next.tasks.notFound" = "Tâche introuvable"  # i18n-source-hash:69113b77

@@ -390,9 +390,6 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "qc/multiqc": {
     input: ["next.data.recipe.report-manifest-or-folder", "next.data.recipe.choose-a-report-or-result-manifest"],
   },
-  "qc/multiqc-metrics": {
-    input: ["next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"],
-  },
   "raw/compare": {
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],

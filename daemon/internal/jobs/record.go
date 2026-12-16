@@ -1181,6 +1181,10 @@ func recipeSelector(op string, params map[string]any) string {
 		if engine == "variantqc" || engine == "granite" {
 			return engine
 		}
+	case "qc/multiqc":
+		if boolParam(params, "metrics_only") {
+			return "metrics"
+		}
 	case "reads/merge":
 		if boolParam(params, "merge_lanes") || boolParam(params, "merge_runs") || boolParam(params, "interleave") {
 			return "fastq"

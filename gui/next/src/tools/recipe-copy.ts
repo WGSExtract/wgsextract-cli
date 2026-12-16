@@ -147,6 +147,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.recipe.leave-low-confidence-genotypes-blank"],
   min_info: ["next.data.recipe.minimum-cohort-imputation-quality", "next.data.recipe.use-only-for-a-multi-sample"],
   min_match: ["next.data.recipe.minimum-matched-fraction", "next.data.recipe.enter-a-fraction-from-to-below"],
+  metrics_only: ["next.data.field.metrics-only", "next.data.field.metrics-only-help"],
   min_overlap: ["next.data.recipe.minimum-interval-overlap", "next.data.recipe.both-intervals-must-meet-this-overlap"],
   min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.recipe.require-at-least-this-many-supporting"],
   min_size_similarity: [

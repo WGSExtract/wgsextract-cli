@@ -115,6 +115,9 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
     ];
   }
+  if (op === "qc/multiqc") {
+    return drafts.metrics_only === true ? ["force"] : [];
+  }
   if (op === "vcf/compare") {
     const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
     return mode === "concordance" ? ["include", "exclude"] : ["emit_partition_vcfs", "emit_variants"];

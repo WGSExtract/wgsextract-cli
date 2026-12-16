@@ -79,7 +79,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-microarray.html`           | `microarray`                                                                                                                            | On server |
 | `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                                                            | On server |
 | `tool-mtdna.html`                | `consensus/mt`, `call/mt`, `reads/extract`                                                                                              | On server |
-| `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                                                      | On server |
+| `tool-multiqc.html`              | `qc/multiqc`                                                                                                                            | On server |
 | `tool-panel-audit.html`          | `health/panel/audit`                                                                                                                    | On server |
 | `tool-panel-bed.html`            | `health/panel/bed`                                                                                                                      | On server |
 | `tool-pet-align.html`            | `reads/align`                                                                                                                           | On server |

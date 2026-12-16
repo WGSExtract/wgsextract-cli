@@ -531,6 +531,6 @@ staging are shared in `commands/alignment/output.py`. Existing
 
 ## MultiQC
 
-`qc multiqc-metrics` turns a directory of manifests (and saved `--json`
+`qc multiqc --metrics-only` turns a directory of manifests (and saved `--json`
 output) into MultiQC custom-content tables, and `qc multiqc` includes them in
 its report. See [Working with professional pipelines](interop.md#multiqc).

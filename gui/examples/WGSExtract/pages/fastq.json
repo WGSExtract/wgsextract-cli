@@ -220,7 +220,8 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "qc",
-              "multiqc-metrics",
+              "multiqc",
+              "--metrics-only",
               "--input",
               "{{multiqc_directory}}"
             ],

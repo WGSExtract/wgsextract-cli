@@ -8,7 +8,6 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.qc import (
     FastpParams,
     FastqcParams,
-    MultiqcMetricsParams,
     MultiqcParams,
     QcContaminationParams,
     QcVcfParams,
@@ -22,9 +21,6 @@ cmd_contamination = command_handler(
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
 cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiqc")
-cmd_multiqc_metrics = command_handler(
-    "wgsextract_cli.commands.qc.commands", "cmd_multiqc_metrics"
-)
 cmd_vcf_qc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_vcf_qc")
 
 
@@ -41,13 +37,7 @@ def register(
             "multiqc",
             MultiqcParams,
             cmd_multiqc,
-            "Combine existing FastQC reports, bcftools stats and WGS Extract result manifests into one local HTML report.",
-        ),
-        (
-            "multiqc-metrics",
-            MultiqcMetricsParams,
-            cmd_multiqc_metrics,
-            "Write MultiQC custom-content files (wgsextract_*_mqc.json) from result manifests; MultiQC isn't needed.",
+            "Combine existing FastQC reports, bcftools stats and WGS Extract result manifests into one local HTML report, or write only custom-content files with --metrics-only.",
         ),
         ("vcf", QcVcfParams, cmd_vcf_qc, CLI_HELP["cmd_vcf-qc"]),
         (

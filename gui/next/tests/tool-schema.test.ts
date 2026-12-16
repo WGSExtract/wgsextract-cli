@@ -588,6 +588,10 @@ test("saved selectors seed modes without their own tool slug", () => {
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "metrics"), { metrics_only: true });
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "other"), {});
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: true }), ["force"]);
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: false }), []);
 });
 
 test("#2181: saved cat alignment preserves selector=cat for New run, and pet-align stays FASTQ-only", () => {

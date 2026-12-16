@@ -30,7 +30,6 @@ from ._shared import threads_param as threads_param
 from ._specs.qc import SVD_PANEL_SUFFIXES as SVD_PANEL_SUFFIXES
 from ._specs.qc import FastpParams as FastpParams
 from ._specs.qc import FastqcParams as FastqcParams
-from ._specs.qc import MultiqcMetricsParams as MultiqcMetricsParams
 from ._specs.qc import MultiqcParams as MultiqcParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
 from ._specs.qc import QcVcfParams as QcVcfParams
@@ -71,25 +70,12 @@ def multiqc(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the MultiQC report (output role ``multiqc_report``)."""
+    """Write the MultiQC report (output role ``multiqc_report``), or only the
+    custom-content files (``multiqc_custom_content``) when ``metrics_only`` is
+    set."""
     from wgsextract_cli.commands.qc.commands import run_multiqc
 
     return execute(params, run_multiqc, progress=progress, cancel=cancel, check=check)
-
-
-def multiqc_metrics(
-    params: MultiqcMetricsParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Write the custom-content files (output role ``multiqc_custom_content``)."""
-    from wgsextract_cli.commands.qc.commands import run_multiqc_metrics
-
-    return execute(
-        params, run_multiqc_metrics, progress=progress, cancel=cancel, check=check
-    )
 
 
 def vcf(
@@ -124,7 +110,6 @@ def contamination(
 __all__ = [
     "FastpParams",
     "FastqcParams",
-    "MultiqcMetricsParams",
     "MultiqcParams",
     "QcContaminationParams",
     "QcVcfParams",
@@ -132,6 +117,5 @@ __all__ = [
     "fastp",
     "fastqc",
     "multiqc",
-    "multiqc_metrics",
     "vcf",
 ]

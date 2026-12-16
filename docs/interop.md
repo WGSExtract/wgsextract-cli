@@ -148,11 +148,11 @@ manifests and hand them to any MultiQC run, such as sarek's own:
 ```bash
 wgsextract info --detailed --json --input sample.cram > runs/sample.info.json
 wgsextract lineage mt --input sample.cram --outdir runs
-wgsextract qc multiqc-metrics --input runs --outdir runs/multiqc
+wgsextract qc multiqc --metrics-only --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report
 ```
 
-`qc multiqc-metrics` reads every `*.manifest.json`, plus saved `--json` output,
+`qc multiqc --metrics-only` reads every `*.manifest.json`, plus saved `--json` output,
 under `--input`. `info` writes no manifest, so save its `--json`. It writes:
 
 | File | Content |

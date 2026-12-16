@@ -203,7 +203,6 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["annotate/custom", "copy-annotations"],
     ["annotate/chain", "annotation-chain"],
     ["health/panel/audit", "panel-audit"],
-    ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
   for (const [op, id] of advanced) {
     const tool = toolForOperation(op);
@@ -490,7 +489,7 @@ test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while kee
   for (const entry of catalog) {
     assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
   }
-  assert.equal(compactRecipes.size, 62);
+  assert.equal(compactRecipes.size, 61);
   assert.equal(compactRecipes.has("reads/sort"), true);
   assert.equal(compactRecipes.has("lineage/y"), true);
   assert.equal(compactRecipes.has("call/small"), false);

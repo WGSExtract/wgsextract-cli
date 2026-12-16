@@ -100,7 +100,7 @@ def _rewrite_name_field(
     return False
 
 
-def _renamed_arguments(command: str) -> Mapping[str, str]:
+def _renamed_arguments(command: str) -> Mapping[str, str | bool]:
     from .command_migration import RENAMED_COMMAND_ARGUMENTS
 
     return RENAMED_COMMAND_ARGUMENTS.get(command, {})
@@ -148,14 +148,15 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    return [
-        *new.split(),
-        *(
-            arg
-            for key, value in _renamed_arguments(old).items()
-            for arg in ("--" + key.replace("_", "-"), value)
-        ),
-    ]
+    args = new.split()
+    for key, value in _renamed_arguments(old).items():
+        flag = "--" + key.replace("_", "-")
+        if isinstance(value, bool):
+            if value:
+                args.append(flag)
+        else:
+            args.extend((flag, value))
+    return args
 
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:

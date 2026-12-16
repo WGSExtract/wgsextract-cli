@@ -8,9 +8,6 @@ from ..qc import (
     FastqcParams as FastqcParams,
 )
 from ..qc import (
-    MultiqcMetricsParams as MultiqcMetricsParams,
-)
-from ..qc import (
     MultiqcParams as MultiqcParams,
 )
 from ..qc import (

@@ -314,6 +314,11 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   }), [
     "qc", "multiqc", "--input", "directory with spaces", "--outdir", "new reports",
   ]);
+  assert.deepEqual(wgsCommand("fastq", "multiqc-metrics", {
+    multiqc_directory: "directory with spaces", out_dir: "new reports",
+  }), [
+    "qc", "multiqc", "--metrics-only", "--input", "directory with spaces", "--outdir", "new reports",
+  ]);
 });
 
 test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC only when asked", () => {

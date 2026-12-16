@@ -338,7 +338,7 @@ export const tasks: readonly TaskDefinition[] = [
         { tool: "coverage-sample" },
         { tool: "coverage" },
         { tool: "read-quality" },
-        { tool: "multiqc", ops: ["qc/multiqc"] },
+        { tool: "multiqc" },
         { tool: "contamination" },
         { tool: "vcf-quality" },
         { tool: "callability" },
@@ -646,18 +646,6 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.panelAudit.name",
     "next.tasks.panelAudit.about"
-  ),
-  task(
-    {
-      id: "multiqc-metrics",
-      group: "advanced",
-      kinds: [],
-      page: "tools",
-      parts: [{ tool: "multiqc", ops: ["qc/multiqc-metrics"] }],
-      aliases: "MultiQC metrics table",
-    },
-    "next.tasks.multiqcMetrics.name",
-    "next.tasks.multiqcMetrics.about"
   ),
   task(
     {
