@@ -8,7 +8,8 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
-  import { buildReference, toolFileHref } from "./model.ts";
+  import { toolTaskHref } from "../../tasks/routes.ts";
+  import { buildReference, fileHref } from "./model.ts";
   import { canCalculateCoverage } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
@@ -19,6 +20,8 @@
     person,
     select,
     installed = false,
+    showSource = true,
+    linkFile = false,
     calc,
     api,
     onSubmitted,
@@ -26,9 +29,11 @@
   }: {
     files: GenomeFile[];
     file: GenomeFile;
-    person: Person;
+    person?: Person;
     select: (id: string) => void;
     installed?: boolean;
+    showSource?: boolean;
+    linkFile?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
@@ -36,9 +41,9 @@
   } = $props();
   const { remote } = desktopLocation();
   const coverage = $derived(file.coverage);
-  const optionsHref = $derived(toolFileHref("coverage", person, [file]));
+  const optionsHref = $derived(toolTaskHref("coverage", { person, file }));
   const canLaunch = $derived(Boolean(calc && canCalculateCoverage(file, installed, remote())));
-  const scopeKey = $derived(`${person.id}:${file.id}`);
+  const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
   const calcState = $derived(calc ? calc.stateFor("info/calculate-coverage", scopeKey, file.path) : undefined);
   const status = $derived(
     coverage
@@ -53,8 +58,8 @@
   });
 
   function boundCoverageCallbacks(boundScopeKey: string, boundSource: string | undefined) {
-    const launchPersonId = person.id;
-    const launchPersonName = person.name;
+    const launchPersonId = person?.id;
+    const launchPersonName = person?.name;
     return {
       onStarted: (id: string) => calc?.trackSubmitted("info/calculate-coverage", boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
@@ -62,7 +67,7 @@
         void calc?.launch("info/calculate-coverage", boundScopeKey, boundSource, {
           onlineOnly,
           expectedPersonId: launchPersonId,
-          origin: { surface: "person", people: [launchPersonName] },
+          origin: launchPersonName ? { surface: "person", people: [launchPersonName] } : { surface: "library" },
         });
       },
     };
@@ -74,17 +79,28 @@
     <h2 id="person-coverage-heading" tabindex="-1" bind:this={heading}>{message("next.coverage.section")}</h2>
   </div>
   <div class="sheet sheet-pad coverage">
-    {#if files.length > 1}
-      <label class="coverage-source">
-        <span>{message("next.coverage.source")}</span>
-        <select value={file.id} onchange={(event) => select(event.currentTarget.value)}>
-          {#each files as source (source.id)}
-            <option value={source.id}>{source.name}</option>
-          {/each}
-        </select>
-      </label>
-    {:else}
-      <p class="coverage-file">{file.name}</p>
+    {#if showSource}
+      {#if files.length > 1}
+        <div class="coverage-source-row">
+          <label class="coverage-source">
+            <span>{message("next.coverage.source")}</span>
+            <select value={file.id} onchange={(event) => select(event.currentTarget.value)}>
+              {#each files as source (source.id)}
+                <option value={source.id}>{source.name}</option>
+              {/each}
+            </select>
+          </label>
+          {#if linkFile}
+            <a class="coverage-file-link" href={fileHref(person, file)}>{message("next.fileDetail.openFile")}</a>
+          {/if}
+        </div>
+      {:else if linkFile}
+        <p class="coverage-file">
+          <a class="coverage-file-link" href={fileHref(person, file)}>{file.name}</a>
+        </p>
+      {:else}
+        <p class="coverage-file">{file.name}</p>
+      {/if}
     {/if}
     <div class="coverage-actions">
       <span>{status}</span>
@@ -106,7 +122,7 @@
         <a class="ui-button" data-size="small" href={optionsHref}>
           {message("next.personCalc.options")}
         </a>
-      {:else}
+      {:else if !remote()}
         <a class="ui-button" data-size="small" data-kind={coverage ? undefined : "primary"} href={optionsHref}>
           {message("next.coverage.detailAction")}
         </a>
@@ -119,7 +135,7 @@
     </div>
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
       {@const handlers = boundCoverageCallbacks(scopeKey, file.path)}
-      {#key `${person.id}:info/calculate-coverage:${file.id}:${file.path ?? ""}`}
+      {#key `${person?.id ?? "unassigned"}:info/calculate-coverage:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
           op="info/calculate-coverage"
           starting={calcState.starting}
@@ -161,6 +177,7 @@
     gap: 12px;
     min-width: 0;
   }
+  .coverage-source-row,
   .coverage-source,
   .coverage-actions {
     display: flex;
@@ -169,6 +186,16 @@
     gap: 4px 12px;
     font-size: 13px;
     color: var(--c-text-2);
+  }
+  .coverage-file-link {
+    color: var(--c-primary);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .coverage-file-link:hover,
+  .coverage-file-link:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
   }
   .coverage-source select {
     min-width: 0;

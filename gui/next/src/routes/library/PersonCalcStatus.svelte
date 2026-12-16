@@ -74,7 +74,7 @@
   </div>
 {:else if error}
   <div class="calc-error" class:compact>
-    {#key `${op}:${String(error.params?.input ?? "")}:${error.diagnostic?.code ?? ""}`}
+    {#key `${op}:${String(error.params?.input ?? error.params?.vcf_input ?? "")}:${error.diagnostic?.code ?? ""}`}
       <FailureNotice
         diagnostic={error.diagnostic}
         {op}

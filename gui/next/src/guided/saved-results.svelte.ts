@@ -26,6 +26,43 @@ export const fileOriginOps: ReadonlySet<string> = new SvelteSet([
   "info/coverage-sample",
 ]);
 
+export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
+  ...guidedResultOps,
+  ...fileOriginOps,
+  hirisplexOp,
+  "raw/info",
+  "bam/identify",
+  "qc/fastqc",
+  "qc/fastp",
+  "qc/vcf",
+  "qc/contamination",
+  "lineage/y-str",
+  "lineage/y-private",
+  "ancestry/relate",
+  "ancestry/roh",
+  "report",
+  "report-delta",
+  "health/pgs",
+  "health/pharmacogenomics",
+  "health/paralogs",
+  "health/target-cnv",
+  "health/panel/check",
+  "call/all",
+  "call/small",
+  "call/mt",
+  "call/y",
+  "reads/align",
+  "reads/realign",
+  "vcf/export",
+  "vcf/compare",
+  "microarray",
+  "microarray/compare",
+  "microarray/liftover",
+  "microarray/merge",
+  "sign/create",
+  "sign/verify",
+]);
+
 const FASTQ_PATH_RE = /\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/i;
 
 function isFastqPath(raw: string): boolean {

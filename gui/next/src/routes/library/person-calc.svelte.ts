@@ -5,6 +5,7 @@ import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import type { JobsStore } from "../../jobs/store.svelte.ts";
 import type { Person } from "../../library.ts";
 import { message } from "../../locale.ts";
+import type { Params } from "../../tools/schema.ts";
 import { ApiError, estimate, newJobId, start, type Estimate } from "../../tools/api.ts";
 import {
   calcLaunchKey,
@@ -23,7 +24,7 @@ import {
 export type { PersonCalcState };
 
 export function createPersonCalcRunner(options: {
-  person: () => Person;
+  person: () => Person | undefined;
   jobs: () => JobsStore;
   onSubmitted?: (id: string) => void;
   onSucceeded?: (op: PersonCalcOp, id: string) => void;
@@ -87,19 +88,26 @@ export function createPersonCalcRunner(options: {
     op: PersonCalcOp,
     scopeKey: string,
     inputPath: string,
-    launchOptions?: { onlineOnly?: OnlineOnlyApproval; expectedPersonId?: string; origin?: SubmissionOrigin }
+    launchOptions?: {
+      onlineOnly?: OnlineOnlyApproval;
+      expectedPersonId?: string;
+      origin?: SubmissionOrigin;
+      extraParams?: Params;
+    }
   ): Promise<void> {
-    if (launchOptions?.expectedPersonId && options.person().id !== launchOptions.expectedPersonId) return;
+    if (launchOptions?.expectedPersonId && options.person()?.id !== launchOptions.expectedPersonId) return;
     const key = calcLaunchKey(op, scopeKey, inputPath);
     const current = stateFor(op, scopeKey, inputPath);
     if (current.busy) return;
 
     const existing = entries.get(key);
     const preservedRetryId = existing?.state === "error" ? existing.retryJobId : undefined;
-    const personName = options.person().name;
-    const origin = launchOptions?.origin ?? { surface: "person" as const, people: [personName] };
+    const personName = options.person()?.name;
+    const origin =
+      launchOptions?.origin ??
+      (personName ? { surface: "person" as const, people: [personName] } : { surface: "library" as const });
     const jobId = nextCalcJobId(existing, newJobId);
-    const params = personCalcParams(op, inputPath);
+    const params = personCalcParams(op, inputPath, launchOptions?.extraParams);
     const inputName = inputPath.trim().split(/[/\\]/).at(-1) || inputPath.trim();
     const store = options.jobs();
     let checkedPlan: Estimate | undefined;

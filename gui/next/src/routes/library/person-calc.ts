@@ -18,7 +18,10 @@ export type PersonCalcOp =
   | "ancestry/admixture"
   | "info"
   | "fastq/info"
-  | "vcf/info";
+  | "vcf/info"
+  | "qc/fastqc"
+  | "qc/vcf"
+  | "raw/info";
 
 const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
   "info/calculate-coverage",
@@ -26,6 +29,9 @@ const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
   "info",
   "fastq/info",
   "vcf/info",
+  "qc/fastqc",
+  "qc/vcf",
+  "raw/info",
 ]);
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
@@ -61,11 +67,14 @@ export function onlineOnlyFromPlan(
   return repairOnlineOnlyFromEstimate(plan, fallbackName, changed);
 }
 
-export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
+export function personCalcParams(op: PersonCalcOp, inputPath: string, extraParams?: Params): Params {
   const input = inputPath.trim();
   if (op === "info") return { input, detailed: false, cache: false };
   if (op === "fastq/info") return { input };
   if (op === "vcf/info") return { vcf_input: input };
+  if (op === "qc/fastqc") return { input, ...(extraParams ?? {}) };
+  if (op === "qc/vcf") return { vcf_input: input, engine: "bcftools" };
+  if (op === "raw/info") return { input, detailed: false };
   if (op === "info/calculate-coverage") return { input };
   if (op === "info/chip") return { input, detailed: true };
   return { input, download: false, network: "off" };

@@ -27,6 +27,7 @@
     assignHref,
     buildReference,
     coverageDepth,
+    fileHref,
     fileIssue,
     fileUnverified,
     isAlignment,
@@ -188,7 +189,7 @@
   <div class="file-head">
     <div class="file-name-group">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
-      <bdi class="filename">{group.name}</bdi>
+      <a class="file-title-link" href={fileHref(person, file)}><bdi class="filename">{group.name}</bdi></a>
     </div>
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
@@ -326,10 +327,23 @@
     flex: none;
     color: var(--c-text-2);
   }
-  .file-name-group .filename {
+  .file-name-group .file-title-link {
     flex: 1 1 auto;
     min-inline-size: 0;
+    display: block;
     color: var(--c-text);
+    text-decoration: none;
+  }
+  .file-name-group .file-title-link:hover,
+  .file-name-group .file-title-link:focus-visible {
+    color: var(--c-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+  .file-name-group .filename {
+    display: block;
+    min-inline-size: 0;
+    color: inherit;
     font-family: var(--font-mono);
     font-size: var(--fs-sm);
     font-weight: 600;

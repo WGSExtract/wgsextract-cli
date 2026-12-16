@@ -3246,7 +3246,7 @@ test(
       assert.equal(await menu.evaluate((element) => element === document.activeElement), true);
       await menu.click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor();
-      await merged.getByText("merged.vcf.gz", { exact: true }).click(); // locator-guard: dynamic — fixture filename
+      await merged.getByText("Needs a fix", { exact: true }).click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
       await assertMainFits(page);
 

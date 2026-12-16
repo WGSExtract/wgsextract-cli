@@ -48,6 +48,7 @@ export function appDocumentTitle(flags: {
   learn: boolean;
   access: DesktopAccessPage | null;
   adding: boolean;
+  fileName?: string;
   personName?: string;
 }): string {
   const title =
@@ -77,6 +78,6 @@ export function appDocumentTitle(flags: {
                             ? accessText[flags.access].title
                             : flags.adding
                               ? text.add
-                              : (flags.personName ?? text.library);
+                              : (flags.fileName ?? flags.personName ?? text.library);
   return `${flags.viewerOpen ? accessText.viewer.title : title} · ${text.title}`;
 }

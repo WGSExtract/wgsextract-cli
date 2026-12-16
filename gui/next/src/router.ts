@@ -271,6 +271,22 @@ export function canonicalizeRoute(
   };
 
   const parsed = parseRoute(route);
+  if (parsed.fileRoute) {
+    if (parsed.fileRoute.personSlug) {
+      const person = findBySlug(people, parsed.fileRoute.personSlug, pKeys);
+      const nextPerson = person ? pSlug(person) : fallbackSegment(parsed.fileRoute.personSlug);
+      const file = person ? findBySlug(person.files, parsed.fileRoute.fileSlug, fKeys) : undefined;
+      const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+      if (!nextPerson && !nextFile) return undefined;
+      return appendQuery(
+        `people/${nextPerson ?? parsed.fileRoute.personSlug}/files/${nextFile ?? parsed.fileRoute.fileSlug}`,
+        parsed.query
+      );
+    }
+    const file = findBySlug(unassigned, parsed.fileRoute.fileSlug, fKeys);
+    const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+    return nextFile ? appendQuery(`files/${nextFile}`, parsed.query) : undefined;
+  }
   if (parsed.personSlug) {
     const person = findBySlug(people, parsed.personSlug, pKeys);
     const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.personSlug);
@@ -376,6 +392,8 @@ export interface ParsedRoute {
   query: URLSearchParams;
   isLibrary: boolean;
   personSlug?: string;
+  /** `people/<person>/files/<file>` or `files/<file>` (unassigned file). */
+  fileRoute?: { personSlug?: string; fileSlug: string };
   addPersonSlug?: string;
   assignFileSlug?: string;
   isAdding: boolean;
@@ -402,6 +420,12 @@ export function parseRoute(route: string): ParsedRoute {
 
   const isLibrary = path === "";
   const personSlug = head === "people" && segments.length === 2 && second ? second : undefined;
+  const fileRoute =
+    head === "people" && segments.length === 4 && second && third === "files" && fourth
+      ? { personSlug: second, fileSlug: fourth }
+      : head === "files" && segments.length === 2 && second
+        ? { fileSlug: second }
+        : undefined;
   const isAdding =
     head === "add" && (segments.length === 1 || segments.length === 2 || (segments.length === 3 && second === "file"));
   const addPersonSlug = head === "add" && segments.length === 2 && second && second !== "file" ? second : undefined;
@@ -422,6 +446,7 @@ export function parseRoute(route: string): ParsedRoute {
     query,
     isLibrary,
     personSlug,
+    fileRoute,
     addPersonSlug,
     assignFileSlug,
     isAdding,
