@@ -100,13 +100,15 @@ type jobResultSnapshot struct {
 }
 
 type jobSnapshot struct {
-	ID       string             `json:"id"`
-	Op       string             `json:"op"`
-	Status   string             `json:"status"`
-	Started  string             `json:"started"`
-	Finished string             `json:"finished"`
-	Params   map[string]any     `json:"params,omitempty"`
-	Result   *jobResultSnapshot `json:"result,omitempty"`
+	ID         string             `json:"id"`
+	Op         string             `json:"op"`
+	Status     string             `json:"status"`
+	Started    string             `json:"started"`
+	StartedNs  int64              `json:"-"`
+	Finished   string             `json:"finished"`
+	FinishedNs int64              `json:"-"`
+	Params     map[string]any     `json:"params,omitempty"`
+	Result     *jobResultSnapshot `json:"result,omitempty"`
 }
 
 type checkedFileResult struct {
@@ -1195,28 +1197,56 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	return &text
 }
 
-// timestampUpperBoundNs returns the inclusive nanosecond upper bound represented
-// by a parsed job timestamp. JobTimestamp formats started and finished in whole
-// RFC3339 seconds (Nanosecond() == 0), so a file written earlier in the same
-// wall-clock second has MtimeNs/CtimeNs in [T, T+999_999_999] > T.UnixNano().
-// Whole-second timestamps extend to the end of that second so same-second writes
-// are accepted while modifications in any strictly later second (>= T+1s) are
-// still rejected. Timestamps with sub-second precision preserve exact nanosecond
-// comparison.
-func timestampUpperBoundNs(t time.Time) int64 {
-	ns := t.UnixNano()
-	if t.Nanosecond() == 0 {
-		return ns + int64(time.Second) - 1
+// parsedJobTimestamp records a parsed job timestamp together with whether it
+// carries sub-second precision (from internal exact nanoseconds on new job
+// records or explicit fractional digits in RFC3339, including ".000000000Z").
+type parsedJobTimestamp struct {
+	t           time.Time
+	hasFraction bool
+}
+
+func parseJobTimestamp(raw string, exactNs int64) (parsedJobTimestamp, error) {
+	if exactNs > 0 {
+		return parsedJobTimestamp{
+			t:           time.Unix(0, exactNs).UTC(),
+			hasFraction: true,
+		}, nil
 	}
-	return ns
+	trimmed := strings.TrimSpace(raw)
+	t, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return parsedJobTimestamp{}, err
+	}
+	return parsedJobTimestamp{
+		t:           t.UTC(),
+		hasFraction: strings.Contains(trimmed, "."),
+	}, nil
+}
+
+// fileTimeAfterReceipt reports whether a filesystem timestamp (nanoseconds
+// since Unix epoch) is strictly newer than a job receipt timestamp.
+//
+// Zero timestamps fail closed (returning true). Timestamps carrying sub-second
+// precision use exact nanosecond comparison; legacy whole-second RFC3339
+// timestamps compare whole Unix seconds so same-second writes are accepted
+// without risking int64 nanosecond overflow near 2262-04-11.
+func fileTimeAfterReceipt(fileNs int64, ts parsedJobTimestamp) bool {
+	if ts.t.IsZero() {
+		return true
+	}
+	ft := time.Unix(0, fileNs).UTC()
+	if ts.hasFraction {
+		return ft.After(ts.t)
+	}
+	return ft.Unix() > ts.t.Unix()
 }
 
 func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots []string) bool {
 	if job.Status != "succeeded" || job.Result == nil {
 		return false
 	}
-	startedTime, errS := time.Parse(time.RFC3339Nano, job.Started)
-	finishedTime, errF := time.Parse(time.RFC3339Nano, job.Finished)
+	startedTS, errS := parseJobTimestamp(job.Started, job.StartedNs)
+	finishedTS, errF := parseJobTimestamp(job.Finished, job.FinishedNs)
 	if errS != nil || errF != nil {
 		return false
 	}
@@ -1236,7 +1266,7 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if id.CtimeNs > maxNs {
 			maxNs = id.CtimeNs
 		}
-		cfgUnchanged = maxNs <= timestampUpperBoundNs(startedTime)
+		cfgUnchanged = !fileTimeAfterReceipt(maxNs, startedTS)
 		return nil
 	})
 	if scopeErr != nil || !cfgUnchanged {
@@ -1278,12 +1308,12 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if refParam, ok := job.Params["ref"].(string); ok && refParam != "" {
 			return false
 		}
-	} else if !matchesWGSEFP1(ctx, *refRecord, roots, finishedTime, true) {
+	} else if !matchesWGSEFP1(ctx, *refRecord, roots, finishedTS, true) {
 		return false
 	}
 
 	for _, inp := range job.Result.Inputs {
-		if !matchesWGSEFP1(ctx, inp, roots, finishedTime, false) {
+		if !matchesWGSEFP1(ctx, inp, roots, finishedTS, false) {
 			return false
 		}
 	}
@@ -1291,18 +1321,18 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if out.Artifact != nil && out.Artifact.Retained != nil && !*out.Artifact.Retained {
 			continue
 		}
-		if !matchesWGSEFP1(ctx, out, roots, finishedTime, false) {
+		if !matchesWGSEFP1(ctx, out, roots, finishedTS, false) {
 			return false
 		}
 	}
 	return true
 }
 
-func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, finished time.Time, isRef bool) bool {
+func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, finished parsedJobTimestamp, isRef bool) bool {
 	return matchesWGSEFP1WithExact(ctx, record, roots, nil, finished, isRef)
 }
 
-func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []string, exactAllowed map[string]struct{}, finished time.Time, isRef bool) bool {
+func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []string, exactAllowed map[string]struct{}, finished parsedJobTimestamp, isRef bool) bool {
 	if !wgseFP1Re.MatchString(record.Fingerprint) {
 		return false
 	}
@@ -1312,7 +1342,7 @@ func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []
 	}
 	if record.Index != "" {
 		idxChecked := checkJobFileRecordWithExact(jobFileRecord{Path: record.Index}, roots, exactAllowed, false)
-		if idxChecked.state != "available" || idxChecked.identity.MtimeNs > timestampUpperBoundNs(finished) {
+		if idxChecked.state != "available" || fileTimeAfterReceipt(idxChecked.identity.MtimeNs, finished) {
 			return false
 		}
 	}

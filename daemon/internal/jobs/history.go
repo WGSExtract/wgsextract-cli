@@ -279,6 +279,7 @@ func (h *HistoryStore) recoverAndIndex() error {
 			if rec.Finished == nil || *rec.Finished == "" {
 				ts := JobTimestamp(now)
 				rec.Finished = &ts
+				rec.FinishedNs = now.UnixNano()
 			}
 			code := "server_restarted"
 			msg := "The server stopped before the job finished; rerun it to resume from its completed steps."
