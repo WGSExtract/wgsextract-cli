@@ -38,19 +38,7 @@ const examples = [
   },
 ];
 
-let cachedDaemon;
-
 describe("example bundles", { concurrency: true }, () => {
-  const hasRunnableSmokeTest = examples.some((example) =>
-    example.requiredTools.every((tool) => findExecutableOnPath(tool)),
-  );
-
-  before(() => {
-    if (hasRunnableSmokeTest) {
-      cachedDaemon = ensureWgsextractd();
-    }
-  });
-
   test("generic example bundles expose multiple pages", async () => {
     await Promise.all(examples.map(async (example) => {
       const { manifest } = await loadLocalizedBundleFixture("en", repoRoot, exampleRoot(example));
@@ -73,53 +61,66 @@ describe("example bundles", { concurrency: true }, () => {
     assert.equal(shouldRenderInPageBundleLoader(manifest.hideBundleLoader, {}), false);
   });
 
-  for (const example of examples) {
-    const missingTools = example.requiredTools.filter((tool) => !findExecutableOnPath(tool));
-    test(
-      `${example.directory} smoke plan runs real CLI actions via wgsextractd test-bundle`,
-      { skip: missingTools.length ? `Missing required tools: ${missingTools.join(", ")}` : false },
-      async () => {
-        const daemonPath = cachedDaemon ?? (cachedDaemon = ensureWgsextractd());
-        const bundleRoot = exampleRoot(example);
-        const planPath = path.join(bundleRoot, "test-plans", "smoke.json");
-        const tempRoot = await mkdtemp(path.join(tmpdir(), `gfc-${example.id}-`));
-        const workspaceRoot = path.join(tempRoot, "workspace");
-        const reportPath = path.join(tempRoot, "report.json");
-        const logPath = path.join(tempRoot, "test.log");
-
-        try {
-          const { status, report } = await runTestBundle({
-            daemonPath,
-            args: [
-              "test-bundle",
-              "--plan", planPath,
-              "--workspace", workspaceRoot,
-              "--report", reportPath,
-              "--log", logPath,
-              "--quiet",
-              bundleRoot,
-            ],
-            reportPath,
-            logPath,
-          });
-          assert.equal(
-            status,
-            0,
-            report.steps.map((step) => `${step.id}: ${step.error ?? "ok"}`).join("\n"),
-          );
-          assert.equal(report.status, "passed");
-          for (const outputFile of example.outputFiles) {
-            assert.ok(
-              existsSync(path.join(workspaceRoot, outputFile)),
-              `${example.directory} should create ${outputFile}`,
-            );
-          }
-        } finally {
-          await rm(tempRoot, { recursive: true, force: true });
-        }
-      },
+  describe("smoke plans", { concurrency: true }, () => {
+    const hasRunnableSmokeTest = examples.some((example) =>
+      example.requiredTools.every((tool) => findExecutableOnPath(tool)),
     );
-  }
+    let cachedDaemon;
+
+    before(() => {
+      if (hasRunnableSmokeTest) {
+        cachedDaemon = ensureWgsextractd();
+      }
+    });
+
+    for (const example of examples) {
+      const missingTools = example.requiredTools.filter((tool) => !findExecutableOnPath(tool));
+      test(
+        `${example.directory} smoke plan runs real CLI actions via wgsextractd test-bundle`,
+        { skip: missingTools.length ? `Missing required tools: ${missingTools.join(", ")}` : false },
+        async () => {
+          const daemonPath = cachedDaemon ?? (cachedDaemon = ensureWgsextractd());
+          const bundleRoot = exampleRoot(example);
+          const planPath = path.join(bundleRoot, "test-plans", "smoke.json");
+          const tempRoot = await mkdtemp(path.join(tmpdir(), `gfc-${example.id}-`));
+          const workspaceRoot = path.join(tempRoot, "workspace");
+          const reportPath = path.join(tempRoot, "report.json");
+          const logPath = path.join(tempRoot, "test.log");
+
+          try {
+            const { status, report } = await runTestBundle({
+              daemonPath,
+              args: [
+                "test-bundle",
+                "--plan", planPath,
+                "--workspace", workspaceRoot,
+                "--report", reportPath,
+                "--log", logPath,
+                "--quiet",
+                bundleRoot,
+              ],
+              reportPath,
+              logPath,
+            });
+            assert.equal(
+              status,
+              0,
+              report.steps.map((step) => `${step.id}: ${step.error ?? "ok"}`).join("\n"),
+            );
+            assert.equal(report.status, "passed");
+            for (const outputFile of example.outputFiles) {
+              assert.ok(
+                existsSync(path.join(workspaceRoot, outputFile)),
+                `${example.directory} should create ${outputFile}`,
+              );
+            }
+          } finally {
+            await rm(tempRoot, { recursive: true, force: true });
+          }
+        },
+      );
+    }
+  });
 });
 
 function exampleRoot(example) {

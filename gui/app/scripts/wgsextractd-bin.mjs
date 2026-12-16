@@ -11,6 +11,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -27,21 +28,39 @@ export const daemonSourceDir = path.join(repoRoot, "daemon");
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 const DEFAULT_LOCK_TIMEOUT_MS = 300_000;
 const DEFAULT_LOCK_POLL_MS = 50;
-const DEFAULT_STALE_PARSE_GRACE_MS = 5_000;
+const DEFAULT_RELEASE_MAX_ATTEMPTS = 20;
+const DEFAULT_RELEASE_RETRY_DELAY_MS = 25;
+const RECLAIM_LOCK_STALE_MS = 2_000;
+const MIN_PROBABLE_PID = 2;
+const MAX_PROBABLE_PID = 0x7fffffff;
+const TRANSIENT_FS_ERROR_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const ensuredDaemons = new Map();
 
 function sleepSync(ms) {
-  if (ms <= 0) return;
-  Atomics.wait(sleepBuffer, 0, 0, ms);
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  Atomics.wait(sleepBuffer, 0, 0, Math.ceil(ms));
 }
 
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+function isValidProbePid(pid) {
+  return Number.isSafeInteger(pid) && pid >= MIN_PROBABLE_PID && pid <= MAX_PROBABLE_PID;
+}
+
+export function isConfirmedDeadPid(pid, { killImpl = (targetPid, signal) => process.kill(targetPid, signal) } = {}) {
+  if (!isValidProbePid(pid)) return false;
   try {
-    process.kill(pid, 0);
-    return true;
+    killImpl(pid, 0);
+    return false;
   } catch (error) {
-    return error?.code === "EPERM";
+    return error?.code === "ESRCH";
+  }
+}
+
+function validateLockOptions({ timeoutMs, pollMs }) {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new RangeError(`lockTimeoutMs must be a finite number >= 0 (received ${String(timeoutMs)})`);
+  }
+  if (typeof pollMs !== "number" || !Number.isFinite(pollMs) || pollMs <= 0) {
+    throw new RangeError(`lockPollMs must be a finite number > 0 (received ${String(pollMs)})`);
   }
 }
 
@@ -55,8 +74,7 @@ function replaceFileAtomic(
       renameSync(tempPath, outputPath);
       return;
     } catch (error) {
-      const retryable = platform === "win32"
-        && (error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "EBUSY");
+      const retryable = platform === "win32" && TRANSIENT_FS_ERROR_CODES.has(error?.code);
       if (!retryable || attempt >= maxAttempts) {
         throw error;
       }
@@ -65,99 +83,350 @@ function replaceFileAtomic(
   }
 }
 
-function readLockMetadata(lockPath) {
+function createLockPayload(ownerToken) {
+  return JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: ownerToken });
+}
+
+function isWindowsDeletePendingError(error, platform = process.platform) {
+  return platform === "win32" && (error?.code === "EPERM" || error?.code === "EACCES");
+}
+
+function tryCreateLockFile(filePath, payload, { platform = process.platform } = {}) {
   try {
-    const stat = statSync(lockPath);
-    const raw = readFileSync(lockPath, "utf8");
+    const fd = openSync(filePath, "wx");
+    let wrote = false;
     try {
-      return { parsed: JSON.parse(raw), mtimeMs: stat.mtimeMs };
+      const buffer = Buffer.from(payload, "utf8");
+      let offset = 0;
+      while (offset < buffer.length) {
+        offset += writeSync(fd, buffer, offset, buffer.length - offset);
+      }
+      wrote = true;
+    } finally {
+      closeSync(fd);
+      if (!wrote) {
+        try {
+          unlinkSync(filePath);
+        } catch {
+          // Preserve the write/close error.
+        }
+      }
+    }
+    return { acquired: true, error: null };
+  } catch (error) {
+    if (error?.code === "EEXIST" || isWindowsDeletePendingError(error, platform)) {
+      return { acquired: false, error };
+    }
+    throw error;
+  }
+}
+
+function readLockOwner(lockPath) {
+  let stat;
+  let raw;
+  try {
+    stat = statSync(lockPath);
+    raw = readFileSync(lockPath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return { state: "missing" };
+    }
+    return { state: "unreadable", error };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      parsed
+      && typeof parsed === "object"
+      && typeof parsed.token === "string"
+      && parsed.token.length > 0
+      && isValidProbePid(parsed.pid)
+    ) {
+      return {
+        state: "valid",
+        pid: parsed.pid,
+        token: parsed.token,
+        createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : stat.mtimeMs,
+        mtimeMs: stat.mtimeMs,
+      };
+    }
+    return {
+      state: "indeterminate",
+      pid: parsed && typeof parsed === "object" ? parsed.pid : undefined,
+      mtimeMs: stat.mtimeMs,
+    };
+  } catch {
+    return { state: "indeterminate", mtimeMs: stat.mtimeMs };
+  }
+}
+
+function isConfirmedStaleLock(owner, { killImpl } = {}) {
+  return owner.state === "valid" && isConfirmedDeadPid(owner.pid, { killImpl });
+}
+
+function unlinkWithRetry(
+  filePath,
+  {
+    maxAttempts = DEFAULT_RELEASE_MAX_ATTEMPTS,
+    retryDelayMs = DEFAULT_RELEASE_RETRY_DELAY_MS,
+    unlinkSyncImpl = unlinkSync,
+  } = {},
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      unlinkSyncImpl(filePath);
+      return;
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        return;
+      }
+      const retryable = TRANSIENT_FS_ERROR_CODES.has(error?.code);
+      if (!retryable || attempt >= maxAttempts) {
+        throw error;
+      }
+      sleepSync(retryDelayMs);
+    }
+  }
+}
+
+export function releaseOwnedLock(
+  lockPath,
+  ownerToken,
+  {
+    maxAttempts = DEFAULT_RELEASE_MAX_ATTEMPTS,
+    retryDelayMs = DEFAULT_RELEASE_RETRY_DELAY_MS,
+    readFileSyncImpl = readFileSync,
+    unlinkSyncImpl = unlinkSync,
+  } = {},
+) {
+  for (let attempt = 1; ; attempt += 1) {
+    let raw;
+    try {
+      raw = readFileSyncImpl(lockPath, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        return;
+      }
+      const retryable = TRANSIENT_FS_ERROR_CODES.has(error?.code);
+      if (!retryable || attempt >= maxAttempts) {
+        throw new Error(
+          `Failed to read wgsextractd build lock ${lockPath} before release: ${error.message}`,
+          { cause: error },
+        );
+      }
+      sleepSync(retryDelayMs);
+      continue;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
     } catch {
-      return { parsed: null, mtimeMs: stat.mtimeMs };
+      return;
+    }
+    if (parsed?.token !== ownerToken) {
+      return;
+    }
+
+    try {
+      unlinkSyncImpl(lockPath);
+      return;
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        return;
+      }
+      const retryable = TRANSIENT_FS_ERROR_CODES.has(error?.code);
+      if (!retryable || attempt >= maxAttempts) {
+        throw new Error(
+          `Failed to release wgsextractd build lock ${lockPath}: ${error.message}`,
+          { cause: error },
+        );
+      }
+      sleepSync(retryDelayMs);
+    }
+  }
+}
+
+function tryReclaimStaleLock(
+  lockPath,
+  reclaimLockPath,
+  expectedDeadToken,
+  ownerToken,
+  ownerPayload,
+  { platform = process.platform, killImpl, releaseOptions } = {},
+) {
+  const reclaimToken = `${process.pid}-${Date.now()}-${randomBytes(6).toString("hex")}`;
+  const reclaimPayload = createLockPayload(reclaimToken);
+  const reclaimAttempt = tryCreateLockFile(reclaimLockPath, reclaimPayload, { platform });
+
+  if (!reclaimAttempt.acquired) {
+    if (reclaimAttempt.error?.code === "EEXIST") {
+      const reclaimOwner = readLockOwner(reclaimLockPath);
+      if (
+        isConfirmedStaleLock(reclaimOwner, { killImpl })
+        && Date.now() - reclaimOwner.mtimeMs >= RECLAIM_LOCK_STALE_MS
+      ) {
+        const rechecked = readLockOwner(reclaimLockPath);
+        if (
+          rechecked.state === "valid"
+          && rechecked.token === reclaimOwner.token
+          && isConfirmedDeadPid(rechecked.pid, { killImpl })
+        ) {
+          try {
+            unlinkWithRetry(reclaimLockPath);
+          } catch {
+            // Another waiter may have raced; fall through to retry loop.
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  let acquiredMainLock = false;
+  let bodyError;
+  let bodyThrew = false;
+  try {
+    const current = readLockOwner(lockPath);
+    if (current.state === "missing") {
+      const direct = tryCreateLockFile(lockPath, ownerPayload, { platform });
+      acquiredMainLock = direct.acquired;
+    } else if (
+      current.state === "valid"
+      && current.token === expectedDeadToken
+      && isConfirmedDeadPid(current.pid, { killImpl })
+    ) {
+      unlinkWithRetry(lockPath);
+      const direct = tryCreateLockFile(lockPath, ownerPayload, { platform });
+      acquiredMainLock = direct.acquired;
     }
   } catch (error) {
-    if (error?.code === "ENOENT") return null;
-    return { parsed: null, mtimeMs: Date.now() };
+    bodyThrew = true;
+    bodyError = error;
   }
-}
 
-function isLockStale(meta, now, { timeoutMs, staleParseGraceMs }) {
-  if (!meta) return false;
-  const { parsed, mtimeMs } = meta;
-  if (parsed && Number.isInteger(parsed.pid) && parsed.pid > 0) {
-    if (!isProcessAlive(parsed.pid)) {
-      return true;
+  try {
+    releaseOwnedLock(reclaimLockPath, reclaimToken, releaseOptions);
+  } catch (releaseError) {
+    if (acquiredMainLock) {
+      try {
+        releaseOwnedLock(lockPath, ownerToken, releaseOptions);
+      } catch {
+        // Preserve releaseError or bodyError.
+      }
     }
-    const createdAt = typeof parsed.createdAt === "number" ? parsed.createdAt : mtimeMs;
-    return now - createdAt > timeoutMs;
+    if (bodyThrew) {
+      throw bodyError;
+    }
+    throw releaseError;
   }
-  return now - mtimeMs > staleParseGraceMs;
+
+  if (bodyThrew) {
+    throw bodyError;
+  }
+  return acquiredMainLock;
 }
 
-function withBuildLock(
+function buildLockTimeoutError(lockPath, owner, timeoutMs) {
+  let detail = "";
+  if (owner?.state === "valid") {
+    detail = ` (held by pid ${owner.pid})`;
+  } else if (owner?.state === "indeterminate") {
+    detail = owner.pid !== undefined
+      ? ` (lock metadata has invalid/reserved pid ${String(owner.pid)})`
+      : " (lock metadata is unreadable or corrupt)";
+  } else if (owner?.state === "unreadable") {
+    detail = " (lock file could not be read)";
+  }
+  return new Error(
+    `Timed out waiting for wgsextractd build lock ${lockPath}${detail} after ${timeoutMs}ms.`,
+  );
+}
+
+export function withBuildLock(
   lockPath,
   fn,
   {
     timeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
     pollMs = DEFAULT_LOCK_POLL_MS,
-    staleParseGraceMs = DEFAULT_STALE_PARSE_GRACE_MS,
+    platform = process.platform,
+    killImpl,
+    releaseOptions,
   } = {},
 ) {
+  validateLockOptions({ timeoutMs, pollMs });
   mkdirSync(path.dirname(lockPath), { recursive: true });
   const ownerToken = `${process.pid}-${Date.now()}-${randomBytes(6).toString("hex")}`;
-  const payload = JSON.stringify({ pid: process.pid, createdAt: Date.now(), token: ownerToken });
+  const payload = createLockPayload(ownerToken);
+  const reclaimLockPath = `${lockPath}.reclaim`;
   const deadline = Date.now() + timeoutMs;
 
   let acquired = false;
   while (!acquired) {
-    try {
-      const fd = openSync(lockPath, "wx");
-      let wrote = false;
-      try {
-        writeSync(fd, payload);
-        wrote = true;
-      } finally {
-        closeSync(fd);
-        if (!wrote) {
-          rmSync(lockPath, { force: true });
-        }
-      }
+    const attempt = tryCreateLockFile(lockPath, payload, { platform });
+    if (attempt.acquired) {
       acquired = true;
-    } catch (error) {
-      const retryableDeletePending = process.platform === "win32"
-        && (error?.code === "EPERM" || error?.code === "EACCES");
-      if (error?.code !== "EEXIST" && !retryableDeletePending) {
-        throw error;
-      }
-      const now = Date.now();
-      if (error?.code === "EEXIST") {
-        const meta = readLockMetadata(lockPath);
-        if (isLockStale(meta, now, { timeoutMs, staleParseGraceMs })) {
-          rmSync(lockPath, { force: true });
-          continue;
-        }
-        if (now >= deadline) {
-          const holder = meta?.parsed?.pid ? ` (held by pid ${meta.parsed.pid})` : "";
-          throw new Error(`Timed out waiting for wgsextractd build lock ${lockPath}${holder} after ${timeoutMs}ms.`);
-        }
-      } else if (now >= deadline) {
-        throw error;
-      }
-      sleepSync(pollMs);
+      break;
     }
+
+    let owner = null;
+    if (attempt.error?.code === "EEXIST") {
+      owner = readLockOwner(lockPath);
+      if (owner.state === "missing" && Date.now() < deadline) {
+        continue;
+      }
+      if (isConfirmedStaleLock(owner, { killImpl })) {
+        const reclaimed = tryReclaimStaleLock(
+          lockPath,
+          reclaimLockPath,
+          owner.token,
+          ownerToken,
+          payload,
+          { platform, killImpl, releaseOptions },
+        );
+        if (reclaimed) {
+          acquired = true;
+          break;
+        }
+      }
+    }
+
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      if (attempt.error?.code === "EEXIST") {
+        throw buildLockTimeoutError(lockPath, owner, timeoutMs);
+      }
+      throw attempt.error;
+    }
+    sleepSync(Math.max(1, Math.min(pollMs, remainingMs)));
+  }
+
+  let result;
+  let bodyError;
+  let bodyThrew = false;
+  try {
+    result = fn();
+  } catch (error) {
+    bodyThrew = true;
+    bodyError = error;
   }
 
   try {
-    return fn();
-  } finally {
-    try {
-      const current = JSON.parse(readFileSync(lockPath, "utf8"));
-      if (current?.token === ownerToken) {
-        rmSync(lockPath, { force: true });
+    releaseOwnedLock(lockPath, ownerToken, releaseOptions);
+  } catch (releaseError) {
+    if (bodyThrew) {
+      if (bodyError && typeof bodyError === "object" && !("lockReleaseError" in bodyError)) {
+        bodyError.lockReleaseError = releaseError;
       }
-    } catch {
-      // Lock was already removed or replaced.
+      throw bodyError;
     }
+    throw releaseError;
   }
+
+  if (bodyThrew) {
+    throw bodyError;
+  }
+  return result;
 }
 
 export function daemonBinaryName(platform = os.platform()) {
@@ -238,13 +507,27 @@ function newestMtimeMs(dir) {
   return newest;
 }
 
-function isFreshBinary(dest, sourceMtime) {
-  if (!existsSync(dest)) return false;
+function readBinaryIdentity(filePath) {
   try {
-    return statSync(dest).mtimeMs >= sourceMtime;
+    const stat = statSync(filePath);
+    if (!stat.isFile()) return null;
+    return {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      ino: stat.ino,
+      dev: stat.dev,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function sameBinaryIdentity(a, b) {
+  if (!a || !b) return false;
+  if (a.mtimeMs !== b.mtimeMs || a.size !== b.size) return false;
+  if (a.ino && b.ino && a.ino !== b.ino) return false;
+  if (a.dev && b.dev && a.dev !== b.dev) return false;
+  return true;
 }
 
 /**
@@ -263,6 +546,8 @@ export function ensureWgsextractd({
   lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
   lockPollMs = DEFAULT_LOCK_POLL_MS,
 } = {}) {
+  validateLockOptions({ timeoutMs: lockTimeoutMs, pollMs: lockPollMs });
+
   const override = destPath ? "" : process.env.WGSEXTRACTD_BIN?.trim();
   if (override) {
     const resolved = path.resolve(override);
@@ -278,12 +563,20 @@ export function ensureWgsextractd({
   const sourceMtime = newestMtimeMs(resolvedSourceDir);
 
   if (!forceRebuild) {
+    const currentIdentity = readBinaryIdentity(dest);
     const cached = ensuredDaemons.get(cacheKey);
-    if (cached && cached.sourceMtime === sourceMtime && existsSync(dest)) {
+    if (
+      cached
+      && cached.sourceMtime === sourceMtime
+      && sameBinaryIdentity(currentIdentity, cached.binaryIdentity)
+    ) {
       return dest;
     }
-    if (isFreshBinary(dest, sourceMtime)) {
-      ensuredDaemons.set(cacheKey, { sourceMtime });
+    if (currentIdentity && currentIdentity.mtimeMs >= sourceMtime) {
+      ensuredDaemons.set(cacheKey, {
+        sourceMtime,
+        binaryIdentity: currentIdentity,
+      });
       return dest;
     }
   }
@@ -293,12 +586,26 @@ export function ensureWgsextractd({
     lockPath,
     () => {
       const lockedSourceMtime = newestMtimeMs(resolvedSourceDir);
-      if (!forceRebuild && isFreshBinary(dest, lockedSourceMtime)) {
-        ensuredDaemons.set(cacheKey, { sourceMtime: lockedSourceMtime });
-        return dest;
+      if (!forceRebuild) {
+        const lockedIdentity = readBinaryIdentity(dest);
+        if (lockedIdentity && lockedIdentity.mtimeMs >= lockedSourceMtime) {
+          ensuredDaemons.set(cacheKey, {
+            sourceMtime: lockedSourceMtime,
+            binaryIdentity: lockedIdentity,
+          });
+          return dest;
+        }
       }
       const built = buildImpl(dest);
-      ensuredDaemons.set(cacheKey, { sourceMtime: lockedSourceMtime });
+      const builtIdentity = built === dest ? readBinaryIdentity(dest) : null;
+      if (builtIdentity) {
+        ensuredDaemons.set(cacheKey, {
+          sourceMtime: lockedSourceMtime,
+          binaryIdentity: builtIdentity,
+        });
+      } else {
+        ensuredDaemons.delete(cacheKey);
+      }
       return built;
     },
     { timeoutMs: lockTimeoutMs, pollMs: lockPollMs },
