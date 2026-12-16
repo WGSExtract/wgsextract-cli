@@ -37,6 +37,7 @@ export function appDocumentTitle(flags: {
   viewerOpen: boolean;
   toolSettings: boolean;
   settings: boolean;
+  reportIssue?: boolean;
   refSection: ReferenceSection | null;
   statesRoute: boolean;
   jobsRoute: boolean;
@@ -53,28 +54,30 @@ export function appDocumentTitle(flags: {
       ? settingsText.setup
       : flags.toolSettings
         ? text.programTools
-        : flags.settings
-          ? text.settings
-          : flags.refSection === "examples"
-            ? referenceText.examples
-            : flags.refSection === "genomes"
-              ? text.referenceGenomes
-              : flags.refSection === "data"
-                ? text.references
-                : flags.statesRoute
-                  ? statesText.title
-                  : flags.jobsRoute
-                    ? text.jobs
-                    : flags.tasks
-                      ? text.allTools
-                      : flags.taskName
-                        ? flags.taskName
-                        : flags.learn
-                          ? text.learn
-                          : flags.access
-                            ? accessText[flags.access].title
-                            : flags.adding
-                              ? text.add
-                              : (flags.fileName ?? flags.personName ?? text.library);
+        : flags.reportIssue
+          ? text.reportIssue
+          : flags.settings
+            ? text.settings
+            : flags.refSection === "examples"
+              ? referenceText.examples
+              : flags.refSection === "genomes"
+                ? text.referenceGenomes
+                : flags.refSection === "data"
+                  ? text.references
+                  : flags.statesRoute
+                    ? statesText.title
+                    : flags.jobsRoute
+                      ? text.jobs
+                      : flags.tasks
+                        ? text.allTools
+                        : flags.taskName
+                          ? flags.taskName
+                          : flags.learn
+                            ? text.learn
+                            : flags.access
+                              ? accessText[flags.access].title
+                              : flags.adding
+                                ? text.add
+                                : (flags.fileName ?? flags.personName ?? text.library);
   return `${flags.viewerOpen ? accessText.viewer.title : title} · ${text.title}`;
 }

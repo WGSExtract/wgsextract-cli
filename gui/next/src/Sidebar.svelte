@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { localWorkBusy } from "./settings/local-work.ts";
   import {
     ArrowRightLeft,
@@ -30,7 +29,7 @@
   import type { ReferenceSection } from "./references/routes.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
-  import { currentPath, onRouteChange } from "./router.ts";
+  import { currentPath } from "./router.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
   import type { RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { signInText } from "./settings/remote-access-strings.ts";
@@ -41,6 +40,7 @@
     route,
     selection,
     settings,
+    reportIssue = false,
     referenceSection,
     tasks,
     programTools,
@@ -65,6 +65,7 @@
     route: string;
     selection: string | null;
     settings: boolean;
+    reportIssue?: boolean;
     referenceSection: ReferenceSection | null;
     tasks: boolean;
     programTools: boolean;
@@ -91,20 +92,6 @@
   const canSwitchUI = Boolean(desktopToken());
   let switching = $state(false);
   let switchError = $state(false);
-  let reportIssueHash = $state(typeof window !== "undefined" && window.location.hash === "#report-issue");
-
-  onMount(() => {
-    const syncHash = () => {
-      reportIssueHash = window.location.hash === "#report-issue";
-    };
-    syncHash();
-    const stopRoute = onRouteChange(syncHash);
-    window.addEventListener("hashchange", syncHash);
-    return () => {
-      stopRoute();
-      window.removeEventListener("hashchange", syncHash);
-    };
-  });
 
   async function switchUI() {
     if ($localWorkBusy) return;
@@ -249,11 +236,11 @@
       <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
     {#if canReportIssue}
-      <a class="nav" href="/next/settings#report-issue" aria-current={settings && reportIssueHash ? "page" : undefined}>
+      <a class="nav" href="/next/report-issue" aria-current={reportIssue ? "page" : undefined}>
         <Bug size={18} aria-hidden="true" />{text.reportIssue}
       </a>
     {/if}
-    <a class="nav" href="/next/settings" aria-current={settings && !reportIssueHash ? "page" : undefined}>
+    <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>
       <Settings size={18} aria-hidden="true" />{text.settings}
     </a>
     {#if remoteSignOut}

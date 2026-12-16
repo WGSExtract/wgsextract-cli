@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
 
 func TestRunServePortFileHandshakeAndShutdown(t *testing.T) {
@@ -692,6 +694,328 @@ func TestReadServerBoolFromConfigRefusesFlatKeyFallback(t *testing.T) {
 	}
 }
 
+func findMigrationPythonForMainTest(t *testing.T) string {
+	t.Helper()
+	if envPy := strings.TrimSpace(os.Getenv("WGSE_PYTHON")); envPy != "" {
+		return envPy
+	}
+	if py := findRepoPythonForCLI(t); py != "" {
+		return py
+	}
+	t.Skip("wgsextract_cli Python environment not available on PATH or .pixi")
+	return ""
+}
+
+func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("# test workspace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bamPath := filepath.Join(ws, "sample.bam")
+	legacyJobID := "20260301-120000-cov001"
+	legacyJob := map[string]any{
+		"schema":   jobs.RecordSchema,
+		"id":       legacyJobID,
+		"op":       legacyOp("info:coverage-sample"),
+		"kind":     "job",
+		"params":   map[string]any{"input": bamPath, "outdir": ws},
+		"status":   "succeeded",
+		"created":  "2026-03-01T12:00:00+00:00",
+		"finished": "2026-03-01T12:01:00+00:00",
+		"result": map[string]any{
+			"schema":    "wgsextract.result/1",
+			"command":   legacyCmd("info:coverage-sample"),
+			"status":    "ok",
+			"exit_code": 0,
+			"inputs": []map[string]any{
+				{
+					"role":        "input",
+					"kind":        "bam",
+					"path":        bamPath,
+					"exists":      true,
+					"size_bytes":  4096,
+					"mtime":       "2026-03-01T11:00:00+00:00",
+					"fingerprint": "wgse-fp1:" + strings.Repeat("b", 64),
+				},
+			},
+			"outputs":   []any{},
+			"metrics":   map[string]any{"ard_mapped": 29.5, "reads_mapped_pct": 98.7},
+			"warnings":  []any{},
+			"resources": []any{},
+		},
+	}
+	rawJob, err := json.MarshalIndent(legacyJob, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobsDir, legacyJobID+".json"), append(rawJob, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(t.TempDir(), "migrate.port")
+	token := strings.Repeat("R", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--workspace-dir", ws,
+			"--config-file", cfgFile,
+			"--python", pyExec,
+		})
+	}()
+
+	port := waitForPortFile(t, portFile, errCh)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/jobs/"+legacyJobID+"?full=1", nil)
+	req.Header.Set(auth.APITokenHeader, token)
+	req.Header.Set("X-WGSE-Job-Inputs", "1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/jobs/%s: %v", legacyJobID, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/jobs/%s status = %d: %s", legacyJobID, resp.StatusCode, string(body))
+	}
+
+	var got struct {
+		Op     string         `json:"op"`
+		Params map[string]any `json:"params"`
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode job response: %v (%s)", err, string(body))
+	}
+	if got.Op != jobs.CoverageOp {
+		t.Fatalf("expected migrated op %q, got %q (body=%s)", jobs.CoverageOp, got.Op, string(body))
+	}
+	if cmd, _ := got.Result["command"].(string); cmd != "qc coverage" {
+		t.Fatalf("expected migrated result.command='qc coverage', got %#v", got.Result["command"])
+	}
+
+	// Verify on-disk record was rewritten with params.quick=true and extracts a valid coverage receipt.
+	diskRec, err := jobs.ReadRecord(filepath.Join(jobsDir, legacyJobID+".json"))
+	if err != nil {
+		t.Fatalf("ReadRecord %s: %v", legacyJobID, err)
+	}
+	if diskRec.Op != jobs.CoverageOp {
+		t.Fatalf("on-disk op = %q, want %q", diskRec.Op, jobs.CoverageOp)
+	}
+	if quick, _ := diskRec.Params["quick"].(bool); !quick {
+		t.Fatalf("expected on-disk params.quick=true, got %#v", diskRec.Params)
+	}
+	if receipt := jobs.ExtractCoverageReceipt(diskRec, 0, false); receipt == nil || !receipt.Summary.Sampled || receipt.Summary.MeanDepth == nil || *receipt.Summary.MeanDepth != 29.5 {
+		t.Fatalf("expected valid sampled coverage receipt from migrated on-disk record, got %+v", receipt)
+	}
+
+	// Marker must live in the single authoritative <state> directory (<workspace>/command-migration.json).
+	if _, err := os.Stat(filepath.Join(ws, jobs.MigrationMarkerFilename)); err != nil {
+		t.Fatalf("expected migration marker in authoritative state dir %s: %v", ws, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("marker must not be split into <workspace>/server/command-migration.json")
+	}
+
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for runServe exit")
+	}
+}
+
+func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("# test workspace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyJobID := "20260301-120001-cov002"
+	jobFile := filepath.Join(jobsDir, legacyJobID+".json")
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":%q,"kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, legacyOp("info:coverage-sample"), filepath.Join(ws, "sample.bam"))
+	if err := os.WriteFile(jobFile, []byte(legacyRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(t.TempDir(), "ro-mcp.port")
+	token := strings.Repeat("S", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--mcp",
+			"--workspace-dir", ws,
+			"--config-file", cfgFile,
+			"--python", pyExec,
+		})
+	}()
+
+	port := waitForPortFile(t, portFile, errCh)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for read-only MCP runServe exit")
+	}
+
+	after, err := os.ReadFile(jobFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(after), "\""+legacyOp("info:coverage-sample")+"\"") {
+		t.Fatalf("read-only MCP must not migrate job record: %s", string(after))
+	}
+	if _, err := os.Stat(filepath.Join(ws, jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("read-only MCP must not write command-migration.json")
+	}
+	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("read-only MCP must not write command-migration.json")
+	}
+}
+
+func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	refDir := filepath.Join(ws, "references")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(refDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "hg38.fa"), []byte(">chr1\nACGT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refJSON, _ := json.Marshal(refDir)
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("reference_library = "+string(refJSON)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyJobID := "20260301-120002-cov003"
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":%q,"kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, legacyOp("info:coverage-sample"), filepath.Join(ws, "sample.bam"))
+	if err := os.WriteFile(filepath.Join(jobsDir, legacyJobID+".json"), []byte(legacyRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// First run migrates jobsDir and writes <ws>/command-migration.json.
+	runOnce := func(pythonBin string) {
+		t.Helper()
+		portFile := filepath.Join(t.TempDir(), "ref.port")
+		token := strings.Repeat("F", 36)
+		t.Setenv("GFC_PORT_FILE", portFile)
+		t.Setenv("GFC_API_TOKEN", token)
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- runServe([]string{
+				"--host", "127.0.0.1",
+				"--port", "0",
+				"--native-jobs",
+				"--workspace-dir", ws,
+				"--config-file", cfgFile,
+				"--python", pythonBin,
+			})
+		}()
+		port := waitForPortFile(t, portFile, errCh)
+		baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+		shutReq.Header.Set(auth.APITokenHeader, token)
+		shutReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(shutReq)
+		if err != nil {
+			t.Fatalf("POST /api/shutdown: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("runServe error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for runServe exit")
+		}
+	}
+
+	runOnce(pyExec)
+
+	// Second startup with a sentinel --python MUST hit Go fast-path
+	// without spawning Python (verifying reference_library is NOT in requiredRoots).
+	markerSentinel := filepath.Join(t.TempDir(), "python-ran")
+	var sentinelScript string
+	if runtime.GOOS == "windows" {
+		sentinelScript = filepath.Join(t.TempDir(), "must-not-run-python.cmd")
+		if err := os.WriteFile(sentinelScript, []byte("@echo off\r\necho ran > \""+markerSentinel+"\"\r\nexit /b 1\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		sentinelScript = filepath.Join(t.TempDir(), "must-not-run-python.sh")
+		if err := os.WriteFile(sentinelScript, []byte("#!/bin/sh\necho ran > \""+markerSentinel+"\"\nexit 1\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOnce(sentinelScript)
+	if _, err := os.Stat(markerSentinel); err == nil {
+		t.Fatal("second startup must not spawn Python when reference_library is populated")
+	}
+}
+
 func Test2764DevOnlyWorkspacePropagatesToNativeAndMCPManagers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -923,3 +1247,269 @@ exit 1
 		t.Fatal("timed out waiting for runServe exit")
 	}
 }
+
+func findRepoPythonForMainTest(t *testing.T) string {
+	t.Helper()
+	var candidates []string
+	if envPy := strings.TrimSpace(os.Getenv("WGSE_PYTHON")); envPy != "" {
+		candidates = append(candidates, envPy)
+	}
+	candidates = append(candidates,
+		filepath.Join("..", "..", "..", ".pixi", "envs", "dev", "bin", "python"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "default", "bin", "python"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "dev", "python.exe"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "default", "python.exe"),
+		"python3",
+		"python",
+	)
+	for _, cand := range candidates {
+		abs := cand
+		if strings.ContainsAny(cand, `/\`) {
+			var err error
+			abs, err = filepath.Abs(cand)
+			if err != nil {
+				continue
+			}
+			if _, err := os.Stat(abs); err != nil {
+				continue
+			}
+		}
+		cmd := exec.Command(abs, "-c", "import wgsextract_cli.core.command_migration")
+		if err := cmd.Run(); err == nil {
+			return abs
+		}
+	}
+	t.Skip("wgsextract_cli Python environment not available on PATH or .pixi")
+	return ""
+}
+
+func setupLegacyConfigPathForMainTest(t *testing.T, home string) string {
+	t.Helper()
+	t.Setenv("HOME", home)
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, ".config", "wgsextract", "config.toml")
+	case "windows":
+		localAppData := filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", localAppData)
+		t.Setenv("WIN_PD_OVERRIDE_LOCAL_APPDATA", localAppData)
+		return filepath.Join(localAppData, "theontho", "wgsextract", "config.toml")
+	default:
+		xdg := filepath.Join(home, ".config")
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		return filepath.Join(xdg, "wgsextract", "config.toml")
+	}
+}
+
+func TestStartupMigrationMergedConfigVsExplicitConfigIsolation(t *testing.T) {
+	pyExec := findRepoPythonForMainTest(t)
+
+	writeLegacyManifest := func(t *testing.T, path string) []byte {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.MarshalIndent(map[string]any{
+			"schema":     "wgsextract.result/1",
+			"command":    legacyCmd("info:calculate-coverage"),
+			"status":     "ok",
+			"exit_code":  0,
+			"inputs":     []any{},
+			"outputs":    []any{},
+			"metrics":    map[string]any{},
+			"warnings":   []any{},
+			"resources":  []any{},
+			"provenance": map[string]any{"version": "0.15.0"},
+		}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, '\n')
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	readCommand := func(t *testing.T, path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := doc["command"].(string)
+		return s
+	}
+
+	// 1. Default merged config discovery (explicitConfig == false):
+	//    Inherited reference_library & temp_directory inside workspace are excluded,
+	//    and inherited mygenomes_library & output_directory outside workspace are migrated.
+	t.Run("merged_discovery_honors_inherited_roots_and_exclusions", func(t *testing.T) {
+		home := t.TempDir()
+		ws := filepath.Join(home, "workspace")
+		jobsDir := filepath.Join(ws, "server", "jobs")
+		wsRefs := filepath.Join(ws, "inherited_refs")
+		wsTmp := filepath.Join(ws, "inherited_tmp")
+		wsData := filepath.Join(ws, "data")
+		extMG := filepath.Join(home, "ext_mygenomes")
+		extOut := filepath.Join(home, "ext_out")
+		for _, d := range []string{jobsDir, wsRefs, wsTmp, wsData, extMG, extOut} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		legacyCfg := setupLegacyConfigPathForMainTest(t, home)
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyTOML := fmt.Sprintf(
+			"reference_library = %q\ntemp_directory = %q\nmygenomes_library = %q\noutput_directory = %q\n",
+			wsRefs, wsTmp, extMG, extOut,
+		)
+		if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Workspace config omits all four paths so they are inherited from legacy config.
+		if err := os.WriteFile(filepath.Join(ws, "config.toml"), []byte("use_type = \"personal\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		refManifest := filepath.Join(wsRefs, "ref.manifest.json")
+		tmpManifest := filepath.Join(wsTmp, "tmp.manifest.json")
+		wsManifest := filepath.Join(wsData, "ws.manifest.json")
+		mgManifest := filepath.Join(extMG, "mg.manifest.json")
+		outManifest := filepath.Join(extOut, "out.manifest.json")
+		origRef := writeLegacyManifest(t, refManifest)
+		origTmp := writeLegacyManifest(t, tmpManifest)
+		writeLegacyManifest(t, wsManifest)
+		writeLegacyManifest(t, mgManifest)
+		writeLegacyManifest(t, outManifest)
+
+		effectiveDoc, effectiveCfgPath, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: "",
+			WorkspaceDir:       ws,
+		})
+		if err != nil {
+			t.Fatalf("LoadEffectiveStartupConfig: %v", err)
+		}
+		defaultOutdir := resolveConfiguredDefaultOutdirFromDoc(effectiveDoc)
+		opts := buildStartupMigrationOptions(
+			jobsDir, ws, "", false, effectiveCfgPath, effectiveDoc,
+			nil, "", defaultOutdir, false, pyExec, nil,
+		)
+		if len(opts.ExcludeDirs) < 2 {
+			t.Fatalf("expected inherited ExcludeDirs in merged discovery mode, got %v", opts.ExcludeDirs)
+		}
+
+		out, err := jobs.EnsureStartupMigration(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("EnsureStartupMigration: %v", err)
+		}
+		if !out.RanPython {
+			t.Fatalf("expected migration to run Python, got %+v", out)
+		}
+
+		if gotRef, _ := os.ReadFile(refManifest); string(gotRef) != string(origRef) {
+			t.Fatalf("inherited reference_library inside workspace was modified:\n%s", gotRef)
+		}
+		if gotTmp, _ := os.ReadFile(tmpManifest); string(gotTmp) != string(origTmp) {
+			t.Fatalf("inherited temp_directory inside workspace was modified:\n%s", gotTmp)
+		}
+		for _, p := range []string{wsManifest, mgManifest, outManifest} {
+			if got := readCommand(t, p); got != "qc coverage" {
+				t.Fatalf("%s command = %q, want 'qc coverage'", p, got)
+			}
+		}
+	})
+
+	// 2. Explicit --config-file (explicitConfig == true):
+	//    Remains strictly isolated to that single file; legacy config paths are ignored.
+	t.Run("explicit_config_file_remains_strictly_isolated", func(t *testing.T) {
+		home := t.TempDir()
+		ws := filepath.Join(home, "workspace")
+		jobsDir := filepath.Join(ws, "server", "jobs")
+		wsRefs := filepath.Join(ws, "legacy_refs_inside_ws")
+		extMG := filepath.Join(home, "legacy_ext_mygenomes")
+		extOut := filepath.Join(home, "legacy_ext_out")
+		explicitOut := filepath.Join(home, "explicit_out")
+		for _, d := range []string{jobsDir, wsRefs, extMG, extOut, explicitOut} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		legacyCfg := setupLegacyConfigPathForMainTest(t, home)
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyTOML := fmt.Sprintf(
+			"reference_library = %q\nmygenomes_library = %q\noutput_directory = %q\n",
+			wsRefs, extMG, extOut,
+		)
+		if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		explicitCfg := filepath.Join(home, "isolated-config.toml")
+		explicitTOML := fmt.Sprintf("output_directory = %q\n", explicitOut)
+		if err := os.WriteFile(explicitCfg, []byte(explicitTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		legacyMGManifest := filepath.Join(extMG, "mg.manifest.json")
+		legacyOutManifest := filepath.Join(extOut, "out.manifest.json")
+		wsRefManifest := filepath.Join(wsRefs, "in_ws.manifest.json")
+		explicitOutManifest := filepath.Join(explicitOut, "explicit.manifest.json")
+		origLegacyMG := writeLegacyManifest(t, legacyMGManifest)
+		origLegacyOut := writeLegacyManifest(t, legacyOutManifest)
+		writeLegacyManifest(t, wsRefManifest)
+		writeLegacyManifest(t, explicitOutManifest)
+
+		effectiveDoc, effectiveCfgPath, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: explicitCfg,
+			WorkspaceDir:       ws,
+		})
+		if err != nil {
+			t.Fatalf("LoadEffectiveStartupConfig: %v", err)
+		}
+		defaultOutdir := resolveConfiguredDefaultOutdirFromDoc(effectiveDoc)
+		opts := buildStartupMigrationOptions(
+			jobsDir, ws, "", true, effectiveCfgPath, effectiveDoc,
+			nil, "", defaultOutdir, false, pyExec, nil,
+		)
+		if len(opts.ExcludeDirs) != 0 {
+			t.Fatalf("expected empty ExcludeDirs in explicit --config-file mode, got %v", opts.ExcludeDirs)
+		}
+
+		out, err := jobs.EnsureStartupMigration(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("EnsureStartupMigration: %v", err)
+		}
+		if !out.RanPython {
+			t.Fatalf("expected migration to run Python, got %+v", out)
+		}
+
+		// Legacy external roots MUST remain untouched.
+		if got, _ := os.ReadFile(legacyMGManifest); string(got) != string(origLegacyMG) {
+			t.Fatalf("legacy mygenomes_library leaked into explicit --config-file run:\n%s", got)
+		}
+		if got, _ := os.ReadFile(legacyOutManifest); string(got) != string(origLegacyOut) {
+			t.Fatalf("legacy output_directory leaked into explicit --config-file run:\n%s", got)
+		}
+		// Explicit config's output_directory and workspace file (not excluded by explicitCfg) ARE migrated.
+		if got := readCommand(t, explicitOutManifest); got != "qc coverage" {
+			t.Fatalf("explicit output_directory manifest command = %q, want 'qc coverage'", got)
+		}
+		if got := readCommand(t, wsRefManifest); got != "qc coverage" {
+			t.Fatalf("workspace manifest (not excluded by explicitCfg) command = %q, want 'qc coverage'", got)
+		}
+	})
+}
+
+func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
+func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }

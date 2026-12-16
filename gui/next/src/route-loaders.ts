@@ -37,6 +37,7 @@ export const JobResultRoute = makeLazy(() => import("./jobs/JobResult.svelte"));
 export const JobsPageRoute = makeLazy(() => import("./jobs/JobsPage.svelte"));
 export const LearnPageRoute = makeLazy(() => import("./routes/learn/LearnPage.svelte"));
 export const ReferencesRoute = makeLazy(() => import("./references/References.svelte"));
+export const ReportIssuePageRoute = makeLazy(() => import("./settings/ReportIssuePage.svelte"));
 export const SettingsPageRoute = makeLazy(() => import("./settings/SettingsPage.svelte"));
 export const StatesPageRoute = makeLazy(() => import("./jobs/StatesPage.svelte"));
 export const TaskRouteView = makeLazy(() => import("./tasks/TaskRoute.svelte"));
@@ -50,6 +51,7 @@ export function preloadRoute(fragment: string): Promise<unknown> {
   if (toolSettingsRoutes.isToolSettingsRoute(fragment) || toolSettingsRoutes.dependencyLocation(fragment)) {
     return ToolsRoute.load();
   }
+  if (parsed.reportIssue) return ReportIssuePageRoute.load();
   if (parsed.settings) return SettingsPageRoute.load();
   if (parsed.statesRoute) return StatesPageRoute.load();
   if (parsed.jobSlug) return JobResultRoute.load();

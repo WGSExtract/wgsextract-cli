@@ -15,6 +15,7 @@
   import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
   import { learnHistory, type ReadingPosition } from "./history.ts";
   import { currentPath, isInternalNextHref } from "../../router.ts";
+  import { scrollIntoScrollParent } from "../../scroll-into-view.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -132,7 +133,7 @@
     const element = target(id);
     element?.focus({ preventScroll: true });
     if (!scroll) return;
-    if (element?.id) element.scrollIntoView();
+    if (element?.id) scrollIntoScrollParent(element, { block: "start" });
     else {
       const viewport = scroller();
       if (viewport) viewport.scrollTop = 0;

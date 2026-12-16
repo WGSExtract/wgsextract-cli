@@ -916,7 +916,12 @@ def test_in_process_merge_worker_cancellation_kills_blocked_child(
     assert worker.wait(timeout=5) != 0
     assert not worker._thread.is_alive()
     try:
-        child_gone = psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+        proc = psutil.Process(child_pid)
+        try:
+            proc.wait(timeout=2)
+            child_gone = True
+        except psutil.TimeoutExpired:
+            child_gone = proc.status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         child_gone = True
     assert child_gone
