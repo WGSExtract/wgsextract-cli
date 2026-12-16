@@ -273,5 +273,8 @@ export function recipeErrors(
     )
   )
     errors.pgs_ids = message("next.recipe.invalidPgsIds");
+  if (op === "info/chip" && !filled(drafts.input) && (drafts.detailed === true || drafts.list_revisions !== true)) {
+    errors.input = message("next.tools.errors.chooseDnaFile");
+  }
   return errors;
 }

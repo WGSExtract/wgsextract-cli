@@ -63,7 +63,7 @@ _REF_GENOMES_V010 = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0"
 )
 
-# Exact byte sizes of immutable GitHub release genome assets, used to disclose
+# Exact byte sizes of pinned catalog genome assets, used to disclose
 # offline transfer sizes before consent without probing upstream.
 PINNED_GENOME_SIZES: Mapping[str, int] = MappingProxyType(
     {
@@ -99,6 +99,8 @@ PINNED_GENOME_SIZES: Mapping[str, int] = MappingProxyType(
         f"{_REF_GENOMES_V010}/hs38d1s.fa.gz": 888_163_850,
         f"{_REF_GENOMES_V010}/hs38d1t.fa.gz": 838_594_016,
         f"{_REF_GENOMES_V010}/hs38DH.fa.gz": 820_495_369,
+        # JHU CCB T2T PR1 (THG1243v3; upstream-only passive FTP)
+        "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz": 894_597_914,
     }
 )
 

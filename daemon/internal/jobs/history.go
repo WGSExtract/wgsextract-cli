@@ -100,6 +100,7 @@ type historyEntry struct {
 	logBytes     int64
 	keepRecord   bool
 	coverage     *CoverageReceipt
+	sex          *SexReceipt
 }
 
 type coverageIndexKey struct {
@@ -141,6 +142,7 @@ type HistoryStore struct {
 	mu             sync.Mutex
 	entries        map[string]*historyEntry
 	coverageIndex  map[coverageIndexKey]map[string]*historyEntry
+	sexIndex       map[coverageIndexKey]map[string]*historyEntry
 	totalBytes     int64
 	rerunOrigins   map[string]struct{}
 	pendingCleanup map[string]struct{}
@@ -193,6 +195,7 @@ func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, m
 		now:            nowFn,
 		entries:        make(map[string]*historyEntry),
 		coverageIndex:  make(map[coverageIndexKey]map[string]*historyEntry),
+		sexIndex:       make(map[coverageIndexKey]map[string]*historyEntry),
 		rerunOrigins:   make(map[string]struct{}),
 		pendingCleanup: make(map[string]struct{}),
 	}
@@ -566,6 +569,71 @@ func (h *HistoryStore) WholeFileCoverageSummaries(jobIDs []string) map[string]Co
 	return out
 }
 
+// MatchSexCandidates queries the path+size observed-sex index for only the
+// requested visible targets, retaining at most maxDigests newest distinct digest
+// candidates per target.
+func (h *HistoryStore) MatchSexCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]SexCandidate {
+	if h == nil || len(targets) == 0 || maxDigests <= 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.sexIndex) == 0 {
+		return nil
+	}
+	var out map[string][]SexCandidate
+	for _, t := range targets {
+		authPaths := targetAuthorizedPaths(t)
+		if len(authPaths) == 0 {
+			continue
+		}
+		sel := sexTopDigests{limit: maxDigests}
+		for p := range authPaths {
+			bucket := h.sexIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+			for _, entry := range bucket {
+				if sexReceiptMatchesTarget(entry.sex, t, authPaths, mtimeMatches) {
+					sel.consider(entry.sex.candidate())
+				}
+			}
+		}
+		if len(sel.items) > 0 {
+			if out == nil {
+				out = make(map[string][]SexCandidate)
+			}
+			out[t.Key] = sel.items
+		}
+	}
+	return out
+}
+
+// SexEvidences returns verified observed SexEvidence only for the requested winning job IDs.
+func (h *HistoryStore) SexEvidences(jobIDs []string) map[string]SexEvidence {
+	if h == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]SexEvidence, len(jobIDs))
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		entry := h.entries[id]
+		if entry == nil || entry.sex == nil {
+			continue
+		}
+		if !entry.sex.Evidence.Supported() || entry.sex.Evidence.Declared {
+			continue
+		}
+		out[id] = entry.sex.Evidence
+	}
+	return out
+}
+
 // Remove deletes finished durable job records and logs without touching user output files.
 func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(jobIDs))
@@ -768,10 +836,44 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		logBytes:     logBytes,
 		keepRecord:   keep,
 		coverage:     ExtractCoverageReceipt(rec, recMtime, false),
+		sex:          ExtractSexReceipt(rec, recMtime, false),
 	}
 	h.entries[rec.ID] = entry
 	h.indexCoverageLocked(entry)
+	h.indexSexLocked(entry)
 	h.totalBytes += entry.recordBytes + entry.logBytes
+}
+
+func (h *HistoryStore) indexSexLocked(entry *historyEntry) {
+	if entry == nil || entry.sex == nil {
+		return
+	}
+	key, ok := sexReceiptIndexKey(entry.sex)
+	if !ok {
+		return
+	}
+	bucket := h.sexIndex[key]
+	if bucket == nil {
+		bucket = make(map[string]*historyEntry)
+		h.sexIndex[key] = bucket
+	}
+	bucket[entry.id] = entry
+}
+
+func (h *HistoryStore) unindexSexLocked(entry *historyEntry) {
+	if entry == nil || entry.sex == nil {
+		return
+	}
+	key, ok := sexReceiptIndexKey(entry.sex)
+	if !ok {
+		return
+	}
+	if bucket := h.sexIndex[key]; bucket != nil {
+		delete(bucket, entry.id)
+		if len(bucket) == 0 {
+			delete(h.sexIndex, key)
+		}
+	}
 }
 
 func (h *HistoryStore) indexCoverageLocked(entry *historyEntry) {
@@ -813,6 +915,7 @@ func (h *HistoryStore) deleteIndexLocked(jobID string) {
 			h.totalBytes = 0
 		}
 		h.unindexCoverageLocked(prev)
+		h.unindexSexLocked(prev)
 		delete(h.entries, jobID)
 	}
 }

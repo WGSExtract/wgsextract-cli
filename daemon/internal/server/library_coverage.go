@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
@@ -31,11 +32,15 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 		for _, t := range targets {
 			targetsByID[t.FileID] = t
 			queryTargets = append(queryTargets, jobs.CoverageQueryTarget{
-				Key:       t.FileID,
-				Path:      t.Path,
-				Aliases:   t.Aliases,
-				SizeBytes: t.Stamp.Size,
-				MtimeNs:   t.Stamp.MtimeNs,
+				Key:              t.FileID,
+				Path:             t.Path,
+				Aliases:          t.Aliases,
+				SizeBytes:        t.Stamp.Size,
+				MtimeNs:          t.Stamp.MtimeNs,
+				CtimeNs:          t.Stamp.PythonTuple()[4],
+				Device:           t.Stamp.Dev,
+				Inode:            t.Stamp.Ino,
+				HasStampIdentity: true,
 			})
 		}
 
@@ -134,7 +139,104 @@ func convertJobCoverageSummary(src jobs.CoverageSummary) *library.CoverageSummar
 		v := *src.Paired
 		out.Paired = &v
 	}
+	if src.SexEvidence != nil {
+		out.SexEvidence = convertJobSexEvidence(*src.SexEvidence)
+	}
 	return out
+}
+
+func convertJobSexEvidence(src jobs.SexEvidence) *library.LibrarySex {
+	return &library.LibrarySex{
+		Value:      src.Value,
+		Method:     src.Method,
+		Confidence: src.Confidence,
+		Declared:   src.Declared,
+	}
+}
+
+// librarySexLookup returns a bounded, verified observed-sex lookup callback
+// that matches visible local library files against succeeded sample/detect-sex
+// and detailed info/chip jobs in ws.nativeJobs without writing to input folders.
+func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
+	if ws.nativeJobs == nil {
+		return nil
+	}
+	return func(
+		ctx context.Context,
+		targets []library.CoverageFileTarget,
+		fingerprint func(path string, stamp library.FileStamp) string,
+	) map[string]*library.LibrarySex {
+		if len(targets) == 0 || ctx.Err() != nil {
+			return nil
+		}
+
+		queryTargets := make([]jobs.CoverageQueryTarget, 0, len(targets))
+		targetsByID := make(map[string]library.CoverageFileTarget, len(targets))
+		for _, t := range targets {
+			targetsByID[t.FileID] = t
+			queryTargets = append(queryTargets, jobs.CoverageQueryTarget{
+				Key:              t.FileID,
+				Path:             t.Path,
+				Aliases:          t.Aliases,
+				SizeBytes:        t.Stamp.Size,
+				MtimeNs:          t.Stamp.MtimeNs,
+				CtimeNs:          t.Stamp.PythonTuple()[4],
+				Device:           t.Stamp.Dev,
+				Inode:            t.Stamp.Ino,
+				HasStampIdentity: true,
+			})
+		}
+
+		mtimeMatch := func(fileMtimeNs, receiptMtimeNs int64) bool {
+			return matchesRecordedMtime(fileMtimeNs, receiptMtimeNs, true)
+		}
+		candidatesByFile := ws.nativeJobs.MatchSexCandidates(
+			queryTargets,
+			mtimeMatch,
+			maxCoverageDigestsPerFile,
+		)
+		if len(candidatesByFile) == 0 || ctx.Err() != nil {
+			return nil
+		}
+
+		winningJobByFile := make(map[string]string, len(candidatesByFile))
+		winningJobIDs := make([]string, 0, len(candidatesByFile))
+		for fileID, cands := range candidatesByFile {
+			if ctx.Err() != nil {
+				return nil
+			}
+			target := targetsByID[fileID]
+			fp := fingerprint(target.Path, target.Stamp)
+			if fp == "" || ctx.Err() != nil {
+				continue
+			}
+			for _, cand := range cands {
+				if cand.InputSignature != nil && cand.Fingerprint == fp && cand.InputSignature.Fingerprint == fp {
+					winningJobByFile[fileID] = cand.JobID
+					winningJobIDs = append(winningJobIDs, cand.JobID)
+					break
+				}
+			}
+		}
+		if len(winningJobIDs) == 0 || ctx.Err() != nil {
+			return nil
+		}
+
+		evidencesByJob := ws.nativeJobs.SexEvidences(winningJobIDs)
+		if len(evidencesByJob) == 0 || ctx.Err() != nil {
+			return nil
+		}
+
+		out := make(map[string]*library.LibrarySex, len(winningJobByFile))
+		for fileID, jobID := range winningJobByFile {
+			ev, ok := evidencesByJob[jobID]
+			if !ok {
+				continue
+			}
+			out[fileID] = convertJobSexEvidence(ev)
+		}
+		return out
+	}
 }
 
 func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLookupFunc {
@@ -245,6 +347,13 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 						case int:
 							iv := int64(v)
 							artSize = &iv
+						case json.Number:
+							if iv, err := v.Int64(); err == nil {
+								artSize = &iv
+							} else if fv, err := v.Float64(); err == nil {
+								iv := int64(fv)
+								artSize = &iv
+							}
 						}
 						break
 					}

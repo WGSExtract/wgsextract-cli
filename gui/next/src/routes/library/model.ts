@@ -25,6 +25,7 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+export const isMicroarray = ({ tag }: GenomeFile) => tag.trim().toUpperCase() === "RAW";
 export const isDfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
   const upper = tag.trim().toUpperCase();
   return upper === "DFASTA" || upper === "DFNA";

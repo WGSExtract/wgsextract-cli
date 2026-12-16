@@ -345,13 +345,14 @@ test(
           await page.getByRole("button", { name: "Choose photo…" }).waitFor();
           assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
 
-          // Upload a large 320x320 photo -> sends POST, updates avatar, reveals Remove photo,
+          // Upload a large 320x320 photo -> opens crop dialog, Save photo sends POST, updates avatar, reveals Remove photo,
           // and requests 64 px (sidebar) and 256 px (header) thumbnails bounded by canvas fallback.
           await page.locator("header.person-heading input[type=file]").setInputFiles({
             name: "portrait.png",
             mimeType: "image/png",
             buffer: largeUploadedPng,
           });
+          await page.getByRole("button", { name: "Save photo" }).click();
           await page.getByRole("button", { name: "Remove photo" }).waitFor();
           assert.equal(getUploadCalls(), 1);
           await headerImg.waitFor();
@@ -430,10 +431,11 @@ test(
           const uploadStarted = Promise.withResolvers();
           armUploadGate(uploadGate, uploadStarted);
           try {
+            // Undecodable HEIC uploads directly without opening the modal crop dialog, allowing navigation mid-upload.
             await page.locator("header.person-heading input[type=file]").setInputFiles({
-              name: "slow-fail.png",
-              mimeType: "image/png",
-              buffer: largeUploadedPng,
+              name: "slow-fail.heic",
+              mimeType: "image/heic",
+              buffer: fakeHeic,
             });
             await uploadStarted.promise;
             await page.getByRole("button", { name: "Saving photo…" }).waitFor();

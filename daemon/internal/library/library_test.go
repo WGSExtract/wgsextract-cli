@@ -362,7 +362,7 @@ version = 2
 value = "Female"
 method = "chrX/chrY ratio"
 confidence = "high"
-version = 7
+version = 8
 `, fp)
 	writeFile(t, filepath.Join(aliceDir, WorkspaceFileName), []byte(sampleTOML))
 

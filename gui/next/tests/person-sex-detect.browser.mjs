@@ -1,0 +1,628 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const byronId = "1".repeat(32);
+const toniId = "2".repeat(32);
+const declaredId = "3".repeat(32);
+const inconclusiveId = "4".repeat(32);
+const raceAId = "5".repeat(32);
+const raceBId = "6".repeat(32);
+
+async function withSexDetectApp(
+  browser,
+  { remote = false, initialPeople, initialJobs = [], failJobsList = false },
+  fn
+) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  let page;
+  const detectRequests = [];
+  const jobList = globalThis.structuredClone(initialJobs);
+  const jobDetailsById = new Map();
+  let libraryVersion = 1;
+  let currentPeople = globalThis.structuredClone(initialPeople);
+  let releasePendingDetect = null;
+  let pendingDetectMode = false;
+  let customPostHandler = null;
+  let customDetailHandler = null;
+
+  try {
+    page = await context.newPage();
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote,
+          network: { consent: "accepted", mode: "full", detectedCost: "unconstrained", allowUpdateChecks: false },
+          values: {},
+        },
+      })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({
+        json: {
+          ops: [
+            { op: "sample/detect-sex", kind: "job", summary: "Detect sample sex" },
+            { op: "sample/set", kind: "job", summary: "Set sample facts" },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/library*", (route) =>
+      route.fulfill({
+        json: {
+          version: String(libraryVersion).padStart(64, "a"),
+          people: currentPeople,
+          unassigned: [],
+          unlisted: [],
+        },
+      })
+    );
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({
+        json: {
+          version: String(libraryVersion).padStart(64, "a"),
+          people: currentPeople,
+          unassigned: [],
+          unlisted: [],
+        },
+      })
+    );
+    await page.route(/\/v1\/jobs\/[^/?]+\/events$/, (route) =>
+      route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
+    );
+    // Real Go daemon /api/next/jobs?detail=1 returns JobDetail WITHOUT `result`!
+    await page.route("**/api/next/jobs?detail=1*", (route) => {
+      if (failJobsList) {
+        return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Jobs unavailable." } } });
+      }
+      return route.fulfill({ json: { jobs: jobList } });
+    });
+    await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route(/\/v1\/jobs\/[^/?]+$/, async (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+      if (customDetailHandler) {
+        const handled = await customDetailHandler(route, id, jobDetailsById);
+        if (handled) return;
+      }
+      const detail = jobDetailsById.get(id);
+      if (detail) return route.fulfill({ json: detail });
+      const found = jobList.find((j) => j.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Unknown job." } } });
+    });
+    await page.route("**/v1/ops/sample/detect-sex*", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = route.request().postDataJSON();
+      const jobId = route.request().headers()["x-wgse-job-id"] || `detect-${detectRequests.length + 1}`;
+      detectRequests.push({ id: jobId, params: body });
+
+      if (customPostHandler) {
+        await customPostHandler(route, {
+          id: jobId,
+          params: body,
+          jobList,
+          jobDetailsById,
+          applyObserved(targetPath, sex, method, confidence) {
+            const evidence = { value: sex, method, confidence, declared: false };
+            for (const p of currentPeople) {
+              for (const f of p.files) {
+                if (f.location === targetPath || f.path === targetPath) {
+                  f.observed_sex = evidence;
+                  if (!f.sex_evidence?.declared) {
+                    f.sex = sex;
+                    f.sex_evidence = evidence;
+                  }
+                  if (!p.sex_evidence?.declared) {
+                    p.sex_evidence = evidence;
+                  }
+                }
+              }
+            }
+            libraryVersion += 1;
+          },
+        });
+        return;
+      }
+
+      const targetPath = body?.input ?? "";
+      const isInconclusive = targetPath.includes("inconclusive");
+      const inferredSex = isInconclusive ? "Unknown" : targetPath.includes("toni") ? "Female" : "Male";
+      const method = isInconclusive
+        ? "thin evidence in the quick non-PAR depth screen"
+        : body?.raw
+          ? "microarray sex-chromosome markers"
+          : "chrX/chrY depth";
+      const confidence = isInconclusive ? "low" : body?.raw ? "medium" : "high";
+
+      // List item intentionally omits `result` (matching real Go daemon JobDetail).
+      const listItem = {
+        id: jobId,
+        op: "sample/detect-sex",
+        kind: "job",
+        status: pendingDetectMode ? "running" : "succeeded",
+        created: "2026-04-12T00:00:00+00:00",
+        ...(pendingDetectMode ? {} : { finished: "2026-04-12T00:00:01+00:00" }),
+        inputs: { paths: [targetPath] },
+      };
+      jobList.push(listItem);
+
+      const applyEvidence = () => {
+        listItem.status = "succeeded";
+        listItem.finished = "2026-04-12T00:00:01+00:00";
+        const resultPayload = {
+          status: "ok",
+          metrics: {
+            sex: inferredSex,
+            sex_method: method,
+            sex_confidence: confidence,
+            declared: false,
+          },
+          details: {
+            observed: {
+              value: inferredSex,
+              method,
+              confidence,
+              declared: false,
+            },
+          },
+        };
+        jobDetailsById.set(jobId, { ...listItem, result: resultPayload });
+        if (!isInconclusive) {
+          const evidence = { value: inferredSex, method, confidence, declared: false };
+          for (const p of currentPeople) {
+            for (const f of p.files) {
+              if (f.location === targetPath || f.path === targetPath) {
+                f.observed_sex = evidence;
+                if (!f.sex_evidence?.declared) {
+                  f.sex = inferredSex;
+                  f.sex_evidence = evidence;
+                }
+                if (!p.sex_evidence?.declared) {
+                  p.sex_evidence = evidence;
+                }
+              }
+            }
+          }
+          libraryVersion += 1;
+        }
+      };
+
+      if (pendingDetectMode) {
+        releasePendingDetect = applyEvidence;
+      } else {
+        applyEvidence();
+      }
+      await route.fulfill({ json: { id: jobId } });
+    });
+
+    await fn(page, {
+      detectRequests,
+      setPendingMode(flag) {
+        pendingDetectMode = flag;
+      },
+      setCustomPostHandler(handler) {
+        customPostHandler = handler;
+      },
+      setCustomDetailHandler(handler) {
+        customDetailHandler = handler;
+      },
+      releasePending() {
+        if (releasePendingDetect) {
+          const fnRelease = releasePendingDetect;
+          releasePendingDetect = null;
+          fnRelease();
+        }
+      },
+    });
+  } finally {
+    if (page && !page.isClosed()) {
+      await page.close();
+    }
+    await context.close();
+  }
+}
+
+test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorage reload dedup, disconnected guard, reversed-response safety, declared precedence, and remote hiding", async (t) => {
+  const [url, browser] = await Promise.all([startPreview(t), openBrowser(t)]);
+  const initialPeople = [
+    {
+      id: byronId,
+      name: "Byron",
+      files: [
+        {
+          id: "a".repeat(64),
+          name: "byron.cram",
+          kind: "CRAM",
+          size_bytes: 20_000_000_000,
+          status: "ready",
+          location: "/data/byron/byron.cram",
+          readiness: { index: "present" },
+        },
+      ],
+    },
+    {
+      id: toniId,
+      name: "Toni",
+      sex_evidence: {
+        value: "Male",
+        method: "chrX/chrY depth",
+        confidence: "high",
+        declared: false,
+      },
+      files: [
+        {
+          id: "b".repeat(64),
+          name: "toni_23andme.txt",
+          kind: "RAW",
+          size_bytes: 15_000_000,
+          status: "ready",
+          location: "/data/toni/toni_23andme.txt",
+          sex: "Male",
+          sex_evidence: {
+            value: "Male",
+            method: "chrX/chrY depth",
+            confidence: "high",
+            declared: false,
+          },
+        },
+      ],
+    },
+    {
+      id: declaredId,
+      name: "Claire",
+      sex_evidence: {
+        value: "Female",
+        method: "declared",
+        confidence: "high",
+        declared: true,
+      },
+      files: [
+        {
+          id: "c".repeat(64),
+          name: "claire.bam",
+          kind: "BAM",
+          size_bytes: 12_000_000_000,
+          status: "ready",
+          location: "/data/claire/claire.bam",
+          readiness: { index: "present" },
+          sex: "Female",
+          sex_evidence: {
+            value: "Female",
+            method: "declared",
+            confidence: "high",
+            declared: true,
+          },
+        },
+      ],
+    },
+    {
+      id: inconclusiveId,
+      name: "Inconclusive",
+      files: [
+        {
+          id: "d".repeat(64),
+          name: "inconclusive.bam",
+          kind: "BAM",
+          size_bytes: 500_000,
+          status: "ready",
+          location: "/data/inconclusive/inconclusive.bam",
+          readiness: { index: "present" },
+        },
+      ],
+    },
+  ];
+
+  // 1. Auto-detects on Unknown person (Byron), shows inline status, updates once finished;
+  //    declared precedence (Claire); manual click (Toni); inconclusive detail fetch + sessionStorage reload dedup.
+  await withSexDetectApp(browser, { remote: false, initialPeople }, async (page, ctrl) => {
+    ctrl.setPendingMode(true);
+    await page.goto(`${url}/next/people/${slugFor(byronId)}`);
+
+    await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 1);
+    assert.deepEqual(ctrl.detectRequests[0].params, { input: "/data/byron/byron.cram" });
+
+    ctrl.releasePending();
+    await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
+    await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
+
+    // 2. Claire (declared Female): NO auto-detection; manual click keeps declared Female authoritative.
+    await page.goto(`${url}/next/people/${slugFor(declaredId)}`);
+    await page.getByText(/Sample sex:\s*Female \(declared\)/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 1);
+
+    ctrl.setPendingMode(false);
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByText(/Sex evidence by file/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 2);
+    await page.getByText(/Sample sex:\s*Female \(declared\)/i).waitFor({ state: "visible" });
+
+    // 3. Toni (microarray RAW): manual click sends raw: true and updates to Female.
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 3);
+    assert.deepEqual(ctrl.detectRequests[2].params, { input: "/data/toni/toni_23andme.txt", raw: true });
+
+    // 4. Inconclusive person: auto-detect runs once, reload does NOT re-auto-submit (sessionStorage),
+    //    and manual click fetches GET /v1/jobs/<id> to show inconclusive message!
+    await page.goto(`${url}/next/people/${slugFor(inconclusiveId)}`);
+    await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+    await page.waitForFunction(() =>
+      globalThis.sessionStorage.getItem("wgse.next.autoSexDetectAttempts")?.includes("inconclusive.bam")
+    );
+    assert.equal(ctrl.detectRequests.length, 4);
+
+    await page.reload();
+    await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+    await page.waitForTimeout(250);
+    assert.equal(ctrl.detectRequests.length, 4);
+
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByText("Sample sex could not be determined from this file.").waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 5);
+  });
+
+  // 5. Initial jobs snapshot containing an already-running job prevents duplicate auto-submission!
+  await withSexDetectApp(
+    browser,
+    {
+      remote: false,
+      initialPeople: [initialPeople[0]],
+      initialJobs: [
+        {
+          id: "existing-running-sex-job",
+          op: "sample/detect-sex",
+          kind: "job",
+          status: "running",
+          created: "2026-04-12T00:00:00+00:00",
+          inputs: { paths: ["/data/byron/byron.cram"] },
+        },
+      ],
+    },
+    async (page, ctrl) => {
+      await page.goto(`${url}/next/people/${slugFor(byronId)}`);
+      await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
+      await page.waitForTimeout(250);
+      assert.equal(ctrl.detectRequests.length, 0);
+    }
+  );
+
+  // 6. Disconnected/failed initial jobs snapshot prevents auto-submission!
+  await withSexDetectApp(
+    browser,
+    { remote: false, initialPeople: [initialPeople[0]], failJobsList: true },
+    async (page, ctrl) => {
+      await page.goto(`${url}/next/people/${slugFor(byronId)}`);
+      await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+      await page.waitForTimeout(250);
+      assert.equal(ctrl.detectRequests.length, 0);
+    }
+  );
+
+  // 7. Reversed-response-order race: Run B completes FIRST before Run A's delayed POST resolves —
+  //    Run A's late response/failure must NOT overwrite Run B's completed state or messages!
+  const racePeople = [
+    {
+      id: raceAId,
+      name: "Race A",
+      files: [
+        {
+          id: "e".repeat(64),
+          name: "race_a.cram",
+          kind: "CRAM",
+          size_bytes: 1_000_000,
+          status: "ready",
+          location: "/data/race-a/race_a.cram",
+          readiness: { index: "present" },
+        },
+      ],
+    },
+    {
+      id: raceBId,
+      name: "Race B",
+      files: [
+        {
+          id: "f".repeat(64),
+          name: "race_b.cram",
+          kind: "CRAM",
+          size_bytes: 1_000_000,
+          status: "ready",
+          location: "/data/race-b/race_b.cram",
+          readiness: { index: "present" },
+        },
+      ],
+    },
+  ];
+  await withSexDetectApp(browser, { remote: false, initialPeople: racePeople }, async (page, ctrl) => {
+    let releaseA;
+    const seenA = new Promise((resolve) => {
+      ctrl.setCustomPostHandler(async (route, ctx) => {
+        if (ctx.params?.input === "/data/race-a/race_a.cram") {
+          resolve();
+          await new Promise((r) => {
+            releaseA = r;
+          });
+          // Delayed failure for Run A after Run B has already completed!
+          await route.fulfill({ status: 500, json: { error: { code: "internal", message: "Late A failure" } } });
+          return;
+        }
+        // Run B completes immediately as Male!
+        const item = {
+          id: ctx.id,
+          op: "sample/detect-sex",
+          kind: "job",
+          status: "succeeded",
+          created: "2026-04-12T00:00:00+00:00",
+          finished: "2026-04-12T00:00:01+00:00",
+          inputs: { paths: ["/data/race-b/race_b.cram"] },
+        };
+        ctx.jobList.push(item);
+        ctx.jobDetailsById.set(ctx.id, {
+          ...item,
+          result: {
+            status: "ok",
+            metrics: { sex: "Male", sex_method: "chrX/chrY depth", sex_confidence: "high", declared: false },
+            details: { observed: { value: "Male", method: "chrX/chrY depth", confidence: "high", declared: false } },
+          },
+        });
+        ctx.applyObserved("/data/race-b/race_b.cram", "Male", "chrX/chrY depth", "high");
+        await route.fulfill({ json: { id: ctx.id } });
+      });
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(raceAId)}`);
+    await seenA;
+    await page.getByRole("link", { name: /Race B/i }).click();
+    await page.getByRole("heading", { name: "Race B" }).waitFor({ state: "visible" }); // locator-guard: dynamic fixture person name
+    await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 2);
+
+    // Now release Race A's delayed failing response -> must NOT corrupt Race B's state or show any error!
+    releaseA();
+    await page.waitForTimeout(200);
+    await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByText("Late A failure").count(), 0); // locator-guard: dynamic mock error text
+    assert.equal(await page.getByText("Determining sample sex…").count(), 0);
+  });
+
+  // 8. Same-person manual-A / manual-B terminal-detail race: delay manual A's GET /v1/jobs/<idA>,
+  //    run and complete manual B on the SAME person (Toni -> Female), then release A's delayed
+  //    detail with Unknown -> B's Female result and clean status MUST remain intact!
+  await withSexDetectApp(browser, { remote: false, initialPeople }, async (page, ctrl) => {
+    let manualAId = null;
+    let releaseDetailA;
+    const detailARequested = new Promise((resolve) => {
+      ctrl.setCustomDetailHandler(async (route, id, detailsById) => {
+        if (id === manualAId) {
+          resolve();
+          await new Promise((r) => {
+            releaseDetailA = r;
+          });
+          await route.fulfill({
+            json: {
+              id,
+              op: "sample/detect-sex",
+              kind: "job",
+              status: "succeeded",
+              result: {
+                status: "ok",
+                metrics: { sex: "Unknown", sex_method: "thin", sex_confidence: "low", declared: false },
+                details: { observed: { value: "Unknown", method: "thin", confidence: "low", declared: false } },
+              },
+            },
+          });
+          return true;
+        }
+        const existing = detailsById.get(id);
+        if (existing) {
+          await route.fulfill({ json: existing });
+          return true;
+        }
+        return false;
+      });
+    });
+
+    ctrl.setCustomPostHandler(async (route, ctx) => {
+      const isA = !manualAId;
+      if (isA) manualAId = ctx.id;
+      const item = {
+        id: ctx.id,
+        op: "sample/detect-sex",
+        kind: "job",
+        status: "succeeded",
+        created: "2026-04-12T00:00:00+00:00",
+        finished: "2026-04-12T00:00:01+00:00",
+        inputs: { paths: [ctx.params?.input] },
+      };
+      ctx.jobList.push(item);
+      if (!isA) {
+        ctx.jobDetailsById.set(ctx.id, {
+          ...item,
+          result: {
+            status: "ok",
+            metrics: {
+              sex: "Female",
+              sex_method: "microarray sex-chromosome markers",
+              sex_confidence: "medium",
+              declared: false,
+            },
+            details: {
+              observed: {
+                value: "Female",
+                method: "microarray sex-chromosome markers",
+                confidence: "medium",
+                declared: false,
+              },
+            },
+          },
+        });
+        ctx.applyObserved(ctx.params?.input, "Female", "microarray sex-chromosome markers", "medium");
+      }
+      await route.fulfill({ json: { id: ctx.id } });
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    // Trigger manual A -> completes in list, detail GET /v1/jobs/<idA> is held open.
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await detailARequested;
+
+    // Trigger manual B on the SAME person -> completes immediately as Female!
+    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(ctrl.detectRequests.length, 2);
+
+    // Release manual A's delayed Unknown detail -> await A's specific response + UI flush,
+    // and assert it does NOT show an inconclusive message over B!
+    const detailAResponse = page.waitForResponse((res) => res.url().endsWith(`/v1/jobs/${manualAId}`));
+    releaseDetailA();
+    await detailAResponse;
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => resolve(undefined)))
+        )
+    );
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByText("Sample sex could not be determined from this file.").count(), 0);
+  });
+
+  // 9. Layout edge-case checks: action buttons stay grouped on one row at desktop widths
+  // and never overflow horizontally on narrow 360px viewports, without nested ((...)) parens.
+  await withSexDetectApp(browser, { initialPeople }, async (page) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    const detBtn = page.getByRole("button", { name: "Determine sample sex" });
+    const corLink = page.getByRole("link", { name: "Correct sample sex" });
+    await detBtn.waitFor({ state: "visible" });
+    await corLink.waitFor({ state: "visible" });
+    const detBox = await detBtn.boundingBox();
+    const corBox = await corLink.boundingBox();
+    assert.ok(detBox && corBox, "Both sex action controls should have bounding boxes");
+    assert.ok(
+      Math.abs(detBox.y - corBox.y) < 4,
+      `Determine and Correct buttons must stay paired on one row (got y=${detBox.y} vs ${corBox.y})`
+    );
+    const headerText = await page.locator("header.person-heading").textContent();
+    assert.ok(headerText && !headerText.includes("))"), "Sex source must not render double parentheses");
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    assert.ok(overflow <= 1, `Person header must not overflow horizontally at 360px (overflow=${overflow}px)`);
+  });
+
+  // 10. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
+  await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
+    await page.goto(`${url}/next/people/${slugFor(byronId)}`);
+    await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("button", { name: "Determine sample sex" }).count(), 0);
+    assert.equal(ctrl.detectRequests.length, 0);
+  });
+});

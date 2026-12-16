@@ -1909,3 +1909,111 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
     )
     assert fresh_after_resume["data"]["outdir"] != str(resumable_dir.resolve())
     assert fresh_after_resume["data"].get("isolated_outdir") is True
+
+
+def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -> None:
+    """Two people with identically named microarray files (genome.txt) must not overwrite
+    each other's genome_raw_info.html or manifest when sharing a default output root."""
+    from wgsextract_cli import api
+
+    out_root = tmp_path / "output"
+    out_root.mkdir()
+    alice_dir = tmp_path / "alice"
+    bob_dir = tmp_path / "bob"
+    alice_dir.mkdir()
+    bob_dir.mkdir()
+    alice_raw = alice_dir / "genome.txt"
+    bob_raw = bob_dir / "genome.txt"
+    alice_raw.write_text(
+        "# 23andMe raw data\n# build 37\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tAA\n",
+        encoding="utf-8",
+    )
+    bob_raw.write_text(
+        "# 23andMe raw data\n# build 37\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tGG\nrs2\t1\t2000\tCC\n",
+        encoding="utf-8",
+    )
+
+    id_a = "aaaaaaaa-1111-4111-8111-111111111111"
+    id_b = "bbbbbbbb-2222-4222-8222-222222222222"
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "default_outdir": str(out_root),
+        "network": "off",
+    }
+
+    prep_a = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/chip",
+            "params": {"input": str(alice_raw), "detailed": True},
+            "job_id": id_a,
+            "origin": {"surface": "person", "people": ["Alice"]},
+            "context": ctx,
+        }
+    )
+    prep_b = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/chip",
+            "params": {"input": str(bob_raw), "detailed": True},
+            "job_id": id_b,
+            "origin": {"surface": "person", "people": ["Bob"]},
+            "context": ctx,
+        }
+    )
+    assert prep_a["ok"] is True, prep_a
+    assert prep_b["ok"] is True, prep_b
+    dir_a = (out_root / f"chip-{id_a}").resolve()
+    dir_b = (out_root / f"chip-{id_b}").resolve()
+    assert prep_a["data"]["outdir"] == str(dir_a)
+    assert prep_b["data"]["outdir"] == str(dir_b)
+    assert prep_a["data"].get("isolated_outdir") is True
+    assert prep_b["data"].get("isolated_outdir") is True
+
+    # Run both detailed info/chip jobs and confirm neither overwrites the other's HTML or manifest.
+    res_a = api.info.chip(api.ChipParams(input=alice_raw, detailed=True, outdir=dir_a))
+    res_b = api.info.chip(api.ChipParams(input=bob_raw, detailed=True, outdir=dir_b))
+    assert res_a.status == "ok" and res_b.status == "ok"
+    html_a = dir_a / "genome_raw_info.html"
+    html_b = dir_b / "genome_raw_info.html"
+    assert html_a.is_file() and html_b.is_file()
+    assert (dir_a / "manifests" / "genome_raw_info.manifest.json").is_file()
+    assert (dir_b / "manifests" / "genome_raw_info.manifest.json").is_file()
+    assert res_a.metrics["probes"] == 1
+    assert res_b.metrics["probes"] == 2
+
+    # Explicit outdir stays untouched.
+    explicit_dir = tmp_path / "explicit_chip_out"
+    explicit_dir.mkdir()
+    prep_explicit = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/chip",
+            "params": {
+                "input": str(alice_raw),
+                "detailed": True,
+                "outdir": str(explicit_dir),
+            },
+            "job_id": id_a,
+            "origin": {"surface": "person", "people": ["Alice"]},
+            "context": ctx,
+        }
+    )
+    assert prep_explicit["ok"] is True, prep_explicit
+    assert prep_explicit["data"]["outdir"] == str(explicit_dir.resolve())
+    assert not prep_explicit["data"].get("isolated_outdir")
+
+    # Non-detailed info/chip (quick detection) does not isolate outdir.
+    prep_quick = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/chip",
+            "params": {"input": str(alice_raw), "detailed": False},
+            "job_id": id_a,
+            "origin": {"surface": "tools"},
+            "context": ctx,
+        }
+    )
+    assert prep_quick["ok"] is True, prep_quick
+    assert prep_quick["data"]["outdir"] == str(out_root.resolve())
+    assert not prep_quick["data"].get("isolated_outdir")

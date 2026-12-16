@@ -242,8 +242,8 @@ class ChipParams(Params):
     """Identify the vendor, chip and revision of a consumer microarray
     raw-data file, compute a detailed per-chromosome/allele/reference summary
     with ``--detailed`` (saved as ``<stem>_raw_info.html`` unless html is off),
-    or list the catalogued revisions (saved as ``known_chips.html`` unless html
-    is off)."""
+    and/or list the catalogued revisions (saved as ``known_chips.html`` unless
+    html is off)."""
 
     COMMAND = "info chip"
     # html and outdir only place the --list page, which is written atomically.
@@ -251,7 +251,7 @@ class ChipParams(Params):
     ATOMIC_WRITES = frozenset({"html", "outdir"})
 
     input: Path | None = optional_input_param(
-        "Microarray raw-data file; required unless list_revisions."
+        "Microarray raw-data file; required unless list_revisions without detailed."
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param(
@@ -286,10 +286,12 @@ class ChipParams(Params):
         super().__post_init__()
         from wgsextract_cli.core.utils import UsageError
 
+        if self.detailed and self.input is None:
+            raise UsageError(
+                "--input required with --detailed (a microarray raw-data file)."
+            )
         if self.input is None and not self.list_revisions:
             raise UsageError("--input required (a microarray raw-data file).")
-        if self.detailed and self.list_revisions:
-            raise UsageError("--detailed can't be combined with --list.")
 
     def list_page_folder(self) -> Path | None:
         """Where --list saves known_chips.html: outdir, else config.toml's
@@ -318,9 +320,14 @@ class ChipParams(Params):
         return self.input.expanduser().absolute().parent / "WGSEv6"
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        # The fallback folder is a write destination too: a server checks it.
+        # The fallback folders are write destinations too: a server checks them.
         yield from super().implied_paths()
         if self.outdir is None:
-            folder = self.list_page_folder() or self.detailed_page_folder()
-            if folder is not None:
-                yield "outdir", folder
+            seen: set[Path] = set()
+            for folder in (self.detailed_page_folder(), self.list_page_folder()):
+                if folder is None:
+                    continue
+                key = folder.expanduser().absolute()
+                if key not in seen:
+                    seen.add(key)
+                    yield "outdir", folder

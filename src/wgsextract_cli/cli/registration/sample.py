@@ -4,6 +4,7 @@ import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.sample import (
+    SampleDetectSexParams,
     SampleSetParams,
     SampleShowParams,
     SampleUnsetParams,
@@ -24,6 +25,7 @@ def register(
         ("show", SampleShowParams, "run_show"),
         ("set", SampleSetParams, "run_set"),
         ("unset", SampleUnsetParams, "run_unset"),
+        ("detect-sex", SampleDetectSexParams, "run_detect_sex"),
     ):
         sub = subs.add_parser(
             name, parents=[base_parser], help=CLI_HELP[f"cmd_sample-{name}"]

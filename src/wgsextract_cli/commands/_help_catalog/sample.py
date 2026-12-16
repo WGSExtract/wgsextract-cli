@@ -20,4 +20,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract sample unset --genome HG002 --sex",
         "wgsextract sample unset --input sample.cram --platform",
     ),
+    "sample detect-sex": _h(
+        "Read-only screening; emits structured sex evidence without writing to "
+        "input or sample folders.",
+        "wgsextract sample detect-sex --input sample.cram",
+        "wgsextract sample detect-sex --input microarray.txt --raw --json",
+    ),
 }

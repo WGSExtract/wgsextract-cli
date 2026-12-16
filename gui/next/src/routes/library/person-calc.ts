@@ -8,9 +8,9 @@ import { ApiError, type Diagnostic, type Estimate, type PublicDownloadTarget } f
 import { repairOnlineOnlyFromEstimate, type RepairOnlineOnly } from "../../tools/inline-repair.ts";
 import { downloadTarget } from "../../tools/public-data.ts";
 import type { Params } from "../../tools/schema.ts";
-import { fileIssue, isAlignment } from "./model.ts";
+import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
-export type PersonCalcOp = "info/calculate-coverage" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
+export type PersonCalcOp = "info/calculate-coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
@@ -48,12 +48,25 @@ export function onlineOnlyFromPlan(
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
   if (op === "info/calculate-coverage") return { input };
+  if (op === "info/chip") return { input, detailed: true };
   return { input, download: false, network: "off" };
 }
 
 export function canCalculateCoverage(file: GenomeFile, installed: boolean, remote: boolean): boolean {
   return Boolean(
     installed && !remote && file.status === "ready" && !fileIssue(file) && file.path && localPath(file.path)
+  );
+}
+
+export function canCalculateMicroarrayStats(file: GenomeFile, installed: boolean, remote: boolean): boolean {
+  return Boolean(
+    installed &&
+    !remote &&
+    isMicroarray(file) &&
+    file.status === "ready" &&
+    !fileIssue(file) &&
+    file.path &&
+    localPath(file.path)
   );
 }
 
@@ -120,7 +133,7 @@ export function findActiveCalcJob(
   }
   if (!activeMatching.length) return undefined;
   const targetPath = options.filePath;
-  if (op === "info/calculate-coverage") {
+  if (op === "info/calculate-coverage" || op === "info/chip") {
     if (!targetPath) return undefined;
     return activeMatching.find((job) => jobMatchesPath(job, targetPath));
   }

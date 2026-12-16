@@ -98,6 +98,7 @@ type scanCache struct {
 	lastScope                snapshotScopeFingerprint
 	lastJobEpoch             uint64
 	lastHasCoverage          bool
+	lastHasSex               bool
 	warmSnapshot             *Library
 	warmScope                snapshotScopeFingerprint
 	warmHasDesktopSelections bool

@@ -472,6 +472,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const library = "/fixtures/reference";
       const row = { code: "GRCh38-", file: "tiny.fa.gz", build: "GRCh38", status: "missing", size_bytes: 0 };
       const ftp = { ...row, code: "ftp-ref", file: "ftp.fa.gz", url: "ftp://public.example/ftp.fa.gz" };
+      const unsupported = { ...row, code: "sftp-ref", file: "sftp.fa.gz", url: "sftp://public.example/sftp.fa.gz" };
       await page.route("**/api/next/references", (route) =>
         route.fulfill({
           json: {
@@ -482,7 +483,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
               annotations: {},
               vepCache: { versions: [] },
             },
-            listing: { genomes: [row, ftp] },
+            listing: { genomes: [row, ftp, unsupported] },
             downloadsAvailable: true,
             removalAllowed: false,
           },
@@ -515,7 +516,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
       const allow = dialog.getByRole("button", { name: "Allow and download" });
       await page.getByText("This download source isn’t supported here.").waitFor();
-      assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 1);
+      assert.equal(await page.getByRole("button", { name: /Download.*for sftp-ref/ }).count(), 0);
       await review.click();
       await dialog.getByText("https://public.example", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
       await dialog.getByText(library, { exact: true }).waitFor();

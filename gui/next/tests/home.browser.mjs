@@ -3114,7 +3114,7 @@ test(
     for (const name of ["Alice", "Bob"]) {
       await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
       await page.getByRole("heading", { name, exact: true }).waitFor();
-      if (name === "Alice") await page.locator("main").getByText(kit, { exact: true }).waitFor();
+      if (name === "Alice") await page.locator("main").getByRole("list").getByText(kit, { exact: true }).waitFor();
       else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
       await page.getByText("No results linked to these files yet.").waitFor();
       assert.equal(await page.getByRole("link", { name: "Microarray files ready" }).count(), 0);
