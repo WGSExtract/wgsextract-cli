@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ChevronRight, Wrench } from "@lucide/svelte";
-  import { SvelteMap } from "svelte/reactivity";
   import { inlineType } from "../../../../app/shared/artifact-type.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
   import { canNativeOpen } from "../../components/artifact-actions.ts";
@@ -8,7 +7,7 @@
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { fileDetailOps, useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
+  import { fileDetailOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import WgseIcon from "../../icons/WgseIcon.svelte";
   import { fileTagIcon } from "../../icons/wgse-icons.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
@@ -18,11 +17,18 @@
   import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
+  import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
   import ViewerButton from "../access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
-  import { fileFormatBadge, matchFileJobs, savedResultSnippet, savedResultTitle } from "./file-detail.ts";
+  import {
+    dedupeSavedResults,
+    fileFormatBadge,
+    matchFileJobs,
+    savedResultSnippet,
+    savedResultTitle,
+  } from "./file-detail.ts";
   import { fileOriginSavedOps, isInspectableFile } from "./file-origin.ts";
   import FileActions from "./FileActions.svelte";
   import FileMenuItems from "./FileMenuItems.svelte";
@@ -46,6 +52,7 @@
     sourceFolder,
   } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
+  import type { PersonCalcOp } from "./person-calc.ts";
   import PersonCoverage from "./PersonCoverage.svelte";
   import PersonFileOrigin from "./PersonFileOrigin.svelte";
   import PersonMicroarrayStats from "./PersonMicroarrayStats.svelte";
@@ -53,6 +60,7 @@
   let {
     file,
     person,
+    unassigned = [],
     inventory,
     jobs: store,
     api,
@@ -67,6 +75,7 @@
   }: {
     file: GenomeFile;
     person?: Person;
+    unassigned?: GenomeFile[];
     inventory: GenomeFile[];
     jobs: JobsStore;
     api?: JobsApi;
@@ -82,16 +91,19 @@
 
   const { remote } = desktopLocation();
 
-  const ownerFiles = $derived(person ? person.files : inventory);
+  const ownerFiles = $derived(person ? person.files : unassigned);
   const pairGroup = $derived(genomeGroups(ownerFiles).find((group) => group.files.some(({ id }) => id === file.id)));
   const pairFiles = $derived(pairGroup?.files ?? [file]);
   const isPaired = $derived(pairFiles.length > 1);
-  const mate = $derived(isPaired ? pairFiles.find(({ id }) => id !== file.id) : undefined);
+  const primaryPairFile = $derived(isPaired ? (pairFiles[0] ?? file) : file);
+  const secondaryPairFile = $derived(isPaired ? pairFiles[1] : undefined);
+  const fastqcRole = $derived<"r1" | "r2">(isPaired && pairFiles[1]?.id === file.id ? "r2" : "r1");
   const displayName = $derived(isPaired && pairFiles[0]?.id === file.id ? (pairGroup?.name ?? file.name) : file.name);
   const copy = $derived(
     file.compressed_copy_id ? ownerFiles.find(({ id }) => id === file.compressed_copy_id) : undefined
   );
   const related = $derived(copy ? [...pairFiles, copy] : pairFiles);
+  const orderedTransfers = $derived([file, ...related.filter((item) => item.id !== file.id)]);
 
   const kindIcon = $derived(fileTagIcon(file.tag));
   const formatBadge = $derived(fileFormatBadge(file.tag));
@@ -150,7 +162,7 @@
   );
 
   const transfers = $derived(
-    related.flatMap((item) =>
+    orderedTransfers.flatMap((item) =>
       item.status !== "being_made" && item.status !== "online_only" && /^[a-f0-9]{64}$/.test(item.id)
         ? [{ name: item.name, target: `library/${item.id}`, size: item.size_gb * 1e9 }]
         : []
@@ -198,9 +210,7 @@
   }
 
   const savedSourcePaths = $derived(
-    remote()
-      ? []
-      : pairFiles.flatMap((item) => (item.status === "ready" && item.path && localPath(item.path) ? [item.path] : []))
+    remote() || file.status !== "ready" || !file.path || !localPath(file.path) ? [] : [file.path]
   );
   const fileHistoryRevision = $derived.by(() => {
     const fileKey = pairFiles
@@ -233,19 +243,34 @@
 
   const savedLookups = $derived(savedSourcePaths.map((path) => history.forSource(path)));
   const isHistoryChecking = $derived(savedLookups.some((lookup) => lookup.state === "checking"));
-  const savedJobs = $derived.by(() => {
-    const byId = new SvelteMap<string, SavedResult>();
-    for (const lookup of savedLookups) {
-      if (lookup.state !== "ready") continue;
-      for (const job of lookup.jobs) {
-        if (!byId.has(job.id)) byId.set(job.id, job);
-      }
-    }
-    return [...byId.values()].sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? ""));
-  });
+  const savedJobs = $derived(dedupeSavedResults(savedLookups));
   const savedForMicroarray = $derived(savedJobs.map((job) => ({ file, job })));
   const originResults = $derived(savedJobs.filter((job) => fileOriginSavedOps.has(job.op)));
   const originLabels = $derived(new Map([[file.id, displayName]]));
+
+  const cardProgressJobIds = $derived.by(() => {
+    const ids: Record<string, true> = Object.create(null) as Record<string, true>;
+    const scopeId = person?.id ?? "unassigned";
+    const claimCard = (op: PersonCalcOp, targetFile: GenomeFile) => {
+      const id = calc.stateFor(op, `${scopeId}:${targetFile.id}`, targetFile.path).jobId;
+      if (id) ids[id] = true;
+    };
+    if (isMicroarray(file)) claimCard("info/chip", file);
+    if (isAlignment(file)) {
+      if (file.status !== "being_made" && file.status !== "online_only") claimCard("info/calculate-coverage", file);
+      if (isInspectableFile(file)) claimCard("info", file);
+    }
+    if (file.tag === "FASTQ") {
+      if (isInspectableFile(file)) claimCard("fastq/info", file);
+      claimCard("qc/fastqc", primaryPairFile);
+    }
+    if (isVariant(file)) {
+      if (isInspectableFile(file)) claimCard("vcf/info", file);
+      claimCard("qc/vcf", file);
+    }
+    if (isDfasta(file)) claimCard("raw/info", file);
+    return ids;
+  });
 
   const savedJobIds = $derived(new Set(savedJobs.map(({ id }) => id)));
   const linkedJobs = $derived(
@@ -483,7 +508,9 @@
     <FileQualityCard
       kind="fastqc"
       {file}
-      {mate}
+      primaryFile={primaryPairFile}
+      mate={secondaryPairFile}
+      {fastqcRole}
       {person}
       results={savedJobs}
       loading={isHistoryChecking}
@@ -552,9 +579,9 @@
                   <strong>{savedResultTitle(job)}</strong>
                   <Status tone={jobStatusTone(job)}>{jobStatusLabel(job)}</Status>
                 </div>
-                {#if active(job)}
+                {#if active(job) && !cardProgressJobIds[job.id]}
                   <JobProgress {job} />
-                {:else}
+                {:else if !active(job)}
                   <small>{time(job.finished ?? job.created, true)}</small>
                 {/if}
               </div>
@@ -577,20 +604,26 @@
         {/if}
         <ul class="sheet sheet-rows file-results-list">
           {#each savedJobs as job (job.id)}
-            {@const snippet = savedResultSnippet(job)}
+            {@const snippet = savedResultSnippet(job, fastqcRole)}
+            {@const yNote = yResultForceNote(job)}
+            {@const yHistoric = historicYResultNotice(job, person, file)}
             <li class="sheet-row file-result-row">
               <div class="sheet-row-main">
                 <strong>{savedResultTitle(job)}</strong>
                 {#if snippet}
                   <div class="file-result-summary">
                     {#if snippet.isY}
-                      <YHaplogroup value={snippet.value} metrics={job.result?.metrics} mode="compact" />
+                      <YHaplogroup value={snippet.value} note={yNote} metrics={job.result?.metrics} mode="compact" />
                     {:else}
                       <span>{snippet.value}</span>
+                      {#if yNote}<small>{yNote}</small>{/if}
                     {/if}
                     {#if snippet.evidence}<small>{snippet.evidence}</small>{/if}
                   </div>
+                {:else if yNote}
+                  <small>{yNote}</small>
                 {/if}
+                {#if yHistoric}<small>{yHistoric}</small>{/if}
                 {#if job.finished}<small>{time(job.finished, true)}</small>{/if}
               </div>
               <a class="result-link" href={jobHref(job.id)}>

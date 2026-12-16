@@ -982,6 +982,7 @@
               <FileDetailPage
                 file={activeFile}
                 person={resolved.filePerson}
+                {unassigned}
                 inventory={files}
                 {jobs}
                 api={installed ? jobsApi : undefined}

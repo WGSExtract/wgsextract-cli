@@ -13,6 +13,7 @@
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
+    type FastqcRole,
   } from "./file-detail.ts";
   import { fileIssue, onlineOnlyReason } from "./model.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
@@ -23,7 +24,9 @@
   let {
     kind,
     file,
+    primaryFile,
     mate,
+    fastqcRole = "r1",
     person,
     results = [],
     loading = false,
@@ -34,7 +37,9 @@
   }: {
     kind: QualityCardKind;
     file: GenomeFile;
+    primaryFile?: GenomeFile;
     mate?: GenomeFile;
+    fastqcRole?: FastqcRole;
     person?: Person;
     results?: SavedResult[];
     loading?: boolean;
@@ -45,6 +50,7 @@
   } = $props();
 
   const { remote } = desktopLocation();
+  const inputFile = $derived(primaryFile ?? file);
   const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "raw/info");
   const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-dfasta-info");
   const headingId = $derived(`${sectionId}-heading`);
@@ -67,10 +73,10 @@
   );
   const optionsHref = $derived(
     kind === "fastqc"
-      ? toolTaskHref("read-quality", { person, file, op: "qc/fastqc" })
+      ? toolTaskHref("read-quality", { person, file: inputFile, op: "qc/fastqc" })
       : kind === "vcf"
-        ? toolTaskHref("vcf-quality", { person, file, op: "qc/vcf" })
-        : toolTaskHref("file-info", { person, file, op: "raw/info" })
+        ? toolTaskHref("vcf-quality", { person, file: inputFile, op: "qc/vcf" })
+        : toolTaskHref("file-info", { person, file: inputFile, op: "raw/info" })
   );
   const promptText = $derived(
     kind === "fastqc"
@@ -88,30 +94,32 @@
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
-  const onlineOnlyMessage = $derived(onlineOnlyReason(mate ? [file, mate] : [file]));
+  const checkFiles = $derived(mate ? [inputFile, mate] : [inputFile]);
+  const onlineOnlyMessage = $derived(onlineOnlyReason(checkFiles));
   const canLaunch = $derived(
     Boolean(
       calc &&
       installed &&
       !remote() &&
       file.status === "ready" &&
-      !fileIssue(file) &&
+      inputFile.status === "ready" &&
+      !fileIssue(inputFile) &&
       !onlineOnlyMessage &&
-      file.path &&
-      localPath(file.path)
+      inputFile.path &&
+      localPath(inputFile.path)
     )
   );
   const extraParams = $derived<Params | undefined>(
     kind === "fastqc" && mate?.path && localPath(mate.path) ? { r2: mate.path } : undefined
   );
-  const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
-  const calcState = $derived(calc ? calc.stateFor(op, scopeKey, file.path) : undefined);
+  const scopeKey = $derived(`${person?.id ?? "unassigned"}:${inputFile.id}`);
+  const calcState = $derived(calc ? calc.stateFor(op, scopeKey, inputFile.path) : undefined);
 
   const reportInfo = $derived.by(() => {
     if (!latestJob) return { facts: [] as readonly (readonly [string, string])[], hasReport: false };
     const rows: [string, string][] = [];
     if (kind === "fastqc") {
-      const summary = extractFastqcSummary(latestJob);
+      const summary = extractFastqcSummary(latestJob, fastqcRole);
       if (summary.totalSequences !== undefined) {
         rows.push([message("next.fileDetail.fastqQcReads"), formatNumber(summary.totalSequences)]);
       }
@@ -172,8 +180,8 @@
   });
 
   function launchNow() {
-    if (!file.path) return;
-    void calc?.launch(op, scopeKey, file.path, { extraParams });
+    if (!inputFile.path) return;
+    void calc?.launch(op, scopeKey, inputFile.path, { extraParams });
   }
 
   function boundCallbacks(boundScopeKey: string, boundSource: string | undefined) {
@@ -201,7 +209,7 @@
   </div>
   <div class="sheet sheet-pad quality-card">
     <div class="quality-actions">
-      {#if canLaunch && file.path}
+      {#if canLaunch && inputFile.path}
         <button
           type="button"
           class="ui-button"
@@ -236,8 +244,8 @@
       <p>{onlineOnlyMessage}</p>
     {/if}
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
-      {@const handlers = boundCallbacks(scopeKey, file.path)}
-      {#key `${person?.id ?? "unassigned"}:${op}:${file.id}:${file.path ?? ""}`}
+      {@const handlers = boundCallbacks(scopeKey, inputFile.path)}
+      {#key `${person?.id ?? "unassigned"}:${op}:${inputFile.id}:${inputFile.path ?? ""}`}
         <PersonCalcStatus
           {op}
           starting={calcState.starting}

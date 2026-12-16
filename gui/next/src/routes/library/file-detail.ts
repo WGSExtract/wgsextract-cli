@@ -1,6 +1,5 @@
 import { ancestryRows, lineageOptions, percent } from "../../guided/ancestry.ts";
-import { conversions } from "../../guided/convert.ts";
-import { outputName, type SavedResult } from "../../guided/saved-results.svelte.ts";
+import { outputName, type ResultLookup, type SavedResult } from "../../guided/saved-results.svelte.ts";
 import { active, userJobs, type Job } from "../../jobs/api.ts";
 import { jobTitle } from "../../jobs/details.ts";
 import { pathKey } from "../../jobs/subjects.ts";
@@ -14,6 +13,7 @@ import { extractMicroarrayStatsSummary } from "./microarray-stats.ts";
 import { buildName, lineageEvidence } from "./model.ts";
 
 export type GlossaryTerm = keyof typeof glossary;
+export type FastqcRole = "r1" | "r2";
 
 export interface FormatBadge {
   label: string;
@@ -43,6 +43,10 @@ function positiveFloat(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+function nonNegativeFloat(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 function nonEmptyText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
@@ -61,12 +65,20 @@ export interface FastqcSummary {
   hasReport: boolean;
 }
 
-export function extractFastqcSummary(job: Pick<SavedResult, "result">): FastqcSummary {
+export function extractFastqcSummary(job: Pick<SavedResult, "result">, role: FastqcRole = "r1"): FastqcSummary {
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
-  const totalSequences = nonNegativeInt(metrics?.total_sequences);
-  const pass = nonNegativeInt(metrics?.modules_pass);
-  const warn = nonNegativeInt(metrics?.modules_warn);
-  const fail = nonNegativeInt(metrics?.modules_fail);
+  const hasR2Metrics = Boolean(
+    metrics &&
+    (nonNegativeInt(metrics.r2_total_sequences) !== undefined ||
+      nonNegativeInt(metrics.r2_modules_pass) !== undefined ||
+      nonNegativeInt(metrics.r2_modules_warn) !== undefined ||
+      nonNegativeInt(metrics.r2_modules_fail) !== undefined)
+  );
+  const useR2 = role === "r2" && hasR2Metrics;
+  const totalSequences = nonNegativeInt(useR2 ? metrics?.r2_total_sequences : metrics?.total_sequences);
+  const pass = nonNegativeInt(useR2 ? metrics?.r2_modules_pass : metrics?.modules_pass);
+  const warn = nonNegativeInt(useR2 ? metrics?.r2_modules_warn : metrics?.modules_warn);
+  const fail = nonNegativeInt(useR2 ? metrics?.r2_modules_fail : metrics?.modules_fail);
   return {
     ...(totalSequences !== undefined ? { totalSequences } : {}),
     ...(pass !== undefined ? { pass } : {}),
@@ -91,7 +103,7 @@ export function extractVcfQcSummary(job: Pick<SavedResult, "result">): VcfQcSumm
   const variants = nonNegativeInt(metrics?.records) ?? nonNegativeInt(metrics?.variants);
   const snps = nonNegativeInt(metrics?.snps);
   const indels = nonNegativeInt(metrics?.indels);
-  const tstv = positiveFloat(metrics?.tstv) ?? positiveFloat(metrics?.ti_tv) ?? positiveFloat(metrics?.ts_tv);
+  const tstv = nonNegativeFloat(metrics?.tstv) ?? nonNegativeFloat(metrics?.ti_tv) ?? nonNegativeFloat(metrics?.ts_tv);
   return {
     ...(samples !== undefined ? { samples } : {}),
     ...(variants !== undefined ? { variants } : {}),
@@ -139,6 +151,17 @@ export function extractDfastaInfoSummary(job: Pick<SavedResult, "result">): Dfas
   };
 }
 
+export function dedupeSavedResults(lookups: readonly ResultLookup[]): SavedResult[] {
+  const byId = new Map<string, SavedResult>();
+  for (const lookup of lookups) {
+    if (lookup.state !== "ready") continue;
+    for (const job of lookup.jobs) {
+      if (!byId.has(job.id)) byId.set(job.id, job);
+    }
+  }
+  return [...byId.values()].sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? ""));
+}
+
 export function latestSavedJobForOp(jobs: readonly SavedResult[], op: string): SavedResult | undefined {
   let best: SavedResult | undefined;
   for (const job of jobs) {
@@ -148,6 +171,10 @@ export function latestSavedJobForOp(jobs: readonly SavedResult[], op: string): S
   return best;
 }
 
+/** Match active and lineage-linked jobs for this file. Completed `succeeded` jobs are
+ *  NEVER attributed by path alone (a replaced file at the same path must not inherit an
+ *  old unverified receipt); completed results require verified library lineage or
+ *  fingerprint-verified `/v1/jobs?source=` lookup. */
 export function matchFileJobs(
   jobs: Iterable<Job>,
   related: readonly GenomeFile[],
@@ -165,17 +192,25 @@ export function matchFileJobs(
     if (item.location) targetPathKeys.add(pathKey(item.location));
   }
   for (const candidate of inventory) {
-    if (candidate.job && candidate.source_ids?.some((id) => targetIds.has(id))) {
+    if (
+      candidate.job &&
+      candidate.person_sources_complete !== false &&
+      candidate.source_ids?.some((id) => targetIds.has(id))
+    ) {
       targetJobIds.add(candidate.job);
     }
   }
 
   const matched: Job[] = [];
   for (const job of userJobs(jobs)) {
-    const byId = targetJobIds.has(job.id);
+    const byLineage = targetJobIds.has(job.id);
+    if (job.status === "succeeded") {
+      if (byLineage) matched.push(job);
+      continue;
+    }
     const byPath =
       targetPathKeys.size > 0 && Boolean(job.inputs?.paths.some((path) => path && targetPathKeys.has(pathKey(path))));
-    if (byId || byPath) matched.push(job);
+    if (byLineage || byPath) matched.push(job);
   }
   return matched.sort((left, right) => {
     const activeDiff = Number(active(right)) - Number(active(left));
@@ -184,12 +219,14 @@ export function matchFileJobs(
   });
 }
 
-export function savedResultTitle(job: Pick<Job, "op">): string {
-  const format = conversions.find(({ op }) => job.op === op);
-  return format ? `${format.label} conversion` : jobTitle(job);
+export function savedResultTitle(job: Pick<Job, "op" | "reference_download">): string {
+  return jobTitle(job);
 }
 
-export function savedResultSnippet(job: SavedResult): { value: string; evidence?: string; isY?: boolean } | undefined {
+export function savedResultSnippet(
+  job: SavedResult,
+  fastqcRole: FastqcRole = "r1"
+): { value: string; evidence?: string; isY?: boolean } | undefined {
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
   const lineage = lineageOptions.find(({ op }) => op === job.op);
   if (lineage && typeof metrics?.haplogroup === "string" && metrics.haplogroup.trim()) {
@@ -227,7 +264,7 @@ export function savedResultSnippet(job: SavedResult): { value: string; evidence?
     }
   }
   if (job.op === "qc/fastqc") {
-    const summary = extractFastqcSummary(job);
+    const summary = extractFastqcSummary(job, fastqcRole);
     const parts = [
       summary.totalSequences !== undefined
         ? `${formatNumber(summary.totalSequences)} ${message("next.fileDetail.fastqQcReads").toLowerCase()}`

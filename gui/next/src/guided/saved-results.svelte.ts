@@ -162,13 +162,13 @@ export function useSavedResults(
     // fastq/info receipt exists, since sibling R2 may not be listed in inputs.paths)
     // uses the authoritative daemon /v1/jobs?source=... lookup.
     let candidateSources: Record<string, true> | undefined;
-    let hasFastqInfoCandidate = false;
+    let hasFastqCandidate = false;
     let uncertainJobPath = false;
     if (jobsKey !== "incomplete") {
       const entries = JSON.parse(jobsKey) as CandidateJobEntry[];
       candidateSources = Object.create(null) as Record<string, true>;
       for (const [, op, pathsForJob] of entries) {
-        if (op === "fastq/info") hasFastqInfoCandidate = true;
+        if (op === "fastq/info" || op === "qc/fastqc") hasFastqCandidate = true;
         if (!pathsForJob.length) continue;
         for (const p of pathsForJob) {
           const key = normalizedSourceKey(p);
@@ -186,7 +186,7 @@ export function useSavedResults(
     const toFetch: string[] = [];
     for (const source of sources) {
       const key = normalizedSourceKey(source);
-      const allowFastqSibling = hasFastqInfoCandidate && isFastqPath(source);
+      const allowFastqSibling = hasFastqCandidate && isFastqPath(source);
       if (candidateSources && key !== null && !candidateSources[key] && !allowFastqSibling) {
         update(source, { state: "ready", jobs: [] });
         continue;

@@ -10,7 +10,8 @@ const fastqR1Id = "3".repeat(64);
 const fastqR2Id = "4".repeat(64);
 const vcfId = "5".repeat(64);
 const dfastaId = "6".repeat(64);
-const unassignedId = "7".repeat(64);
+const unassignedR1Id = "7".repeat(64);
+const assignedSameFolderR2Id = "8".repeat(64);
 
 const cramPath = "/fixture/mina/mina_30x.cram";
 const rawPath = "/fixture/mina/mina_23andme_v5.zip";
@@ -18,7 +19,8 @@ const fastqR1Path = "/fixture/mina/mina_R1.fastq.gz";
 const fastqR2Path = "/fixture/mina/mina_R2.fastq.gz";
 const vcfPath = "/fixture/mina/mina.vcf.gz";
 const dfastaPath = "/fixture/mina/mina.dfna.gz";
-const unassignedPath = "/fixture/unassigned/stray_reads.fastq.gz";
+const unassignedR1Path = "/fixture/shared/stray_R1.fastq.gz";
+const assignedSameFolderR2Path = "/fixture/shared/stray_R2.fastq.gz";
 
 let sharedUrl;
 let sharedBrowser;
@@ -211,11 +213,14 @@ describe("file-detail-page", { concurrency: 2 }, () => {
   });
 
   test(
-    "#2751: clicking files from Person page opens File Detail pages for RAW, CRAM, FASTQ, VCF, and dFASTA with format analytics and jobs",
+    "#2751: File Detail pages cover RAW, CRAM (with Y qualifications & unverified-path filtering), paired R1/R2 FASTQ metrics/actions, VCF single progress bar & ts_tv=0, dFASTA, and unassigned isolation",
     { timeout: 60_000 },
     async () => {
       const cramInfoJobId = "11111111-1111-4111-8111-111111111111";
       const cramMtJobId = "22222222-2222-4222-8222-222222222222";
+      const cramYForcedJobId = "22222222-3333-4333-8333-333333333333";
+      const cramYHistoricJobId = "22222222-4444-4444-8444-444444444444";
+      const staleUnverifiedPathJobId = "99999999-9999-4999-8999-999999999999";
       const activeCallJobId = "33333333-3333-4333-8333-333333333333";
       const started = [];
 
@@ -234,6 +239,31 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           status: "succeeded",
           created: "2026-12-14T08:10:00Z",
           finished: "2026-12-14T08:10:05Z",
+          inputs: { paths: [cramPath] },
+        },
+        {
+          id: cramYForcedJobId,
+          op: "lineage/y",
+          status: "succeeded",
+          created: "2026-12-14T08:12:00Z",
+          finished: "2026-12-14T08:12:05Z",
+          inputs: { paths: [cramPath] },
+        },
+        {
+          id: cramYHistoricJobId,
+          op: "lineage/y",
+          status: "succeeded",
+          created: "2026-12-13T08:12:00Z",
+          finished: "2026-12-13T08:12:05Z",
+          inputs: { paths: [cramPath] },
+        },
+        // Stale path-only succeeded job NOT verified by /v1/jobs?source= (simulates replaced file).
+        {
+          id: staleUnverifiedPathJobId,
+          op: "report",
+          status: "succeeded",
+          created: "2026-12-01T08:00:00Z",
+          finished: "2026-12-01T08:05:00Z",
           inputs: { paths: [cramPath] },
         },
         {
@@ -273,12 +303,41 @@ describe("file-detail-page", { concurrency: 2 }, () => {
             outputs: [],
           },
         },
+        {
+          source: cramPath,
+          summary: {
+            id: cramYForcedJobId,
+            op: "lineage/y",
+            status: "succeeded",
+            finished: "2026-12-14T08:12:05Z",
+            y_sex_override: true,
+          },
+          result: {
+            metrics: { haplogroup: "R-M269" },
+            provenance: { params: { force: true } },
+            outputs: [],
+          },
+        },
+        {
+          source: cramPath,
+          summary: {
+            id: cramYHistoricJobId,
+            op: "lineage/y",
+            status: "succeeded",
+            finished: "2026-12-13T08:12:05Z",
+          },
+          result: {
+            metrics: { haplogroup: "J-M172" },
+            outputs: [],
+          },
+        },
       ];
 
       const people = () => [
         {
           id: personId,
           name: "Mina Chen",
+          sex_evidence: { value: "Female", method: "read depth", confidence: "high", declared: false },
           files: [
             {
               id: cramId,
@@ -290,6 +349,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               build: "GRCh38",
               ref: "hs38DH",
               depth: 31.2,
+              sex_evidence: { value: "Female", method: "read depth", confidence: "high", declared: false },
               coverage: {
                 job_id: "44444444-4444-4444-8444-444444444444",
                 mean_depth: 31.2,
@@ -346,21 +406,31 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               status: "ready",
               build: "GRCh38",
             },
+            // Assigned R2 sitting in the same folder as unassigned stray_R1.fastq.gz must NEVER pair with it.
+            {
+              id: assignedSameFolderR2Id,
+              name: "stray_R2.fastq.gz",
+              location: assignedSameFolderR2Path,
+              kind: "FASTQ",
+              size_bytes: 1_100_000_000,
+              status: "ready",
+            },
           ],
         },
       ];
 
       const unassigned = () => [
         {
-          id: unassignedId,
-          name: "stray_reads.fastq.gz",
-          location: unassignedPath,
+          id: unassignedR1Id,
+          name: "stray_R1.fastq.gz",
+          location: unassignedR1Path,
           kind: "FASTQ",
           size_bytes: 1_200_000_000,
           status: "ready",
         },
       ];
 
+      let vcfQcRunningId;
       await withFileDetailApp(
         {
           people,
@@ -373,7 +443,16 @@ describe("file-detail-page", { concurrency: 2 }, () => {
             const finished = "2026-12-14T09:30:00Z";
             if (op === "qc/fastqc") {
               const res = {
-                metrics: { total_sequences: 1250000, modules_pass: 9, modules_warn: 2, modules_fail: 0 },
+                metrics: {
+                  total_sequences: 1_250_000,
+                  modules_pass: 9,
+                  modules_warn: 2,
+                  modules_fail: 0,
+                  r2_total_sequences: 980_000,
+                  r2_modules_pass: 10,
+                  r2_modules_warn: 1,
+                  r2_modules_fail: 0,
+                },
                 outputs: [{ path: "/fixture/mina/mina_R1_fastqc.html", role: "fastqc_html" }],
               };
               jobs = [
@@ -390,26 +469,31 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               saved = [
                 ...saved,
                 { source: fastqR1Path, summary: { id, op, status: "succeeded", finished }, result: res },
+                { source: fastqR2Path, summary: { id, op, status: "succeeded", finished }, result: res },
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
             if (op === "qc/vcf") {
-              const res = {
-                metrics: { samples: 1, records: 4850000, snps: 4100000, indels: 750000, tstv: 2.08 },
-                outputs: [{ path: "/fixture/mina/mina_vcf_stats.txt", role: "vcf_stats" }],
-              };
+              vcfQcRunningId = id;
               jobs = [
                 ...jobs,
-                { id, op, status: "succeeded", created: finished, finished, inputs: { paths: [vcfPath] } },
+                {
+                  id,
+                  op,
+                  status: "running",
+                  created: "2026-12-14T09:20:00Z",
+                  started: "2026-12-14T09:20:01Z",
+                  inputs: { paths: [vcfPath] },
+                  progress: { stage: "vcf_stats", fraction: 0.6, fraction_scope: "job" },
+                },
               ];
-              saved = [...saved, { source: vcfPath, summary: { id, op, status: "succeeded", finished }, result: res }];
-              return { status: 202, json: { id, op, status: "succeeded" } };
+              return { status: 202, json: { id, op, status: "running" } };
             }
             if (op === "raw/info") {
               const res = {
                 metrics: {
                   contig_count: 25,
-                  total_bases: 3088269832,
+                  total_bases: 3_088_269_832,
                   build: "GRCh38",
                   inferred_sex: "Female",
                   index_state: "indexed",
@@ -451,14 +535,23 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           await page.locator("a.top-back").click();
           await page.getByRole("heading", { level: 1, name: "Mina Chen" }).waitFor(); // locator-guard: dynamic — fixture person name
 
-          // 3. Click CRAM filename -> File Detail page shows Coverage chart + File details & origin + Results & jobs.
+          // 3. Click CRAM filename -> Coverage + File origin + Results & jobs (with Y forced/historic notices, and NO unverified stale path-only report!).
           await page.locator("a.file-title-link", { hasText: "mina_30x.cram" }).click();
           await page.getByRole("heading", { level: 1, name: "mina_30x.cram", exact: true }).waitFor(); // locator-guard: dynamic — fixture CRAM filename
           await page.locator("#person-coverage").waitFor();
           await page.locator("#person-file-origin").getByText("Dante Labs (from header)").waitFor();
           const resultsSection = page.locator("#file-results-jobs");
           await resultsSection.getByText("H1a1").waitFor(); // locator-guard: dynamic — fixture haplogroup
+          await resultsSection.getByText("R-M269").waitFor(); // locator-guard: dynamic — fixture forced Y haplogroup
+          await resultsSection.getByText("Run with Force (sex check overridden)").waitFor();
+          const historicNotice = "Not meaningful: no Y chromosome detected (female, from read depth)";
+          await resultsSection.getByText(historicNotice).waitFor();
           await resultsSection.getByText("Running", { exact: true }).waitFor();
+          assert.equal(
+            await resultsSection.locator(`a[href*="${staleUnverifiedPathJobId.slice(0, 8)}"]`).count(),
+            0,
+            "Unverified path-only succeeded job must never appear on File Detail page"
+          );
 
           // Mobile 390px viewport fits cleanly with zero horizontal overflow.
           await assertMainFits(page);
@@ -466,7 +559,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           await assertMainFits(page);
           await page.setViewportSize({ width: 1440, height: 900 });
 
-          // 4. Click FASTQ filename -> shows both paired mates, File origin, and FASTQ QC (qc/fastqc) action!
+          // 4. Click paired FASTQ -> shows R1 metrics, then follow R2 link to verify R2 metrics, R2 transfer action, and canonical R1/R2 submission!
           await page.locator("a.top-back").click();
           await page.locator("a.file-title-link", { hasText: "mina_R1/R2.fastq.gz" }).click();
           await page.getByRole("heading", { level: 1, name: "mina_R1/R2.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture paired FASTQ
@@ -480,11 +573,24 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           const fastqcStart = started.find((entry) => entry.op === "qc/fastqc");
           assert.ok(fastqcStart, "Expected qc/fastqc POST");
           assert.deepEqual(fastqcStart.body, { input: fastqR1Path, r2: fastqR2Path });
-          await fastqcCard.getByText("1,250,000", { exact: true }).waitFor(); // locator-guard: dynamic — fixture read count
+          await fastqcCard.getByText("1,250,000", { exact: true }).waitFor(); // locator-guard: dynamic — fixture R1 read count
           await fastqcCard.getByText("9 pass · 2 warn · 0 fail", { exact: true }).waitFor();
           await fastqcCard.getByRole("link", { name: "View report", exact: true }).waitFor();
 
-          // 5. Click VCF filename -> shows File origin + VCF stats (qc/vcf) action!
+          // Follow the R2 mate link -> R2's own metrics, R2 download button, and canonical R1/R2 order on Recalculate!
+          await page.locator("a.mate-link", { hasText: "mina_R2.fastq.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "mina_R2.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture mate 2 heading
+          await page.getByRole("button", { name: "Download: mina_R2.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture mate 2 filename
+          await fastqcCard.getByText("980,000", { exact: true }).waitFor(); // locator-guard: dynamic — fixture R2 read count
+          await fastqcCard.getByText("10 pass · 1 warn · 0 fail", { exact: true }).waitFor();
+          assert.equal(await fastqcCard.getByText("1,250,000", { exact: true }).count(), 0); // locator-guard: dynamic — must not show R1 count on R2 page
+          await waitForPostResponse(page, url, "/v1/ops/qc/fastqc", () =>
+            fastqcCard.getByRole("button", { name: "Recalculate", exact: true }).click()
+          );
+          const fastqcR2Rerun = started.filter((entry) => entry.op === "qc/fastqc").at(-1);
+          assert.deepEqual(fastqcR2Rerun.body, { input: fastqR1Path, r2: fastqR2Path });
+
+          // 5. Click VCF filename -> running qc/vcf shows EXACTLY ONE visible progress bar, then completion displays ts_tv=0.00!
           await page.locator("a.top-back").click();
           await page.locator("a.file-title-link", { hasText: "mina.vcf.gz" }).click();
           await page.getByRole("heading", { level: 1, name: "mina.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture VCF filename
@@ -496,8 +602,39 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           const vcfStart = started.find((entry) => entry.op === "qc/vcf");
           assert.ok(vcfStart, "Expected qc/vcf POST");
           assert.deepEqual(vcfStart.body, { vcf_input: vcfPath, engine: "bcftools" });
+          await vcfCard.getByText("Calculating… 60%", { exact: true }).waitFor();
+          await resultsSection.getByText("Running", { exact: true }).waitFor();
+          assert.equal(
+            await page.locator("#main progress:visible").count(),
+            1,
+            "Running qc/vcf must render exactly one visible progress bar in main"
+          );
+          assert.equal(
+            await page.locator(`nav a[href*="${vcfQcRunningId.slice(0, 8)}"]`).count(),
+            0,
+            "Sidebar must not duplicate the running qc/vcf progress bar claimed by the VCF quality card"
+          );
+
+          // Complete qc/vcf with ts_tv: 0 and verify 0.00 renders cleanly.
+          const vcfFinished = "2026-12-14T09:31:00Z";
+          const vcfRes = {
+            metrics: { samples: 1, records: 4_850_000, snps: 4_100_000, indels: 750_000, ts_tv: 0 },
+            outputs: [{ path: "/fixture/mina/mina_vcf_stats.txt", role: "vcf_stats" }],
+          };
+          jobs = jobs.map((job) =>
+            job.id === vcfQcRunningId ? { ...job, status: "succeeded", finished: vcfFinished, result: vcfRes } : job
+          );
+          saved = [
+            ...saved,
+            {
+              source: vcfPath,
+              summary: { id: vcfQcRunningId, op: "qc/vcf", status: "succeeded", finished: vcfFinished },
+              result: vcfRes,
+            },
+          ];
+          await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
           await vcfCard.getByText("4,850,000", { exact: true }).waitFor(); // locator-guard: dynamic — fixture variant count
-          await vcfCard.getByText("2.08", { exact: true }).waitFor(); // locator-guard: dynamic — fixture Ti/Tv
+          await vcfCard.getByText("0.00", { exact: true }).waitFor(); // locator-guard: dynamic — fixture ts_tv=0
           await vcfCard.getByRole("link", { name: "View saved result", exact: true }).waitFor();
 
           // 6. Click dFASTA filename -> shows Diploid FASTA details (raw/info) action!
@@ -514,23 +651,28 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           await dfastaCard.getByText("25", { exact: true }).waitFor(); // locator-guard: dynamic — fixture contig count
           await dfastaCard.getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture sex
 
-          // 7. Unassigned file from Library opens /next/files/<slug> with < Library breadcrumb.
+          // 7. Unassigned R1 from Library opens /next/files/<slug>, NEVER pairs with assigned R2 in the same folder!
           await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-          await page.locator("a.file-title-link", { hasText: "stray_reads.fastq.gz" }).click();
-          await page.getByRole("heading", { level: 1, name: "stray_reads.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture unassigned filename
-          assert.match(new URL(page.url()).pathname, /^\/next\/files\/stray-reads-fastq-gz-[0-9a-z]+$/);
+          await page.locator("a.file-title-link", { hasText: "stray_R1.fastq.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "stray_R1.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture unassigned filename
+          assert.match(new URL(page.url()).pathname, /^\/next\/files\/stray-r1-fastq-gz-[0-9a-z]+$/);
           assert.equal(await page.locator("a.top-back").getAttribute("href"), "/next/");
+          assert.equal(
+            await page.getByText("stray_R2.fastq.gz", { exact: true }).count(), // locator-guard: dynamic — assigned R2 must not pair with unassigned R1
+            0
+          );
         }
       );
     }
   );
 
   test(
-    "#2751: privacy-off canonicalization strips names from URL & title; remote read-only mode makes zero /v1/jobs?source= calls",
+    "#2751: privacy-off canonicalization strips names from URL & title; remote mode (both redacted and path-bearing guard) stays read-only with zero /v1/jobs?source= calls",
     { timeout: 60_000 },
     async () => {
-      const sourceLookups = [];
-      const remotePeople = () => [
+      // A. Realistic redacted remote fixture (no location/path on files).
+      const redactedLookups = [];
+      const redactedPeople = () => [
         {
           id: personId,
           name: "Mina Private",
@@ -551,14 +693,13 @@ describe("file-detail-page", { concurrency: 2 }, () => {
         {
           remote: true,
           useNamesInLinks: false,
-          people: remotePeople,
-          onSourceLookup: (src) => sourceLookups.push(src),
+          people: redactedPeople,
+          onSourceLookup: (src) => redactedLookups.push(src),
           onStart: () => {
             throw new Error("Remote mode must never launch jobs");
           },
         },
         async (page, url) => {
-          // Visit with named slugs while privacy mode is off -> URL canonicalizes to opaque suffixes & title hides names.
           const pSuf = slugFor(personId);
           const fSuf = slugFor(vcfId);
           await page.goto(`${url}/next/people/mina-private-${pSuf}/files/mina-secret-vcf-gz-${fSuf}`, {
@@ -574,8 +715,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           assert.equal(title, "File · WGS Extract");
           assert.equal(title.toLowerCase().includes("mina"), false);
 
-          // Remote read-only safety: zero /v1/jobs?source= calls and zero local launch buttons or Options… links.
-          assert.equal(sourceLookups.length, 0);
+          assert.equal(redactedLookups.length, 0);
           assert.equal(await page.getByRole("button", { name: "Inspect file" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Check VCF stats" }).count(), 0);
           assert.equal(await page.getByRole("link", { name: "Options…" }).count(), 0);
@@ -586,6 +726,79 @@ describe("file-detail-page", { concurrency: 2 }, () => {
 
           await page.setViewportSize({ width: 390, height: 844 });
           await assertMainFits(page);
+        }
+      );
+
+      // B. Defense-in-depth remote guard test: path-bearing fixture + matching candidate job in /api/next/jobs.
+      const secretPath = "/fixture/secret/host-only/Mina_Secret.vcf.gz";
+      const guardLookups = [];
+      const pathBearingPeople = () => [
+        {
+          id: personId,
+          name: "Mina Private",
+          files: [
+            {
+              id: vcfId,
+              name: "Mina_Secret.vcf.gz",
+              location: secretPath,
+              kind: "VCF",
+              size_bytes: 190_000_000,
+              status: "needs_fix",
+              build: "GRCh38",
+              readiness: { index: "missing" },
+            },
+          ],
+        },
+      ];
+      const candidateJob = {
+        id: "77777777-7777-4777-8777-777777777777",
+        op: "qc/vcf",
+        status: "succeeded",
+        created: "2026-12-14T08:00:00Z",
+        finished: "2026-12-14T08:01:00Z",
+        inputs: { paths: [secretPath] },
+      };
+
+      await withFileDetailApp(
+        {
+          remote: true,
+          useNamesInLinks: false,
+          people: pathBearingPeople,
+          getJobs: () => [candidateJob],
+          getSaved: () => [{ source: secretPath, summary: candidateJob, result: { metrics: { records: 100 } } }],
+          onSourceLookup: (src) => guardLookups.push(src),
+          onStart: () => {
+            throw new Error("Remote mode must never launch jobs");
+          },
+        },
+        async (page, url) => {
+          await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(vcfId)}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await page.getByRole("heading", { level: 1, name: "Mina_Secret.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+          await page
+            .locator("#file-vcf-qc")
+            .getByText("VCF quality checks are only available on the computer hosting your library.")
+            .waitFor();
+
+          assert.equal(
+            guardLookups.length,
+            0,
+            "Remote guard must never issue /v1/jobs?source= even with path-bearing fixture"
+          );
+          const bodyText = await page.evaluate(() => globalThis.document.body.textContent ?? "");
+          assert.equal(
+            bodyText.includes("/fixture/secret/host-only"),
+            false,
+            "Raw host path must never appear in remote DOM"
+          );
+          assert.equal(await page.getByRole("button", { name: "Review fix" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: /^Unlist/ }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Move to another person…" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Inspect file" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Check VCF stats" }).count(), 0);
+          assert.equal(await page.getByRole("link", { name: "Options…" }).count(), 0);
         }
       );
     }
