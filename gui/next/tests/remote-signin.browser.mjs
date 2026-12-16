@@ -1067,9 +1067,19 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         expiresAt: "2027-01-05T12:00:00.000Z",
       };
 
+      let releaseInitialStatus;
+      const initialStatusGate = new Promise((resolve) => {
+        releaseInitialStatus = resolve;
+      });
+      let firstStatus = true;
+
       await routeRemoteDocuments(page, url);
-      await page.route("**/api/remote-access/status", (route) =>
-        route.fulfill({
+      await page.route("**/api/remote-access/status", async (route) => {
+        if (firstStatus) {
+          firstStatus = false;
+          await initialStatusGate;
+        }
+        return route.fulfill({
           json: {
             enabled: true,
             authenticated: signedIn,
@@ -1077,8 +1087,8 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
             hostName: "studio-mac",
             ...(signedIn ? { session } : {}),
           },
-        })
-      );
+        });
+      });
       await page.route("**/api/remote-access/login", (route) => {
         signedIn = true;
         return route.fulfill({ json: { authenticated: true, session } });
@@ -1086,6 +1096,33 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await routeRemoteReadApis(page, { session, isSignedIn: () => signedIn, libraryFileId: "e".repeat(64) });
 
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("main.remote-loading-shell").waitFor();
+
+      const loadingMetrics = await page.evaluate(() => {
+        const main = document.querySelector("main.remote-loading-shell");
+        const firstChild = main?.firstElementChild ?? null;
+        const mainStyle = main ? globalThis.getComputedStyle(main) : null;
+        const mainRect = main?.getBoundingClientRect();
+        const childRect = firstChild?.getBoundingClientRect();
+        return {
+          mainOverflowY: mainStyle?.overflowY ?? "",
+          mainHeight: mainRect?.height ?? 0,
+          mainTop: mainRect?.top ?? -1,
+          childTop: childRect?.top ?? -1,
+          viewportHeight: globalThis.innerHeight,
+        };
+      });
+      assert.equal(loadingMetrics.mainOverflowY, "auto", "loading shell <main> must use overflow-y: auto");
+      assert.ok(
+        loadingMetrics.mainHeight > 0 && loadingMetrics.mainHeight <= loadingMetrics.viewportHeight + 1,
+        `loading shell height should stay within viewport, got ${loadingMetrics.mainHeight} vs ${loadingMetrics.viewportHeight}`
+      );
+      assert.ok(
+        loadingMetrics.childTop >= loadingMetrics.mainTop - 1,
+        `loading shell content top must not be clipped (${loadingMetrics.childTop} < ${loadingMetrics.mainTop})`
+      );
+
+      releaseInitialStatus();
       await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
       await assertMainFits(page);
 
