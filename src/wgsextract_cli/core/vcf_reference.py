@@ -278,6 +278,7 @@ def _match_ref_bases(
     candidates: Sequence[tuple[str, str, Path]],
     *,
     may_read: OnlineOnlyPermission = _no_online_only,
+    require_competitor: bool = False,
 ) -> tuple[str, str, int, int, int | None] | None:
     """Match sampled SNV REF alleles against candidate FASTAs via samtools faidx.
 
@@ -344,6 +345,8 @@ def _match_ref_bases(
 
     if not scores:
         return None
+    if require_competitor and len(scores) < 2:
+        return None
     scores.sort(key=lambda item: (item[0], item[1]), reverse=True)
     best_rate, best_match, best_total, best_major, best_canon = scores[0]
     if best_rate < 0.90:
@@ -362,6 +365,7 @@ def _match_rsids(
     ref_lib_dir: str | None,
     *,
     allow_online_only: bool = False,
+    require_competitor: bool = False,
 ) -> tuple[str, str, int, int] | None:
     """Match sampled (rsID, chrom, pos) records against local dbSNP SQLite and bundled panel."""
     rsid_sites = [s for s in sites if s.rsid]
@@ -371,6 +375,7 @@ def _match_rsids(
     counts: dict[str, int] = {"hg19": 0, "hg38": 0}
     tested: dict[str, int] = {"hg19": 0, "hg38": 0}
     sqlite_tested: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
+    rsid_matches: dict[str, dict[str, bool]] = {"hg19": {}, "hg38": {}}
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
@@ -405,11 +410,15 @@ def _match_rsids(
                         if row is not None:
                             sqlite_tested[build].add(site.rsid)
                             tested[build] += 1
-                            if (
+                            hit = (
                                 _canonical_chrom(str(row[0]))
                                 == _canonical_chrom(site.chrom)
                                 and int(row[1]) == site.pos
-                            ):
+                            )
+                            rsid_matches[build][site.rsid] = (
+                                rsid_matches[build].get(site.rsid, True) and hit
+                            )
+                            if hit:
                                 counts[build] += 1
                 finally:
                     conn.close()
@@ -427,11 +436,40 @@ def _match_rsids(
             if site.rsid in sqlite_tested[build]:
                 continue
             tested[build] += 1
-            if (
+            hit = (
                 _canonical_chrom(site.chrom) == _canonical_chrom(diag_chrom)
                 and site.pos == pos
-            ):
+            )
+            rsid_matches[build][site.rsid] = (
+                rsid_matches[build].get(site.rsid, True) and hit
+            )
+            if hit:
                 counts[build] += 1
+
+    if require_competitor:
+        shared = rsid_matches["hg38"].keys() & rsid_matches["hg19"].keys()
+        if len(shared) < 3:
+            return None
+        shared_total = len(shared)
+        shared_counts = {
+            b: sum(rsid_matches[b][rsid] for rsid in shared) for b in ("hg38", "hg19")
+        }
+        shared_ranked = sorted(
+            (
+                (shared_counts[b] / shared_total, shared_counts[b], shared_total, b)
+                for b in ("hg38", "hg19")
+            ),
+            key=lambda item: (item[0], item[1]),
+            reverse=True,
+        )
+        rate, matched, total, build = shared_ranked[0]
+        if (
+            matched < 3
+            or rate < 0.80
+            or shared_ranked[0][0] - shared_ranked[1][0] < 0.25
+        ):
+            return None
+        return display_build(build) or build, build, matched, total
 
     ranked = [
         (counts[b] / tested[b], counts[b], tested[b], b)
@@ -459,6 +497,7 @@ def identify_vcf_reference(
     allow_online_only: bool = False,
     may_read_online_only: OnlineOnlyPermission = _no_online_only,
     max_snps: int = 250,
+    require_ref_competitor: bool = False,
 ) -> VcfReferenceDetection:
     """Identify a VCF's reference model (header first) or Major Build (body sampling fallback).
 
@@ -542,7 +581,12 @@ def identify_vcf_reference(
 
         ref_lib_dir = resolve_reference_library(None)
     candidates = _candidate_fastas(ref_lib_dir, reference_fasta, may_read=may_read)
-    ref_match = _match_ref_bases(sites, candidates, may_read=may_read)
+    ref_match = _match_ref_bases(
+        sites,
+        candidates,
+        may_read=may_read,
+        require_competitor=require_ref_competitor,
+    )
     if ref_match is not None:
         major, canon, matched, compared, runner_up = ref_match
         detail = (
@@ -561,7 +605,12 @@ def identify_vcf_reference(
 
     # Layer 3b: rsID -> coordinate match (local dbSNP SQLite + bundled diagnostic panel).
     # Keep auto-discovered dbSNP SQLite placeholders omitted even after primary confirmation.
-    rsid_match = _match_rsids(sites, ref_lib_dir, allow_online_only=False)
+    rsid_match = _match_rsids(
+        sites,
+        ref_lib_dir,
+        allow_online_only=False,
+        require_competitor=require_ref_competitor,
+    )
     if rsid_match is not None:
         major, canon, matched, total = rsid_match
         return VcfReferenceDetection(

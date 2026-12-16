@@ -57,6 +57,7 @@ class Alignment:
     stem: str
     outdir: str
     threads: str
+    header: str = ""
 
     @property
     def is_cram(self) -> bool:
@@ -132,6 +133,7 @@ def open_alignment(
         stem=input_stem(path),
         outdir=outdir,
         threads=threads,
+        header=header,
     )
     if aln.is_cram:
         aln.require_reference()

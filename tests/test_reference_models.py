@@ -662,7 +662,7 @@ def test_hg18_ncbi36_legacy_catalog_entry_and_build_identification(tmp_path):
     legacy Build 36 reference and is never misclassified as Build 37 or 38."""
     from wgsextract_cli import api
     from wgsextract_cli.api._specs.extract import HirisPlexParams
-    from wgsextract_cli.api.ref import RefLibraryListParams
+    from wgsextract_cli.api.ref import RefListParams
     from wgsextract_cli.core.builds import (
         compact_build,
         display_build,
@@ -792,9 +792,7 @@ def test_hg18_ncbi36_legacy_catalog_entry_and_build_identification(tmp_path):
     assert by_chr1.name == "NCBI36"
     assert by_chr1.evidence == "chr1 length"
 
-    listing = api.ref.library_list(RefLibraryListParams(ref=tmp_path)).details[
-        "genomes"
-    ]
+    listing = api.ref.list(RefListParams(ref=tmp_path)).details["genomes"]
     listed = next(g for g in listing if g["code"] == "hg18")
     assert listed["build"] == "hg18"
     assert listed["sn_count"] == 49
@@ -857,12 +855,13 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
 
     from wgsextract_cli.api._specs.lineage import LineageYParams, YStrParams
     from wgsextract_cli.commands._lineage import ydna, ystr
+    from wgsextract_cli.core.builds import resolve_build
     from wgsextract_cli.core.utils import UsageError
     from wgsextract_cli.ydna.ystr.analysis import header_build
 
     for alias in ("hg18", "NCBI36", "Build 36", "b36", "36"):
-        with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
-            ydna._yleaf_build(alias)
+        with pytest.raises(UsageError, match="Build hg18 is not supported here"):
+            resolve_build(alias, allowed=("hg19", "hg38", "t2t"), require=True)
 
     assert header_build({"chrY": 57772954}) == "hg18"
     assert header_build({"chr1": 247249719}) == "hg18"
@@ -870,25 +869,30 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
     fake_bam = tmp_path / "sample_hg18.bam"
     fake_bam.write_bytes(b"placeholder")
     fake_lib = SimpleNamespace(
-        fasta=None, build="hg18", root=str(tmp_path), verify_fasta=lambda: None
+        fasta=None, build="hg18", md5=None, root=str(tmp_path), verify_fasta=lambda: None
     )
 
     monkeypatch.setattr(ydna, "resolve_y_lineage_reference", lambda *a, **k: fake_lib)
     monkeypatch.setattr(ydna, "check_y_lineage", lambda *a, **k: None)
     monkeypatch.setattr(ydna, "verify_dependencies", lambda *a, **k: None)
     monkeypatch.setattr(ydna, "log_dependency_info", lambda *a, **k: None)
-    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+    monkeypatch.setattr(
+        ydna, "get_bam_header", lambda *_a, **_k: "@SQ\tSN:chrY\tLN:57772954\n"
+    )
+    with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ydna.run_y_haplogroup(LineageYParams(input=fake_bam, outdir=tmp_path / "out_y"))
 
     monkeypatch.setattr(ystr, "resolve_y_lineage_reference", lambda *a, **k: fake_lib)
     monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "verify_dependencies", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "log_dependency_info", lambda *a, **k: None)
+    monkeypatch.setattr(ystr, "get_bam_header", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        "wgsextract_cli.ydna.ystr.analysis.header_lengths",
+        ystr,
+        "header_lengths",
         lambda _path: {"chrY": 57772954},
     )
-    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+    with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ystr.run_y_str(YStrParams(input=fake_bam, outdir=tmp_path / "out_ystr"))
 
 
@@ -926,7 +930,7 @@ def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch)
         "wgsextract_cli.ydna.yleaf_native.analysis.analyze",
         lambda *a, **k: analyzed.append((a, k)),
     )
-    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+    with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ydna.run_y_haplogroup(LineageYParams(input=bam, outdir=tmp_path / "out_y"))
     assert analyzed == []
 
@@ -942,12 +946,11 @@ def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch)
             tmp_path / "sample_93_chry_hg18.bam",
         )
     )
-    assert ydna._alignment_header_build(str(bam_93)) == "hg18"
     empty_lib_93 = ReferenceLibrary("", skip_full_search=True, input_path=bam_93)
     monkeypatch.setattr(
         ydna, "resolve_y_lineage_reference", lambda *a, **k: empty_lib_93
     )
-    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+    with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ydna.run_y_haplogroup(LineageYParams(input=bam_93, outdir=tmp_path / "out_y93"))
     assert analyzed == []
 
@@ -996,7 +999,7 @@ def test_ystr_rejects_y_only_hg18_bam_even_with_default_hg38_library(
         "wgsextract_cli.ydna.ystr.analysis.analyze",
         lambda *a, **k: analyzed.append((a, k)),
     )
-    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+    with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ystr.run_y_str(YStrParams(input=bam, outdir=tmp_path / "out_ystr"))
     assert analyzed == []
 
