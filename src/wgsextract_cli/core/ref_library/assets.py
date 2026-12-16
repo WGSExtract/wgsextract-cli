@@ -837,22 +837,16 @@ def _is_valid_ploidy_row(line: str) -> bool:
     fields = line.split()
     if len(fields) != 5:
         return False
-    _chrom, start, end, _sex, ploidy = fields
-    if start == "*":
-        start_pos: int | None = None
-    else:
-        start_pos = _parse_positive_int(start)
-        if start_pos is None:
-            return False
-    if end == "*":
-        end_pos: int | None = None
-    else:
-        end_pos = _parse_positive_int(end)
-        if end_pos is None:
-            return False
-    if start_pos is not None and end_pos is not None and start_pos > end_pos:
+    chrom, start, end, _sex, ploidy = fields
+    if not (ploidy.isascii() and ploidy.isdigit()):
         return False
-    return ploidy.isascii() and ploidy.isdigit()
+    if (chrom, start, end) == ("*", "*", "*"):
+        return True
+    if chrom == "*":
+        return False
+    start_pos = _parse_positive_int(start)
+    end_pos = _parse_positive_int(end)
+    return start_pos is not None and end_pos is not None and start_pos <= end_pos
 
 
 def has_ploidy_content(text: str) -> bool:

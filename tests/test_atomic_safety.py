@@ -1056,6 +1056,9 @@ def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
     bai = Path(f"{bam}.bai")
     original_bam = bam.read_bytes()
     original_bai = bai.read_bytes()
+    if os.name == "posix":
+        bam.chmod(0o600)
+        bai.chmod(0o600)
     real_replace = os.replace
 
     def refused_link(src, dst):
@@ -1068,6 +1071,10 @@ def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
         assert Path(source) != bam
         if Path(target) == bam and not Path(source).name.endswith(".previous"):
             saw_primary_replace = True
+            backup = Path(f"{source}.previous")
+            assert backup.is_file()
+            if os.name == "posix":
+                assert stat.S_IMODE(backup.stat().st_mode) == 0o600
             assert bam.is_file()
             assert bam.read_bytes() == original_bam
         if Path(target) == bai and Path(source).suffix == ".bai":
@@ -1084,6 +1091,9 @@ def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
     assert saw_primary_replace
     assert bam.read_bytes() == original_bam
     assert bai.read_bytes() == original_bai
+    if os.name == "posix":
+        assert stat.S_IMODE(bam.stat().st_mode) == 0o600
+        assert stat.S_IMODE(bai.stat().st_mode) == 0o600
     assert set(tmp_path.iterdir()) == {bam, bai}
 
 

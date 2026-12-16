@@ -28,7 +28,10 @@ func (s *Server) loadRemoteAccessState() (auth.RemoteAccessConfig, error) {
 		defer s.inMemoryRemoteMu.RUnlock()
 		return s.inMemoryRemote, nil
 	}
-	target := s.activeConfigFilePath()
+	target, err := s.resolveActiveConfigFilePath()
+	if err != nil {
+		return auth.RemoteAccessConfig{}, err
+	}
 	if target == "" {
 		s.inMemoryRemoteMu.RLock()
 		defer s.inMemoryRemoteMu.RUnlock()
@@ -53,7 +56,10 @@ func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error
 		s.inMemoryRemoteMu.Unlock()
 		return nil
 	}
-	target := s.activeConfigFilePath()
+	target, err := s.resolveActiveConfigFilePath()
+	if err != nil {
+		return err
+	}
 	if target != "" {
 		return auth.WriteRemoteAccessConfig(target, enabled, passwordHash)
 	}

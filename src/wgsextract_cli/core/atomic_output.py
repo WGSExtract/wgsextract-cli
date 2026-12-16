@@ -167,6 +167,9 @@ def atomic_output(
                             )
                             previous = Path(private_dir.name) / previous.name
                         shutil.copy2(final, previous)
+                        info = final.stat()
+                        if stat.S_ISREG(info.st_mode):
+                            _preserve_output_permissions(final, previous, info)
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")

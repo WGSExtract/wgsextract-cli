@@ -881,6 +881,10 @@ def test_ploidy_files_cover_chr_named_references(tmp_path):
         ("X 1 60000 M -1\n", False),  # negative ploidy
         ("chrX 2781479 10001 M 2\n", False),  # inverted coordinates
         ("chrX 0 2781479 M 2\n", False),  # zero FROM coordinate
+        ("chrX * 100 M 1\n", False),  # mixed wildcard FROM
+        ("chrX 1 * M 1\n", False),  # mixed wildcard TO
+        ("chrX * * M 1\n", False),  # named chrom with wildcard coords
+        ("* 1 100 M 1\n", False),  # wildcard chrom with numeric coords
         ("chrX 1 100 M 2 extra\n", False),  # too many fields
         ("# only comments\n\n", False),
     ],

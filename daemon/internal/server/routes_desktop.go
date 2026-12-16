@@ -349,28 +349,40 @@ func DefaultUsersWorkspaceDir(appSupportDir string) string {
 	return fallback
 }
 
-func (s *Server) activeConfigFilePath() string {
+func (s *Server) resolveActiveConfigFilePath() (string, error) {
 	s.bundleMu.RLock()
 	cfgPath := s.configFilePath
 	wsDir := s.workspaceDir
 	s.bundleMu.RUnlock()
 	if cfgPath != "" {
-		return cfgPath
+		return cfgPath, nil
 	}
 	if wsDir == "" {
 		wsDir = DefaultUsersWorkspaceDir(s.cfg.AppSupportDir)
 	}
 	if wsDir != "" {
 		wsCfg := filepath.Join(wsDir, "config.toml")
-		if info, err := os.Stat(wsCfg); err == nil && !info.IsDir() {
-			return wsCfg
+		info, err := os.Stat(wsCfg)
+		if err == nil {
+			if !info.IsDir() {
+				return wsCfg, nil
+			}
+			return wsCfg, fmt.Errorf("config path %s is a directory", wsCfg)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return wsCfg, err
 		}
 		if legacy := ActiveLegacyConfigPath(); legacy != "" {
-			return legacy
+			return legacy, nil
 		}
-		return wsCfg
+		return wsCfg, nil
 	}
-	return ""
+	return "", nil
+}
+
+func (s *Server) activeConfigFilePath() string {
+	path, _ := s.resolveActiveConfigFilePath()
+	return path
 }
 
 func (s *Server) explicitConfigFilePath() string {

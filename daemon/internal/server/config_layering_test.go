@@ -1392,3 +1392,81 @@ func Test2764RemoteAccessStateDiscoveryAndExplicitConfigIsolation(t *testing.T) 
 		t.Fatal("expected writeRemoteAccessState to fail closed on malformed workspace config.toml")
 	}
 }
+
+func Test2764RemoteAccessFailsClosedOnUnreadableWorkspaceDir(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires non-root POSIX directory permissions")
+	}
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fastCrypto := fastTestPasswordCrypto()
+	legacyHash, err := fastCrypto.HashPassword("legacy-remote-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newHash, err := fastCrypto.HashPassword("new-remote-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	legacyTOML := fmt.Sprintf("[remote_access]\nenabled = true\npassword_hash = %q\n", legacyHash)
+	if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("[remote_access]\nenabled = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Make workspace directory unreadable so os.Stat(wsCfg) returns EACCES (not ErrNotExist).
+	if err := os.Chmod(wsDir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(wsDir, 0o700) })
+
+	cfg, err := srv.loadRemoteAccessState()
+	if err == nil {
+		t.Fatalf("expected loadRemoteAccessState error on unreadable workspace dir, got cfg=%+v", cfg)
+	}
+	if cfg.Enabled {
+		t.Fatalf("remote access must fail closed on unreadable workspace dir, never fall back to legacy enabled=true")
+	}
+
+	if err := srv.writeRemoteAccessState(true, newHash); err == nil {
+		t.Fatal("expected writeRemoteAccessState error on unreadable workspace dir")
+	}
+	// Legacy config must not have been overwritten when workspace dir was unreadable.
+	legacyAfter, lerr := auth.ReadRemoteAccessConfig(legacyCfg)
+	if lerr != nil || legacyAfter.PasswordHash != legacyHash {
+		t.Fatalf("legacy config was modified during failed write: %+v err=%v", legacyAfter, lerr)
+	}
+
+	// Once workspace directory is readable again, disabled workspace config takes effect cleanly.
+	if err := os.Chmod(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := srv.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("loadRemoteAccessState after restoring permissions failed: %v", err)
+	}
+	if recovered.Enabled {
+		t.Fatalf("expected disabled remote access after restoring workspace permissions, got %+v", recovered)
+	}
+}
