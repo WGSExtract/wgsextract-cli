@@ -48,6 +48,60 @@ const groupPollInterval = 50 * time.Millisecond
 
 const canConfirmTreeByLivenessPlatform = true
 
+// ChildLiveness reports whether a direct child process is running, exited (zombie/gone),
+// or indeterminate (for example when /proc or ps is unavailable).
+type ChildLiveness int
+
+const (
+	ChildLivenessUnknown ChildLiveness = iota
+	ChildLivenessRunning
+	ChildLivenessExited
+)
+
+// ProcessTreeHandle is a no-op handle on Unix where POSIX process groups
+// (Setpgid: true) and /proc/ps traversal provide tree ownership.
+type ProcessTreeHandle struct{}
+
+// StartProcessInTree configures cmd in its own POSIX process group and starts it.
+func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, error) {
+	ConfigureProcessGroup(cmd, showWindow)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+// Terminate is a no-op on Unix.
+func (h *ProcessTreeHandle) Terminate(_ context.Context) error { return nil }
+
+// Close is a no-op on Unix.
+func (h *ProcessTreeHandle) Close() error { return nil }
+
+// ProbeDirectChildLiveness reports whether pid is running, exited (zombie/gone),
+// or indeterminate without reaping it.
+func ProbeDirectChildLiveness(pid int) ChildLiveness {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return ChildLivenessExited
+	}
+	return probeDirectChildLiveness(pid)
+}
+
+// WaitDirectChildWithoutReap blocks until direct child pid exits WITHOUT reaping
+// it (using waitid(P_PID, pid, WEXITED|WNOWAIT) on Linux/Darwin), keeping pid
+// pinned as a zombie against OS PID recycling until cmd.Wait() reaps it.
+func WaitDirectChildWithoutReap(pid int) error {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return nil
+	}
+	return waitDirectChildWithoutReap(pid)
+}
+
+// IsDirectChildRunning reports whether pid is confirmed running (neither exited
+// nor zombie) without reaping it.
+func IsDirectChildRunning(pid int) bool {
+	return ProbeDirectChildLiveness(pid) == ChildLivenessRunning
+}
+
 // ConfigureProcessGroup puts cmd in its own OS process group so TerminateProcessTree
 // can cleanly signal and kill the worker and every descendant it spawns.
 func ConfigureProcessGroup(cmd *exec.Cmd, showWindow bool) {

@@ -9,10 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -2058,15 +2056,37 @@ func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	return &out, nil
 }
 
+// ResolvePythonRuntime returns the effective Python executable, base environment,
+// and working directory configured on the evaluator (falling back to ResolvePython
+// and the platform default interpreter name when Executable is empty).
+func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string) {
+	if e != nil {
+		executable = strings.TrimSpace(e.Executable)
+		env = e.Env
+		cwd = e.Cwd
+		if executable == "" && e.ResolvePython != nil {
+			if resolvedExe, resolvedEnv := e.ResolvePython(); strings.TrimSpace(resolvedExe) != "" {
+				executable = strings.TrimSpace(resolvedExe)
+				if env == nil && resolvedEnv != nil {
+					env = resolvedEnv
+				}
+			}
+		}
+	}
+	if executable == "" {
+		if runtime.GOOS == "windows" {
+			executable = "python"
+		} else {
+			executable = "python3"
+		}
+	}
+	return executable, env, cwd
+}
+
 // PythonExecutable returns the configured Python executable path (defaulting to python3/python).
 func (e *PythonPreflightEvaluator) PythonExecutable() string {
-	if e != nil && strings.TrimSpace(e.Executable) != "" {
-		return e.Executable
-	}
-	if runtime.GOOS == "windows" {
-		return "python"
-	}
-	return "python3"
+	exe, _, _ := e.ResolvePythonRuntime()
+	return exe
 }
 
 // LibraryScanQuick delegates a synchronous bounded quick folder scan to plan_helper.py.
@@ -2232,66 +2252,30 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 		}
 	}
 
-	cmd := exec.Command(resolved.Executable, resolved.Args...)
-	if e.Cwd != "" {
-		cmd.Dir = e.Cwd
-	}
-	cmd.Env = pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, cmd.Dir)
-	runner.ConfigureProcessGroup(cmd, false)
-
-	cmd.Stdin = bytes.NewReader(payload)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not create preflight stdout pipe."}
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not create preflight stderr pipe."}
-	}
-
-	if err := cmd.Start(); err != nil {
+	res, startErr := RunHardenedPython(runCtx, PythonRunOptions{
+		Executable:     resolved.Executable,
+		Args:           resolved.Args,
+		Cwd:            e.Cwd,
+		Env:            effectiveEnv,
+		Stdin:          payload,
+		MaxStdoutBytes: maxStdout,
+		MaxStderrBytes: maxPreflightStderrBytes,
+	})
+	if startErr != nil {
+		if runCtx.Err() != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
+			}
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "cancelled", Message: "Operation preflight was cancelled."}
+		}
 		return nil, &RequestError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "preflight_unavailable",
-			Message: fmt.Sprintf("Could not start Python preflight: %v", err),
+			Message: fmt.Sprintf("Could not start Python preflight: %v", startErr),
 		}
 	}
 
-	// Terminate the child process group cleanly if runCtx expires or is cancelled.
-	watchDone := make(chan struct{})
-	go func() {
-		select {
-		case <-runCtx.Done():
-			if cmd.Process != nil {
-				termCtx, termCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = runner.TerminateProcessTree(termCtx, cmd.Process.Pid, 500*time.Millisecond)
-				termCancel()
-			}
-		case <-watchDone:
-		}
-	}()
-
-	var (
-		stdoutBuf []byte
-		stderrBuf []byte
-		outErr    error
-		errCh     = make(chan struct{})
-	)
-	go func() {
-		defer close(errCh)
-		stderrBuf, _ = io.ReadAll(io.LimitReader(stderrPipe, maxPreflightStderrBytes))
-	}()
-	stdoutBuf, outErr = io.ReadAll(io.LimitReader(stdoutPipe, int64(maxStdout)+1))
-	oversizedStdout := len(stdoutBuf) > maxStdout
-	if oversizedStdout {
-		cancel()
-		_ = stdoutPipe.Close()
-	}
-	<-errCh
-	waitErr := cmd.Wait()
-	close(watchDone)
-
-	if oversizedStdout {
+	if res.StdoutTruncated {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
 	}
 	if runCtx.Err() != nil {
@@ -2300,9 +2284,20 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 		}
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "cancelled", Message: "Operation preflight was cancelled."}
 	}
-	if outErr != nil {
+	if res.StdoutErr != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read preflight response."}
 	}
+	if res.TerminateErr != nil {
+		return nil, &RequestError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "preflight_unavailable",
+			Message: "Python preflight failed to terminate cleanly.",
+		}
+	}
+
+	stdoutBuf := res.Stdout
+	stderrBuf := res.Stderr
+	waitErr := res.WaitErr
 
 	var resp preflightBridgeResponse
 	if err := json.Unmarshal(bytes.TrimSpace(stdoutBuf), &resp); err != nil {
@@ -2397,8 +2392,6 @@ func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []str
 		}
 	}
 
-	existingEntries := filepath.SplitList(existingVal)
-	seen := make(map[string]struct{}, len(existingEntries)+len(dirs))
 	normKey := func(p string) string {
 		cleaned := filepath.Clean(p)
 		if runtime.GOOS == "windows" {
@@ -2406,30 +2399,29 @@ func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []str
 		}
 		return cleaned
 	}
-	for _, entry := range existingEntries {
-		if entry != "" {
-			seen[normKey(entry)] = struct{}{}
-		}
-	}
 
-	var prepend []string
+	existingEntries := filepath.SplitList(existingVal)
+	dirSet := make(map[string]struct{}, len(dirs))
+	rebuilt := make([]string, 0, len(dirs)+len(existingEntries))
 	for _, dir := range dirs {
 		k := normKey(dir)
-		if _, dup := seen[k]; dup {
+		if _, dup := dirSet[k]; dup {
 			continue
 		}
-		seen[k] = struct{}{}
-		prepend = append(prepend, dir)
+		dirSet[k] = struct{}{}
+		rebuilt = append(rebuilt, dir)
 	}
-	if len(prepend) == 0 {
-		return out
+	for _, entry := range existingEntries {
+		if entry != "" {
+			if _, promoted := dirSet[normKey(entry)]; promoted {
+				continue
+			}
+		}
+		rebuilt = append(rebuilt, entry)
 	}
 
 	sep := string(os.PathListSeparator)
-	newVal := strings.Join(prepend, sep)
-	if existingVal != "" {
-		newVal = newVal + sep + existingVal
-	}
+	newVal := strings.Join(rebuilt, sep)
 	if pathIdx >= 0 {
 		out[pathIdx] = pathKey + "=" + newVal
 	} else {
