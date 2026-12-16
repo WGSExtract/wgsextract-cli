@@ -1071,3 +1071,261 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 		t.Fatalf("exact-case marker entry %q should cover %q", resolvedOut, outDir)
 	}
 }
+
+func TestMigrationExclusionComparisonIsCaseSensitive(t *testing.T) {
+	refUpper := filepath.Join(string(filepath.Separator), "data", "Ref")
+	refLower := filepath.Join(string(filepath.Separator), "data", "ref")
+	refUpperSub := filepath.Join(refUpper, "sub", "a.json")
+	refLowerSub := filepath.Join(refLower, "sub", "a.json")
+	refSibling := filepath.Join(string(filepath.Separator), "data", "Ref2", "a.json")
+
+	if !isSubpathOrEqual(refUpper, refUpper) {
+		t.Fatalf("expected %q to match itself", refUpper)
+	}
+	if !isSubpathOrEqual(refUpper, refUpperSub) {
+		t.Fatalf("expected %q to contain %q", refUpper, refUpperSub)
+	}
+	if isSubpathOrEqual(refUpper, refLower) {
+		t.Fatalf("case-distinct sibling %q must NOT match %q", refLower, refUpper)
+	}
+	if isSubpathOrEqual(refUpper, refLowerSub) {
+		t.Fatalf("descendant of case-distinct sibling %q must NOT match %q", refLowerSub, refUpper)
+	}
+	if isSubpathOrEqual(refUpper, refSibling) {
+		t.Fatalf("prefix-similar sibling %q must NOT match %q", refSibling, refUpper)
+	}
+
+	// Real filesystem check on case-sensitive volumes.
+	root := t.TempDir()
+	upperDir := filepath.Join(root, "Ref")
+	lowerDir := filepath.Join(root, "ref")
+	if err := os.MkdirAll(upperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(lowerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	uInfo, err1 := os.Stat(upperDir)
+	lInfo, err2 := os.Stat(lowerDir)
+	if err1 == nil && err2 == nil && !os.SameFile(uInfo, lInfo) {
+		excluded := resolveExcludedPaths([]string{upperDir})
+		if !isPathExcluded(upperDir, excluded) {
+			t.Fatalf("expected %q to be excluded", upperDir)
+		}
+		if isPathExcluded(lowerDir, excluded) {
+			t.Fatalf("excluding %q must NOT suppress sibling %q", upperDir, lowerDir)
+		}
+	}
+}
+
+func TestEnsureStartupMigrationContextCancellationInterruptsDiscovery(t *testing.T) {
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
+		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+
+	// 1. Pre-cancelled context aborts EnsureStartupMigration immediately without spawning Python.
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	out, err := EnsureStartupMigration(cancelledCtx, StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		RunPython: func(context.Context, []string) error {
+			t.Fatal("cancelled context must not invoke Python")
+			return nil
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got out=%+v err=%v", out, err)
+	}
+	if out.RanPython {
+		t.Fatalf("expected RanPython=false on pre-cancelled context, got %+v", out)
+	}
+
+	// 2. Expired deadline aborts EnsureStartupMigration immediately with DeadlineExceeded.
+	expiredCtx, expCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expCancel()
+	out, err = EnsureStartupMigration(expiredCtx, StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		RunPython: func(context.Context, []string) error {
+			t.Fatal("expired deadline must not invoke Python")
+			return nil
+		},
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got out=%+v err=%v", out, err)
+	}
+
+	// 3. Candidate enumeration helpers abort immediately on cancelled context even when files exist.
+	found, err := dirHasMigratableCandidates(cancelledCtx, jobsDir)
+	if !errors.Is(err, context.Canceled) || found {
+		t.Fatalf("dirHasMigratableCandidates: expected (false, context.Canceled), got (%v, %v)", found, err)
+	}
+	found, err = rootHasMigratableCandidates(cancelledCtx, ws, jobsDir, ws, nil)
+	if !errors.Is(err, context.Canceled) || found {
+		t.Fatalf("rootHasMigratableCandidates: expected (false, context.Canceled), got (%v, %v)", found, err)
+	}
+}
+
+func TestEnsureStartupMigrationKillsGrandchildHoldingStderrOnCancelAndGrace(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	// Helper spawns a grandchild holding stderr open for 30s, writes grandchild PID,
+	// and exits 0 immediately so waitCh resolves while stderr pipe stays open.
+	writeHelper := func(dir string) string {
+		script := filepath.Join(dir, "orphan_stderr.py")
+		body := `import subprocess, sys
+pid_file = sys.argv[1]
+child = subprocess.Popen(
+    [sys.executable, "-c", "import sys, time; sys.stderr.write('grandchild alive\\n'); sys.stderr.flush(); time.sleep(30)"],
+    stderr=sys.stderr,
+    stdout=sys.stdout,
+)
+with open(pid_file, "w", encoding="utf-8") as fh:
+    fh.write(f"{child.pid}\n")
+    fh.flush()
+`
+		if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return script
+	}
+
+	waitForPID := func(pidFile string) int {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(pidFile); err == nil {
+				if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
+					return pid
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for grandchild PID in %s", pidFile)
+		return 0
+	}
+
+	assertPIDDead := func(pid int) {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			checkCmd := exec.Command(pyExec, "-c",
+				"import os, sys\ntry:\n os.kill(int(sys.argv[1]), 0)\n sys.exit(1)\nexcept ProcessLookupError:\n sys.exit(0)\n",
+				strconv.Itoa(pid))
+			if err := checkCmd.Run(); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("expected grandchild PID %d to be terminated", pid)
+	}
+
+	t.Run("cancel_during_drain", func(t *testing.T) {
+		dir := t.TempDir()
+		script := writeHelper(dir)
+		pidFile := filepath.Join(dir, "grandchild.pid")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		doneCh := make(chan error, 1)
+		go func() {
+			_, err := runCommandMigrationPython(ctx, StartupMigrationOptions{
+				Executable: pyExec,
+			}, []string{script, pidFile})
+			doneCh <- err
+		}()
+
+		grandchildPID := waitForPID(pidFile)
+		// Give parent a brief moment to exit so runCommandMigrationPython is in drainPipes.
+		time.Sleep(100 * time.Millisecond)
+		cancelStart := time.Now()
+		cancel()
+
+		select {
+		case err := <-doneCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled, got %v", err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("runCommandMigrationPython did not abort drain promptly on ctx cancel")
+		}
+		if elapsed := time.Since(cancelStart); elapsed > 3*time.Second {
+			t.Fatalf("cancel during drain took too long: %v", elapsed)
+		}
+		assertPIDDead(grandchildPID)
+	})
+
+	t.Run("grace_timeout_kills_grandchild", func(t *testing.T) {
+		dir := t.TempDir()
+		script := writeHelper(dir)
+		pidFile := filepath.Join(dir, "grandchild.pid")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		start := time.Now()
+		stderrText, err := runCommandMigrationPython(ctx, StartupMigrationOptions{
+			Executable: pyExec,
+		}, []string{script, pidFile})
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("expected exit-0 parent with lingering grandchild to finish cleanly after grace teardown, got %v", err)
+		}
+		if elapsed > 6*time.Second {
+			t.Fatalf("grace teardown took too long (%v); grandchild likely not killed", elapsed)
+		}
+		if !strings.Contains(stderrText, "grandchild alive") {
+			t.Fatalf("expected captured stderr from grandchild, got %q", stderrText)
+		}
+		grandchildPID := waitForPID(pidFile)
+		assertPIDDead(grandchildPID)
+	})
+}
+
+func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "config_a")
+	dirB := filepath.Join(root, "config_b")
+	for _, d := range []string{dirA, dirB} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolvedA, err := filepath.EvalSymlinks(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedB, err := filepath.EvalSymlinks(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	markerPath := filepath.Join(root, MigrationMarkerFilename)
+	writeJSONFixture(t, markerPath, map[string]any{
+		"schema":         MigrationMarkerSchema,
+		"version":        ExpectedMigrationVersion,
+		"migrated_roots": []string{resolvedA, resolvedB},
+		"missing_roots":  []string{},
+		"pending_cohort_repairs": map[string]any{
+			resolvedA: map[string]string{
+				strings.Repeat("a", 64): strings.Repeat("b", 64),
+			},
+		},
+	})
+
+	// Root B has no pending cohort repair -> fast-path IS current for B!
+	if !isMigrationMarkerCurrent(markerPath, []string{dirB}) {
+		t.Fatal("expected marker to remain current for root B without pending cohort repairs")
+	}
+	// Root A HAS a pending cohort repair -> fast-path MUST NOT skip A!
+	if isMigrationMarkerCurrent(markerPath, []string{dirA}) {
+		t.Fatal("expected marker NOT to be current for root A while pending_cohort_repairs is non-empty")
+	}
+	if isMigrationMarkerCurrent(markerPath, []string{dirA, dirB}) {
+		t.Fatal("expected marker NOT to be current when any requested root has pending_cohort_repairs")
+	}
+}

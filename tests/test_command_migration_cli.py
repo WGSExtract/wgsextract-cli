@@ -1058,3 +1058,310 @@ def test_isolated_cohort_repair_does_not_rescan_previous_config_roots(
     repaired_ws = json.loads(cohort_ws.read_text(encoding="utf-8"))
     assert repaired_ws["participants"][0]["ancestry"]["sha256"] == new_b_sha
     assert cohort_a.read_bytes() == orig_cohort_a
+
+    # Marker must record dir_a as having a pending cohort repair for old_b_sha -> new_b_sha.
+    marker_after_2 = json.loads((state_dir / MARKER_FILENAME).read_text("utf-8"))
+    pending = marker_after_2.get("pending_cohort_repairs", {})
+    assert str(dir_a.resolve()) in pending
+    assert pending[str(dir_a.resolve())][old_b_sha] == new_b_sha
+    assert str(ws.resolve()) not in pending
+
+    # Repeating config B still hits the lock-free fast path even while dir_a has pending repairs.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
+    # Run 3 (A -> B -> A): returning to config A sees the pending cohort repair
+    # for dir_a, repairs cohort_a's SHA-256 binding, and clears dir_a's pending entry!
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"output_directory": str(dir_a)}
+    )
+    run3 = ensure_migrated(
+        state_dir=state_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert run3 is not None
+    assert run3.rewritten == 1
+    repaired_a = json.loads(cohort_a.read_text(encoding="utf-8"))
+    assert repaired_a["participants"][0]["ancestry"]["sha256"] == new_b_sha
+
+    marker_after_3 = json.loads((state_dir / MARKER_FILENAME).read_text("utf-8"))
+    assert "pending_cohort_repairs" not in marker_after_3
+
+    # Run 4: subsequent run of config A hits the lock-free fast path cleanly.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
+
+def test_jobs_dir_ancestor_excludes_nested_locked_and_guarded_jobs_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2767): Passing --jobs-dir <workspace>/server must never rewrite a
+    locked <workspace>/server/jobs store or any nested subdir holding owner.guard."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    ws = tmp_path / "ws"
+    server_dir = ws / "server"
+    canonical_jobs = server_dir / "jobs"
+    nested_guarded = server_dir / "nested_jobs"
+    for d in (canonical_jobs, nested_guarded):
+        d.mkdir(parents=True)
+
+    canonical_job_file = canonical_jobs / "job-canonical.json"
+    nested_job_file = nested_guarded / "job-nested.json"
+    top_manifest = server_dir / "top.manifest.json"
+
+    canonical_job_file.write_text(
+        json.dumps(
+            _job_doc("job-canonical", "info/coverage-sample", "info coverage-sample")
+        ),
+        encoding="utf-8",
+    )
+    nested_job_file.write_text(
+        json.dumps(
+            _job_doc("job-nested", "info/coverage-sample", "info coverage-sample")
+        ),
+        encoding="utf-8",
+    )
+    top_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    (nested_guarded / "owner.guard").write_text("", encoding="utf-8")
+
+    orig_canonical = canonical_job_file.read_bytes()
+    orig_nested = nested_job_file.read_bytes()
+
+    # Hold owner.guard on <workspace>/server/jobs while running migration with
+    # --jobs-dir=<workspace>/server (its ancestor!).
+    with exclusive_lock(canonical_jobs / "owner", timeout=0):
+        summary = ensure_migrated(
+            state_dir=ws,
+            jobs_dir=server_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        assert summary is not None
+        # Both <workspace>/server/jobs and the nested guarded store MUST stay untouched.
+        assert canonical_job_file.read_bytes() == orig_canonical
+        assert nested_job_file.read_bytes() == orig_nested
+        # Non-jobs manifest directly in server_dir is migrated safely.
+        assert (
+            json.loads(top_manifest.read_text(encoding="utf-8"))["command"]
+            == "qc coverage"
+        )
+
+
+def test_absent_reserved_jobs_store_retained_in_excludes_if_created_during_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2767): Absent reserved jobs-store paths (<workspace>/server/jobs)
+    must be resolved with strict=False and retained in exclusions even if created
+    after snapshot / during the Pass 2 walk."""
+    from wgsextract_cli.core._command_migration_rewrite import (
+        _is_excluded,
+        _resolved_excludes,
+    )
+
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    absent_ws_jobs = ws / "server" / "jobs"
+    assert not absent_ws_jobs.exists()
+
+    # 1. Unit check: _resolved_excludes retains absent reserved paths via strict=False.
+    excluded = _resolved_excludes((), reserved_exclude_dirs=(absent_ws_jobs,))
+    assert len(excluded) == 1
+    assert _is_excluded(ws.resolve() / "server" / "jobs" / "late.json", excluded)
+
+    # 2. End-to-end check: <workspace>/server/jobs is absent when ensure_migrated
+    # starts with a custom jobs_dir, then appears mid-walk during Pass 2!
+    custom_jobs = tmp_path / "custom_jobs"
+    custom_jobs.mkdir()
+    state_dir = tmp_path / "state"
+    ws_manifest = ws / "ws.manifest.json"
+    ws_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+
+    late_job_file = absent_ws_jobs / "late-job.json"
+    orig_late_bytes: bytes | None = None
+    real_walk = os.walk
+
+    def _racy_walk(top: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal orig_late_bytes
+        if Path(top).resolve() == ws.resolve() and not absent_ws_jobs.exists():
+            absent_ws_jobs.mkdir(parents=True, exist_ok=True)
+            late_job_file.write_text(
+                json.dumps(
+                    _job_doc("late-job", "info/coverage-sample", "info coverage-sample")
+                ),
+                encoding="utf-8",
+            )
+            orig_late_bytes = late_job_file.read_bytes()
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", _racy_walk)
+
+    summary = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=custom_jobs,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert summary is not None
+    assert orig_late_bytes is not None
+    assert late_job_file.read_bytes() == orig_late_bytes
+    assert (
+        json.loads(ws_manifest.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+
+
+def test_isolated_config_ignores_ambient_user_and_machine_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (#2767): --isolated --config must read ONLY the named TOML file's
+    root/exclude settings without layering ambient user or machine-wide defaults."""
+    ws = tmp_path / "ws"
+    jobs_dir = ws / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+
+    ambient_machine_out = tmp_path / "ambient_machine_out"
+    ambient_user_out = tmp_path / "ambient_user_out"
+    ambient_machine_out.mkdir()
+    ambient_user_out.mkdir()
+
+    machine_manifest = ambient_machine_out / "machine.manifest.json"
+    user_manifest = ambient_user_out / "user.manifest.json"
+    machine_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    user_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    orig_machine = machine_manifest.read_bytes()
+    orig_user = user_manifest.read_bytes()
+
+    machine_cfg = tmp_path / "etc_wgsextract" / "config.toml"
+    machine_cfg.parent.mkdir(parents=True)
+    machine_cfg.write_text(
+        f'output_directory = "{ambient_machine_out.as_posix()}"\n', encoding="utf-8"
+    )
+
+    user_cfg = tmp_path / "xdg_config" / "wgsextract" / "config.toml"
+    user_cfg.parent.mkdir(parents=True)
+    user_cfg.write_text(
+        f'output_directory = "{ambient_user_out.as_posix()}"\n', encoding="utf-8"
+    )
+
+    # Explicit isolated config omits output_directory entirely.
+    explicit_cfg = ws / "isolated.toml"
+    explicit_cfg.write_text("# omits output_directory\n", encoding="utf-8")
+
+    # 1. In-process test with mocked machine_install() returning machine_cfg.
+    class _FakeMachineInstall:
+        config_path = machine_cfg
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.install_record.machine_install",
+        lambda: _FakeMachineInstall(),
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
+
+    rc = command_migration._cli_main(
+        [
+            "--isolated",
+            "--state-dir",
+            str(ws),
+            "--jobs-dir",
+            str(jobs_dir),
+            "--workspace-dir",
+            str(ws),
+            "--config",
+            str(explicit_cfg),
+        ]
+    )
+    assert rc == 0
+    assert machine_manifest.read_bytes() == orig_machine
+    assert user_manifest.read_bytes() == orig_user
+
+    # 2. Subprocess test verifying ambient XDG user config is not layered.
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg_config"),
+        "HOME": str(tmp_path / "fake_home"),
+    }
+    res = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.command_migration",
+            "--isolated",
+            "--state-dir",
+            str(tmp_path / "state2"),
+            "--jobs-dir",
+            str(jobs_dir),
+            "--workspace-dir",
+            str(ws),
+            "--config",
+            str(explicit_cfg),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert user_manifest.read_bytes() == orig_user
+
+
+def test_is_excluded_preserves_case_for_sibling_directories(
+    tmp_path: Path,
+) -> None:
+    """P1 (#2767): Exclusion matching must compare path components case-sensitively
+    so excluding Ref never suppresses sibling ref (even with WindowsPath objects)."""
+    from pathlib import PureWindowsPath
+
+    from wgsextract_cli.core._command_migration_rewrite import _is_excluded
+
+    win_excluded = (PureWindowsPath(r"C:\data\Ref"),)
+    assert _is_excluded(PureWindowsPath(r"C:\data\Ref"), win_excluded)
+    assert _is_excluded(PureWindowsPath(r"C:\data\Ref\sub\a.json"), win_excluded)
+    assert not _is_excluded(PureWindowsPath(r"C:\data\ref"), win_excluded)
+    assert not _is_excluded(PureWindowsPath(r"C:\data\ref\sub\a.json"), win_excluded)
+
+    # On case-sensitive filesystems, also verify end-to-end migrate_paths behavior.
+    upper_dir = tmp_path / "Ref"
+    lower_dir = tmp_path / "ref"
+    upper_dir.mkdir()
+    lower_dir.mkdir(exist_ok=True)
+    if upper_dir.stat().st_ino != lower_dir.stat().st_ino:
+        upper_manifest = upper_dir / "upper.manifest.json"
+        lower_manifest = lower_dir / "lower.manifest.json"
+        upper_manifest.write_text(
+            json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        )
+        lower_manifest.write_text(
+            json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        )
+        orig_upper = upper_manifest.read_bytes()
+
+        summary = command_migration.migrate_paths([tmp_path], exclude_dirs=[upper_dir])
+        assert summary.rewritten == 1
+        assert upper_manifest.read_bytes() == orig_upper
+        assert (
+            json.loads(lower_manifest.read_text(encoding="utf-8"))["command"]
+            == "qc coverage"
+        )

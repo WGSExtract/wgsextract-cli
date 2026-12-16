@@ -103,11 +103,12 @@ type StartupMigrationOutcome struct {
 }
 
 type migrationMarkerDoc struct {
-	Schema             string            `json:"schema"`
-	Version            int               `json:"version"`
-	MigratedRoots      []string          `json:"migrated_roots"`
-	MissingRoots       []string          `json:"missing_roots"`
-	CheckedRootTargets map[string]string `json:"checked_root_targets"`
+	Schema               string                       `json:"schema"`
+	Version              int                          `json:"version"`
+	MigratedRoots        []string                     `json:"migrated_roots"`
+	MissingRoots         []string                     `json:"missing_roots"`
+	CheckedRootTargets   map[string]string            `json:"checked_root_targets"`
+	PendingCohortRepairs map[string]map[string]string `json:"pending_cohort_repairs"`
 }
 
 // ResolveMigrationStateDir returns the single authoritative state directory where
@@ -146,6 +147,19 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if opts.ReadOnly {
 		return StartupMigrationOutcome{Skipped: "read_only"}, nil
 	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = DefaultMigrationTimeout
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := runCtx.Err(); err != nil {
+		return StartupMigrationOutcome{}, fmt.Errorf("startup command migration %w", err)
+	}
+
 	jobsDir := cleanNonEmptyPath(opts.JobsDir)
 	if jobsDir == "" {
 		return StartupMigrationOutcome{Skipped: "no_jobs_dir"}, nil
@@ -170,6 +184,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	}
 	configPath := strings.TrimSpace(opts.ConfigPath)
 
+	if err := runCtx.Err(); err != nil {
+		return out, fmt.Errorf("startup command migration %w", err)
+	}
 	rawConfigRoots, rawConfigExcludes := readMigrationConfig(configPath)
 	excludedRoots := resolveExcludedPaths(rawConfigExcludes)
 
@@ -205,6 +222,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	requiredRoots = append(requiredRoots, stateManifests...)
 	requiredRoots = dedupePaths(requiredRoots)
 
+	if err := runCtx.Err(); err != nil {
+		return out, fmt.Errorf("startup command migration %w", err)
+	}
 	inProgressPath := filepath.Join(stateDir, MigrationInProgressFilename)
 	digestJournalPath := filepath.Join(stateDir, MigrationDigestJournalFilename)
 	hasPendingRecovery := pathExists(inProgressPath) || pathExists(digestJournalPath)
@@ -216,17 +236,29 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 			return out, nil
 		}
 
-		if !hasMigratableCandidates(jobsDir, stateDir, workspaceDir, extraRoots, configRoots, stateManifests, excludedRoots) {
+		hasCandidates, err := hasMigratableCandidates(
+			runCtx, jobsDir, stateDir, workspaceDir, extraRoots, configRoots, stateManifests, excludedRoots,
+		)
+		if err != nil {
+			return out, fmt.Errorf("startup command migration discovery %w", err)
+		}
+		if !hasCandidates {
 			out.Skipped = "no_candidates"
 			return out, nil
 		}
 	}
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = DefaultMigrationTimeout
+	if err := runCtx.Err(); err != nil {
+		return out, fmt.Errorf("startup command migration %w", err)
 	}
-	lockTimeoutSecs := migrationLockTimeoutSeconds(timeout)
+	remaining := timeout
+	if dl, ok := runCtx.Deadline(); ok {
+		remaining = time.Until(dl)
+		if remaining <= 0 {
+			return out, fmt.Errorf("startup command migration %w", context.DeadlineExceeded)
+		}
+	}
+	lockTimeoutSecs := migrationLockTimeoutSeconds(remaining)
 
 	args := []string{
 		"-m", CommandMigrationModule,
@@ -245,12 +277,6 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 		args = append(args, "--extra-root", root)
 	}
 
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
 	out.RanPython = true
 	if opts.RunPython != nil {
 		if err := opts.RunPython(runCtx, args); err != nil {
@@ -268,12 +294,12 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 
 func migrationLockTimeoutSeconds(timeout time.Duration) float64 {
 	if timeout <= 0 {
-		timeout = DefaultMigrationTimeout
+		return 0
 	}
 	lockTimeout := timeout
 	if timeout > 2*time.Second {
 		lockTimeout = timeout - 2*time.Second
-	} else if timeout > 500*time.Millisecond {
+	} else {
 		lockTimeout = timeout / 2
 	}
 	return lockTimeout.Seconds()
@@ -354,6 +380,11 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		_ = stderrW.Close()
 		return "", fmt.Errorf("start python command migration: %w", err)
 	}
+	proc := cmd.Process
+	childPID := 0
+	if proc != nil {
+		childPID = proc.Pid
+	}
 	// Close parent copies of the write ends immediately so EOF is observed as soon
 	// as the child (and any descendants) close their streams.
 	_ = stdoutW.Close()
@@ -370,64 +401,71 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		defer close(stderrDone)
 		_, _ = io.Copy(stderrWriter, stderrR)
 	}()
+	drainDone := make(chan struct{})
+	go func() {
+		<-stdoutDone
+		<-stderrDone
+		close(drainDone)
+	}()
 
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- cmd.Wait()
 	}()
 
-	drainPipes := func(grace time.Duration) {
+	var (
+		waitErr        error
+		termErr        error
+		terminatedTree bool
+	)
+	terminateTree := func() {
+		if terminatedTree || childPID <= 0 {
+			return
+		}
+		terminatedTree = true
+		termCtx, termCancel := context.WithTimeout(context.Background(), migrationCancelWaitGrace)
+		termErr = runner.TerminateProcessTree(termCtx, childPID, 500*time.Millisecond)
+		termCancel()
+	}
+
+	drainPipes := func(drainCtx context.Context, grace time.Duration) {
 		timer := time.NewTimer(grace)
 		defer timer.Stop()
-		outClosed := false
-		errClosed := false
-		for !outClosed || !errClosed {
-			select {
-			case <-stdoutDone:
-				outClosed = true
-			case <-stderrDone:
-				errClosed = true
-			case <-timer.C:
-				_ = stdoutR.Close()
-				_ = stderrR.Close()
-				closeTimer := time.NewTimer(migrationCloseDrainGrace)
-				defer closeTimer.Stop()
-				for !outClosed || !errClosed {
-					select {
-					case <-stdoutDone:
-						outClosed = true
-					case <-stderrDone:
-						errClosed = true
-					case <-closeTimer.C:
-						return
-					}
-				}
-				return
-			}
+		var doneCh <-chan struct{}
+		if drainCtx != nil {
+			doneCh = drainCtx.Done()
+		}
+		select {
+		case <-drainDone:
+			return
+		case <-doneCh:
+			terminateTree()
+		case <-timer.C:
+			terminateTree()
+		}
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
+		closeTimer := time.NewTimer(migrationCloseDrainGrace)
+		defer closeTimer.Stop()
+		select {
+		case <-drainDone:
+		case <-closeTimer.C:
 		}
 	}
 
-	var (
-		waitErr error
-		termErr error
-	)
 	select {
 	case waitErr = <-waitCh:
-		drainPipes(migrationPipeDrainGrace)
+		drainPipes(ctx, migrationPipeDrainGrace)
 		_ = stdoutR.Close()
 		_ = stderrR.Close()
 	case <-ctx.Done():
-		if cmd.Process != nil {
-			termCtx, termCancel := context.WithTimeout(context.Background(), migrationCancelWaitGrace)
-			termErr = runner.TerminateProcessTree(termCtx, cmd.Process.Pid, 500*time.Millisecond)
-			termCancel()
-		}
+		terminateTree()
 		waitTimer := time.NewTimer(migrationCancelWaitGrace)
 		select {
 		case waitErr = <-waitCh:
 		case <-waitTimer.C:
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
+			if proc != nil {
+				_ = proc.Kill()
 			}
 			_ = stdoutR.Close()
 			_ = stderrR.Close()
@@ -439,7 +477,7 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 			reapTimer.Stop()
 		}
 		waitTimer.Stop()
-		drainPipes(migrationCloseDrainGrace)
+		drainPipes(nil, migrationCloseDrainGrace)
 		_ = stdoutR.Close()
 		_ = stderrR.Close()
 	}
@@ -511,6 +549,12 @@ func isMigrationMarkerCurrent(markerPath string, requiredRoots []string) bool {
 			checkedTargets[normMigrationPathKey(k)] = v
 		}
 	}
+	pendingRepairRoots := make(map[string]struct{}, len(doc.PendingCohortRepairs))
+	for root, digests := range doc.PendingCohortRepairs {
+		if strings.TrimSpace(root) != "" && len(digests) > 0 {
+			pendingRepairRoots[normMigrationPathKey(root)] = struct{}{}
+		}
+	}
 
 	for _, root := range requiredRoots {
 		anchored, err := anchorLocalRoot(root)
@@ -521,172 +565,222 @@ func isMigrationMarkerCurrent(markerPath string, requiredRoots []string) bool {
 		if recorded, ok := checkedTargets[normMigrationPathKey(anchored)]; ok {
 			expected = recorded
 		}
-		if _, ok := migratedSet[normMigrationPathKey(expected)]; !ok {
+		expectedKey := normMigrationPathKey(expected)
+		if _, ok := migratedSet[expectedKey]; !ok {
+			return false
+		}
+		if _, pending := pendingRepairRoots[expectedKey]; pending {
 			return false
 		}
 		actual, err := filepath.EvalSymlinks(anchored)
 		if err != nil {
 			return false
 		}
-		if normMigrationPathKey(actual) != normMigrationPathKey(expected) {
+		if normMigrationPathKey(actual) != expectedKey {
 			return false
 		}
 	}
 	return true
 }
 
+func forEachDirEntry(ctx context.Context, dir string, visit func(os.DirEntry) (bool, error)) (found bool, openErr error, ctxErr error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil, err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return false, err, nil
+	}
+	defer f.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, nil, err
+		}
+		entries, readErr := f.ReadDir(256)
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return false, nil, err
+			}
+			ok, err := visit(entry)
+			if err != nil {
+				return false, nil, err
+			}
+			if ok {
+				return true, nil, nil
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return false, nil, nil
+		}
+		if readErr != nil {
+			return false, readErr, nil
+		}
+	}
+}
+
 func hasMigratableCandidates(
+	ctx context.Context,
 	jobsDir, stateDir, workspaceDir string,
 	extraRoots, configRoots, stateManifests, excludedRoots []string,
-) bool {
+) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if len(stateManifests) > 0 {
-		return true
+		return true, nil
 	}
-	if !isPathExcluded(jobsDir, excludedRoots) && dirHasMigratableCandidates(jobsDir) {
-		return true
+	if !isPathExcluded(jobsDir, excludedRoots) {
+		found, err := dirHasMigratableCandidates(ctx, jobsDir)
+		if err != nil || found {
+			return found, err
+		}
 	}
-	if workspaceDir != "" && !isPathExcluded(workspaceDir, excludedRoots) &&
-		rootHasMigratableCandidates(workspaceDir, jobsDir, stateDir, excludedRoots) {
-		return true
+	if workspaceDir != "" && !isPathExcluded(workspaceDir, excludedRoots) {
+		found, err := rootHasMigratableCandidates(ctx, workspaceDir, jobsDir, stateDir, excludedRoots)
+		if err != nil || found {
+			return found, err
+		}
 	}
 	for _, root := range extraRoots {
-		if rootHasMigratableCandidates(root, jobsDir, stateDir, excludedRoots) {
-			return true
+		found, err := rootHasMigratableCandidates(ctx, root, jobsDir, stateDir, excludedRoots)
+		if err != nil || found {
+			return found, err
 		}
 	}
 	for _, root := range configRoots {
-		if rootHasMigratableCandidates(root, jobsDir, stateDir, excludedRoots) {
-			return true
+		found, err := rootHasMigratableCandidates(ctx, root, jobsDir, stateDir, excludedRoots)
+		if err != nil || found {
+			return found, err
 		}
 	}
-	return false
+	return false, nil
 }
 
-func dirHasMigratableCandidates(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	for _, entry := range entries {
+func dirHasMigratableCandidates(ctx context.Context, dir string) (bool, error) {
+	found, openErr, ctxErr := forEachDirEntry(ctx, dir, func(entry os.DirEntry) (bool, error) {
 		name := entry.Name()
 		lower := strings.ToLower(name)
 		if entry.IsDir() {
 			if _, skip := migrationSkipDirNames[name]; skip {
-				continue
+				return false, nil
 			}
-			if dirHasAnyEntry(filepath.Join(dir, name)) {
-				return true
-			}
-			continue
+			return dirHasAnyEntry(ctx, filepath.Join(dir, name))
 		}
 		if name == ownerGuardFilename || strings.HasPrefix(lower, "command-migration.") {
-			continue
+			return false, nil
 		}
 		if strings.HasSuffix(lower, ".json") || name == "wgsextract-sample.toml" {
-			return true
+			return true, nil
 		}
+		return false, nil
+	})
+	if ctxErr != nil {
+		return false, ctxErr
 	}
-	return false
+	if openErr != nil {
+		return !errors.Is(openErr, os.ErrNotExist), nil
+	}
+	return found, nil
 }
 
-func rootHasMigratableCandidates(root, jobsDir, stateDir string, excludedRoots []string) bool {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
+func rootHasMigratableCandidates(ctx context.Context, root, jobsDir, stateDir string, excludedRoots []string) (bool, error) {
 	resolvedJobs := resolvedPathKeyOrEmpty(jobsDir)
 	resolvedServerDir := resolvedPathKeyOrEmpty(filepath.Join(stateDir, "server"))
 	resolvedJobsParent := ""
 	if filepath.Base(jobsDir) == "jobs" && filepath.Base(filepath.Dir(jobsDir)) == "server" {
 		resolvedJobsParent = resolvedPathKeyOrEmpty(filepath.Dir(jobsDir))
 	}
-	for _, entry := range entries {
+	found, openErr, ctxErr := forEachDirEntry(ctx, root, func(entry os.DirEntry) (bool, error) {
 		name := entry.Name()
 		lower := strings.ToLower(name)
 		if entry.IsDir() {
 			if _, skip := migrationSkipDirNames[name]; skip {
-				continue
+				return false, nil
 			}
 			child := filepath.Join(root, name)
 			if isPathExcluded(child, excludedRoots) {
-				continue
+				return false, nil
 			}
 			childKey := resolvedPathKeyOrEmpty(child)
 			if resolvedJobs != "" && childKey == resolvedJobs {
-				continue
+				return false, nil
 			}
 			if (resolvedServerDir != "" && childKey == resolvedServerDir) ||
 				(resolvedJobsParent != "" && childKey == resolvedJobsParent) {
-				if serverDirHasExtraCandidates(child, resolvedJobs, excludedRoots) {
-					return true
-				}
-				continue
+				return serverDirHasExtraCandidates(ctx, child, resolvedJobs, excludedRoots)
 			}
-			if dirHasAnyEntry(child) {
-				return true
-			}
-			continue
+			return dirHasAnyEntry(ctx, child)
 		}
 		if name == "config.toml" || name == ".users-workspace" || name == ownerGuardFilename ||
 			strings.HasPrefix(lower, "command-migration.") {
-			continue
+			return false, nil
 		}
 		if strings.HasSuffix(lower, ".json") || name == "wgsextract-sample.toml" {
-			return true
+			return true, nil
 		}
+		return false, nil
+	})
+	if ctxErr != nil {
+		return false, ctxErr
 	}
-	return false
+	if openErr != nil {
+		return !errors.Is(openErr, os.ErrNotExist), nil
+	}
+	return found, nil
 }
 
-func serverDirHasExtraCandidates(serverDir, resolvedJobsKey string, excludedRoots []string) bool {
-	entries, err := os.ReadDir(serverDir)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	for _, entry := range entries {
+func serverDirHasExtraCandidates(ctx context.Context, serverDir, resolvedJobsKey string, excludedRoots []string) (bool, error) {
+	found, openErr, ctxErr := forEachDirEntry(ctx, serverDir, func(entry os.DirEntry) (bool, error) {
 		name := entry.Name()
 		lower := strings.ToLower(name)
 		if entry.IsDir() {
 			child := filepath.Join(serverDir, name)
 			if isPathExcluded(child, excludedRoots) {
-				continue
+				return false, nil
 			}
 			if resolvedJobsKey != "" && resolvedPathKeyOrEmpty(child) == resolvedJobsKey {
-				continue
+				return false, nil
 			}
 			if strings.HasPrefix(name, "wgsextractd-port-") {
-				continue
+				return false, nil
 			}
-			if dirHasAnyEntry(child) {
-				return true
-			}
-			continue
+			return dirHasAnyEntry(ctx, child)
 		}
 		switch lower {
 		case "library.json", "server.json", "mcp.json", ownerGuardFilename:
-			continue
+			return false, nil
 		}
 		if strings.HasPrefix(lower, "command-migration.") {
-			continue
+			return false, nil
 		}
 		if strings.HasSuffix(lower, ".json") {
-			return true
+			return true, nil
 		}
+		return false, nil
+	})
+	if ctxErr != nil {
+		return false, ctxErr
 	}
-	return false
+	if openErr != nil {
+		return !errors.Is(openErr, os.ErrNotExist), nil
+	}
+	return found, nil
 }
 
-func dirHasAnyEntry(dir string) bool {
+func dirHasAnyEntry(ctx context.Context, dir string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	f, err := os.Open(dir)
 	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
+		return !errors.Is(err, os.ErrNotExist), nil
 	}
 	defer f.Close()
 	names, err := f.Readdirnames(1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return true
+		return true, nil
 	}
-	return len(names) > 0
+	return len(names) > 0, nil
 }
 
 // readMigrationConfig extracts target roots and excluded directories from config.toml,
@@ -803,15 +897,46 @@ func isPathExcluded(p string, excludedRoots []string) bool {
 	return false
 }
 
+func splitCleanedPathComponents(p string) (volume string, rooted bool, parts []string) {
+	cleaned := filepath.Clean(p)
+	vol := filepath.VolumeName(cleaned)
+	rest := cleaned[len(vol):]
+	sep := string(filepath.Separator)
+	if strings.HasPrefix(rest, sep) {
+		rooted = true
+		rest = strings.TrimPrefix(rest, sep)
+	}
+	if rest == "" || rest == "." {
+		return vol, rooted, nil
+	}
+	rawParts := strings.Split(rest, sep)
+	parts = make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return vol, rooted, parts
+}
+
 func isSubpathOrEqual(base, target string) bool {
-	rel, err := filepath.Rel(base, target)
-	if err != nil {
+	if base == "" || target == "" {
 		return false
 	}
-	if rel == "." {
-		return true
+	baseVol, baseRooted, baseParts := splitCleanedPathComponents(base)
+	targetVol, targetRooted, targetParts := splitCleanedPathComponents(target)
+	if baseVol != targetVol || baseRooted != targetRooted {
+		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if len(baseParts) > len(targetParts) {
+		return false
+	}
+	for i := range baseParts {
+		if baseParts[i] != targetParts[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func filterExcludedRoots(roots, excludedRoots []string) []string {
