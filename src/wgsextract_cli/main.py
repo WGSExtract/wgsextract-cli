@@ -92,8 +92,8 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
                 if (
                     args.command != "serve"
                     and not (
-                        args.command == "mygenomes"
-                        and getattr(args, "mygenomes_cmd", None) == "migrate"
+                        args.command == "library"
+                        and getattr(args, "library_cmd", None) == "migrate"
                     )
                     and not (
                         args.command == "sign"

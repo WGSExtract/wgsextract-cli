@@ -226,7 +226,7 @@
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
     if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "bam/identify") return [];
-    if (/^sample\//.test(op)) return output("wgsextract.sample.toml", 0.000001, "toml");
+    if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "bam/to-bam") return output(stem + ".bam", bamSize, "bam");
     if (op === "bam/to-ubam") return output(stem + "_unaligned.bam", bamSize * 0.8, "bam");
     if (op === "bam/unalign") return ["R1", "R2"].map(function (mate) {

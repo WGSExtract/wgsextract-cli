@@ -617,3 +617,100 @@ print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
     }
     res = api.library.facts(api.LibraryFactsParams(input=Path(bam)))
     assert res.details["files"]["s.bam"]["facts"]["sex"]["value"] == "Female"
+
+
+def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
+    """#2181: `library facts [--genome ID]` resolves the genome folder as the
+    workspace for both VCF-only and external-BAM entries."""
+    library = tmp_path / "mygenomes"
+    vcf_entry = library / "VCFOnly"
+    vcf_entry.mkdir(parents=True)
+    (vcf_entry / "sample.vcf.gz").write_bytes(b"vcf")
+    (vcf_entry / "genome-config.toml").write_text(
+        'vcf = "sample.vcf.gz"\n', encoding="utf-8"
+    )
+
+    ext_dir = tmp_path / "external_lab"
+    ext_dir.mkdir()
+    ext_bam = ext_dir / "ext.bam"
+    ext_bam.write_bytes(b"not a real bam")
+    ext_entry = library / "ExtBam"
+    ext_entry.mkdir(parents=True)
+    (ext_entry / "genome-config.toml").write_text(
+        f'bam = "{ext_bam.as_posix()}"\n', encoding="utf-8"
+    )
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
+
+    # VCF-only entry: `library facts --genome VCFOnly` succeeds without needing an alignment.
+    code, out = _cli(
+        "--config", str(cfg), "--json", "library", "facts", "--genome", "VCFOnly"
+    )
+    assert code == 0, out
+    details = json.loads(out)["details"]
+    assert details["genome_folder"] is True
+    assert Path(details["path"]).parent.resolve() == vcf_entry.resolve()
+
+    # External-BAM entry: `library facts set --genome ExtBam --sex Female` writes
+    # folder-wide override inside the genome folder, never beside the external BAM.
+    code, out = _cli(
+        "--config",
+        str(cfg),
+        "--json",
+        "library",
+        "facts",
+        "set",
+        "--genome",
+        "ExtBam",
+        "--sex",
+        "Female",
+    )
+    assert code == 0, out
+    details = json.loads(out)["details"]
+    assert details["genome_folder"] is True
+    assert Path(details["path"]).parent.resolve() == ext_entry.resolve()
+    assert details["overrides"]["sex"] == "Female"
+    assert (ext_entry / WORKSPACE_FILE).is_file()
+    assert not (ext_dir / WORKSPACE_FILE).exists()
+
+
+def test_library_facts_parent_workspace_preserved_for_subcommands(tmp_path: Path):
+    """#2181: `--workspace` placed before `set`/`unset` is not clobbered by the
+    subcommand parser's default."""
+    ws_a = tmp_path / "ws_a"
+    ws_b = tmp_path / "ws_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    bam = ws_b / "file.bam"
+    bam.write_bytes(b"not a real bam")
+
+    code, out = _cli(
+        "--json",
+        "library",
+        "facts",
+        "--workspace",
+        str(ws_a),
+        "set",
+        "--input",
+        str(bam),
+        "--sex",
+        "Female",
+    )
+    assert code == 0, out
+    assert (ws_a / WORKSPACE_FILE).is_file()
+    assert not (ws_b / WORKSPACE_FILE).exists()
+
+    code, out = _cli(
+        "--json",
+        "library",
+        "facts",
+        "--workspace",
+        str(ws_a),
+        "unset",
+        "--input",
+        str(bam),
+        "--sex",
+    )
+    assert code == 0, out
+    assert json.loads(out)["details"]["overrides"] == {}

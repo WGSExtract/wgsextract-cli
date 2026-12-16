@@ -916,10 +916,10 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_sample_detect_sex.py",
             "Fast local sex detection across BAM/CRAM, VCF, microarray raw and dFASTA checked.",
         ),
-        "library examples": tested(
+        "library examples": experimental(
             "2026-11-25",
-            "test_ref_test_genome.py",
-            "Local example catalog listing, test-genome install/removal and local HTTP download resume checked.",
+            "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
+            f"{REPO}/blob/main/tests/test_download_file_http.py",
         ),
     },
     "sign": {

@@ -2774,6 +2774,8 @@
 "next.jobs.task.ancestryRoh" = "Segments d’homozygotie"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Retirer l’original vérifié"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Vérifier la conversion"  # i18n-source-hash:fa1474f8
+"next.jobs.task.checkTestGenome" = "Vérifier le génome de test"  # i18n-source-hash:27f77c23
+"next.jobs.task.deleteTestGenome" = "Supprimer le génome de test"  # i18n-source-hash:5b49bb26
 "next.jobs.task.depsCheck" = "Vérifier les programmes installés"  # i18n-source-hash:87eb27df
 "next.jobs.task.depsList" = "Lister les programmes installés"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Fichiers microarray pour %{person}"  # i18n-source-hash:fb3ffadb

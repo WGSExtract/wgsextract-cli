@@ -456,3 +456,47 @@ def test_cli_startup_migration_writes_only_in_the_configured_state_directory(
     assert (configured / "state" / MARKER_FILENAME).is_file()
     # The suite's stand-in for the default state folder, the per-test home.
     assert not (Path.home() / "state").exists()
+
+
+def test_library_migrate_skips_startup_auto_migration_of_configured_library(
+    tmp_path: Path,
+) -> None:
+    """#2181: `library migrate --mygenomes-library B` must NOT trigger startup
+    auto-migration against configured library A."""
+    lib_a = tmp_path / "lib_a"
+    lib_b = tmp_path / "lib_b"
+    state_dir = tmp_path / "state_root"
+    lib_a.mkdir()
+    lib_b.mkdir()
+
+    from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
+
+    legacy_cmd = next(k for k, v in RENAMED_COMMANDS.items() if v == "library facts")
+    manifest_a = lib_a / "a.manifest.json"
+    manifest_b = lib_b / "b.manifest.json"
+    manifest_a.write_text(json.dumps(_manifest(legacy_cmd)), encoding="utf-8")
+    manifest_b.write_text(json.dumps(_manifest(legacy_cmd)), encoding="utf-8")
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f'mygenomes_library = "{lib_a.as_posix()}"\n'
+        + state_directory_setting(state_dir),
+        encoding="utf-8",
+    )
+
+    code, out, err = run_cli_in_process(
+        [
+            "--config",
+            str(cfg),
+            "--json",
+            "library",
+            "migrate",
+            "--mygenomes-library",
+            str(lib_b),
+        ]
+    )
+    assert code == 0, err
+    assert json.loads(manifest_b.read_text(encoding="utf-8"))["command"] == (
+        "library facts"
+    )
+    assert json.loads(manifest_a.read_text(encoding="utf-8"))["command"] == legacy_cmd

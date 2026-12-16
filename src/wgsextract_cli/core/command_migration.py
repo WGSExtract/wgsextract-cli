@@ -48,6 +48,21 @@ _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
+LEGACY_LIBRARY_COMMANDS = frozenset(
+    {
+        "example-genome list",
+        "example-genome download",
+        "ref test-genome",
+        "mygenomes list",
+        "mygenomes show",
+        "mygenomes scan",
+        "mygenomes import",
+        "mygenomes add",
+        "mygenomes remove",
+        "mygenomes set",
+        "mygenomes migrate",
+    }
+)
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.

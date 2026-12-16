@@ -39,6 +39,14 @@ _FACTS_SUBCOMMANDS = (
 )
 
 
+def _inherit_workspace(parser: argparse.ArgumentParser) -> None:
+    """Without its own --workspace, a facts subcommand keeps the one given
+    before it (`library facts --workspace DIR set ...`)."""
+    for action in parser._actions:
+        if action.dest == "workspace":
+            action.default = argparse.SUPPRESS
+
+
 def register(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     base_parser: argparse.ArgumentParser,
@@ -73,6 +81,7 @@ def register(
             help=CLI_HELP[f"cmd_library-facts-{facts_name}"],
         )
         add_arguments(sub, facts_cls)
+        _inherit_workspace(sub)
         sub.set_defaults(
             func=command_handler(
                 "wgsextract_cli.commands.sample", facts_impl, facts_cls

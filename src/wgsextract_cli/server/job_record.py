@@ -489,6 +489,15 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         species = params.get("species")
         if isinstance(species, str) and species in ("dog", "cat"):
             return species
+    if op == "library/examples":
+        if params.get("test_genome") is True:
+            if params.get("delete") is True:
+                return "test-genome-delete"
+            if params.get("install") is True:
+                return "test-genome-install"
+            return "test-genome-status"
+        if params.get("download") is True:
+            return "download"
     return None
 
 

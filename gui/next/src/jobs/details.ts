@@ -43,7 +43,10 @@ export function jobIcon(op?: string): WgseIconName | undefined {
   return undefined;
 }
 
-export function jobTitle(job: Pick<Job, "op" | "reference_download" | "lane" | "params">, person?: string) {
+export function jobTitle(
+  job: Pick<Job, "op" | "reference_download" | "lane" | "destructive" | "recipe_selector">,
+  person?: string
+) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
@@ -52,11 +55,15 @@ export function jobTitle(job: Pick<Job, "op" | "reference_download" | "lane" | "
   }
   if (job.op === "library/examples") {
     const task =
-      job.params?.test_genome === true
-        ? message("next.jobs.task.refTestGenome")
-        : job.lane === "download" || job.params?.download === true
-          ? message("next.jobs.task.downloadExample")
-          : operationLabel(job.op);
+      job.recipe_selector === "test-genome-delete" || (job.destructive === true && job.lane !== "download")
+        ? message("next.jobs.task.deleteTestGenome")
+        : job.recipe_selector === "test-genome-install"
+          ? message("next.jobs.task.refTestGenome")
+          : job.recipe_selector === "test-genome-status"
+            ? message("next.jobs.task.checkTestGenome")
+            : job.recipe_selector === "download" || job.lane === "download"
+              ? message("next.jobs.task.downloadExample")
+              : operationLabel(job.op);
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
   const task = operationLabel(job.op);

@@ -1192,3 +1192,25 @@ func waitForEvent(t *testing.T, sub *JobSubscription, match func(JobEvent) bool)
 		}
 	}
 }
+
+func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{"list", map[string]any{}, ""},
+		{"download", map[string]any{"download": true}, "download"},
+		{"test-genome-status", map[string]any{"test_genome": true}, "test-genome-status"},
+		{"test-genome-install", map[string]any{"test_genome": true, "install": true}, "test-genome-install"},
+		{"test-genome-delete", map[string]any{"test_genome": true, "delete": true}, "test-genome-delete"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recipeSelector("library/examples", tc.params); got != tc.want {
+				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
+			}
+		})
+	}
+}

@@ -124,7 +124,9 @@
             job.lane === "download" ||
             job.destructive === true ||
             job.kind === "job" ||
-            Boolean(job.params?.download || job.params?.install || job.params?.delete))
+            job.recipe_selector === "download" ||
+            job.recipe_selector === "test-genome-install" ||
+            job.recipe_selector === "test-genome-delete")
       )
       .map(({ id }) => id)
       .sort()

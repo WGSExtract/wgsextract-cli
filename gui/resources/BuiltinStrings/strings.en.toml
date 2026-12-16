@@ -2774,6 +2774,8 @@
 "next.jobs.task.ancestryRoh" = "Runs of homozygosity"
 "next.jobs.task.bamRemoveSource" = "Remove verified original"
 "next.jobs.task.bamVerifyConversion" = "Verify conversion"
+"next.jobs.task.checkTestGenome" = "Check test genome"
+"next.jobs.task.deleteTestGenome" = "Delete test genome"
 "next.jobs.task.depsCheck" = "Check installed programs"
 "next.jobs.task.depsList" = "List installed programs"
 "next.jobs.task.dnaPerson" = "Microarray files for %{person}"

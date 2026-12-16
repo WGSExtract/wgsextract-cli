@@ -33,7 +33,6 @@ def _library_param() -> Any:
         help="The My Genomes library folder (default: config mygenomes_library, "
         "else mygenomes/ in the users workspace).",
         path="directory",
-        hidden_flags=("--dataset-library", "--genome-library"),
     )
 
 
@@ -48,8 +47,6 @@ def _examples_library_param() -> Any:
         "test-1000genomes collection (default: config mygenomes_library, "
         "else mygenomes/ in the users workspace).",
         path="directory",
-        hidden_flags=("--target-root", "--dataset-library", "--genome-library"),
-        former_names=("target_root", "dataset_library"),
     )
 
 
@@ -522,7 +519,6 @@ class LibraryExamplesParams(Params):
         doc="Private key for Aspera downloads (default: the Aspera Connect key, "
         "if installed).",
         path="file",
-        writes=True,
     )
     mygenomes_library: Path | None = _examples_library_param()
     ref: Path | None = _status_ref_param()

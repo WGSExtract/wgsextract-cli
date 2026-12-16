@@ -2774,6 +2774,8 @@
 "next.jobs.task.ancestryRoh" = "Segmentos de homozigose"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
+"next.jobs.task.checkTestGenome" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
+"next.jobs.task.deleteTestGenome" = "Excluir genoma de teste"  # i18n-source-hash:5b49bb26
 "next.jobs.task.depsCheck" = "Verificar programas instalados"  # i18n-source-hash:87eb27df
 "next.jobs.task.depsList" = "Listar programas instalados"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Arquivos de microarray para %{person}"  # i18n-source-hash:fb3ffadb

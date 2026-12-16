@@ -14,7 +14,7 @@ tools install	Experimental
 tools list	Tested
 tools ready	Tested
 tools remove	Experimental
-library examples	Tested
+library examples	Experimental
 consensus mt	Tested
 call mt	Tested
 extract region	Tested

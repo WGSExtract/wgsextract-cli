@@ -411,6 +411,46 @@ def test_example_genome_paths_cover_every_file():
     assert find("library/examples").kind == "query"
 
 
+def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destination(
+    tmp_path: Path,
+):
+    """#2181: aspera_key is a read-only input file, not a write destination."""
+    from wgsextract_cli.server import job_paths
+
+    dest = tmp_path / "library"
+    dest.mkdir()
+    key_dir = tmp_path / "keys"
+    key_dir.mkdir()
+    key_file = key_dir / "aspera.openssh"
+    key_file.write_text("PRIVATE KEY", encoding="utf-8")
+
+    # Allow destination folder and only the single key file outside dest.
+    guard = PathGuard([dest, key_file])
+    op = find("library/examples")
+    # aspera_key must NOT be marked writes=True.
+    aspera_field = next(f for f in op.fields() if f.name == "aspera_key")
+    assert aspera_field.spec.writes is False
+
+    sub = job_paths.prepare_submission(
+        op,
+        {
+            "download": True,
+            "example_ids": ["phase3-chrmt-vcf"],
+            "method": "aspera",
+            "aspera_key": str(key_file),
+            "mygenomes_library": str(dest),
+        },
+        guard,
+        allowed=[dest, key_file],
+        network="full",
+        allow_large_download=True,
+        rerun=False,
+        default_outdir=None,
+    )
+    assert sub.values["aspera_key"] == str(key_file)
+    assert sub.values["mygenomes_library"] == str(dest)
+
+
 @pytest.mark.parametrize(
     ("op", "field"),
     [(op, item.name) for op, item in _TYPING_PATHS],

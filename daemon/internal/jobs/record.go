@@ -1192,6 +1192,19 @@ func recipeSelector(op string, params map[string]any) string {
 		if species == "dog" || species == "cat" {
 			return species
 		}
+	case "library/examples":
+		if boolParam(params, "test_genome") {
+			if boolParam(params, "delete") {
+				return "test-genome-delete"
+			}
+			if boolParam(params, "install") {
+				return "test-genome-install"
+			}
+			return "test-genome-status"
+		}
+		if boolParam(params, "download") {
+			return "download"
+		}
 	}
 	return ""
 }

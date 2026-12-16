@@ -77,7 +77,7 @@ you start yourself:
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `reads unindex`, `library facts unset`,
   `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
-  `ref dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
+  `ref dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
@@ -1353,8 +1353,8 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`info_chip`, `lookup`, `sample_show`, and with `--allow-jobs` also `call_small`,
-`lineage_mt_haplogroup` and the others. Each tool's input schema is its
+`info_chip`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
+`lineage_mt` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 
 - `read_manifest`, `query_variants` and `report_section`: the

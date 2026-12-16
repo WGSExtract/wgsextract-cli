@@ -1006,3 +1006,125 @@ func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
+	t.Parallel()
+	allowedDir := t.TempDir()
+	jobRelease := make(chan struct{})
+	defer close(jobRelease)
+
+	spawner := &mcpFakeSpawner{
+		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+			return newMCPFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+				if dl, _ := req.Params["download"].(bool); !dl {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"details":{"examples":[]}}}`)
+					return 0
+				}
+				cancelCh := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(io.Discard, stdin)
+					close(cancelCh)
+				}()
+				select {
+				case <-jobRelease:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				case <-cancelCh:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
+					return 130
+				case <-termCh:
+					return 137
+				}
+			})
+		},
+	}
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir: t.TempDir(),
+		Allowed:  []string{allowedDir},
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	pf := &fakePreflight{
+		ops: []jobs.OperationSpec{
+			{
+				Op:            "library/examples",
+				ToolName:      "library_examples",
+				Kind:          jobs.KindQuery,
+				Summary:       "List or download curated example datasets",
+				Certification: "experimental",
+			},
+		},
+		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+			if dl, _ := req.Params["download"].(bool); dl {
+				return &jobs.PreparedSubmission{
+					Op:     req.Op,
+					Kind:   jobs.KindJob,
+					Params: req.Params,
+				}, nil
+			}
+			return &jobs.PreparedSubmission{
+				Op:     req.Op,
+				Kind:   jobs.KindQuery,
+				Params: req.Params,
+			}, nil
+		},
+	}
+
+	h := NewHandler(Config{
+		Manager:   mgr,
+		Preflight: pf,
+		AllowJobs: true,
+	})
+	defer h.Close()
+
+	initRec := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	sid := initRec.Header().Get(HeaderSessionID)
+
+	// 1. Listing (sub.Kind == KindQuery) waits for completion and returns status="succeeded".
+	listRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"library_examples","arguments":{}}}`)
+	var listResp struct {
+		Result struct {
+			IsError           bool           `json:"isError"`
+			StructuredContent map[string]any `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal list response: %v", err)
+	}
+	if listResp.Result.IsError || listResp.Result.StructuredContent["status"] != "succeeded" {
+		t.Fatalf("expected listing call to wait until succeeded, got %s", listRec.Body.String())
+	}
+
+	// 2. Downloading (sub.Kind == KindJob despite catalog KindQuery) returns immediately without blocking.
+	done := make(chan string, 1)
+	go func() {
+		dlRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"library_examples","arguments":{"download":true}}}`)
+		done <- dlRec.Body.String()
+	}()
+	select {
+	case body := <-done:
+		var dlResp struct {
+			Result struct {
+				IsError           bool           `json:"isError"`
+				StructuredContent map[string]any `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(body), &dlResp); err != nil {
+			t.Fatalf("unmarshal download response: %v", err)
+		}
+		if dlResp.Result.IsError {
+			t.Fatalf("expected download call isError=false, got %s", body)
+		}
+		status, _ := dlResp.Result.StructuredContent["status"].(string)
+		if status == "succeeded" {
+			t.Fatalf("expected download call to return asynchronously while worker is blocked, got %s", body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("MCP download call blocked waiting on sub.Kind=job because catalog Kind was query")
+	}
+}
