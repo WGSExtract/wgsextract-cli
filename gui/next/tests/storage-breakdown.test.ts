@@ -171,6 +171,18 @@ test("#2741: summarizeStorageBreakdown resolves duplicate IDs deterministically 
   };
   assert.deepEqual(summarizeStorageBreakdown([zeroLocal, onlineUnknown, onlineKnown]), expectedOnline);
   assert.deepEqual(summarizeStorageBreakdown([onlineKnown, onlineUnknown, zeroLocal]), expectedOnline);
+
+  // Equal-size ready rows sharing an ID break ties deterministically by canonical category rank (FASTQ < alignment)
+  const readyFastq = makeFile({ id: "same-id", tag: "FASTQ", size_gb: 10, status: "ready" });
+  const expectedFastq = {
+    categories: [{ id: "fastq", count: 1, bytes: 10_000_000_000, share: 1 }],
+    totalCount: 1,
+    totalBytes: 10_000_000_000,
+    onlineOnlyCount: 0,
+    onlineOnlyBytes: 0,
+  };
+  assert.deepEqual(summarizeStorageBreakdown([ready, readyFastq]), expectedFastq);
+  assert.deepEqual(summarizeStorageBreakdown([readyFastq, ready]), expectedFastq);
 });
 
 test("#2741: summarizeStorageBreakdown returns empty breakdown for empty or zero-byte inputs", () => {
