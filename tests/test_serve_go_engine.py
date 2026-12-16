@@ -22,7 +22,6 @@ import pytest
 
 from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.file_lock import build_lock
@@ -50,7 +49,7 @@ def _detect_readonly_gomodcache() -> str | None:
 # Capture only the read-only module cache path before pytest isolates HOME;
 # build outputs always write into the run-scoped GOCACHE under tmp_path_factory.
 _READONLY_GOMODCACHE: str | None = _detect_readonly_gomodcache()
-_PREPARED_DAEMON_ENV = "WGSEXTRACTD_BIN"
+_PREPARED_DAEMON_ENVS = ("WGSEXTRACTD_BIN", "WGSE_DAEMON_BIN")
 
 
 def _parse_serve(argv: list[str]) -> argparse.Namespace:
@@ -144,11 +143,15 @@ def _spawn_serve(
     )
 
 
-def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
+def _signal_stop_serve(proc: subprocess.Popen[str]) -> None:
     if sys.platform == "win32":
         proc.send_signal(signal.CTRL_BREAK_EVENT)
     else:
         proc.send_signal(signal.SIGTERM)
+
+
+def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
+    _signal_stop_serve(proc)
     return proc.wait(timeout=15)
 
 
@@ -166,68 +169,133 @@ def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Use a prepared ``WGSEXTRACTD_BIN`` or compile ``./cmd/wgsextractd`` once.
+    """Use a prepared ``WGSEXTRACTD_BIN``/``WGSE_DAEMON_BIN`` or compile
+    ``./cmd/wgsextractd`` once per pytest session.
 
     Compile failures fail the test instead of silently falling back to an unrelated
     binary on PATH; only an absent toolchain or unprepared offline module cache skips.
     """
-    prepared = os.environ.get(_PREPARED_DAEMON_ENV)
-    if prepared:
-        candidate = Path(prepared)
-        if not candidate.is_file():
-            pytest.fail(f"{_PREPARED_DAEMON_ENV}={prepared!r} is not a file")
-        return candidate
+    for env_key in _PREPARED_DAEMON_ENVS:
+        prepared = os.environ.get(env_key, "").strip()
+        if prepared:
+            candidate = Path(prepared)
+            if not candidate.is_file():
+                pytest.fail(f"{env_key}={prepared!r} is not a file")
+            return candidate
+
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+
+    def _existing_session_binary() -> Path | None:
+        # Reuse a binary already compiled in this same pytest session.
+        for slot, marker in (
+            ("serve-go-engine-bin", ".ready"),
+            ("result-card-daemon", "complete"),
+            ("server-lookups-daemon", None),
+        ):
+            slot_dir = shared_basetemp_cache(tmp_path_factory, slot)
+            bin_path = slot_dir / binary_name
+            if bin_path.is_file() and (marker is None or (slot_dir / marker).is_file()):
+                return bin_path
+        return None
+
+    existing = _existing_session_binary()
+    if existing is not None:
+        return existing
 
     go_bin = shutil.which("go")
     if not go_bin or not (DAEMON_DIR / "go.mod").is_file():
-        pytest.skip(f"Go toolchain unavailable and {_PREPARED_DAEMON_ENV} is not set")
+        pytest.skip(
+            "Go toolchain unavailable and WGSEXTRACTD_BIN/WGSE_DAEMON_BIN is not set"
+        )
 
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
     cache_dir = shared_basetemp_cache(tmp_path_factory, "serve-go-engine-bin")
     cache_dir.mkdir(parents=True, exist_ok=True)
     dest = cache_dir / binary_name
     ready_marker = cache_dir / ".ready"
-    if ready_marker.is_file() and dest.is_file():
-        return dest
 
     with build_lock(str(cache_dir / ".build.lock")):
-        if ready_marker.is_file() and dest.is_file():
-            return dest
+        existing = _existing_session_binary()
+        if existing is not None:
+            return existing
         staged = cache_dir / f".{binary_name}.{os.getpid()}.tmp"
         gocache = cache_dir / "gocache"
-        gomodcache = cache_dir / "gomodcache"
         gocache.mkdir(parents=True, exist_ok=True)
-        gomodcache.mkdir(parents=True, exist_ok=True)
-        goproxy = "off"
-        if _READONLY_GOMODCACHE:
-            download_dir = Path(_READONLY_GOMODCACHE) / "cache" / "download"
-            if download_dir.is_dir():
-                goproxy = download_dir.resolve().as_uri()
-        build_env = {
-            **os.environ,
-            "CGO_ENABLED": "0",
-            "GOPROXY": goproxy,
-            "GOSUMDB": "off",
-            "GOCACHE": str(gocache),
-            "GOMODCACHE": str(gomodcache),
-        }
-        result = subprocess.run(
-            [go_bin, "build", "-o", str(staged), "./cmd/wgsextractd"],
-            cwd=DAEMON_DIR,
-            env=build_env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
+
+        def _run_go_build(
+            *, goproxy: str, gomodcache: Path, mod_readonly: bool
+        ) -> subprocess.CompletedProcess[str]:
+            cmd = [
+                go_bin,
+                "build",
+                *(["-mod=readonly"] if mod_readonly else []),
+                "-gcflags=all=-N -l",
+                "-ldflags=-w -s",
+                "-o",
+                str(staged),
+                "./cmd/wgsextractd",
+            ]
+            build_env = {
+                **os.environ,
+                "CGO_ENABLED": "0",
+                "GOGC": "400",
+                "GOPROXY": goproxy,
+                "GOSUMDB": "off",
+                "GOCACHE": str(gocache),
+                "GOMODCACHE": str(gomodcache),
+            }
+            return subprocess.run(
+                cmd,
+                cwd=DAEMON_DIR,
+                env=build_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+
+        result: subprocess.CompletedProcess[str] | None = None
+        used_goproxy = "off"
+        # Fast path: read directly from an already-unpacked read-only GOMODCACHE
+        # with GOPROXY=off and -mod=readonly (never writes to the host cache).
+        if _READONLY_GOMODCACHE and Path(_READONLY_GOMODCACHE).is_dir():
+            result = _run_go_build(
+                goproxy="off",
+                gomodcache=Path(_READONLY_GOMODCACHE),
+                mod_readonly=True,
+            )
+            if result.returncode != 0 and "disabled by GOPROXY=off" in result.stderr:
+                staged.unlink(missing_ok=True)
+                download_dir = Path(_READONLY_GOMODCACHE) / "cache" / "download"
+                if download_dir.is_dir():
+                    used_goproxy = download_dir.resolve().as_uri()
+                    local_modcache = cache_dir / "gomodcache"
+                    local_modcache.mkdir(parents=True, exist_ok=True)
+                    result = _run_go_build(
+                        goproxy=used_goproxy,
+                        gomodcache=local_modcache,
+                        mod_readonly=False,
+                    )
+        else:
+            local_modcache = cache_dir / "gomodcache"
+            local_modcache.mkdir(parents=True, exist_ok=True)
+            result = _run_go_build(
+                goproxy="off",
+                gomodcache=local_modcache,
+                mod_readonly=False,
+            )
+
         if result.returncode == 0 and staged.is_file():
             staged.replace(dest)
-            ready_marker.write_bytes(b"ok\n")
+            ready_tmp = cache_dir / f".ready.{os.getpid()}.tmp"
+            ready_tmp.write_bytes(b"ok\n")
+            ready_tmp.replace(ready_marker)
             return dest
         staged.unlink(missing_ok=True)
         stderr = result.stderr.strip()
         if "disabled by GOPROXY=off" in stderr or (
-            goproxy.startswith("file://")
+            used_goproxy.startswith("file://")
             and "reading file://" in stderr
             and any(
                 token in stderr.lower()
@@ -733,36 +801,41 @@ def test_serve_engine_go_separates_browse_roots_preserves_trailing_space_and_vie
 def test_serve_engine_go_honors_job_history_retention_flags(
     tmp_path: Path, wgsextractd_binary: Path
 ) -> None:
-    work = tmp_path / "allowed"
-    work.mkdir()
-    jobs_dir = tmp_path / "state" / "server" / "jobs"
-    jobs_dir.mkdir(parents=True)
-    record_file = jobs_dir / "old-job-0001.json"
-    record_file.write_text(
-        json.dumps(
-            {
-                "schema": "wgsextract.job/1",
-                "id": "old-job-0001",
-                "op": "info",
-                "kind": "job",
-                "status": "succeeded",
-                "created": "2025-01-01T00:00:00Z",
-                "finished": "2025-01-01T00:01:00Z",
-                "params": {},
-            }
-        ),
-        encoding="utf-8",
+    record_payload = json.dumps(
+        {
+            "schema": "wgsextract.job/1",
+            "id": "old-job-0001",
+            "op": "info",
+            "kind": "job",
+            "status": "succeeded",
+            "created": "2025-01-01T00:00:00Z",
+            "finished": "2025-01-01T00:01:00Z",
+            "params": {},
+        }
     )
 
-    config = tmp_path / "config.toml"
-    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
+    def _prepare_case(name: str) -> tuple[Path, Path, Path, Path]:
+        case_dir = tmp_path / name
+        work = case_dir / "allowed"
+        work.mkdir(parents=True)
+        jobs_dir = case_dir / "state" / "server" / "jobs"
+        jobs_dir.mkdir(parents=True)
+        record_file = jobs_dir / "old-job-0001.json"
+        record_file.write_bytes(record_payload.encode("utf-8"))
+        config = case_dir / "config.toml"
+        config.write_bytes(state_directory_setting(case_dir).encode("utf-8"))
+        return case_dir, work, config, record_file
 
-    # High --job-history-min-jobs protects history even with max-bytes=1.
+    keep_dir, keep_work, keep_config, keep_record = _prepare_case("keep")
+    prune_dir, prune_work, prune_config, prune_record = _prepare_case("prune")
+
+    # High --job-history-min-jobs protects history even with max-bytes=1, while
+    # explicit --job-history-min-jobs 0 --job-history-max-bytes 0 prunes old jobs.
     proc_keep = _spawn_serve(
-        config,
+        keep_config,
         [
             "--allow",
-            str(work),
+            str(keep_work),
             "--job-history-min-jobs",
             "5",
             "--job-history-max-bytes",
@@ -771,32 +844,14 @@ def test_serve_engine_go_honors_job_history_retention_flags(
             "0",
             "--ready-json",
         ],
-        tmp_path=tmp_path,
+        tmp_path=keep_dir,
         binary=wgsextractd_binary,
     )
-    try:
-        info = _read_ready_json(proc_keep)
-        base_url = info["url"].removesuffix("/v1")
-        st, hist = _http_request(
-            base_url,
-            "GET",
-            "/v1/job-history",
-            headers={"Authorization": f"Bearer {info['token']}"},
-        )
-        assert st == 200 and hist["jobs"] == 1
-        assert record_file.is_file()
-        assert _stop_serve_gracefully(proc_keep) == 0
-    finally:
-        if proc_keep.poll() is None:
-            proc_keep.kill()
-            proc_keep.wait(timeout=5)
-
-    # Explicit --job-history-min-jobs 0 --job-history-max-bytes 0 prunes old prunable jobs.
     proc_prune = _spawn_serve(
-        config,
+        prune_config,
         [
             "--allow",
-            str(work),
+            str(prune_work),
             "--job-history-min-jobs",
             "0",
             "--job-history-max-bytes",
@@ -805,25 +860,40 @@ def test_serve_engine_go_honors_job_history_retention_flags(
             "0",
             "--ready-json",
         ],
-        tmp_path=tmp_path,
+        tmp_path=prune_dir,
         binary=wgsextractd_binary,
     )
     try:
-        info = _read_ready_json(proc_prune)
-        base_url = info["url"].removesuffix("/v1")
+        info_keep = _read_ready_json(proc_keep)
+        info_prune = _read_ready_json(proc_prune)
+
         st, hist = _http_request(
-            base_url,
+            info_keep["url"].removesuffix("/v1"),
             "GET",
             "/v1/job-history",
-            headers={"Authorization": f"Bearer {info['token']}"},
+            headers={"Authorization": f"Bearer {info_keep['token']}"},
+        )
+        assert st == 200 and hist["jobs"] == 1
+        assert keep_record.is_file()
+
+        st, hist = _http_request(
+            info_prune["url"].removesuffix("/v1"),
+            "GET",
+            "/v1/job-history",
+            headers={"Authorization": f"Bearer {info_prune['token']}"},
         )
         assert st == 200 and hist["jobs"] == 0
-        assert not record_file.exists()
-        assert _stop_serve_gracefully(proc_prune) == 0
+        assert not prune_record.exists()
+
+        _signal_stop_serve(proc_keep)
+        _signal_stop_serve(proc_prune)
+        assert proc_keep.wait(timeout=15) == 0
+        assert proc_prune.wait(timeout=15) == 0
     finally:
-        if proc_prune.poll() is None:
-            proc_prune.kill()
-            proc_prune.wait(timeout=5)
+        for proc in (proc_keep, proc_prune):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
@@ -887,6 +957,22 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         if sys.platform != "win32":
             assert mcp_discovery.stat().st_mode & 0o777 == 0o600
 
+        # Launch second MCP session concurrently while running mcp1's HTTP checks.
+        mcp2 = _spawn_serve(
+            config,
+            [
+                "--mcp-transport",
+                "http",
+                "--allow",
+                str(work),
+                "--port",
+                "0",
+                "--ready-json",
+            ],
+            tmp_path=tmp_path,
+            binary=wgsextractd_binary,
+        )
+
         base1 = info1["url"].removesuffix("/mcp")
         st, reply = _http_request(
             base1,
@@ -919,20 +1005,6 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         assert v1_st == 404
 
         # Second MCP session replaces shared mcp.json; stopping session 1 must NOT delete it.
-        mcp2 = _spawn_serve(
-            config,
-            [
-                "--mcp-transport",
-                "http",
-                "--allow",
-                str(work),
-                "--port",
-                "0",
-                "--ready-json",
-            ],
-            tmp_path=tmp_path,
-            binary=wgsextractd_binary,
-        )
         info2 = _read_ready_json(mcp2)
         assert info2["pid"] == mcp2.pid
         assert json.loads(mcp_discovery.read_text(encoding="utf-8")) == info2
@@ -941,12 +1013,14 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         assert mcp_discovery.is_file()
         assert json.loads(mcp_discovery.read_text(encoding="utf-8")) == info2
 
-        assert _stop_serve_gracefully(mcp2) == 0
+        _signal_stop_serve(mcp2)
+        _signal_stop_serve(http_proc)
+        assert mcp2.wait(timeout=15) == 0
+        assert http_proc.wait(timeout=15) == 0
         assert not mcp_discovery.exists()
 
         # Persistent HTTP job history was never altered by MCP sessions.
         assert record_file.read_text(encoding="utf-8") == original_record
-        assert _stop_serve_gracefully(http_proc) == 0
     finally:
         for proc in (mcp1, mcp2, http_proc):
             if proc is not None and proc.poll() is None:
@@ -1051,6 +1125,18 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         base_url = info["url"].removesuffix("/v1")
         hdr = {"Authorization": f"Bearer {info['token']}"}
 
+        # Start deep scan first (202 async) so its background worker overlaps
+        # with the unallowed-path refusal, quick scan, suggest cancel, and library read.
+        st, started = _http_request(
+            base_url,
+            "POST",
+            "/v1/library/scan",
+            headers=hdr,
+            body={"path": str(intake), "depth": "deep"},
+        )
+        assert st == 202, started
+        scan_id = started["scan_id"]
+
         # 1. Scanning an unallowed folder is refused with 403 path_not_allowed.
         st, err = _http_request(
             base_url,
@@ -1074,16 +1160,18 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         [proposal] = quick["entries"]
         assert proposal["files"][0]["name"] == "alice.vcf"
 
-        # 3. Deep scan returns 202, polls to done, and imports into mygenomes_library.
-        st, started = _http_request(
+        # 4. Library suggest cancel route succeeds cleanly on native wgsextractd.
+        st, cancelled = _http_request(
             base_url,
-            "POST",
-            "/v1/library/scan",
+            "DELETE",
+            "/v1/library/suggest?id=11111111-1111-4111-8111-111111111111",
             headers=hdr,
-            body={"path": str(intake), "depth": "deep"},
         )
-        assert st == 202, started
-        scan_id = started["scan_id"]
+        assert st == 200 and cancelled == {"ok": True}
+
+        # 3. Poll deep scan to done and import into mygenomes_library.
+        st, lib_before = _http_request(base_url, "GET", "/v1/library", headers=hdr)
+        assert st == 200
         deadline = time.monotonic() + 15.0
         deep_view: dict[str, Any] = {}
         while time.monotonic() < deadline:
@@ -1097,8 +1185,6 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         assert deep_view["state"] == "done", deep_view
         [deep_prop] = deep_view["plan"]["entries"]
 
-        st, lib_before = _http_request(base_url, "GET", "/v1/library", headers=hdr)
-        assert st == 200
         st, imported = _http_request(
             base_url,
             "POST",
@@ -1119,15 +1205,6 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         assert st == 200, imported
         assert imported["imported"]
         assert any(mygenomes.rglob("genome-config.toml"))
-
-        # 4. Library suggest cancel route succeeds cleanly on native wgsextractd.
-        st, cancelled = _http_request(
-            base_url,
-            "DELETE",
-            "/v1/library/suggest?id=11111111-1111-4111-8111-111111111111",
-            headers=hdr,
-        )
-        assert st == 200 and cancelled == {"ok": True}
 
         assert _stop_serve_gracefully(proc) == 0
     finally:
