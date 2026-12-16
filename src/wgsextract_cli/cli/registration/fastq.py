@@ -5,7 +5,6 @@ import argparse
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.fastq import (
     FastqInfoParams,
-    FastqMergeParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 
@@ -16,7 +15,7 @@ def register(
 ) -> None:
     fastq = subparsers.add_parser(
         "fastq",
-        help="Describe a sample's FASTQs or merge them by lane, run and mate.",
+        help="Describe a sample's FASTQs by lane, run and mate.",
     )
     commands = fastq.add_subparsers(dest="fastq_cmd", required=True)
     # Literal module names: CI's test selector resolves each handler statically.
@@ -26,12 +25,6 @@ def register(
             FastqInfoParams,
             "Describe a sample's FASTQs: layout, runs, reads, length, platform.",
             command_handler("wgsextract_cli.commands.fastq_info", "cmd_info"),
-        ),
-        (
-            "merge",
-            FastqMergeParams,
-            "Merge FASTQs across lanes or runs.",
-            command_handler("wgsextract_cli.commands.fastq_sets", "cmd_merge"),
         ),
     ):
         sub = commands.add_parser(name, parents=[base_parser], help=help_text)

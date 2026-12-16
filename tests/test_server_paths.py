@@ -206,7 +206,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         # PR #463 review: "" became None, which the path guard skips.
         ("workflow/batch", {"directory": "{work}", "output": ""}, 400, "usage"),
         (
-            "pet-align",
+            "reads/align",
             {"r1": "{outside}/r1.fq", "species": "dog", "outdir": "{work}"},
             403,
             "path_not_allowed",

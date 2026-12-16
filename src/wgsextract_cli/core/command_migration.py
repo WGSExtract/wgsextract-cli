@@ -147,6 +147,9 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "ref clair3-onnx": "tools model clair3-onnx",
         "qc fake-data": "dev fake-data",
         "benchmark": "dev benchmark",
+        # Phase 4: reads consolidations
+        "fastq merge": "reads merge",
+        "pet-align": "reads align",
     }
 )
 

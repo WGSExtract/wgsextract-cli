@@ -170,11 +170,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_fastq_info.py",
             "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
         ),
-        "fastq merge": tested(
-            "2026-11-29",
-            "test_fastq_sets.py",
-            "Per-lane and per-run fixture FASTQs merged and interleaved; reads checked.",
-        ),
     },
     "dev": {
         "dev fake-data": tested(
@@ -784,10 +779,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
     "reads": {
         "reads align": validated(
             "2026-11-25",
-            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs. The optional bonefish backend is Experimental.",
+            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs "
+            "(human). Dog/cat alignment (--species dog|cat) is Tested on fixture "
+            "FASTQs; the optional bonefish backend is Experimental.",
             ("Windows",),
             f"{REPO}/blob/main/docs/windows.md#wgse-bwa-and-optional-nvidia-cuda",
             f"{REPO}/blob/main/tests/test_alignment_commands.py",
+            f"{REPO}/blob/main/tests/test_pet_align.py",
         ),
         "reads realign": validated(
             "2026-11-25",
@@ -824,9 +822,9 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Index removal checked on fixture alignments.",
         ),
         "reads merge": tested(
-            "2026-11-25",
+            "2026-11-29",
             "test_bam_merge_runs.py",
-            "Merge and publication checked on fixture alignments.",
+            "BAM/CRAM merge and per-lane/per-run FASTQ merge checked on fixtures.",
         ),
         "reads split": tested(
             "2026-11-29",
@@ -857,13 +855,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_fastq_archive.py",
             "Archive integrity and byte-exact FASTQ restoration on fixtures.",
-        ),
-    },
-    "pet-align": {
-        "pet-align": tested(
-            "2026-11-25",
-            "test_pet_align.py",
-            "Paired-end processing checked on fixture FASTQs.",
         ),
     },
     "vep": {
@@ -1032,15 +1023,22 @@ def certification_paths() -> Iterator[str]:
         yield from group
 
 
-def record_certification(result: CommandResult, path: str) -> None:
+def record_certification(
+    result: CommandResult, path: str, *, species: str | None = None
+) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.settings_schema import SETTINGS
 
     # Internal/non-command result producers do not have registration metadata.
     if (certification := find_certification(path)) is None:
         return
-    result.certification = certification.level.value
-    if certification.level in {
+    level = (
+        CertificationLevel.TESTED
+        if path == "reads align" and species in ("dog", "cat")
+        else certification.level
+    )
+    result.certification = level.value
+    if level in {
         CertificationLevel.TESTED,
         CertificationLevel.EXPERIMENTAL,
     } and settings.get(
@@ -1049,6 +1047,6 @@ def record_certification(result: CommandResult, path: str) -> None:
         logging.info(
             "%s: %s certification. %s",
             path,
-            certification.level.value,
-            LEVEL_CRITERIA[certification.level],
+            level.value,
+            LEVEL_CRITERIA[level],
         )

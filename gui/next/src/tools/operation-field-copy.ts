@@ -180,16 +180,13 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
   },
   r1: {
-    ...forOps(["bam/to-ubam", "pet-align", "qc/fastp", "reads/archive"], read1),
+    ...forOps(["bam/to-ubam", "qc/fastp", "reads/archive"], read1),
     "bam/unalign": ["next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"],
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
   },
   r2: {
-    ...forOps(
-      ["bam/to-ubam", "pet-align", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"],
-      read2
-    ),
+    ...forOps(["bam/to-ubam", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
     "bam/unalign": ["next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"],
   },
   sample: {
@@ -251,7 +248,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   species: {
     ...forOps(["vep/delete", "vep/download", "vep/verify"], ["next.data.recipe.species"]),
-    "pet-align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
+    "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {
     "extract/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],

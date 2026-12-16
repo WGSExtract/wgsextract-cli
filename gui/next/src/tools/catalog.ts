@@ -317,7 +317,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.dog-or-cat-genome");
     },
-    ops: ["pet-align"],
+    ops: ["reads/align"],
     keywords: "pet fastq dog cat align",
   },
   {

@@ -81,6 +81,8 @@ const RETIRED_OPS = new Set([
   "ref/clair3-onnx",
   "qc/fake-data",
   "benchmark",
+  "fastq/merge",
+  "pet-align",
 ]);
 
 function loadApiSpec(): MockSchema {

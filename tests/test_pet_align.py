@@ -104,7 +104,7 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _align(r1, ref, **overrides):
     values = {"r1": r1, "ref": ref, "species": "dog", "threads": 2, "memory": "100M"}
-    return api.pet.align(api.PetAlignParams(**(values | overrides)))
+    return api.reads.align(api.ReadsAlignParams(**(values | overrides)))
 
 
 def _planted_snp_fixture(
@@ -131,7 +131,7 @@ def _planted_snp_fixture(
         write_read_pairs(sample, root / "reads_R1.fq", root / "reads_R2.fq", starts)
 
     cached = atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        shared_basetemp_cache(tmp_path_factory, "reads-align-species"),
         b"planted-snp-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools", "bwa"),
@@ -273,7 +273,7 @@ def _dog_cached(
         run_command([aligner, "index", str(ref)])
 
     cached = atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        shared_basetemp_cache(tmp_path_factory, "reads-align-species"),
         f"dog-{aligner}-{reads}-v1".encode(),
         source_files=(_THIS_FILE,),
         tools=("samtools", aligner),
@@ -351,7 +351,19 @@ def test_missing_reads_or_reference_are_reported(tmp_path):
     _, reads = _dog(tmp_path)
     before = sorted(tmp_path.iterdir())
     with pytest.raises(api.UsageError, match="--r1 is required"):
-        api.PetAlignParams(ref=tmp_path, species="dog")
+        api.ReadsAlignParams(ref=tmp_path, species="dog")
+    with pytest.raises(api.UsageError, match="--gpu does not apply to --species dog"):
+        api.ReadsAlignParams(r1=reads, ref=tmp_path, species="dog", gpu=True)
+    with pytest.raises(
+        api.UsageError, match="--aligner does not apply to --species cat"
+    ):
+        api.ReadsAlignParams(r1=reads, ref=tmp_path, species="cat", aligner="bwa-mem2")
+    with pytest.raises(
+        api.UsageError, match="--output-profile does not apply to --species dog"
+    ):
+        api.ReadsAlignParams(
+            r1=reads, ref=tmp_path, species="dog", output_profile="archive"
+        ).preflight()
     with pytest.raises(api.CommandFailed, match="--r2"):
         _align(reads, tmp_path, r2=tmp_path / "gone.fq")
     with pytest.raises(api.CommandFailed, match="--ref"):
@@ -412,3 +424,145 @@ def test_failed_variant_calling_leaves_no_partial_vcf(tmp_path, tmp_path_factory
         "rex_R1_dog.bam",
         "rex_R1_dog.bam.bai",
     ]
+
+
+def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert(
+    tmp_path,
+):
+    """P1 + P2: config.toml input_path does not conflict with --species dog|cat,
+    and certification distinguishes human Validated vs pet Tested."""
+    from wgsextract_cli.api._params import (
+        from_namespace,
+        output_directory_default,
+        with_config_defaults,
+    )
+    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.commands._certification import command_certification
+    from wgsextract_cli.core import config
+
+    cat_dir = tmp_path / "cat_reads"
+    cat_dir.mkdir()
+    cat_fq = cat_dir / "cat_R1.fastq.gz"
+    cat_ref = tmp_path / "cat.fa"
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    cfg_input = other_dir / "human.bam"
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(f'input_path = "{cfg_input.as_posix()}"\n', encoding="utf-8")
+
+    with config.scoped_config(cfg_file):
+        root, base = build_parser()
+        args, _explicit = parse_args(
+            root,
+            base,
+            [
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(cat_fq),
+                "--ref",
+                str(cat_ref),
+            ],
+        )
+        assert args.input is None
+        parsed = from_namespace(api.ReadsAlignParams, args)
+        assert parsed.input is None and parsed.species == "cat"
+
+        filled = with_config_defaults(
+            api.ReadsAlignParams(r1=cat_fq, species="cat", ref=cat_ref)
+        )
+        assert filled.input is None
+        assert (
+            Path(
+                output_directory_default(
+                    api.ReadsAlignParams, {"r1": cat_fq, "input": None}
+                )
+                or ""
+            )
+            == cat_dir / "WGSEv6"
+        )
+
+        # Explicit --input on --species cat is STILL rejected.
+        args_bad, _ = parse_args(
+            root,
+            base,
+            [
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(cat_fq),
+                "--ref",
+                str(cat_ref),
+                "--input",
+                str(cfg_input),
+            ],
+        )
+        with pytest.raises(
+            api.UsageError, match="--input does not apply to --species cat"
+        ):
+            from_namespace(api.ReadsAlignParams, args_bad)
+
+    cert = command_certification("reads align")
+    assert cert.level.value == "Validated"
+    assert "Tested" in cert.summary and "--species dog|cat" in cert.summary
+
+
+@needs_pet_tools
+def test_pet_align_records_tested_certification_on_result(tmp_path, tmp_path_factory):
+    ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=50, aligner="bwa")
+    result = _align(reads, ref, outdir=tmp_path / "out")
+    assert result.certification == "Tested"
+
+
+def test_pet_align_failed_preflight_still_records_tested_certification(
+    tmp_path, capsys
+):
+    """P2: species-specific Tested certification is recorded before preflight in API and CLI."""
+    import json
+
+    from wgsextract_cli.main import main
+
+    reads = tmp_path / "cat_R1.fastq.gz"
+    reads.write_bytes(b"")
+    ref = tmp_path / "cat.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+
+    # Python API: failing preflight with explicit native_aligners still reports Tested.
+    api_result = api.reads.align(
+        api.ReadsAlignParams(
+            r1=reads, ref=ref, species="cat", native_aligners="off", outdir=tmp_path
+        ),
+        check=False,
+    )
+    assert api_result.error is not None
+    assert (
+        "--native-aligners does not apply to --species cat" in api_result.error.message
+    )
+    assert api_result.certification == "Tested"
+
+    # CLI dispatch: failing preflight in --json mode still reports Tested, never Validated.
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "--json",
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(reads),
+                "--ref",
+                str(ref),
+                "--native-aligners",
+                "off",
+                "--outdir",
+                str(tmp_path),
+            ]
+        )
+    assert exc.value.code == 2
+    cli_doc = json.loads(capsys.readouterr().out)
+    assert cli_doc["certification"] == "Tested"

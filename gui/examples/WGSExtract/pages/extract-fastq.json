@@ -133,7 +133,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "fastq",
+              "reads",
               "merge",
               "--input",
               "{{fastq_r1}}"
@@ -661,7 +661,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "pet-align",
+              "reads",
+              "align",
               "--species",
               "{{pet_species}}",
               "--r1",

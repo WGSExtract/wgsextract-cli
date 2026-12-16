@@ -98,7 +98,7 @@ const mixedInputs = new Set([
   "annotate/vep",
 ]);
 
-export function sourceFormats(op: string, field: string): readonly string[] {
+export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
     if (op === "vcf/gvcf-to-vcf") return ["GVCF"];
@@ -112,7 +112,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
-  if (op === "reads/align" && field === "r1") return [...reads, ...alignment];
+  if (op === "reads/align" && field === "r1") return slug === "pet-align" ? reads : [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
@@ -124,6 +124,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
+  if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
@@ -134,41 +135,53 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
-  if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;
+  if (["fastq/info", "reads/split"].includes(op)) return reads;
   return [];
 }
 
-export function primaryInputs(op: string, schema: InputSchema) {
+export function primaryInputs(op: string, schema: InputSchema, slug?: string) {
   const fields = groupedFields(schema)
     .flatMap(({ fields }) => fields)
-    .filter((field) => pathField(field) && sourceFormats(op, field.name).length);
+    .filter((field) => pathField(field) && sourceFormats(op, field.name, slug).length);
   const names =
     op === "reads/align"
       ? ["r1"]
-      : op === "reads/realign" || op === "call/phase"
-        ? ["input"]
-        : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
+      : op === "reads/merge"
+        ? slug === "merge-fastq"
+          ? ["input"]
+          : ["inputs"]
+        : op === "reads/realign" || op === "call/phase"
+          ? ["input"]
+          : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
   return names.flatMap((name) => fields.filter((field) => field.name === name));
 }
 
-export function compatibleFile(file: GenomeFile, op: string, field: string) {
+export function compatibleFile(file: GenomeFile, op: string, field: string, slug?: string) {
   const path = sourcePath(file);
   return (
     !!path &&
     localPath(path) &&
     file.status !== "being_made" &&
-    sourceFormats(op, field).includes(file.tag.toUpperCase())
+    sourceFormats(op, field, slug).includes(file.tag.toUpperCase())
   );
 }
 
 /** Match the first operation with a declared primary input compatible with any candidate file. */
-export async function opForFiles(ops: readonly string[], files: readonly GenomeFile[], signal: AbortSignal) {
+export async function opForFiles(
+  ops: readonly string[],
+  files: readonly GenomeFile[],
+  signal: AbortSignal,
+  slug?: string
+) {
   const descriptions = await Promise.allSettled(ops.map((op) => describe(op, signal)));
   if (signal.aborted) return;
   return ops.find((op, index) => {
     const result = descriptions[index];
     const params = result?.status === "fulfilled" && result.value.op === op && result.value.params;
-    return params && primaryInputs(op, params).some(({ name }) => files.some((file) => compatibleFile(file, op, name)));
+    return (
+      params &&
+      primaryInputs(op, params, slug).some(({ name }) => files.some((file) => compatibleFile(file, op, name, slug)))
+    );
   });
 }
 

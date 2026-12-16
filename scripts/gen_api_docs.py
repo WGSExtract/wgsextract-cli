@@ -28,7 +28,6 @@ GROUPS = (
     api.ancestry,
     api.health,
     api.reads,
-    api.pet,
     api.call,
     api.consensus,
     api.vcf,

@@ -82,7 +82,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                                                      | On server |
 | `tool-panel-audit.html`          | `health/panel/audit`                                                                                                                    | On server |
 | `tool-panel-bed.html`            | `health/panel/bed`                                                                                                                      | On server |
-| `tool-pet-align.html`            | `pet-align`                                                                                                                             | On server |
+| `tool-pet-align.html`            | `reads/align`                                                                                                                           | On server |
 | `tool-pgs.html`                  | `health/pgs`                                                                                                                            | On server |
 | `tool-pharmacogenomics.html`     | `health/pgx`                                                                                                                            | On server |
 | `tool-pharmgkb.html`             | `annotate/pharmgkb`                                                                                                                     | On server |

@@ -26,7 +26,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         methylation,
         microarray,
         mygenomes,
-        pet_align,
         qc,
         raw,
         reads,
@@ -75,7 +74,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         fastq,
         workflow,
         methylation,
-        pet_align,
         sign,
         dev,
     ):

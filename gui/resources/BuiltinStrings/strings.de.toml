@@ -1021,6 +1021,7 @@
 "next.data.choice.hs38d1v0" = "GRCh38 (hs38d1v0)"  # i18n-ignore
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"  # i18n-ignore
 "next.data.choice.https" = "HTTPS"  # i18n-ignore
+"next.data.choice.human" = "Mensch"  # i18n-source-hash:e31663b1
 "next.data.choice.imprinted-dmrs" = "Geprägte DMRs"  # i18n-source-hash:2abd3e6f
 "next.data.choice.ion-torrent" = "Ion Torrent"  # i18n-ignore
 "next.data.choice.keep" = "Behalten"  # i18n-source-hash:466fc492

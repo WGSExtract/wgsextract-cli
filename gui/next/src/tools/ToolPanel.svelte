@@ -136,7 +136,7 @@
     if (key === undefined || !file) return;
     const ops = offered;
     const inference = new AbortController();
-    void opForFiles(ops, [file], inference.signal).then((op) => {
+    void opForFiles(ops, [file], inference.signal, tool.slug).then((op) => {
       if (!inference.signal.aborted) inferred = { key, ops, op };
     });
     return () => inference.abort();

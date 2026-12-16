@@ -1021,6 +1021,7 @@
 "next.data.choice.hs38d1v0" = "GRCh38 (hs38d1v0)"
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"
 "next.data.choice.https" = "HTTPS"
+"next.data.choice.human" = "Human"
 "next.data.choice.imprinted-dmrs" = "Imprinted DMRs"
 "next.data.choice.ion-torrent" = "Ion Torrent"
 "next.data.choice.keep" = "Keep"

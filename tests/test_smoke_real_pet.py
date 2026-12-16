@@ -33,7 +33,8 @@ class TestPetAlignSmoke:
     )
     def test_pet_align_full(self):
         args = [
-            "pet-align",
+            "reads",
+            "align",
             "--r1",
             self.r1,
             "--r2",

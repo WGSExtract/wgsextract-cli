@@ -142,7 +142,7 @@
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={toolTaskHref("merge-fastq", { op: "fastq/merge", file })}
+                  href={toolTaskHref("merge-fastq", { op: "reads/merge", file })}
                   onclick={() => dialog.close()}
                 >
                   {message("next.data.file-catalog.merge-fastq-files")}

@@ -1181,6 +1181,15 @@ func recipeSelector(op string, params map[string]any) string {
 		if engine == "variantqc" || engine == "granite" {
 			return engine
 		}
+	case "reads/merge":
+		if boolParam(params, "merge_lanes") || boolParam(params, "merge_runs") || boolParam(params, "interleave") {
+			return "fastq"
+		}
+	case "reads/align":
+		species := strParam(params, "species")
+		if species == "dog" || species == "cat" {
+			return species
+		}
 	}
 	return ""
 }

@@ -71,7 +71,6 @@ BARE_COMMANDS = [
     ["lineage", "mt"],
     ["lineage", "y"],
     ["lineage", "y-str"],
-    ["pet-align"],
     ["ref", "download"],
     ["ref", "index"],
     ["reads", "align"],
@@ -122,7 +121,7 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "vcf", "repair", "--source", "ftdna"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
-    ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
+    ["reads", "align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
     ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
     ["reads", "align", "--r1", "{dir}"],
@@ -171,7 +170,7 @@ def test_directory_inputs_fail_cleanly(args: list[str], tmp_path: Path) -> None:
     [
         ["reads", "align", "--ref", "{dir}"],
         ["qc", "fastp"],
-        ["pet-align", "--species", "dog", "--ref", "{dir}"],
+        ["reads", "align", "--species", "dog", "--ref", "{dir}"],
     ],
     ids=" ".join,
 )

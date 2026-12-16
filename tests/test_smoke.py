@@ -157,8 +157,8 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ("qc fastqc", ["qc", "fastqc", "--input", "{bam}"]),
     ("qc vcf", ["qc", "vcf", "--input", "{vcf}"]),
     (
-        "pet-align",
-        ["pet-align", "--r1", "{fastq}", "--species", "dog", "--ref", "{ref}"],
+        "reads align dog",
+        ["reads", "align", "--r1", "{fastq}", "--species", "dog", "--ref", "{ref}"],
     ),
     ("ref download", ["ref", "download", "--url", "http://fake", "--out", "out.fa"]),
     ("ref index", ["ref", "index", "--ref", "fake.fa"]),

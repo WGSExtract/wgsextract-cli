@@ -65,7 +65,6 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "methylation": (lambda: import_module("wgsextract_cli.api._specs.methylation"),),
     "microarray": (lambda: import_module("wgsextract_cli.api._specs.microarray"),),
     "mygenomes": (lambda: import_module("wgsextract_cli.api._specs.mygenomes"),),
-    "pet-align": (lambda: import_module("wgsextract_cli.api._specs.pet"),),
     "qc": (lambda: import_module("wgsextract_cli.api._specs.qc"),),
     "raw": (lambda: import_module("wgsextract_cli.api._specs.raw"),),
     "reads": (
@@ -138,7 +137,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "extract/region",
     "extract/hirisplex-s",
     "fastq/info",
-    "fastq/merge",
     "health/acmg",
     "health/pgx",
     "health/callability",
@@ -174,7 +172,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "mygenomes/add",
     "mygenomes/remove",
     "mygenomes/set",
-    "pet-align",
     "qc/fastp",
     "qc/fastqc",
     "qc/multiqc",

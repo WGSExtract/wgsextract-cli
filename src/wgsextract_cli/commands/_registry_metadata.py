@@ -97,7 +97,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
-    CommandTier("fastq", ADVANCED, "Describe and merge FASTQ files by lane and run."),
+    CommandTier("fastq", ADVANCED, "Describe a sample's FASTQ files by lane and run."),
     CommandTier(
         "raw",
         ADVANCED,
@@ -111,9 +111,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "methylation",
         ADVANCED,
         "5mC/5hmC methylation from Nanopore and PacBio reads.",
-    ),
-    CommandTier(
-        "pet-align", ADVANCED, "Align and call variants for a cat or dog genome."
     ),
     CommandTier("sign", ADVANCED, "Checksum and sign output files; verify them."),
     CommandTier(

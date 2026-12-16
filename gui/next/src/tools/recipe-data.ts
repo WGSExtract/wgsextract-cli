@@ -601,15 +601,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "build",
     "pad_kb"
   ),
-  "pet-align": recipe(
-    "next.data.run.pet-align.action",
-    "next.data.run.pet-align.output",
-    "next.data.run.pet-align.lesson",
-    "species",
-    "r1",
-    "r2",
-    alignmentFormat
-  ),
   "health/pgs": pgsRecipe,
   "health/pgx": recipe(
     "next.data.run.vcf-pharmcat.action",
@@ -891,6 +882,19 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "fastq"
   ),
 };
+
+export const petAlignRecipe: Recipe = recipe(
+  "next.data.run.pet-align.action",
+  "next.data.run.pet-align.output",
+  "next.data.run.pet-align.lesson",
+  segments("species", "next.data.recipe.species", [
+    choice("dog", "next.data.choice.dog"),
+    choice("cat", "next.data.choice.cat"),
+  ]),
+  "r1",
+  "r2",
+  alignmentFormat
+);
 
 export const smallCallerRecipes: Readonly<Record<string, Recipe>> = {
   deepvariant: {

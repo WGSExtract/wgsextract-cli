@@ -424,7 +424,7 @@ These commands record full manifests: `info` (including `--detailed`),
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
 `microarray`, every `bam`, `qc`, `ref`, `vep` and `health` subcommand,
-`analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
+`analyze`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
 
 `reads align` and `reads realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2

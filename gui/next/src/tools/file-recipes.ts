@@ -16,37 +16,30 @@ const html = field(
 );
 const outdir = field("outdir", "next.data.recipe.output-folder", "next.data.recipe.choose-where-to-save-the-new");
 
+export const mergeFastqRecipe: Recipe = {
+  rows: [
+    field("input", "next.data.recipe.a-fastq-from-the-sample", "next.data.recipe.choose-one-fastq-matching-files-are"),
+    field("merge_lanes", "next.data.recipe.join-sequencing-lanes", "next.data.recipe.combine-lanes-from-the-same-run"),
+    field(
+      "merge_runs",
+      "next.data.recipe.join-sequencing-runs",
+      "next.data.recipe.combine-reads-from-different-flowcells-of"
+    ),
+    field(
+      "interleave",
+      "next.data.recipe.interleave-read-pairs",
+      "next.data.recipe.write-read-and-read-alternately-into"
+    ),
+    outdir,
+  ],
+  action: "next.data.recipe.merge-fastq-files",
+  output: "next.data.recipe.new-compressed-fastq-files",
+  topic: "sequencing",
+  summary: "next.data.recipe.combine-lanes-or-sequencing-runs-for",
+  lesson: "next.data.recipe.choose-at-least-one-merge-option",
+};
+
 export const fileRecipes = {
-  "fastq/merge": {
-    rows: [
-      field(
-        "input",
-        "next.data.recipe.a-fastq-from-the-sample",
-        "next.data.recipe.choose-one-fastq-matching-files-are"
-      ),
-      field(
-        "merge_lanes",
-        "next.data.recipe.join-sequencing-lanes",
-        "next.data.recipe.combine-lanes-from-the-same-run"
-      ),
-      field(
-        "merge_runs",
-        "next.data.recipe.join-sequencing-runs",
-        "next.data.recipe.combine-reads-from-different-flowcells-of"
-      ),
-      field(
-        "interleave",
-        "next.data.recipe.interleave-read-pairs",
-        "next.data.recipe.write-read-and-read-alternately-into"
-      ),
-      outdir,
-    ],
-    action: "next.data.recipe.merge-fastq-files",
-    output: "next.data.recipe.new-compressed-fastq-files",
-    topic: "sequencing",
-    summary: "next.data.recipe.combine-lanes-or-sequencing-runs-for",
-    lesson: "next.data.recipe.choose-at-least-one-merge-option",
-  },
   "reads/split": {
     rows: [
       field("input", "next.data.recipe.fastq-to-split", "next.data.recipe.choose-the-file-containing-the-reads"),
@@ -173,9 +166,9 @@ export const fileRecipes = {
   },
 } satisfies Readonly<Record<FileOperation, Recipe>>;
 
-export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Record<string, string> {
+export function fileRecipeErrors(op: string, drafts: Record<string, Draft>, slug?: string): Record<string, string> {
   const toggles =
-    op === "fastq/merge"
+    op === "reads/merge" && slug === "merge-fastq"
       ? ["merge_lanes", "merge_runs", "interleave"]
       : op === "reads/split"
         ? ["split_pairs", "split_lanes", "split_runs"]

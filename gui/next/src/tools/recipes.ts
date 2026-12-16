@@ -4,14 +4,14 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
+import { petAlignRecipe, readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
 import { fieldType, groupedFields, type Draft, type Field, type InputSchema, type Params } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
-import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { fileRecipeErrors, fileRecipeHidden, fileRecipes, mergeFastqRecipe } from "./file-recipes.ts";
 import { taskRecipeErrors, taskRecipes } from "./task-recipes.ts";
 import { yfullRecipe } from "./yfull-recipe.ts";
 import { validPgsIds } from "./ordered-values.ts";
@@ -26,15 +26,19 @@ export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
     op === scoresOp && slug === "scores"
       ? combinedScores
-      : op === "reads/extract" && slug === "yfull"
-        ? yfullRecipe
-        : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
-          ? readExtractRecipes[slug]
-          : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
-            ? smallCallerRecipes[slug]
-            : Object.hasOwn(registry, op)
-              ? registry[op]
-              : undefined
+      : op === "reads/merge" && slug === "merge-fastq"
+        ? mergeFastqRecipe
+        : op === "reads/align" && slug === "pet-align"
+          ? petAlignRecipe
+          : op === "reads/extract" && slug === "yfull"
+            ? yfullRecipe
+            : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
+              ? readExtractRecipes[slug]
+              : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
+                ? smallCallerRecipes[slug]
+                : Object.hasOwn(registry, op)
+                  ? registry[op]
+                  : undefined
   );
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
@@ -200,6 +204,7 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
     if (region) return { region };
   }
   if (op === "vcf/repair" && slug === "repair-ftdna") return { source: "ftdna" };
+  if (op === "reads/align" && slug === "pet-align") return { species: selector === "cat" ? "cat" : "dog" };
   return {};
 }
 
@@ -240,7 +245,7 @@ export function recipeErrors(
   drafts: Record<string, Draft>,
   options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ) {
-  const errors = { ...fileRecipeErrors(op, drafts), ...taskRecipeErrors(op, drafts) };
+  const errors = { ...fileRecipeErrors(op, drafts, slug), ...taskRecipeErrors(op, drafts) };
   const recipe = recipeFor(op, slug);
   const rows = resolveRows(schema, recipe, op);
   for (const field of rows) {
