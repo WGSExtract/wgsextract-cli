@@ -33,10 +33,11 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
     RCRS_MD5,
+    RefMismatch,
     fasta_mito,
     header_md5,
     mito_origin,
-    ref_agreement,
+    ref_mismatches,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -675,6 +676,65 @@ def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
         return None
 
 
+def _format_ref_allele(allele: str, limit: int = 20) -> str:
+    if len(allele) <= limit:
+        return allele
+    return f"{allele[:limit]}... ({len(allele)} bp)"
+
+
+def _describe_ref_expected(
+    mismatch: RefMismatch, ref_name: str, seq_len: int = 16569
+) -> str:
+    if not mismatch.expected:
+        return f"beyond the {seq_len} bp {ref_name}"
+    if len(mismatch.expected) < len(mismatch.observed):
+        return (
+            f"{ref_name} ends at {seq_len} bp with "
+            f"{_format_ref_allele(mismatch.expected)}"
+        )
+    return f"{ref_name} has {_format_ref_allele(mismatch.expected)}"
+
+
+def _ref_mismatch_message(
+    chr_m: str,
+    rcrs_mismatch: RefMismatch,
+    chm13_mismatch: RefMismatch,
+    seq_len: int = 16569,
+) -> str:
+    if (
+        rcrs_mismatch.pos == chm13_mismatch.pos
+        and rcrs_mismatch.observed == chm13_mismatch.observed
+    ):
+        observed = _format_ref_allele(rcrs_mismatch.observed)
+        if not rcrs_mismatch.expected and not chm13_mismatch.expected:
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} "
+                f"(beyond the {seq_len} bp length of both references)"
+            )
+        else:
+            rcrs_desc = _describe_ref_expected(rcrs_mismatch, "rCRS", seq_len)
+            chm13_desc = _describe_ref_expected(chm13_mismatch, CHM13_CHRM, seq_len)
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} "
+                f"({rcrs_desc}; {chm13_desc})"
+            )
+    else:
+        rcrs_obs = _format_ref_allele(rcrs_mismatch.observed)
+        chm13_obs = _format_ref_allele(chm13_mismatch.observed)
+        rcrs_desc = _describe_ref_expected(rcrs_mismatch, "rCRS", seq_len)
+        chm13_desc = _describe_ref_expected(chm13_mismatch, CHM13_CHRM, seq_len)
+        detail = (
+            f"position {rcrs_mismatch.pos} has REF {rcrs_obs} ({rcrs_desc}); "
+            f"position {chm13_mismatch.pos} has REF {chm13_obs} ({chm13_desc})"
+        )
+    return (
+        f"{chr_m} REF alleles match neither the rCRS nor {CHM13_CHRM}: "
+        f"{detail}. Use a VCF called against a reference whose chrM is the "
+        "rCRS (hg38, hs37d5, or CHM13v2.0's rCRS analysis set), or "
+        "CHM13v2.0's own chrM."
+    )
+
+
 def _mito_check(
     path: str,
     chr_m: str,
@@ -689,7 +749,8 @@ def _mito_check(
 
     Length alone can't tell (#827): CHM13v2.0's chrM is as long as the rCRS but
     rotated. A CHM13 MD5 in the header settles it; otherwise an alignment's
-    reference or a VCF's REF alleles decide, ahead of an rCRS MD5.
+    reference or a VCF's REF alleles decide, ahead of an rCRS MD5. A VCF whose
+    REF alleles match neither the rCRS nor CHM13v2.0's chrM is refused (#2757).
     """
     rows: list[list[str]] = []
     if is_vcf_path(path, bcf=False):
@@ -729,11 +790,16 @@ def _mito_check(
                 None,
             )
         origin = called_on or origin
-    elif rows and origin != CHM13_CHRM:
-        # The VCF's REFs outrank an rCRS md5 its header may carry over.
-        rcrs, chm13 = ref_agreement((int(row[1]), row[2]) for row in rows)
-        if rcrs != chm13:  # REFs both references share prove nothing
-            origin = "rCRS" if rcrs else CHM13_CHRM
+    elif rows:
+        rcrs_mismatch, chm13_mismatch = ref_mismatches(
+            (int(row[1]), row[2]) for row in rows
+        )
+        if rcrs_mismatch is not None and chm13_mismatch is not None:
+            return _ref_mismatch_message(chr_m, rcrs_mismatch, chm13_mismatch), None
+        if origin != CHM13_CHRM and (rcrs_mismatch is None) != (chm13_mismatch is None):
+            # The VCF's REFs outrank an rCRS md5 its header may carry over;
+            # REFs both references share prove nothing.
+            origin = "rCRS" if rcrs_mismatch is None else CHM13_CHRM
     if origin in (None, "rCRS"):
         return None, origin
     if origin == CHM13_CHRM and (fasta or not rows or has_reference_calls(path)):
