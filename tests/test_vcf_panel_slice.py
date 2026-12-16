@@ -385,3 +385,26 @@ def test_1290_long_deletion_overlaps_disjoint_targets_only_once(tmp_path):
     filtered = tmp_path / "filtered.vcf.gz"
     assert _ids(filtered) == ["long_deletion", "first", "second"]
     assert next(o for o in result.outputs if o.role == "filtered_vcf").index
+
+
+def test_vcf_panel_filter_rejects_hg18_with_supported_build_usage_error(tmp_path):
+    vcf = tmp_path / "legacy_hg18.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=247249719>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t1000\trs1\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(UsageError, match="not available for build 'NCBI36'"):
+        run_wgsextract(
+            "vcf",
+            "filter",
+            "--vcf-input",
+            str(vcf),
+            "--outdir",
+            str(tmp_path),
+            "--gene",
+            "BRCA1",
+        )
+    assert not (tmp_path / "filtered.vcf.gz").exists()

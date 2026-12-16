@@ -121,7 +121,9 @@ function rowRank(row: GenomeRow): number {
   if (row.local?.configured) return 3;
   if (row.state === "installed" || row.state === "unindexed" || row.state === "incomplete") return 4;
   const featured = featuredCodes.indexOf(row.code);
-  return featured >= 0 ? 5 + featured : 20;
+  if (featured >= 0) return 5 + featured;
+  if (row.catalog?.build === "hg18") return 21;
+  return 20;
 }
 
 function compareGenomeRows(a: GenomeRow, b: GenomeRow): number {

@@ -120,7 +120,7 @@ def _microarray_calls(
     parsed = parse_raw_file(path)
     confident = parsed.build_source in {"detected revision", "file header"}
     detected = canonical_build(parsed.build)
-    if confident and detected is None:
+    if confident and detected not in {"hg19", "hg38", "t2t"}:
         raise UsageError(
             f"HIrisPlex-S does not support microarray build {parsed.build}."
         )

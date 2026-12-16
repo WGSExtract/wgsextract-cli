@@ -54,18 +54,59 @@ const FILENAME_BUILD_TOKEN_RE =
 const INCOMPATIBLE_T2T_VERSION_RE =
   /(?:(?:t2t|chm13)[\s._-]*(?:chm13[\s._-]*)?(?:v(?:0(?:\.\d+|\d+)?|1(?:\.\d+|\d+)?)(?![0-9])|draft(?![a-z0-9]))|(?:^|[\s._-])(?:t2t|chm13)(?:$|[\s._-]).*(?:^|[\s._-])(?:v(?:0(?:\.\d+|\d+)?|1(?:\.\d+|\d+)?)(?![0-9])|draft(?![a-z0-9])))/i;
 
+const UNSUPPORTED_BUILD36_RE = /^(?:36|b36|build[\s_-]*36|hg18h?|ncbi[\s_-]*36)$/i;
+
+function referenceTargetName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Preserve human build labels like "GRCh37 / hg19" (spaced slash separator).
+  if (/\s\/\s/.test(trimmed) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
+  // Parse URLs via URL.pathname so ?query and #fragment (e.g. file:///refs/hg18.fa.gz#GRCh38)
+  // cannot leak into build detection.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      const pathname = decodeURIComponent(new URL(trimmed).pathname).replace(/[/\\]+$/, "");
+      return pathname.split(/[/\\]/).at(-1) ?? trimmed;
+    } catch {
+      const withoutQueryOrFrag = (trimmed.split(/[?#]/)[0] ?? trimmed).replace(/[/\\]+$/, "");
+      return withoutQueryOrFrag.split(/[/\\]/).at(-1) ?? trimmed;
+    }
+  }
+  // Inspect only the basename for POSIX/Windows paths (including relative paths with
+  // spaces such as "refs/GRCh38/hg18 reference.fa.gz").
+  const looksLikePath =
+    trimmed.includes("\\") ||
+    /^(?:\/|\.{1,2}\/|[a-z]:\/)/i.test(trimmed) ||
+    (trimmed.includes("/") && (/\.[a-z0-9]{1,6}(?:\.(?:gz|bgz))?$/i.test(trimmed) || trimmed.split("/").length > 2));
+  if (!looksLikePath) return trimmed;
+  const withoutQueryOrFrag = (trimmed.split(/[?#]/)[0] ?? trimmed).replace(/[/\\]+$/, "");
+  return withoutQueryOrFrag.split(/[/\\]/).at(-1) ?? trimmed;
+}
+
 export function hasIncompatibleT2tVersion(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
   if (!key) return false;
   if (!/(?:t2t|chm13)/.test(key)) return false;
   return INCOMPATIBLE_T2T_VERSION_RE.test(key);
 }
 
+export function hasUnsupportedBuild(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
+  if (!key) return false;
+  if (hasIncompatibleT2tVersion(key)) return true;
+  if (UNSUPPORTED_BUILD36_RE.test(key)) return true;
+  return (
+    /(?:^|[^a-z0-9])(?:hg18h?|ncbi[\s_-]*36|build[\s_-]*36)(?:$|[^a-z0-9])/i.test(key) &&
+    !/(?:^|[^a-z0-9])(?:grch37|hg19|hg37|hs37|b37|grch38|hg38|hs38|b38|t2t|chm13)(?:$|[^a-z0-9])/i.test(key)
+  );
+}
+
 export function normalizeBuild(raw: string | null | undefined): CanonicalBuild | undefined {
   if (!raw) return undefined;
-  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
-  if (!key || hasIncompatibleT2tVersion(key)) return undefined;
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
+  if (!key || hasUnsupportedBuild(key)) return undefined;
   if (EXACT_GRCH38.has(key)) return "grch38";
   if (EXACT_GRCH37.has(key)) return "grch37";
   if (EXACT_T2T.has(key)) return "t2t";
@@ -96,8 +137,10 @@ export function inferFileBuild(
   file?: Pick<GenomeFile, "build" | "ref" | "name" | "path" | "location">,
   path?: string
 ): CanonicalBuild | undefined {
-  // Check specific reference metadata before mapping generic T2T labels to v2.0.
-  if (hasIncompatibleT2tVersion(file?.ref) || hasIncompatibleT2tVersion(file?.build)) return undefined;
+  // Check specific reference metadata before mapping generic T2T labels to v2.0,
+  // and treat explicit unsupported builds (such as Build 36 / hg18) as known-unsupported
+  // without falling through to filename guessing.
+  if (hasUnsupportedBuild(file?.ref) || hasUnsupportedBuild(file?.build)) return undefined;
   return (
     normalizeBuild(file?.ref) ??
     normalizeBuild(file?.build) ??

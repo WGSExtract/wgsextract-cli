@@ -18,7 +18,7 @@
     fastq: "var(--v2-s2)",
     variant: "var(--v2-s3)",
     microarray: "var(--v2-s7)",
-    dfasta: "var(--v2-s4)",
+    dfasta: "var(--c-text-2)",
     other: "var(--c-text-3)",
   };
 

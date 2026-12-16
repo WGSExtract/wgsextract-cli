@@ -4177,6 +4177,7 @@
 "next.references.browseDatasets" = "Parcourir les jeux de données"  # i18n-source-hash:dae107b5
 "next.references.build" = "Assemblage"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Version du génome pour %{name}"  # i18n-source-hash:d21c6068
+"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
 "next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
 "next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
@@ -4334,6 +4335,7 @@
 "next.references.referenceUses.GRCh38-" = "Assemblage primaire GRCh38 GENCODE."  # i18n-source-hash:60af03e7
 "next.references.referenceUses.T2Tv20" = "Référence complète y compris Y, utilisée pour l'alignement à lecture longue."  # i18n-source-hash:e4a8c3c3
 "next.references.referenceUses.T2Tv20u" = "Référence complète y compris Y sans masquage PAR du chromosome Y."  # i18n-source-hash:5e08a573
+"next.references.referenceUses.hg18" = "Ancien assemblage UCSC NCBI Build 36 (mars 2006) avec mitochondries Yoruba."  # i18n-source-hash:dc471f64
 "next.references.referenceUses.hg19" = "UCSC GRCh37 avec les mitochondries Yoruba; utilisé par les fichiers Dante précoce."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 avec les mitochondries rCRS; utilisé par YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, y compris les fichiers de YSEQ."  # i18n-source-hash:a93e8f6c

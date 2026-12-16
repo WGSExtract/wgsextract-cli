@@ -50,7 +50,7 @@ export function classifyStorageCategory(file: Pick<StorageFileInput, "tag" | "ki
   if (upper === "BAM" || upper === "CRAM") return "alignment";
   if (upper === "FASTQ") return "fastq";
   if (upper === "VCF" || upper === "GVCF" || upper === "BCF") return "variant";
-  if (upper === "RAW" || upper === "KIT") return "microarray";
+  if (upper === "RAW" || upper === "KIT" || upper === "MICROARRAY") return "microarray";
   if (raw && isDfasta({ tag: raw })) return "dfasta";
   return "other";
 }

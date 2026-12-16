@@ -22,7 +22,12 @@ from wgsextract_cli.core.working_copies import (
 from .counter import TractReads, collect
 from .panel import Marker, Tract, markers, provenance, tracts
 
-Y_LENGTH_BUILDS = {59373566: "hg19", 57227415: "hg38", 62460029: "t2t"}
+Y_LENGTH_BUILDS = {
+    57772954: "hg18",
+    59373566: "hg19",
+    57227415: "hg38",
+    62460029: "t2t",
+}
 # Unmapped, secondary, QC-fail, duplicate and supplementary reads.
 EXCLUDE_FLAGS = "0xF04"
 # Reads of a multicopy marker map to any copy with low MAPQ; an allele one

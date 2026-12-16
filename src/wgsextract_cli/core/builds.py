@@ -1,5 +1,6 @@
 import re
 
+HG18_BUILD_ALIASES = {"36", "b36", "build36", "hg18", "ncbi36"}
 HG37_BUILD_ALIASES = {"37", "hg19", "hg37", "grch37", "hs37", "hs37d5"}
 HG38_BUILD_ALIASES = {"38", "hg38", "grch38", "hs38", "hs38dh", "hs38d1", "hs38d1v0"}
 T2T_BUILD_ALIASES = {
@@ -61,6 +62,15 @@ BUILD_PATH_TOKENS = {
         "hs38d1v",
     ),
     "hg19": ("hg19", "hg37", "grch37", "hs37", "hs37d5"),
+    "hg18": (
+        "hg18",
+        "ncbi36",
+        "ncbi 36",
+        "build36",
+        "build 36",
+        "build_36",
+        "build-36",
+    ),
     "t2t": (
         "t2t",
         "chm13",
@@ -82,7 +92,7 @@ BUILD_PATH_TOKENS = {
 _BUILD_PATH_PATTERNS = {
     build: re.compile(
         r"(?<![a-z0-9])(?:"
-        + "|".join(map(re.escape, tokens))
+        + "|".join(re.escape(token).replace(r"\ ", r"\s+") for token in tokens)
         + r")(?:p[0-9]+)?(?![a-z0-9])",
         re.IGNORECASE,
     )
@@ -91,6 +101,7 @@ _BUILD_PATH_PATTERNS = {
 
 # chr1 lengths are distinct per assembly and survive any contig naming scheme.
 CHR1_LENGTH_BUILDS = {
+    247249719: "hg18",
     249250621: "hg19",
     248956422: "hg38",
     248387328: "t2t",
@@ -115,6 +126,11 @@ def _build_key(build: str) -> str:
     return build.strip().lower()
 
 
+def is_hg18_build(build: str) -> bool:
+    key = _build_key(build).replace("-", "").replace("_", "").replace(" ", "")
+    return key in HG18_BUILD_ALIASES
+
+
 def is_hg37_build(build: str) -> bool:
     key = _build_key(build)
     return key in HG37_BUILD_ALIASES or key in _HG37_EXTRA_MODELS
@@ -135,9 +151,11 @@ def is_t2t_build(build: str) -> bool:
 
 
 def canonical_build(build: str | None, *, exact: bool = False) -> str | None:
-    """Map a build alias to "hg19", "hg38" or "t2t"; exact skips prefix matching."""
+    """Map a build alias to "hg18", "hg19", "hg38" or "t2t"; exact skips prefix matching."""
     if not build:
         return None
+    if is_hg18_build(build):
+        return "hg18"
     if is_hg37_build(build):
         return "hg19"
     if is_hg38_build(build, exact=exact):
@@ -148,9 +166,9 @@ def canonical_build(build: str | None, *, exact: bool = False) -> str | None:
 
 
 def display_build(build: str | None) -> str | None:
-    """User-facing Major Build name: GRCh37, GRCh38, T2T CHM13, T2T HG002, or T2T PR1.
+    """User-facing Major Build name: NCBI36, GRCh37, GRCh38, T2T CHM13, T2T HG002, or T2T PR1.
 
-    Each Major Build (37, 38, CHM13, HG002, PR1) corresponds to distinct primary
+    Each Major Build (36, 37, 38, CHM13, HG002, PR1) corresponds to distinct primary
     chromosome lengths.
     """
     if not build:
@@ -161,6 +179,8 @@ def display_build(build: str | None) -> str | None:
     if key in T2T_HG002_ALIASES:
         return "T2T HG002"
     canonical = canonical_build(build)
+    if canonical == "hg18":
+        return "NCBI36"
     if canonical == "hg19":
         return "GRCh37"
     if canonical == "hg38":
@@ -171,13 +191,14 @@ def display_build(build: str | None) -> str | None:
 
 
 def compact_build(build: str | None) -> str | None:
-    """Short Major Build token for Build columns: 37, 38, or T1, T2 and T3 for
+    """Short Major Build token for Build columns: 36, 37, 38, or T1, T2 and T3 for
     T2T-CHM13 (aka T2T-HS1), T2T-HG002 and T2T-PR1. hg19 (the
     Yoruba mitochondrion) is a 37 model, not a Major Build of its own."""
     shown = display_build(build)
     if shown is None:
         return None
     return {
+        "NCBI36": "36",
         "GRCh37": "37",
         "GRCh38": "38",
         "T2T CHM13": "T1",
