@@ -47,6 +47,11 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 
 	bamPath, bamRec := writeTrackedFile("ada.bam", buildMinimalBAMBytes(t, "@HD\tVN:1.6\n@RG\tID:rg1\tSM:Ada\tCN:BGI\n"))
 	bamRec["kind"] = "bam"
+	bamRec["artifact"] = map[string]any{"samples": []string{"Ada"}}
+
+	multiBAMPath, multiBAMRec := writeTrackedFile("multi.bam", buildMinimalBAMBytes(t, "@HD\tVN:1.6\n@RG\tID:rg1\tSM:Ada\n@RG\tID:rg2\tSM:Bob\n"))
+	multiBAMRec["kind"] = "bam"
+	multiBAMRec["artifact"] = map[string]any{"samples": []string{"Ada", "Bob"}}
 
 	fq1Path, fq1Rec := writeTrackedFile("ada_R1.fastq.gz", []byte("fastq-r1-bytes"))
 	fq1Rec["kind"] = "fastq"
@@ -68,6 +73,11 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			},
 			"metrics": map[string]any{"sequencer": "MGI DNB T7 v2x"},
 		},
+		"bam_cov_chrom": {
+			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"inputs":  []any{bamRec},
+			"metrics": map[string]any{"ard_mapped": 28.0},
+		},
 		"bam_cov_region": {
 			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
@@ -82,6 +92,16 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			"schema": "wgsextract.result/1", "command": "info coverage-sample", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
 			"metrics": map[string]any{"ard_mapped": 31.0},
+		},
+		"multi_bam_info": {
+			"schema": "wgsextract.result/1", "command": "info", "status": "ok", "exit_code": 0,
+			"inputs":  []any{multiBAMRec},
+			"details": map[string]any{"file_origin": map[string]any{"sample_id": "Ada, Bob"}},
+		},
+		"multi_bam_cov": {
+			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"inputs":  []any{multiBAMRec},
+			"metrics": map[string]any{"ard_mapped": 25.0},
 		},
 		"fastq_info": {
 			"schema": "wgsextract.result/1", "command": "fastq info", "status": "ok", "exit_code": 0,
@@ -109,10 +129,24 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 		},
 	}
 
+	var clockMu sync.Mutex
+	curTime := time.Now().UTC().Truncate(time.Second)
+	advanceClock := func(d time.Duration) {
+		clockMu.Lock()
+		curTime = curTime.Add(d)
+		clockMu.Unlock()
+	}
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
+		Now:     nowFn,
 		Spawner: spawner,
 	})
 	if err != nil {
@@ -134,6 +168,7 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 
 	submitAndWait := func(op string, params map[string]any) string {
 		t.Helper()
+		advanceClock(2 * time.Second)
 		j, err := mgr.Submit(jobs.SubmitRequest{Op: op, Kind: jobs.KindJob, Params: params})
 		if err != nil {
 			t.Fatal(err)
@@ -162,39 +197,68 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 		return out
 	}
 
-	infoID := submitAndWait("info", map[string]any{"input": bamPath, "detailed": false, "_tag": "bam_info"})
-	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "region": "chr1", "_tag": "bam_cov_region"})
-	covID := submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "_tag": "bam_cov_whole"})
-	sampleID := submitAndWait("info/coverage-sample", map[string]any{"input": bamPath, "_tag": "bam_cov_sample"})
-	fqID := submitAndWait("fastq/info", map[string]any{"input": fq1Path, "_tag": "fastq_info"})
-	vcfID := submitAndWait("vcf/info", map[string]any{"vcf_input": vcfPath, "_tag": "vcf_info"})
+	// 1. Chrom-scoped coverage receipt ALONE must be excluded.
+	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "chrom": "chr1", "_tag": "bam_cov_chrom"})
+	if got := queryOps(bamPath); got["info/calculate-coverage"] != "" {
+		t.Fatalf("expected chrom-scoped coverage receipt alone to be excluded, got %v", got)
+	}
 
-	// BAM returns info, whole-file calculate-coverage (not region-only), and coverage-sample.
+	// 2. Whole-file coverage receipt is accepted, AND remains selected even after a NEWER region-scoped receipt finishes.
+	infoID := submitAndWait("info", map[string]any{"input": bamPath, "detailed": false, "cache": false, "_tag": "bam_info"})
+	covID := submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "_tag": "bam_cov_whole"})
+	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "region": "chr1:1-1000", "_tag": "bam_cov_region"})
+	sampleID := submitAndWait("info/coverage-sample", map[string]any{"input": bamPath, "_tag": "bam_cov_sample"})
+
 	bamOps := queryOps(bamPath)
 	if bamOps["info"] != infoID {
 		t.Fatalf("expected info=%s, got %v", infoID, bamOps)
 	}
 	if bamOps["info/calculate-coverage"] != covID {
-		t.Fatalf("expected whole-file calculate-coverage=%s, got %v", covID, bamOps)
+		t.Fatalf("expected whole-file calculate-coverage=%s despite newer region run, got %v", covID, bamOps)
 	}
 	if bamOps["info/coverage-sample"] != sampleID {
 		t.Fatalf("expected coverage-sample=%s, got %v", sampleID, bamOps)
 	}
 
-	// FASTQ matches both R1 (param input) and sibling R2 (verified in result.inputs).
+	// 3. Multi-sample BAM: coverage receipt is rejected by single-sample alignment guard, while info succeeds.
+	multiInfoID := submitAndWait("info", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_info"})
+	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_cov"})
+	multiOps := queryOps(multiBAMPath)
+	if multiOps["info"] != multiInfoID {
+		t.Fatalf("expected multi-sample BAM info=%s, got %v", multiInfoID, multiOps)
+	}
+	if multiOps["info/calculate-coverage"] != "" {
+		t.Fatalf("expected multi-sample BAM coverage receipt to be excluded, got %v", multiOps)
+	}
+
+	// 4. Paired FASTQ: matches both R1 and sibling R2 while both are intact; replacing or removing R2 invalidates R1 too.
+	fqID := submitAndWait("fastq/info", map[string]any{"input": fq1Path, "_tag": "fastq_info"})
 	if got := queryOps(fq1Path); got["fastq/info"] != fqID {
 		t.Fatalf("expected fastq/info=%s for R1, got %v", fqID, got)
 	}
 	if got := queryOps(fq2Path); got["fastq/info"] != fqID {
 		t.Fatalf("expected fastq/info=%s for sibling R2, got %v", fqID, got)
 	}
+	if err := os.WriteFile(fq2Path, []byte("fastq-r2-replaced-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryOps(fq1Path); len(got) != 0 {
+		t.Fatalf("expected replacing R2 to invalidate lookup by unchanged R1, got %v", got)
+	}
+	if err := os.Remove(fq2Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryOps(fq1Path); len(got) != 0 {
+		t.Fatalf("expected removing R2 to invalidate lookup by unchanged R1, got %v", got)
+	}
 
-	// VCF matches vcf/info even on a multi-sample VCF without vcf_multisample=false.
+	// 5. Multi-sample VCF matches vcf/info without requiring vcf_multisample=false.
+	vcfID := submitAndWait("vcf/info", map[string]any{"vcf_input": vcfPath, "_tag": "vcf_info"})
 	if got := queryOps(vcfPath); got["vcf/info"] != vcfID {
 		t.Fatalf("expected vcf/info=%s, got %v", vcfID, got)
 	}
 
-	// Modifying the BAM invalidates the verified fingerprint so stale inspection receipts are omitted.
+	// 6. Modifying the BAM invalidates the verified fingerprint so stale inspection receipts are omitted.
 	if err := os.WriteFile(bamPath, buildMinimalBAMBytes(t, "@HD\tVN:1.6\n@RG\tID:rg2\tSM:Modified\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

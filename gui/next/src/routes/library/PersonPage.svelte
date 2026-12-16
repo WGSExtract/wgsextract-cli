@@ -150,9 +150,9 @@
     files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file))
   );
   const history = useSavedResults(
-    () => allSavedSources.flatMap(({ path }) => (path ? [path] : [])),
+    () => (remote() ? [] : allSavedSources.flatMap(({ path }) => (path ? [path] : []))),
     () => historyRevision,
-    () => installed,
+    () => installed && !remote(),
     allSavedOps
   );
   const calc = createPersonCalcRunner({
@@ -229,7 +229,7 @@
       originFiles[0]
   );
   const originLookup = $derived(
-    originFile?.status === "ready" && originFile.path && localPath(originFile.path)
+    !remote() && originFile?.status === "ready" && originFile.path && localPath(originFile.path)
       ? history.forSource(originFile.path)
       : undefined
   );

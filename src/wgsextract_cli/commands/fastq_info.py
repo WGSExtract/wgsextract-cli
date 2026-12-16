@@ -194,11 +194,14 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     size_bytes = sum(e["size_bytes"] for e in entries)
     platform_info = _platform(source)
     layout = _layout(files, interleaved_input)
+    mates = {f.name_mate or f.mate for f in files}
+    # A lone R1 or R2 file has a missing mate; leave paired unknown (None)
+    # rather than falsely reporting single-end.
     paired: bool | None = (
         True
-        if interleaved_input or layout.startswith("paired")
+        if interleaved_input or {1, 2} <= mates
         else False
-        if layout == "single-end"
+        if mates == {None}
         else None
     )
     runs = sorted({e["run"] for e in entries if e["run"]})
@@ -225,6 +228,7 @@ def run_fastq_info(params: FastqInfoParams) -> None:
             source,
             sequencer=platform_info.get("sequencer"),
             platform=platform_info.get("platform"),
+            platform_evidence=platform_info.get("platform_evidence"),
             read_length=read_length,
             paired=paired,
             runs=runs,

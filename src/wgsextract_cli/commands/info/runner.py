@@ -328,19 +328,9 @@ def _current_cached_metrics(
     ):
         logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
         data = {}
-    # Likewise the sequencer and origin metadata, from the cached read name and header.
+    # Likewise the sequencer, from the cached first read name and the header.
     if data.get("avg_read_len"):
         data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
-        data["file_origin"] = extract_alignment_origin(
-            header,
-            first_qname=data.get("first_qname"),
-            sequencer=data.get("sequencer"),
-            filename=input_file,
-            ref_model_str=model_description,
-            avg_read_len=data.get("avg_read_len"),
-            is_paired=data.get("is_paired"),
-            avg_insert_size=None if unaligned else data.get("avg_insert_size"),
-        )
     # Single-end caches written before insert size fell back to read length
     # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
     if (
@@ -366,6 +356,19 @@ def _current_cached_metrics(
         data["alignment_health"] = alignment_health(input_file, cram_ref)
         if save_upgrades:
             _save_cache(json_cache, data)
+
+    # Derive file_origin after all cache migrations so insert_size matches top-level metrics.
+    if data.get("avg_read_len"):
+        data["file_origin"] = extract_alignment_origin(
+            header,
+            first_qname=data.get("first_qname"),
+            sequencer=data.get("sequencer"),
+            filename=input_file,
+            ref_model_str=model_description,
+            avg_read_len=data.get("avg_read_len"),
+            is_paired=data.get("is_paired"),
+            avg_insert_size=None if unaligned else data.get("avg_insert_size"),
+        )
 
     return data, sex_unavailable
 

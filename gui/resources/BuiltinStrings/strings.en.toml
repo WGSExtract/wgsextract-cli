@@ -2439,6 +2439,8 @@
 "next.fileOrigin.readsSingle" = "%{length} bp · Single-end"
 "next.fileOrigin.reference" = "Reference"
 "next.fileOrigin.reinspect" = "Re-inspect"
+"next.fileOrigin.remoteOnlyPrompt" = "File header inspection is only available on the computer hosting your library."
+"next.fileOrigin.remoteOnlyStatus" = "Available on host device"
 "next.fileOrigin.runDate" = "Run date"
 "next.fileOrigin.sampleId" = "Sample ID"
 "next.fileOrigin.samples" = "Samples"

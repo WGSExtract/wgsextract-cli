@@ -6,7 +6,7 @@ import { formatNumber, message } from "../../locale.ts";
 import { isAlignment, isVariant } from "./model.ts";
 
 export type FileOriginOp = "info" | "fastq/info" | "vcf/info";
-export type OriginSource = "header" | "read_name" | "filename";
+export type OriginSource = "header" | "read_name" | "sequence" | "filename";
 
 export const fileOriginSavedOps: ReadonlySet<string> = new Set([
   "info",
@@ -81,8 +81,18 @@ function cleanCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
+const RECOGNIZED_CALLER_RE =
+  /^(?:dragen|(?:google\s+)?deepvariant|clair3|freebayes|strelka\d*|octopus|gatk\s+(?:haplotypecaller|genotypegvcfs|mutect2|unifiedgenotyper)|sentieon\s+(?:haplotyper|dnascope|tnhaplotyper|tnscope)|parabricks\s+(?:haplotypecaller|deepvariant|mutectcaller)|bcftools\s+call|platypus|varscan\d*|lofreq|sniffles\d*|delly|manta|pbsv|cutesv|longshot|nanocaller|pepper)(?:\b|$)/i;
+
+function cleanCaller(value: unknown): string | undefined {
+  const text = cleanText(value);
+  return text && RECOGNIZED_CALLER_RE.test(text) ? text : undefined;
+}
+
 function cleanSource(value: unknown): OriginSource | undefined {
-  return value === "header" || value === "read_name" || value === "filename" ? value : undefined;
+  return value === "header" || value === "read_name" || value === "sequence" || value === "filename"
+    ? value
+    : undefined;
 }
 
 function formatPlatform(value: unknown): string | undefined {
@@ -138,8 +148,10 @@ export function extractFileOrigin(
   const platformSource = platform ? cleanSource(rawOrigin?.platform_source) : undefined;
   const aligner = cleanText(rawOrigin?.aligner);
   const legacyVcfSource =
-    job.op === "vcf/info" && Array.isArray(details?.sources) ? cleanText(details.sources[0]) : undefined;
-  const caller = cleanText(rawOrigin?.caller) ?? legacyVcfSource;
+    job.op === "vcf/info" && Array.isArray(details?.sources)
+      ? details.sources.map(cleanCaller).find((entry): entry is string => Boolean(entry))
+      : undefined;
+  const caller = cleanCaller(rawOrigin?.caller) ?? legacyVcfSource;
   const readLength =
     cleanNumber(rawOrigin?.read_length) ??
     cleanNumber(details?.avg_read_len) ??

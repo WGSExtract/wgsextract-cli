@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gzip
+import json
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,10 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
 from wgsextract_cli.api import FastqInfoParams, InfoParams, VcfInfoParams
+from wgsextract_cli.commands.info.cache import input_signature
+from wgsextract_cli.commands.info.render import render_info
+from wgsextract_cli.commands.info.runner import _current_cached_metrics
+from wgsextract_cli.commands.info.unaligned import render_unaligned
 from wgsextract_cli.core.alignment.metrics import determine_sequencer
 from wgsextract_cli.core.file_origin import (
     extract_alignment_origin,
@@ -18,6 +24,40 @@ from wgsextract_cli.core.file_origin import (
     lab_from_filename,
 )
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.vcf_header import attributes as vcf_attributes
+
+
+def test_vcf_header_attributes_and_flowcell_stay_linear_on_pathological_inputs() -> (
+    None
+):
+    # P0 regression: 50 KB malformed unclosed-quote VCF attribute line must stay O(N).
+    malformed_vcf = (
+        '##DRAGENCommandLine=<ID=dragen,Version="4.2.4",Broken="' + ("a" * 50_000) + ">"
+    )
+    t0 = time.perf_counter()
+    attrs = vcf_attributes(malformed_vcf[len("##DRAGENCommandLine=<") : -1])
+    origin = extract_vcf_origin(malformed_vcf)
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert attrs["ID"] == "dragen"
+    assert attrs["Version"] == '"4.2.4"'
+    assert origin["caller"] == "DRAGEN 4.2.4"
+    assert elapsed_ms < 50.0, f"VCF header parsing took {elapsed_ms:.1f}ms"
+
+    # Also test escaped quotes and quoted commas in structured attributes.
+    quoted = vcf_attributes(
+        r'ID=HaplotypeCaller,Description="a, \"b\", c",Version="4.5.0.0"'
+    )
+    assert quoted["ID"] == "HaplotypeCaller"
+    assert quoted["Description"] == r'"a, \"b\", c"'
+    assert quoted["Version"] == '"4.5.0.0"'
+
+    # 50 KB pathological QNAME with many hyphens/underscores must stay O(N).
+    pathological_qname = "HWI-" + ("A_B-" * 12_500) + "notaflowcell"
+    t1 = time.perf_counter()
+    align_origin = extract_alignment_origin("", first_qname=pathological_qname)
+    qname_ms = (time.perf_counter() - t1) * 1000
+    assert "flowcell" not in align_origin
+    assert qname_ms < 50.0, f"QNAME flowcell parsing took {qname_ms:.1f}ms"
 
 
 def test_alignment_origin_parses_rg_and_pg_headers_with_header_source() -> None:
@@ -63,7 +103,7 @@ def test_alignment_origin_parses_rg_and_pg_headers_with_header_source() -> None:
     }
 
 
-def test_alignment_origin_falls_back_to_read_name_and_ignores_placeholders() -> None:
+def test_alignment_origin_strict_provenance_no_sequencer_lab_promotion() -> None:
     header = "\n".join(
         [
             "@HD\tVN:1.6\tSO:coordinate",
@@ -72,26 +112,39 @@ def test_alignment_origin_falls_back_to_read_name_and_ignores_placeholders() -> 
             "@PG\tID:dragen\tPN:DRAGEN\tVN:4.2.4\tCL:dragen -f -r /ref",
         ]
     )
-    qname = "A00910:42:H7G2YDSX5:1:1101:1000:2000"
-    seq = determine_sequencer(qname, header)
-    origin = extract_alignment_origin(
-        header,
-        first_qname=qname,
-        sequencer=seq,
-        filename="/data/plain_genome.bam",
+    # Generic SN instrument serial or sequencer provider note must NEVER become a lab fact.
+    for qname in (
+        "SN123456:42:H7G2YDSX5:1:1101:1000:2000",
+        "A00910:42:H7G2YDSX5:1:1101:1000:2000",
+    ):
+        seq = determine_sequencer(qname, header)
+        origin = extract_alignment_origin(
+            header,
+            first_qname=qname,
+            sequencer=seq,
+            filename="/data/plain_genome.bam",
+        )
+        assert "lab" not in origin
+        assert origin["machine"] == seq
+        assert origin["machine_source"] == "read_name"
+        assert origin["platform"] == "Illumina"
+        assert origin["platform_source"] == "read_name"
+        assert origin["aligner"] == "DRAGEN 4.2.4"
+        assert origin["flowcell"] == "H7G2YDSX5"
+        assert origin["flowcell_source"] == "read_name"
+        assert "run_date" not in origin
+        assert "sample_id" not in origin
+
+    # Header-derived PL:ONT with unrecognized QNAME must tag machine/platform as "header".
+    ont_header = "@HD\tVN:1.6\n@RG\tID:rg1\tSM:S1\tPL:ONT\n"
+    ont_seq = determine_sequencer("unrecognized_read_001", ont_header)
+    ont_origin = extract_alignment_origin(
+        ont_header, first_qname="unrecognized_read_001", sequencer=ont_seq
     )
-    assert origin["lab"] == "Dante Labs"
-    assert origin["lab_source"] == "read_name"
-    assert origin["machine"] == "Illumina NS 6000 (Dante)"
-    assert origin["machine_source"] == "read_name"
-    assert origin["platform"] == "Illumina"
-    assert origin["platform_source"] == "read_name"
-    assert origin["aligner"] == "DRAGEN 4.2.4"
-    assert origin["aligner_source"] == "header"
-    assert origin["flowcell"] == "H7G2YDSX5"
-    assert origin["flowcell_source"] == "read_name"
-    assert "run_date" not in origin
-    assert "sample_id" not in origin
+    assert ont_origin["machine"] == "Oxford Nanopore"
+    assert ont_origin["machine_source"] == "header"
+    assert ont_origin["platform"] == "ONT"
+    assert ont_origin["platform_source"] == "header"
 
 
 @pytest.mark.parametrize(
@@ -108,6 +161,7 @@ def test_alignment_origin_falls_back_to_read_name_and_ignores_placeholders() -> 
         ("MyHeritage_sample.cram", "MyHeritage"),
         ("Novogene_R1.fastq.gz", "Novogene"),
         # Negative cases: never guess wildly from generic names or substrings
+        ("resequencing.com.bam", None),
         ("sample_hg38.bam", None),
         ("abgix_genome.cram", None),
         ("nebular_study.bam", None),
@@ -120,12 +174,15 @@ def test_lab_from_filename_matches_only_unambiguous_provider_tokens(
     assert lab_from_filename(filename) == expected
 
 
-def test_alignment_origin_aligner_skips_non_aligners_and_handles_sentieon() -> None:
+def test_alignment_origin_aligner_skips_non_aligners_and_ambiguous_roles() -> None:
     header_non_aligner = "\n".join(
         [
             "@HD\tVN:1.6",
-            "@PG\tID:samtools\tPN:samtools\tVN:1.19\tCL:samtools view -b",
+            "@PG\tID:samtools\tPN:samtools\tVN:1.19\tCL:samtools view --reference bwa-mem2.fa -b",
+            "@PG\tID:bwa_index\tPN:bwa\tVN:0.7.17\tCL:bwa index ref.fa",
+            "@PG\tID:dorado_bc\tPN:dorado\tVN:0.7.0\tCL:dorado basecaller sup.model pod5/",
             "@PG\tID:sentieon_dedup\tPN:sentieon\tVN:202308\tCL:sentieon driver --algo Dedup",
+            "@PG\tID:dragen_vc\tPN:dragen\tVN:4.2\tCL:dragen --enable-map-align=false --enable-variant-caller=true",
         ]
     )
     assert "aligner" not in extract_alignment_origin(header_non_aligner)
@@ -138,8 +195,16 @@ def test_alignment_origin_aligner_skips_non_aligners_and_handles_sentieon() -> N
     )
     assert extract_alignment_origin(header_sentieon)["aligner"] == "Sentieon 202308"
 
+    header_dorado_align = "\n".join(
+        [
+            "@HD\tVN:1.6",
+            "@PG\tID:dorado\tPN:dorado\tVN:0.7.2\tCL:dorado aligner ref.fa reads.bam",
+        ]
+    )
+    assert extract_alignment_origin(header_dorado_align)["aligner"] == "Dorado 0.7.2"
 
-def test_fastq_origin_extraction() -> None:
+
+def test_fastq_origin_extraction_and_platform_provenance() -> None:
     origin = extract_fastq_origin(
         "/data/Nebula_R1.fastq.gz",
         sequencer="MGI DNB T7 v2x",
@@ -160,6 +225,19 @@ def test_fastq_origin_extraction() -> None:
         "read_length": 150.0,
         "paired": True,
     }
+
+    # Sequence/quality profile inference must tag platform_source="sequence", not "read_name".
+    hifi_origin = extract_fastq_origin(
+        "/data/hifi.fastq.gz",
+        sequencer=None,
+        platform="pacbio",
+        platform_evidence="FASTQ HiFi quality and length profile",
+        read_length=15_000.0,
+        paired=False,
+    )
+    assert hifi_origin["platform"] == "PacBio"
+    assert hifi_origin["platform_source"] == "sequence"
+    assert hifi_origin["paired"] is False
 
 
 @pytest.mark.parametrize(
@@ -232,7 +310,103 @@ def test_vcf_origin_detects_callers_and_center(
     assert origin["sample_id"] == "SAMPLE1"
 
 
-def test_end_to_end_bam_fast_info_populates_file_origin(tmp_path: Path) -> None:
+def test_vcf_origin_rejects_filtering_and_utility_headers_as_callers() -> None:
+    utility_header = "\n".join(
+        [
+            "##fileformat=VCFv4.2",
+            "##bcftools_viewVersion=1.19+htslib-1.19",
+            "##bcftools_concatVersion=1.19+htslib-1.19",
+            '##GATKCommandLine=<ID=VariantFiltration,Version="4.5.0.0">',
+            '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
+            "##source=bcftools view 1.19",
+        ]
+    )
+    origin = extract_vcf_origin(
+        utility_header,
+        sources=["bcftools view 1.19", "GATK VariantFiltration", "Clair3"],
+    )
+    assert "caller" not in origin
+
+
+def test_cli_renderers_prefer_header_file_origin_machine() -> None:
+    aligned_data = {
+        "filename": "ada.bam",
+        "ref_model_str": "hs38DH",
+        "avg_read_len": 150.0,
+        "std_read_len": 0.0,
+        "is_paired": True,
+        "avg_insert_size": 310.0,
+        "std_insert_size": 10.0,
+        "sequencer": "MGI DNB T7 v2x",
+        "file_origin": {
+            "machine": "DNBSEQ-T7",
+            "machine_source": "header",
+            "lab": "BGI",
+            "lab_source": "header",
+            "aligner": "bwa-mem2 2.2.1",
+        },
+        "file_stats": {"sorted": True, "indexed": True, "size_gb": 12.0},
+    }
+    aligned_out = render_info(aligned_data, detailed=False)
+    assert "DNBSEQ-T7" in aligned_out
+    assert "MGI DNB T7 v2x" not in aligned_out
+    assert "BGI" in aligned_out
+    assert "bwa-mem2 2.2.1" in aligned_out
+
+    unaligned_data = {
+        **aligned_data,
+        "file_stats": {
+            "unaligned": True,
+            "sorted": False,
+            "indexed": False,
+            "size_gb": 8.0,
+        },
+    }
+    unaligned_out = render_unaligned(unaligned_data, detailed=False)
+    assert "DNBSEQ-T7" in unaligned_out
+    assert "MGI DNB T7 v2x" not in unaligned_out
+
+
+def test_cache_migration_derives_file_origin_after_single_end_insert_upgrade(
+    tmp_path: Path,
+) -> None:
+    bam = tmp_path / "single_end.bam"
+    bam.write_bytes(b"fake-bam-bytes")
+    sig = input_signature(str(bam))
+    cache_path = tmp_path / "single_end.bam.wgse_info.json"
+    legacy_payload = {
+        "input_signature": sig,
+        "ref_model_str": "hs38DH",
+        "avg_read_len": 150.0,
+        "std_read_len": 5.0,
+        "is_paired": False,
+        "avg_insert_size": 0,
+        "std_insert_size": 0,
+        "first_qname": "A00123:8:H7G2YDSX5:1:1101:1000:2000",
+        "alignment_health": {"map_quality": [60.0, 0.0]},
+        "file_stats": {"sorted": True, "indexed": False, "size_gb": 0.1},
+    }
+    cache_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    data, _ = _current_cached_metrics(
+        str(bam),
+        "@HD\tVN:1.6\n@RG\tID:rg1\tSM:S1\tCN:BGI\n",
+        None,
+        "hs38DH",
+        str(tmp_path),
+        str(cache_path),
+        sig,
+        unaligned=False,
+        save_upgrades=False,
+    )
+    assert data["avg_insert_size"] == 150.0
+    assert data["file_origin"]["insert_size"] == 150.0
+    assert data["file_origin"]["lab"] == "BGI"
+
+
+def test_end_to_end_bam_fast_info_populates_file_origin_with_zero_writes(
+    tmp_path: Path,
+) -> None:
     needs_tools("samtools")
     sam = tmp_path / "sample.sam"
     bam = tmp_path / "sample.bam"
@@ -253,8 +427,13 @@ def test_end_to_end_bam_fast_info_populates_file_origin(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     run_command(["samtools", "view", "-bS", "-o", str(bam), str(sam)])
+    sam.unlink()
+    before_entries = sorted(p.name for p in tmp_path.iterdir())
 
     result = api.info.info(InfoParams(input=bam, detailed=False, cache=False))
+    # P1: read-only inspect (cache=False) MUST leave source folder untouched (zero NAS writes).
+    assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+
     assert result.details is not None
     origin = result.details["file_origin"]
     assert isinstance(origin, dict)
@@ -273,27 +452,45 @@ def test_end_to_end_bam_fast_info_populates_file_origin(tmp_path: Path) -> None:
     assert origin["insert_size"] == 310.0
 
 
-def test_end_to_end_fastq_info_populates_file_origin(tmp_path: Path) -> None:
-    fq = tmp_path / "Nebula_sample_R1.fastq.gz"
+def test_end_to_end_fastq_info_lone_r1_vs_single_end(tmp_path: Path) -> None:
     seq = "ACGT" * 37 + "AC"
     qual = "I" * len(seq)
-    fq.write_bytes(
+
+    # Lone R1 without R2 MUST leave paired omitted (unknown), not single-end.
+    lone_r1 = tmp_path / "Nebula_sample_R1.fastq.gz"
+    lone_r1.write_bytes(
         gzip.compress(
             f"@E200012345L1C001R001000001/1\n{seq}\n+\n{qual}\n".encode(),
             compresslevel=1,
         )
     )
-    result = api.fastq.info(FastqInfoParams(input=fq))
-    assert result.details is not None
-    origin = result.details["file_origin"]
-    assert isinstance(origin, dict)
-    assert origin["lab"] == "Nebula Genomics"
-    assert origin["lab_source"] == "filename"
-    assert origin["machine"] == "MGI DNB T7 v2x"
-    assert origin["machine_source"] == "read_name"
-    assert origin["platform"] == "DNBSEQ"
-    assert origin["read_length"] == float(len(seq))
-    assert origin["paired"] is False
+    r1_result = api.fastq.info(FastqInfoParams(input=lone_r1))
+    assert r1_result.details is not None
+    r1_origin = r1_result.details["file_origin"]
+    assert isinstance(r1_origin, dict)
+    assert r1_origin["lab"] == "Nebula Genomics"
+    assert r1_origin["lab_source"] == "filename"
+    assert r1_origin["machine"] == "MGI DNB T7 v2x"
+    assert r1_origin["machine_source"] == "read_name"
+    assert r1_origin["platform"] == "DNBSEQ"
+    assert r1_origin["read_length"] == float(len(seq))
+    assert "paired" not in r1_origin
+
+    # Truly unmated single-end FASTQ reports paired=False.
+    se_dir = tmp_path / "single"
+    se_dir.mkdir()
+    single = se_dir / "sample.fastq.gz"
+    single.write_bytes(
+        gzip.compress(
+            f"@E200012345L1C001R001000001\n{seq}\n+\n{qual}\n".encode(),
+            compresslevel=1,
+        )
+    )
+    se_result = api.fastq.info(FastqInfoParams(input=single))
+    assert se_result.details is not None
+    se_origin = se_result.details["file_origin"]
+    assert isinstance(se_origin, dict)
+    assert se_origin["paired"] is False
 
 
 def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:

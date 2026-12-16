@@ -2439,6 +2439,8 @@
 "next.fileOrigin.readsSingle" = "%{length} pb · Simples"  # i18n-source-hash:89f8dca9
 "next.fileOrigin.reference" = "Référence"  # i18n-source-hash:db1c7845
 "next.fileOrigin.reinspect" = "Réinspecter"  # i18n-source-hash:9b75d6fd
+"next.fileOrigin.remoteOnlyPrompt" = "L’inspection des en-têtes de fichiers est uniquement disponible sur l’ordinateur qui héberge votre bibliothèque."  # i18n-source-hash:5afbd366
+"next.fileOrigin.remoteOnlyStatus" = "Disponible sur l’appareil hôte"  # i18n-source-hash:a9b6dad6
 "next.fileOrigin.runDate" = "Date d’exécution"  # i18n-source-hash:b3d4d6b1
 "next.fileOrigin.sampleId" = "Identifiant d’échantillon"  # i18n-source-hash:e5c0dc7f
 "next.fileOrigin.samples" = "Échantillons"  # i18n-source-hash:0fb59422

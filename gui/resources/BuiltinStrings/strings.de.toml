@@ -2439,6 +2439,8 @@
 "next.fileOrigin.readsSingle" = "%{length} bp · Single-End"  # i18n-source-hash:89f8dca9
 "next.fileOrigin.reference" = "Referenz"  # i18n-source-hash:db1c7845
 "next.fileOrigin.reinspect" = "Erneut prüfen"  # i18n-source-hash:9b75d6fd
+"next.fileOrigin.remoteOnlyPrompt" = "Die Datei-Header-Prüfung ist nur auf dem Computer verfügbar, der deine Bibliothek bereitstellt."  # i18n-source-hash:5afbd366
+"next.fileOrigin.remoteOnlyStatus" = "Auf dem Host-Gerät verfügbar"  # i18n-source-hash:a9b6dad6
 "next.fileOrigin.runDate" = "Laufdatum"  # i18n-source-hash:b3d4d6b1
 "next.fileOrigin.sampleId" = "Proben-ID"  # i18n-source-hash:e5c0dc7f
 "next.fileOrigin.samples" = "Proben"  # i18n-source-hash:0fb59422

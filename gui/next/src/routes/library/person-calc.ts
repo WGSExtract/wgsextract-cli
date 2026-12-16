@@ -68,7 +68,7 @@ export function onlineOnlyFromPlan(
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
-  if (op === "info") return { input, detailed: false };
+  if (op === "info") return { input, detailed: false, cache: false };
   if (op === "fastq/info") return { input };
   if (op === "vcf/info") return { vcf_input: input };
   if (op === "info/calculate-coverage") return { input };

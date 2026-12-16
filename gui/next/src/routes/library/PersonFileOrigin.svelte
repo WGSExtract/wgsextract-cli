@@ -54,6 +54,7 @@
   const statusText = $derived.by(() => {
     if (file.status === "online_only") return message("next.fileOrigin.onlineOnlyStatus");
     if (facts) return message("next.fileOrigin.inspected");
+    if (remote()) return message("next.fileOrigin.remoteOnlyStatus");
     if (loading) return message("next.fileOrigin.loading");
     return message("next.fileOrigin.notInspected");
   });
@@ -191,6 +192,8 @@
       </dl>
     {:else if file.status === "online_only"}
       <p>{message("next.fileOrigin.onlineOnlyPrompt")}</p>
+    {:else if remote()}
+      <p>{message("next.fileOrigin.remoteOnlyPrompt")}</p>
     {:else if !loading}
       <p>{message("next.fileOrigin.inspectPrompt")}</p>
     {/if}

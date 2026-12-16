@@ -5,12 +5,14 @@ import { startPreview } from "./preview.mjs";
 
 const personId = "a".repeat(32);
 const bamId = "b".repeat(64);
-const fastqId = "c".repeat(64);
+const fastqR1Id = "c".repeat(64);
+const fastqR2Id = "f".repeat(64);
 const vcfId = "d".repeat(64);
 const onlineId = "e".repeat(64);
 
 const bamPath = "/fixture/ada/ada.cram";
-const fastqPath = "/fixture/ada/Nebula_ada_R1.fastq.gz";
+const fastqR1Path = "/fixture/ada/Nebula_ada_R1.fastq.gz";
+const fastqR2Path = "/fixture/ada/Nebula_ada_R2.fastq.gz";
 const vcfPath = "/fixture/ada/Sequencing_com_ada.vcf.gz";
 const onlinePath = "/fixture/ada/cloud_only.cram";
 
@@ -30,7 +32,10 @@ async function waitForPostResponse(page, url, pathname, trigger) {
   return settled;
 }
 
-async function withOriginPersonPage({ remote = false, people, getJobs, getSaved, onStart }, fn) {
+async function withOriginPersonPage(
+  { remote = false, people, getJobs, getSaved, onStart, onSourceLookup, getGlobalSseBody },
+  fn
+) {
   const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 } });
   let page;
   const teardownErrors = [];
@@ -63,10 +68,15 @@ async function withOriginPersonPage({ remote = false, people, getJobs, getSaved,
       route.fulfill({ json: { jobs: getJobs(), complete: true } })
     );
     await page.route("**/api/next/jobs/events*", (route) =>
-      route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
+      route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: getGlobalSseBody ? getGlobalSseBody() : "",
+      })
     );
     await page.route("**/v1/jobs?source=*", (route) => {
       const source = new URL(route.request().url()).searchParams.get("source");
+      onSourceLookup?.(source);
       const matches = getSaved().filter((item) => item.source === source);
       return route.fulfill({ json: { jobs: matches.map(({ summary }) => summary) } });
     });
@@ -189,10 +199,12 @@ describe("person-file-origin", { concurrency: 2 }, () => {
   });
 
   test(
-    "#2740: File details & origin card renders saved BAM origin, inspects FASTQ and VCF inline, and respects online_only",
+    "#2740: File details & origin renders saved BAM/R2 FASTQ origin, launches read-only info/fastq/vcf, and avoids blink during unrelated job progress",
     { timeout: 60_000 },
     async () => {
       const bamInfoJobId = "11111111-1111-4111-8111-111111111111";
+      const runningJobId = "99999999-9999-4999-8999-999999999999";
+      const sourceLookups = [];
       let jobs = [
         {
           id: bamInfoJobId,
@@ -201,6 +213,14 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           created: "2026-12-13T09:00:00Z",
           finished: "2026-12-13T09:00:01Z",
           inputs: { paths: [bamPath] },
+        },
+        {
+          id: runningJobId,
+          op: "call/small",
+          status: "running",
+          created: "2026-12-13T09:02:00Z",
+          started: "2026-12-13T09:02:01Z",
+          progress: { stage: "calling", fraction: 0.25, fraction_scope: "job" },
         },
       ];
       let saved = [
@@ -234,6 +254,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
         },
       ];
       const started = [];
+      let sseStep = 0;
 
       const people = () => [
         {
@@ -251,9 +272,17 @@ describe("person-file-origin", { concurrency: 2 }, () => {
               ref: "hs38DH",
             },
             {
-              id: fastqId,
+              id: fastqR1Id,
               name: "Nebula_ada_R1.fastq.gz",
-              location: fastqPath,
+              location: fastqR1Path,
+              kind: "FASTQ",
+              size_bytes: 6_000_000_000,
+              status: "ready",
+            },
+            {
+              id: fastqR2Id,
+              name: "Nebula_ada_R2.fastq.gz",
+              location: fastqR2Path,
               kind: "FASTQ",
               size_bytes: 6_000_000_000,
               status: "ready",
@@ -284,33 +313,44 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           people,
           getJobs: () => jobs,
           getSaved: () => saved,
+          onSourceLookup: (src) => sourceLookups.push(src),
+          getGlobalSseBody: () => {
+            sseStep += 1;
+            const payload = JSON.stringify({
+              job_id: runningJobId,
+              progress: { stage: "calling", fraction: Math.min(0.95, 0.25 + sseStep * 0.1), fraction_scope: "job" },
+            });
+            return `event: progress\ndata: ${payload}\n\n`;
+          },
           onStart: (op, body, request) => {
             const id = request.headers()["x-wgse-job-id"] || `job-${started.length + 1}`;
             started.push({ op, body, id });
+            if (op === "info") {
+              return { status: 202, json: { id, op, status: "succeeded" } };
+            }
             if (op === "fastq/info") {
               const finished = "2026-12-13T09:05:00Z";
+              // Job list only records R1 in inputs.paths; daemon resolves sibling R2 too!
               jobs = [
                 ...jobs,
-                { id, op, status: "succeeded", created: finished, finished, inputs: { paths: [fastqPath] } },
+                { id, op, status: "succeeded", created: finished, finished, inputs: { paths: [fastqR1Path] } },
               ];
-              saved = [
-                ...saved,
-                {
-                  source: fastqPath,
-                  summary: { id, op, status: "succeeded", finished },
-                  result: {
-                    details: {
-                      file_origin: {
-                        lab: "Nebula Genomics",
-                        lab_source: "filename",
-                        machine: "MGI DNB T7 v2x",
-                        platform: "DNBSEQ",
-                        read_length: 150,
-                        paired: true,
-                      },
-                    },
+              const fqResult = {
+                details: {
+                  file_origin: {
+                    lab: "Nebula Genomics",
+                    lab_source: "filename",
+                    machine: "MGI DNB T7 v2x",
+                    platform: "DNBSEQ",
+                    read_length: 150,
+                    paired: true,
                   },
                 },
+              };
+              saved = [
+                ...saved,
+                { source: fastqR1Path, summary: { id, op, status: "succeeded", finished }, result: fqResult },
+                { source: fastqR2Path, summary: { id, op, status: "succeeded", finished }, result: fqResult },
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
@@ -361,18 +401,51 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(await section.getByRole("link", { name: "View report" }).isVisible(), true);
           assert.equal(started.length, 0);
 
-          // 2. Switch to FASTQ and launch one-click fastq/info.
-          await section.getByLabel("File").selectOption(fastqId);
+          // 2. Unrelated running job progress update causes ZERO extra /v1/jobs?source= requests and ZERO card blink.
+          const lookupsBeforeProgress = sourceLookups.length;
+          jobs = jobs.map((job) =>
+            job.id === runningJobId
+              ? { ...job, progress: { stage: "calling", fraction: 0.72, fraction_scope: "job" } }
+              : job
+          );
+          const jobsRefresh = page.waitForResponse(
+            (candidate) =>
+              new URL(candidate.url()).pathname === "/api/next/jobs" && candidate.request().method() === "GET"
+          );
+          await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+          const refreshed = await jobsRefresh;
+          await refreshed.finished();
+          await page.evaluate(
+            () =>
+              new Promise((resolve) =>
+                globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))
+              )
+          );
+          assert.equal(sourceLookups.length, lookupsBeforeProgress, "Unrelated job progress must not re-fetch source");
+          assert.equal(await section.getByText("BGI (from header)").isVisible(), true);
+
+          // 3. Re-inspect on BAM sends cache: false (zero NAS writes).
+          await waitForPostResponse(page, url, "/v1/ops/info", () =>
+            section.getByRole("button", { name: "Re-inspect" }).click()
+          );
+          assert.deepEqual(started[0].body, { input: bamPath, detailed: false, cache: false });
+
+          // 4. Switch to FASTQ R1 and launch one-click fastq/info; then switch to sibling R2 (not in inputs.paths) and verify R2 renders saved origin!
+          await section.getByLabel("File").selectOption(fastqR1Id);
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
           await waitForPostResponse(page, url, "/v1/ops/fastq/info", () =>
             section.getByRole("button", { name: "Inspect file" }).click()
           );
           await section.getByText("Nebula Genomics (from filename)").waitFor();
           assert.equal(await section.getByText("150 bp · Paired-end").isVisible(), true);
-          assert.equal(started[0].op, "fastq/info");
-          assert.deepEqual(started[0].body, { input: fastqPath });
+          assert.equal(started[1].op, "fastq/info");
+          assert.deepEqual(started[1].body, { input: fastqR1Path });
 
-          // 3. Switch to VCF and launch one-click vcf/info.
+          await section.getByLabel("File").selectOption(fastqR2Id);
+          await section.getByText("Nebula Genomics (from filename)").waitFor();
+          assert.equal(await section.getByRole("button", { name: "Re-inspect" }).isVisible(), true);
+
+          // 5. Switch to VCF and launch one-click vcf/info.
           await section.getByLabel("File").selectOption(vcfId);
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
           await waitForPostResponse(page, url, "/v1/ops/vcf/info", () =>
@@ -380,10 +453,10 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           );
           await section.getByText("DRAGEN 4.2.4").waitFor(); // locator-guard: dynamic — fixture caller
           assert.equal(await section.getByText("Sequencing.com (from filename)").isVisible(), true);
-          assert.equal(started[1].op, "vcf/info");
-          assert.deepEqual(started[1].body, { vcf_input: vcfPath });
+          assert.equal(started[2].op, "vcf/info");
+          assert.deepEqual(started[2].body, { vcf_input: vcfPath });
 
-          // 4. Switch to online_only file: no launch button, safe status message.
+          // 6. Switch to online_only file: no launch button, safe status message.
           await section.getByLabel("File").selectOption(onlineId);
           await section.getByText("Stored online only").waitFor();
           assert.equal(await section.getByRole("button", { name: "Inspect file" }).count(), 0);
@@ -395,71 +468,53 @@ describe("person-file-origin", { concurrency: 2 }, () => {
     }
   );
 
-  test("#2740: File details & origin card is strictly read-only in remote sessions", { timeout: 60_000 }, async () => {
-    const bamInfoJobId = "22222222-2222-4222-8222-222222222222";
-    const jobs = [
-      {
-        id: bamInfoJobId,
-        op: "info",
-        status: "succeeded",
-        created: "2026-12-13T09:00:00Z",
-        finished: "2026-12-13T09:00:01Z",
-        inputs: { paths: [bamPath] },
-      },
-    ];
-    const saved = [
-      {
-        source: bamPath,
-        summary: { id: bamInfoJobId, op: "info", status: "succeeded", finished: "2026-12-13T09:00:01Z" },
-        result: {
-          details: {
-            file_origin: {
-              lab: "Dante Labs",
-              lab_source: "header",
-              machine: "Illumina Novaseq 6000",
+  test(
+    "#2740: Real remote session (no local file path) makes zero /v1/jobs?source= requests and renders read-only host notice",
+    { timeout: 60_000 },
+    async () => {
+      const sourceLookups = [];
+      // Real /api/next/library responses strip `location` / `path` in remote mode.
+      const people = () => [
+        {
+          id: personId,
+          name: "Ada Remote",
+          files: [
+            {
+              id: bamId,
+              name: "ada.cram",
+              kind: "CRAM",
+              size_bytes: 12_000_000_000,
+              status: "ready",
             },
-          },
+          ],
         },
-      },
-    ];
-    const people = () => [
-      {
-        id: personId,
-        name: "Ada Remote",
-        files: [
-          {
-            id: bamId,
-            name: "ada.cram",
-            location: bamPath,
-            kind: "CRAM",
-            size_bytes: 12_000_000_000,
-            status: "ready",
-          },
-        ],
-      },
-    ];
+      ];
 
-    await withOriginPersonPage(
-      {
-        remote: true,
-        people,
-        getJobs: () => jobs,
-        getSaved: () => saved,
-        onStart: () => {
-          throw new Error("Remote session must never launch inspection jobs");
+      await withOriginPersonPage(
+        {
+          remote: true,
+          people,
+          getJobs: () => [],
+          getSaved: () => [],
+          onSourceLookup: (src) => sourceLookups.push(src),
+          onStart: () => {
+            throw new Error("Remote session must never launch inspection jobs");
+          },
         },
-      },
-      async (page, url) => {
-        await page.goto(`${url}/next/people/${slugFor(personId)}`, { waitUntil: "domcontentloaded" });
-        const section = page.locator("#person-file-origin");
-        await section.getByRole("heading", { name: "File details & origin" }).waitFor();
-        await section.getByText("Dante Labs (from header)").waitFor();
-        assert.equal(await section.getByText("Illumina Novaseq 6000").isVisible(), true); // locator-guard: dynamic — fixture sequencer
-        assert.equal(await section.getByRole("button", { name: "Inspect file" }).count(), 0);
-        assert.equal(await section.getByRole("button", { name: "Re-inspect" }).count(), 0);
-        assert.equal(await section.getByRole("link", { name: "Options…" }).count(), 0);
-        assert.equal(await section.getByRole("link", { name: "View report" }).isVisible(), true);
-      }
-    );
-  });
+        async (page, url) => {
+          await page.goto(`${url}/next/people/${slugFor(personId)}`, { waitUntil: "domcontentloaded" });
+          const section = page.locator("#person-file-origin");
+          await section.getByRole("heading", { name: "File details & origin" }).waitFor();
+          await section.getByText("Available on host device").waitFor();
+          await section
+            .getByText("File header inspection is only available on the computer hosting your library.")
+            .waitFor();
+          assert.equal(sourceLookups.length, 0, "Remote session must never issue path-based /v1/jobs?source= requests");
+          assert.equal(await section.getByRole("button", { name: "Inspect file" }).count(), 0);
+          assert.equal(await section.getByRole("button", { name: "Re-inspect" }).count(), 0);
+          assert.equal(await section.getByRole("link", { name: "Options…" }).count(), 0);
+        }
+      );
+    }
+  );
 });

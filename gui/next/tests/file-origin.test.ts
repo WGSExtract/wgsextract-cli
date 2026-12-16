@@ -67,10 +67,11 @@ test("isInspectableFile and canInspectFile enforce remote read-only and online_o
   assert.equal(canInspectFile(makeFile({ path: "relative/sample.bam" }), true, false), false);
 });
 
-test("personCalcParams and findActiveCalcJob support info, fastq/info, and vcf/info", () => {
+test("personCalcParams passes cache: false for read-only info and scopes per-file jobs", () => {
   assert.deepEqual(personCalcParams("info", "/data/ada/sample.cram"), {
     input: "/data/ada/sample.cram",
     detailed: false,
+    cache: false,
   });
   assert.deepEqual(personCalcParams("fastq/info", "/data/ada/sample_R1.fastq.gz"), {
     input: "/data/ada/sample_R1.fastq.gz",
@@ -90,7 +91,7 @@ test("personCalcParams and findActiveCalcJob support info, fastq/info, and vcf/i
   assert.equal(findActiveCalcJob([activeInfo], "info", { filePath: "/data/ada/other.cram" }), undefined);
 });
 
-test("extractFileOrigin parses structured file_origin metadata and legacy receipts", () => {
+test("extractFileOrigin parses structured file_origin metadata and filters legacy non-callers", () => {
   const structured = extractFileOrigin(
     makeSaved({
       id: "job-structured",
@@ -128,6 +129,36 @@ test("extractFileOrigin parses structured file_origin metadata and legacy receip
   assert.equal(structured?.readLength, 149.4);
   assert.equal(structured?.paired, true);
   assert.equal(structured?.insertSize, 311.2);
+
+  // Legacy VCF receipt with only filtering utilities must NOT surface them as variant callers.
+  const utilityOnlyVcf = extractFileOrigin(
+    makeSaved({
+      id: "job-vcf-util",
+      op: "vcf/info",
+      result: {
+        details: {
+          sources: ["bcftools view 1.19", "GATK VariantFiltration"],
+          reference_build: "GRCh38",
+        },
+      },
+    })
+  );
+  assert.equal(utilityOnlyVcf?.caller, undefined);
+  assert.equal(utilityOnlyVcf?.reference, "GRCh38");
+
+  // Legacy VCF receipt skips utilities and picks the actual caller.
+  const mixedVcf = extractFileOrigin(
+    makeSaved({
+      id: "job-vcf-caller",
+      op: "vcf/info",
+      result: {
+        details: {
+          sources: ["bcftools view 1.19", "GATK HaplotypeCaller 4.5.0.0"],
+        },
+      },
+    })
+  );
+  assert.equal(mixedVcf?.caller, "GATK HaplotypeCaller 4.5.0.0");
 
   // Legacy saved coverage receipt without structured file_origin still surfaces verified facts.
   const legacyCoverage = extractFileOrigin(
