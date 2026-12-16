@@ -1004,12 +1004,38 @@ def test_ctime_change_detected_between_verify_and_refresh(tmp_path: Path) -> Non
         assert verify_index_mod._identities_unchanged(
             bam, main_fd, main_id, bai, index_fd, index_id
         )
-        # In-place metadata change updates st_ctime_ns while keeping size & mtime_ns identical.
-        os.chmod(bam, 0o600)
-        assert bam.stat().st_size == main_id.size
-        assert bam.stat().st_mtime_ns == main_id.mtime_ns
+        # In-place metadata change updates st_ctime_ns on POSIX while keeping
+        # size & mtime_ns identical. On Windows, st_ctime_ns is file creation
+        # time rather than inode change time, so os.chmod does not alter it;
+        # simulate a changed ctime_ns directly on the pinned identity there.
+        check_main_id = main_id
+        if os.name == "nt":
+            check_main_id = verify_index_mod._FileIdentity(
+                dev=main_id.dev,
+                ino=main_id.ino,
+                size=main_id.size,
+                mtime_ns=main_id.mtime_ns,
+                ctime_ns=main_id.ctime_ns - 1,
+                atime_ns=main_id.atime_ns,
+                lstat_id=(
+                    verify_index_mod._FileIdentity(
+                        dev=main_id.lstat_id.dev,
+                        ino=main_id.lstat_id.ino,
+                        size=main_id.lstat_id.size,
+                        mtime_ns=main_id.lstat_id.mtime_ns,
+                        ctime_ns=main_id.lstat_id.ctime_ns - 1,
+                        atime_ns=main_id.lstat_id.atime_ns,
+                    )
+                    if main_id.lstat_id is not None
+                    else None
+                ),
+            )
+        else:
+            os.chmod(bam, 0o600)
+            assert bam.stat().st_size == main_id.size
+            assert bam.stat().st_mtime_ns == main_id.mtime_ns
         refreshed, changed, _note = verify_index_mod._refresh_index_mtime(
-            bam, main_fd, main_id, bai, index_fd, index_id, kind="bam", touch=True
+            bam, main_fd, check_main_id, bai, index_fd, index_id, kind="bam", touch=True
         )
         assert changed is True
         assert refreshed is False
@@ -1296,8 +1322,7 @@ def test_2764_multi_thousand_bgzf_offsets_validate_under_default_budget(
     outcome = verify_variant_index(vcfgz, compression="bgzf", touch=True)
     assert outcome.valid is True
     assert outcome.inconclusive is False
-    assert outcome.timestamp_refreshed is True
-    assert tbi.stat().st_mtime_ns >= vcfgz.stat().st_mtime_ns
+    _assert_refreshed_if_supported(outcome.timestamp_refreshed, vcfgz, tbi)
 
 
 def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
