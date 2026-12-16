@@ -421,7 +421,12 @@ class Settings:
     haplogrep_tree: str | None = setting(
         None,
         "Haplogrep 3 tree for mtDNA haplogroups: phylotree-fu-rcrs "
-        "(default), phylotree-rcrs or mitotree-rcrs",
+        "(default), phylotree-rcrs, mitotree-rcrs or a [mt_trees] id",
+    )
+    # Each tree's own fields are checked when the tree is used.
+    mt_trees: Mapping[str, Mapping[str, Any]] | None = setting(
+        None,
+        "Your own mtDNA Haplogrep 3 trees, one [mt_trees.<id>] table each",
     )
     y_tree: str | None = setting(
         None,
@@ -693,7 +698,7 @@ class SettingField:
             "bool": "a TOML boolean (true or false)",
             "str": "a TOML string",
             "paths": "a TOML string or an array of TOML strings",
-            "table": "a TOML table of [y_trees.<id>] tables",
+            "table": f"a TOML table of [{self.name}.<id>] tables",
             "threads": "a positive TOML integer, positive integer string, or 'auto'",
         }[self.kind]
 
@@ -1011,9 +1016,10 @@ def default_config_template() -> str:
             item.check(value)
             lines.append(f"# {item.info.help}")
             lines.append(f"# {item.name} = {_format_toml_value(value)}")
-    # Keep [y_trees.<id>] last so uncommenting top-level settings never falls
-    # inside a TOML table.
+    # Keep [y_trees.<id>] and [mt_trees.<id>] last so uncommenting top-level
+    # settings never falls inside a TOML table.
     y_trees = SETTINGS["y_trees"]
+    mt_trees = SETTINGS["mt_trees"]
     lines.extend(
         [
             "",
@@ -1025,6 +1031,11 @@ def default_config_template() -> str:
             '# tree = "trees/mytree.json"',
             '# positions.hg38 = "trees/mytree_hg38.txt"',
             '# qc = "none"  # or yfull, ftdna, isogg backbone checks',
+            "",
+            "# --- Your own mtDNA Haplogrep 3 trees (keep tables last in this file) ---",
+            f"# {mt_trees.info.help}",
+            "# [mt_trees.mytree]",
+            '# tree = "trees/mytree/tree.yaml"',
             "",
         ]
     )

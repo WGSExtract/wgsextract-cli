@@ -51,8 +51,10 @@ def can_review(op: str, values: dict[str, object]) -> bool:
         from wgsextract_cli.core import haplogrep_trees
 
         tree_ids = _split_trees(values.get("tree"), haplogrep_trees.DEFAULT_TREE)
-        return bool(tree_ids) and all(
-            tid in haplogrep_trees.TREE_IDS for tid in tree_ids
+        return (
+            values.get("tree_file") is None
+            and bool(tree_ids)
+            and all(tid in haplogrep_trees.TREE_IDS for tid in tree_ids)
         )
     if op == "lineage/y":
         from wgsextract_cli.ydna.yleaf_native import trees
@@ -161,9 +163,13 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.core import haplogrep_trees
 
     params = with_config_defaults(params)
+    if params.tree_file is not None:
+        return []
     library = haplogrep_trees.reference_library_for(params.ref)
     files: list[tuple[str, Path]] = []
     for tid in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+        if tid not in haplogrep_trees.MANIFEST["trees"]:
+            continue
         tree = haplogrep_trees.tree_location(tid, library)
         meta = haplogrep_trees.MANIFEST["trees"][tree.id]
         files.append((meta["url"], haplogrep_trees.tree_archive_path(tree)))
@@ -263,9 +269,13 @@ def analysis_transfer_size(
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
+        if params.tree_file is not None:
+            return None
         tree_ids = _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE)
         total = 0
         for tree_id in tree_ids:
+            if tree_id not in haplogrep_trees.MANIFEST["trees"]:
+                continue
             size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
             if type(size) is not int or size <= 0:
                 return None
@@ -326,12 +336,16 @@ def analysis_licences(params: Params) -> list[str]:
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
+        if params.tree_file is not None:
+            return []
         licences: list[str] = []
         for tree_id in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+            if tree_id not in haplogrep_trees.MANIFEST["trees"]:
+                continue
             entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
             licence = entry.get("license")
             licences.append(str(licence) if licence else "licence: see source")
-        return list(dict.fromkeys(licences)) or ["licence: see source"]
+        return list(dict.fromkeys(licences))
     if isinstance(params, LineageYParams):
         return list(
             dict.fromkeys(

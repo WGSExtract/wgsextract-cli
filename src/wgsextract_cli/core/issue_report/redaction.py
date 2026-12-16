@@ -161,7 +161,7 @@ _PUBLIC_HOSTS = frozenset(
     github.com api.github.com raw.githubusercontent.com objects.githubusercontent.com
     release-assets.githubusercontent.com dataverse.harvard.edu zenodo.org
     krishna.gs.washington.edu www.bio8.cs.hku.hk www.openbioinformatics.org
-    strchive.org api.clinpgx.org pharmcat.org ybrowse.org www.yfull.com
+    strchive.org api.clinpgx.org pharmcat.org ybrowse.org www.yfull.com www.theytree.com
     prefix.dev conda.anaconda.org pypi.org files.pythonhosted.org
     """.split()
 )

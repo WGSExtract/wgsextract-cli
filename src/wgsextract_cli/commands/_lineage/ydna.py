@@ -364,10 +364,18 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
 
         from .links import print_tree_links
 
+        primary_tree_id = str(provenance.get("id") or "") or None
         for row in rows:
-            # The terminal SNP, rather than the long-form lineage, identifies
-            # branches in the public trees.
-            print_tree_links(link_target(row.get("Hg"), marker=row.get("Hg_marker")))
+            # The terminal SNP identifies branches in YFull/FTDNA/ISOGG, while
+            # TheYtree resolves canonical clade node names.
+            print_tree_links(
+                link_target(
+                    row.get("Hg"),
+                    marker=row.get("Hg_marker"),
+                    tree_id=primary_tree_id,
+                ),
+                tree_id=primary_tree_id,
+            )
     human_output("-" * 30 + "\n")
 
 

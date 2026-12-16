@@ -70,9 +70,17 @@ class LineageMtParams(DownloadParams):
     tree: str | None = param(
         None,
         help=f"Haplogrep 3 tree or comma-separated trees (default: config haplogrep_tree, "
-        f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Choices: {', '.join(TREE_IDS)}. "
+        f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Built-in: {', '.join(TREE_IDS)}, "
+        "or a config.toml [mt_trees.<id>] tree. "
         "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only).",
         config_key="haplogrep_tree",
+        exclusive="tree",
+    )
+    tree_file: Path | None = param(
+        None,
+        help="A Haplogrep 3 tree.yaml file (or folder containing it) to use instead of --tree.",
+        path="file",
+        exclusive="tree",
     )
     contamination: bool = param(
         False,

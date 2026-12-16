@@ -45,19 +45,34 @@ def normalize_haplogroup(haplogroup: object) -> str:
     return cleaned
 
 
+def _is_theytree_id(tree_id: str | None) -> bool:
+    if not tree_id:
+        return False
+    lowered = tree_id.strip().lower()
+    return lowered == "theytree" or lowered.startswith("theytree-")
+
+
 def link_target(
     haplogroup: object,
     *,
     marker: object = None,
     mitochondrial: bool = False,
+    tree_id: str | None = None,
 ) -> str:
     """Preferred normalized identifier for public tree and frequency links.
 
-    For Y-DNA results, prefer the first valid terminal branch marker (e.g.
-    ``M269`` from ``M269;PF6517;etc.``) over the long-form Yleaf haplogroup
-    name, falling back to ``haplogroup``. Mitochondrial results always use
-    ``haplogroup``.
+    For Y-DNA results on YFull/FTDNA/ISOGG, prefer the first valid terminal
+    branch marker (e.g. ``M269`` from ``M269;PF6517;etc.``) over the long-form
+    Yleaf haplogroup name, falling back to ``haplogroup``. TheYtree Y links
+    resolve canonical clade node names (e.g. ``R-M269``, ``O-M122``, ``O``)
+    rather than bare SNPs, stripping any ``*(x...)`` paragroup suffix.
+    Mitochondrial results always use ``haplogroup``.
     """
+    if not mitochondrial and _is_theytree_id(tree_id):
+        cleaned_hg = normalize_haplogroup(haplogroup)
+        if cleaned_hg:
+            return normalize_haplogroup(cleaned_hg.split("*", 1)[0])
+        return ""
     if not mitochondrial and isinstance(marker, str):
         for part in marker.split(";"):
             cleaned = normalize_haplogroup(part)
@@ -99,6 +114,10 @@ def tree_links_for(
         return []
     value = quote(cleaned, safe="")
     if mitochondrial:
+        if _is_theytree_id(tree_id):
+            # Per-haplogroup MT URL pattern awaits confirmation from TheYtree;
+            # link to the verified MT tree landing page until confirmed.
+            return [("TheYtree mtDNA", "https://www.theytree.com/mttree/")]
         if tree_id == "mitotree-rcrs":
             return [
                 (
@@ -110,6 +129,8 @@ def tree_links_for(
             ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
             ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
         ]
+    if _is_theytree_id(tree_id):
+        return [("TheYtree", f"https://www.theytree.com/tree/{value}")]
     if tree_id == "ftdna":
         return [
             ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),

@@ -522,7 +522,9 @@ def _lineage_tree_links(result: CommandResult) -> str:
                 else hg
             )
             score = str(entry.get("quality" if mitochondrial else "qc_score") or "—")
-            target = link_target(hg, marker=marker, mitochondrial=mitochondrial)
+            target = link_target(
+                hg, marker=marker, mitochondrial=mitochondrial, tree_id=tree_id
+            )
             links = tree_links_for(tree_id, target, mitochondrial=mitochondrial)
             anchors = " · ".join(
                 f'<a data-lineage-link href="{escape(url, quote=True)}" target="_blank" '

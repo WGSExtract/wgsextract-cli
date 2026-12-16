@@ -517,6 +517,12 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
+        if filled_mt.tree_file is not None:
+            try:
+                haplogrep_trees.file_tree(filled_mt.tree_file)
+            except WGSExtractError as error:
+                return [Asset(str(error))]
+            return []
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
         raw_trees = filled_mt.tree or haplogrep_trees.DEFAULT_TREE
         tree_ids = list(
@@ -525,6 +531,9 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         missing_mt: list[Asset] = []
         try:
             for tid in tree_ids:
+                if tid not in haplogrep_trees.MANIFEST["trees"]:
+                    haplogrep_trees.custom_tree_spec(tid)
+                    continue
                 tree = haplogrep_trees.tree_location(tid, library)
                 meta = haplogrep_trees.MANIFEST["trees"][tree.id]
                 if not _cached(tree.path.parent, meta["files"]):

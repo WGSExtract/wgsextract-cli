@@ -1,0 +1,541 @@
+"""Offline synthetic tests for TheYtree Y-DNA & mtDNA converters, custom MT trees, and links."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from scripts.build_theytree_tree import (
+    ROOT_KEY,
+    build_mt_tree,
+    build_y_tree,
+    normalize_mt_mutation,
+)
+from wgsextract_cli.api.lineage import LineageMtParams
+from wgsextract_cli.core import haplogrep_trees
+from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.issue_report.redaction import _PUBLIC_HOSTS
+from wgsextract_cli.core.lineage_links import link_target, tree_links_for
+from wgsextract_cli.core.ref_library.needs import haplogrep_need
+from wgsextract_cli.core.result_card import render_card
+from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.server import analysis_downloads, preflight_analysis_data
+from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree as y_file_tree
+from wgsextract_cli.ydna.yleaf_native.tree import Tree
+
+
+def _synthetic_y_snapshot() -> tuple[list[dict], list[dict]]:
+    nodes = [
+        {"name": "ROOT", "parent_name": ""},
+        {"name": "Denisovans", "parent_name": "ROOT"},
+        {"name": "Neanderthals_And_Modern_Humans", "parent_name": "ROOT"},
+        {"name": "Modern_Humans", "parent_name": "Neanderthals_And_Modern_Humans"},
+        {"name": "A0-T", "parent_name": "Modern_Humans"},
+        {"name": "O", "parent_name": "A0-T"},
+        {"name": "O*", "parent_name": "O"},
+        {"name": "O-M122", "parent_name": "O"},
+        {"name": "O-MF12414", "parent_name": "O-M122", "is_mf": 1},
+        {"name": "O-F15365", "parent_name": "O-MF12414"},
+        {"name": "R-M343", "parent_name": "A0-T"},
+        {"name": "J-L255", "parent_name": "A0-T"},
+    ]
+    mutations = [
+        # Confirmed T2T-only marker on O (C->T transition, excluded from _ancient)
+        {
+            "snpname": "TY289101",
+            "haplogroup": "O",
+            "location": 0,
+            "hg19": 0,
+            "CP0865692": 10,
+            "ref": "C",
+            "alt": "T",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # Confirmed multi-build marker on O-M122 (A->G, kept in _ancient)
+        {
+            "snpname": "M122/TYT194928",
+            "haplogroup": "O-M122",
+            "location": 20,
+            "hg19": 20,
+            "CP0865692": 20,
+            "ref": "A",
+            "alt": "G",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # Confirmed marker on O-F15365 (T->C)
+        {
+            "snpname": "F15365",
+            "haplogroup": "O-F15365",
+            "location": 30,
+            "hg19": 30,
+            "CP0865692": 30,
+            "ref": "T",
+            "alt": "C",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # R-M343 reference-lineage marker (anc=C, der=A; hg38 FASTA is A)
+        {
+            "snpname": "PF6242/M343",
+            "haplogroup": "R-M343",
+            "location": 40,
+            "hg19": 40,
+            "CP0865692": 40,
+            "ref": "C",
+            "alt": "A",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # Inversion-strand marker on O-M122 in T2T (anc=C, der=A; T2T FASTA has complement G)
+        {
+            "snpname": "INV1",
+            "haplogroup": "O-M122",
+            "location": 50,
+            "hg19": 50,
+            "CP0865692": 50,
+            "ref": "C",
+            "alt": "A",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # Conflicting polarity marker on J-L255 (anc=G, der=T; hg38 FASTA has T off-path)
+        {
+            "snpname": "CONFLICT1",
+            "haplogroup": "J-L255",
+            "location": 60,
+            "hg19": 60,
+            "CP0865692": 60,
+            "ref": "G",
+            "alt": "T",
+            "badregion": 0,
+            "under_observation": 0,
+        },
+        # Under-observation marker
+        {
+            "snpname": "OBS1",
+            "haplogroup": "O",
+            "location": 70,
+            "hg19": 70,
+            "CP0865692": 70,
+            "ref": "A",
+            "alt": "C",
+            "badregion": 0,
+            "under_observation": 1,
+        },
+        # Badregion marker
+        {
+            "snpname": "BAD1",
+            "haplogroup": "O",
+            "location": 80,
+            "hg19": 80,
+            "CP0865692": 80,
+            "ref": "A",
+            "alt": "C",
+            "badregion": 1,
+            "under_observation": 0,
+        },
+        # Indel (should always be skipped for Yleaf SNV tables)
+        {
+            "snpname": "INDEL1",
+            "haplogroup": "O",
+            "location": 90,
+            "hg19": 90,
+            "CP0865692": 90,
+            "ref": "AT",
+            "alt": "A",
+            "mutation_type": "DEL",
+        },
+    ]
+    return nodes, mutations
+
+
+def test_2772_build_y_tree_filters_mf_archaic_and_verifies_fasta_polarity(
+    tmp_path: Path,
+) -> None:
+    nodes, mutations = _synthetic_y_snapshot()
+
+    # Synthetic hg38 FASTA (R-M343 derived at 40=A; off-path 20=A, 30=T, 50=C; conflict 60=T)
+    hg38_seq = ["N"] * 100
+    hg38_seq[19] = "A"
+    hg38_seq[29] = "T"
+    hg38_seq[39] = "A"
+    hg38_seq[49] = "C"
+    hg38_seq[59] = "T"
+    hg38_fa = tmp_path / "hg38.fa"
+    hg38_fa.write_text(">chrY\n" + "".join(hg38_seq) + "\n", encoding="utf-8")
+
+    # Synthetic T2T FASTA (J-L255 derived at 60=T; O-M122 pos 50 inverted so base is G=comp(C))
+    t2t_seq = ["N"] * 100
+    t2t_seq[9] = "C"
+    t2t_seq[19] = "A"
+    t2t_seq[29] = "T"
+    t2t_seq[39] = "C"
+    t2t_seq[49] = "G"
+    t2t_seq[59] = "T"
+    t2t_fa = tmp_path / "t2t.fa"
+    t2t_fa.write_text(">CP086569.2\n" + "".join(t2t_seq) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "theytree_y"
+    audit = build_y_tree(
+        nodes,
+        mutations,
+        out_dir,
+        exclude_mf=True,
+        prune_archaic=True,
+        fastas={"hg38": hg38_fa, "t2t": t2t_fa},
+    )
+
+    tree_data = json.loads((out_dir / "tree.json").read_text(encoding="utf-8"))
+    assert ROOT_KEY in tree_data
+    assert "Denisovans" not in tree_data
+    assert "Neanderthals_And_Modern_Humans" not in tree_data
+    assert "O*" not in tree_data
+    assert "O-MF12414" not in tree_data
+    assert "O-F15365" in tree_data["O-M122"]
+    assert audit["dropped_paragroups"] == 1
+
+    # Native Yleaf Tree & custom_trees.file_tree both accept the generated output.
+    parsed = Tree(out_dir / "tree.json")
+    assert parsed.get("O-F15365") is not None
+    loaded = y_file_tree(
+        out_dir / "tree.json", out_dir / "positions" / "t2t.txt", "t2t"
+    )
+    assert loaded.tree_file == (out_dir / "tree.json").resolve()
+
+    # Check hg38 FASTA audit dropped conflict at 60 and kept M343 at 40.
+    hg38_audit = audit["builds"]["hg38"]["fasta_audit"]
+    assert hg38_audit["verified_exact"] == 4
+    assert hg38_audit["polarity_conflict_dropped"] == 1
+
+    # Check T2T FASTA audit complemented inversion at 50 (C->A became G->T).
+    t2t_audit = audit["builds"]["t2t"]["fasta_audit"]
+    assert t2t_audit["inversion_complemented"] == 1
+    t2t_rows = (
+        (out_dir / "positions" / "t2t.txt").read_text(encoding="utf-8").splitlines()
+    )
+    inv_rows = [r for r in t2t_rows if r.startswith("chrY\tINV1\t")]
+    assert inv_rows == ["chrY\tINV1\tO-M122\t50\tG->T\tG\tT"]
+
+    # Ancient table drops C->T (TY289101 at pos 10).
+    ancient_text = (out_dir / "positions" / "t2t_ancient.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "TY289101" not in ancient_text
+    assert "M122" in ancient_text
+
+
+def _synthetic_mt_snapshot() -> dict:
+    return {
+        "version": "2026.01",
+        "coordinate_reference": "mt-MRCA",
+        "rcrs_node": "H2a2a1",
+        "tree": {
+            "name": "mt-MRCA",
+            "mutations": [],
+            "children": [
+                {
+                    "name": "L0",
+                    "mutations": [
+                        {"pos": 152, "ref": "T", "alt": "C", "notation": "T152C"},
+                        "8281-8283d",
+                    ],
+                    "children": [],
+                },
+                {
+                    "name": "H2a2a",
+                    "mutations": [{"pos": 263, "ref": "A", "alt": "G"}],
+                    "children": [
+                        {
+                            "name": "H2a2a1",
+                            "mutations": [{"pos": 750, "ref": "G", "alt": "A"}],
+                            "children": [],
+                        },
+                        {
+                            "name": "B4a",
+                            "mutations": [
+                                {"pos": 400, "ref": "C", "alt": "T"},
+                                "309.1C",
+                                "152C!",
+                            ],
+                            "children": [],
+                        },
+                    ],
+                },
+            ],
+        },
+    }
+
+
+def test_2772_build_mt_tree_reroots_to_rcrs_and_validates_custom_mt_config(
+    tmp_path: Path,
+) -> None:
+    rcrs_fasta = tmp_path / "rcrs.fasta"
+    rcrs_fasta.write_text(">chrM\n" + ("A" * 16569) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "theytree_mt"
+    audit = build_mt_tree(
+        _synthetic_mt_snapshot(),
+        out_dir,
+        tree_id="theytree-rcrs",
+        name="TheYtree MT Tree",
+        rcrs_fasta=rcrs_fasta,
+    )
+
+    assert audit["rerooted_to_rcrs"] is True
+    assert audit["xml_root"] == "H2a2a1"
+
+    xml_root = ET.fromstring((out_dir / "tree.xml").read_text(encoding="utf-8"))
+    top = xml_root.find("haplogroup")
+    assert top is not None and top.attrib["name"] == "H2a2a1"
+    # Root H2a2a1 has 0 polys relative to rCRS.
+    assert [p.text for p in top.findall("./details/poly")] == []
+
+    # Reversed edge H2a2a1 -> H2a2a inverts G750A to 750G.
+    h2a2a = top.find("./haplogroup[@name='H2a2a']")
+    assert h2a2a is not None
+    assert [p.text for p in h2a2a.findall("./details/poly")] == ["750G"]
+
+    # Reversed edge H2a2a -> mt-MRCA inverts A263G to 263A.
+    mrca = h2a2a.find("./haplogroup[@name='mt-MRCA']")
+    assert mrca is not None
+    assert [p.text for p in mrca.findall("./details/poly")] == ["263A"]
+
+    # Off-spine L0 expands deletion range 8281-8283d.
+    l0 = mrca.find("./haplogroup[@name='L0']")
+    assert l0 is not None
+    assert [p.text for p in l0.findall("./details/poly")] == [
+        "152C",
+        "8281d",
+        "8282d",
+        "8283d",
+    ]
+
+    # Weights file exists with 6 tab-separated columns.
+    weight_lines = (out_dir / "weights.txt").read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("750G\t1.0\t") for line in weight_lines)
+
+    # Custom --tree-file loader accepts tree.yaml or directory.
+    loaded_file = haplogrep_trees.file_tree(out_dir / "tree.yaml")
+    loaded_dir = haplogrep_trees.file_tree(out_dir)
+    assert loaded_file == loaded_dir
+    assert loaded_file.spec == "theytree-rcrs@2026.01"
+
+    # [mt_trees.theytree] in config.toml resolves cleanly without network downloads.
+    get_config_path().write_text(
+        'haplogrep_tree = "theytree"\n\n'
+        "[mt_trees.theytree]\n"
+        f"tree = {json.dumps(str(out_dir / 'tree.yaml'))}\n",
+        encoding="utf-8",
+    )
+    reload_settings()
+    assert "theytree" in haplogrep_trees.available_tree_ids()
+    resolved = haplogrep_trees.ensure_tree("theytree")
+    assert resolved.id == "theytree"
+    assert resolved.spec == "theytree-rcrs@2026.01"
+    assert haplogrep_trees.configured_tree_spec() == "theytree-rcrs@2026.01"
+
+    # Preflight, ref-needs, and analysis_downloads treat custom MT trees as local-only.
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    params = LineageMtParams(input=vcf, tree="theytree")
+    assert preflight_analysis_data.missing_analysis_data(params, None) == []
+    assert analysis_downloads.analysis_licences(params) == []
+    assert analysis_downloads.analysis_transfer_size(params, [], {}) is None
+
+    file_params = LineageMtParams(input=vcf, tree_file=out_dir / "tree.yaml")
+    assert preflight_analysis_data.missing_analysis_data(file_params, None) == []
+    assert (
+        haplogrep_need(
+            "lineage mt",
+            type(
+                "Args",
+                (),
+                {"tree": "theytree", "tree_file": None, "ref": None, "download": False},
+            )(),
+        )
+        == []
+    )
+    assert (
+        haplogrep_need(
+            "lineage mt",
+            type(
+                "Args",
+                (),
+                {
+                    "tree": None,
+                    "tree_file": out_dir / "tree.yaml",
+                    "ref": None,
+                    "download": False,
+                },
+            )(),
+        )
+        == []
+    )
+
+
+def test_2772_custom_mt_tree_rejects_builtin_override_and_missing_files(
+    tmp_path: Path,
+) -> None:
+    get_config_path().write_text(
+        '[mt_trees.phylotree-fu-rcrs]\ntree = "x/tree.yaml"\n',
+        encoding="utf-8",
+    )
+    reload_settings()
+    with pytest.raises(WGSExtractError, match="cannot override built-in"):
+        haplogrep_trees.configured_mt_trees()
+
+    bad_yaml = tmp_path / "tree.yaml"
+    bad_yaml.write_text(
+        "id: broken\nversion: 1.0\ntree: missing.xml\nweights: w.txt\nfasta: r.fa\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(WGSExtractError, match="missing tree file"):
+        haplogrep_trees.file_tree(bad_yaml)
+
+
+def test_2772_normalize_mt_mutation_handles_variants() -> None:
+    assert [m.notation for m in normalize_mt_mutation("T152C")] == ["152C"]
+    assert [m.notation for m in normalize_mt_mutation("249d")] == ["249d"]
+    assert [m.notation for m in normalize_mt_mutation("309.1C")] == ["309.1C"]
+    assert [m.notation for m in normalize_mt_mutation("152C!")] == ["152C!"]
+    assert [m.notation for m in normalize_mt_mutation("8281-8283d")] == [
+        "8281d",
+        "8282d",
+        "8283d",
+    ]
+
+
+def test_2772_theytree_outbound_links_and_result_card() -> None:
+    assert link_target("O-M122*(xO-F36)", marker="M122", tree_id="theytree") == "O-M122"
+    assert link_target("O", marker="M175", tree_id="theytree") == "O"
+    assert link_target("R-M269", marker="M269", tree_id="yfull") == "M269"
+
+    assert tree_links_for("theytree", "O-M122") == [
+        ("TheYtree", "https://www.theytree.com/tree/O-M122")
+    ]
+    assert tree_links_for("theytree-rcrs", "B4a", mitochondrial=True) == [
+        ("TheYtree mtDNA", "https://www.theytree.com/mttree/")
+    ]
+    assert "www.theytree.com" in _PUBLIC_HOSTS
+
+    result = CommandResult(command="lineage y", status="ok")
+    result.set_details(
+        {
+            "tree_calls": [
+                {
+                    "id": "theytree",
+                    "name": "TheYtree",
+                    "version": "2026.01",
+                    "haplogroup": "O-M122*(xO-F36)",
+                    "haplogroup_marker": "M122",
+                    "qc_score": "1.0",
+                }
+            ]
+        }
+    )
+    html = render_card(result)
+    assert 'href="https://www.theytree.com/tree/O-M122"' in html
+    assert 'rel="noopener noreferrer"' in html
+
+
+def test_2772_haplogrep3_smoke_classifies_converted_mt_tree(tmp_path: Path) -> None:
+    jar = Path(__file__).resolve().parents[1] / ".pixi/envs/default/bin/haplogrep3.jar"
+    java = Path(__file__).resolve().parents[1] / ".pixi/envs/default/lib/jvm/bin/java"
+    # Also check main repo checkout when running from a worktree under tmp/.
+    if not jar.is_file():
+        main_root = Path(__file__).resolve().parents[3]
+        jar = main_root / ".pixi/envs/default/bin/haplogrep3.jar"
+        java = main_root / ".pixi/envs/default/lib/jvm/bin/java"
+    if not jar.is_file() or not java.is_file():
+        pytest.skip("haplogrep3.jar or bundled java not available")
+
+    mito = ["A"] * 16569
+    mito[262] = "G"  # rCRS at 263
+    mito[749] = "A"  # rCRS at 750
+    mito[399] = "C"  # rCRS at 400
+    rcrs_fa = tmp_path / "rcrs.fasta"
+    rcrs_fa.write_text(">chrM\n" + "".join(mito) + "\n", encoding="utf-8")
+
+    payload = {
+        "version": "2026.01",
+        "coordinate_reference": "mt-MRCA",
+        "rcrs_node": "H2a2a1",
+        "tree": {
+            "name": "mt-MRCA",
+            "mutations": [],
+            "children": [
+                {
+                    "name": "H2a2a",
+                    "mutations": [{"pos": 263, "ref": "A", "alt": "G"}],
+                    "children": [
+                        {
+                            "name": "H2a2a1",
+                            "mutations": [{"pos": 750, "ref": "G", "alt": "A"}],
+                            "children": [],
+                        },
+                        {
+                            "name": "B4a",
+                            "mutations": [{"pos": 400, "ref": "C", "alt": "T"}],
+                            "children": [],
+                        },
+                    ],
+                }
+            ],
+        },
+    }
+    tree_dir = tmp_path / "mt_pack"
+    build_mt_tree(payload, tree_dir, rcrs_fasta=rcrs_fa)
+    (tree_dir / "mtdna.gff").write_text("", encoding="utf-8")
+    (tree_dir / "mtdna.aac.txt").write_text("", encoding="utf-8")
+
+    tree = haplogrep_trees.file_tree(tree_dir / "tree.yaml")
+    work = tmp_path / "run"
+    work.mkdir()
+    haplogrep_trees.write_config(tree, work)
+
+    # Sample carrying 750G + 400T relative to rCRS -> B4a!
+    vcf = work / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chrM\t400\t.\tC\tT\t50\tPASS\t.\tGT\t1\n"
+        "chrM\t750\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
+        encoding="utf-8",
+    )
+    out = work / "out.txt"
+    env = {**os.environ, "PATH": f"{java.parent}:{os.environ.get('PATH', '')}"}
+    proc = subprocess.run(
+        [
+            str(java),
+            "-jar",
+            str(jar),
+            "classify",
+            "--tree",
+            tree.spec,
+            "--in",
+            str(vcf),
+            "--out",
+            str(out),
+        ],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+    rows = out.read_text(encoding="utf-8").splitlines()
+    assert len(rows) >= 2
+    assert "\tB4a\t" in rows[1] or '"B4a"' in rows[1]

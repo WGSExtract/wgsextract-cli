@@ -20,8 +20,9 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
     DEFAULT_TREE,
-    TREE_IDS,
+    available_tree_ids,
     ensure_tree,
+    file_tree,
     reference_library_for,
     write_config,
 )
@@ -182,18 +183,27 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
             "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
         )
-    raw_trees = params.tree or DEFAULT_TREE
-    tree_ids = list(
-        dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-    ) or [DEFAULT_TREE]
-    # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
-    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
-        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
-    for tid in tree_ids:
-        if tid not in TREE_IDS:
-            raise WGSExtractError(
-                f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(TREE_IDS)}."
-            )
+    if params.tree is not None and params.tree_file is not None:
+        raise WGSExtractError("Pass either --tree or --tree-file, not both.")
+    custom_file_tree = (
+        file_tree(params.tree_file) if params.tree_file is not None else None
+    )
+    tree_ids: list[str] = []
+    if custom_file_tree is None:
+        raw_trees = params.tree or DEFAULT_TREE
+        tree_ids = list(
+            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
+        ) or [DEFAULT_TREE]
+        # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
+        if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+            tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+        known_ids = available_tree_ids()
+        for tid in tree_ids:
+            if tid not in known_ids:
+                raise WGSExtractError(
+                    f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(known_ids)}, "
+                    f"or add a [mt_trees.{tid}] table in config.toml."
+                )
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -343,8 +353,11 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        library = reference_library_for(params.ref)
-        resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
+        if custom_file_tree is not None:
+            resolved_trees = [custom_file_tree]
+        else:
+            library = reference_library_for(params.ref)
+            resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
         tree = resolved_trees[0]
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
@@ -730,7 +743,10 @@ def _print_haplogrep_result(
     if tree_links:
         from ._lineage.links import print_tree_links
 
-        print_tree_links(row["Haplogroup"], mitochondrial=True)
+        primary_tree_id = (
+            str(tree["id"]) if isinstance(tree, dict) and tree.get("id") else None
+        )
+        print_tree_links(row["Haplogroup"], mitochondrial=True, tree_id=primary_tree_id)
     human_output("-" * 30 + "\n")
 
 
