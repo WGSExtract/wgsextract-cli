@@ -157,6 +157,35 @@ _CLAIR3_EXE_BASENAMES = frozenset({"clair3", "run_clair3.sh", "clair3.py"})
 _SHELL_OR_PYTHON_WRAPPERS = frozenset({"env", "sh", "bash", "python", "python3"})
 
 
+def _tokenize_command_line(raw: str) -> list[str]:
+    text = raw.strip()
+    if not text:
+        return []
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        return []
+    # Some VCF writers wrap the entire command string in outer quotes, e.g.
+    # `##commandline="bash /opt/run_clair3.sh --bam_fn=a.bam"`. If the whole
+    # value parsed as one space-containing token and was wrapped in matching
+    # quotes, unwrap once while keeping quoted executable paths intact.
+    if (
+        len(tokens) == 1
+        and " " in tokens[0]
+        and len(text) >= 2
+        and text[0] == text[-1]
+        and text[0] in ('"', "'")
+        and _exe_basename(tokens[0]) not in _CLAIR3_EXE_BASENAMES
+    ):
+        try:
+            inner = shlex.split(tokens[0])
+        except ValueError:
+            return tokens
+        if len(inner) > 1:
+            return inner
+    return tokens
+
+
 def is_clair3_header_line(line: str) -> bool:
     """Return True only for explicit Clair3 metadata or a Clair3 command invocation."""
     if _VCF_CLAIR3_VER_RE.match(line) or _VCF_CLAIR3_SRC_RE.match(line):
@@ -164,15 +193,14 @@ def is_clair3_header_line(line: str) -> bool:
     m = _VCF_CLAIR3_CMD_PREFIX_RE.match(line)
     if not m:
         return False
-    raw_cmd = m.group(1).strip().strip('"').strip("'")
-    if not raw_cmd:
+    tokens = _tokenize_command_line(m.group(1))
+    if not tokens:
         return False
-    tokens = raw_cmd.split()
     idx = 0
     # Skip leading env/shell/python wrappers (e.g. `bash /opt/run_clair3.sh ...`,
     # `python3 /opt/clair3.py ...`, `env VAR=1 run_clair3.sh ...`).
     while idx < len(tokens):
-        tok = tokens[idx].strip('"').strip("'")
+        tok = tokens[idx]
         if "=" in tok and idx > 0 and _exe_basename(tokens[0]) == "env":
             idx += 1
             continue

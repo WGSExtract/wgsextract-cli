@@ -338,6 +338,7 @@ def test_vcf_origin_rejects_filtering_and_utility_headers_as_callers() -> None:
             '##GATKCommandLine=<ID=VariantFiltration,Version="4.5.0.0">',
             '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
             "##commandline=bcftools view /data/Clair3/input.vcf",
+            '##commandline="/opt/Clair3 tools/bcftools" view input.vcf',
             "##source=bcftools view 1.19",
         ]
     )
@@ -556,6 +557,7 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
                 "##contig=<ID=chr1,length=248956422>",
                 '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
                 "##commandline=bcftools view /data/Clair3/input.vcf",
+                '##commandline="/opt/Clair3 tools/bcftools" view input.vcf',
                 "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tADA01",
                 "chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1",
             ]
