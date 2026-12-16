@@ -417,8 +417,11 @@ def test_aadr_public_download_follows_dataverse_303_to_s3_and_blocks_unrelated(
     library.mkdir()
     params = params_from_json(find_spec("ref/aadr"), {"ref": str(library)})
     plan = public_download_plan(params, PathGuard([library]))
-    assert "https://github.com" in plan["origins"]
-    assert "https://release-assets.githubusercontent.com" in plan["origins"]
+    origins = set(plan["origins"])
+    assert {
+        "https://github.com",
+        "https://release-assets.githubusercontent.com",
+    } <= origins
 
     s3_url = (
         "https://release-assets.githubusercontent.com/github-production-release-asset/aadr"
