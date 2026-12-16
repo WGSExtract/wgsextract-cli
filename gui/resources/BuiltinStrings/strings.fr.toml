@@ -4675,6 +4675,9 @@
 "next.settings.removeRootHelp" = "Ce won=t supprimer tous les fichiers. L'accès intégré ou l'accès via un autre dossier autorisé n'est pas affecté."  # i18n-source-hash:a94cc513
 "next.settings.removeRootLabel" = "Supprimer l'accès à %{folder}"  # i18n-source-hash:7295e801
 "next.settings.report" = "Rapport de problème"  # i18n-source-hash:e91718c2
+"next.settings.reportAttachImage" = "Joindre une image"  # i18n-source-hash:92c6d901
+"next.settings.reportCaptureScreen" = "Capturer l’écran"  # i18n-source-hash:22eb5d7c
+"next.settings.reportCapturingScreen" = "Capture en cours…"  # i18n-source-hash:d8f2a939
 "next.settings.reportOpenDraftLink" = "Ouvrir le brouillon sur GitHub"  # i18n-source-hash:ca94e12a
 "next.settings.reportOpenExpired" = "Cet aperçu du rapport a expiré avant d’être ouvert. Actualisez le rapport pour créer un nouveau brouillon, ou copiez le texte du rapport et ouvrez GitHub manuellement."  # i18n-source-hash:924dc3c6
 "next.settings.reportOpenFallback" = "Impossible d’ouvrir le brouillon automatiquement. Copiez le texte du rapport et ouvrez manuellement un nouveau ticket GitHub."  # i18n-source-hash:a333e9a7
@@ -4683,7 +4686,23 @@
 "next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
+"next.settings.reportPageIntro" = "Préparez un rapport de diagnostic expurgé et des captures d’écran locales facultatives avant d’ouvrir un ticket GitHub. Rien n’est envoyé automatiquement."  # i18n-source-hash:ce789f18
+"next.settings.reportPasteHint" = "Vous pouvez aussi coller une capture d’écran n’importe où sur cette page (Ctrl+V / Cmd+V). Jusqu’à %{max} images (PNG, JPEG ou WebP, %{maxSize} max par image)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
+"next.settings.reportScreenshotCaptureError" = "Impossible de capturer l’écran. Essayez plutôt de joindre ou de coller une capture d’écran."  # i18n-source-hash:e66fa11f
+"next.settings.reportScreenshotCopied" = "Copiée"  # i18n-source-hash:8e3df45a
+"next.settings.reportScreenshotCopy" = "Copier l’image"  # i18n-source-hash:883f2df0
+"next.settings.reportScreenshotCopyFailed" = "Copie impossible"  # i18n-source-hash:4dfbe460
+"next.settings.reportScreenshotErrorEmpty" = "Ce fichier image est vide."  # i18n-source-hash:a67f146c
+"next.settings.reportScreenshotErrorLimit" = "Vous pouvez joindre jusqu’à %{max} captures d’écran."  # i18n-source-hash:4233aaf0
+"next.settings.reportScreenshotErrorSize" = "Chaque capture d’écran doit faire %{maxSize} ou moins."  # i18n-source-hash:9902e130
+"next.settings.reportScreenshotErrorType" = "Seules les images PNG, JPEG et WebP sont prises en charge."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotPreviewAlt" = "Aperçu de la capture d’écran : %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotRemove" = "Retirer"  # i18n-source-hash:e963907d
+"next.settings.reportScreenshotRemoveLabel" = "Retirer %{name}"  # i18n-source-hash:9009b203
+"next.settings.reportScreenshotSave" = "Enregistrer en PNG"  # i18n-source-hash:14543945
+"next.settings.reportScreenshots" = "Captures d’écran (facultatif)"  # i18n-source-hash:7200d38c
+"next.settings.reportScreenshotsPrivacy" = "Les captures d’écran restent sur cet ordinateur et ne sont jamais envoyées automatiquement. Vérifiez chaque image pour retirer tout nom ou détail personnel, puis collez-les (Ctrl+V / Cmd+V) ou glissez-les dans le formulaire GitHub après avoir ouvert le brouillon."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca
 "next.settings.restartSettings" = "Redémarrer WGS Extract avant d'utiliser ces paramètres pour de nouveaux jobs."  # i18n-source-hash:cdf1b38c
 "next.settings.reviewReferences" = "Examiner les données de référence"  # i18n-source-hash:9ab2db1e

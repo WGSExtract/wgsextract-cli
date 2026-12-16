@@ -569,6 +569,11 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(parseRoute("jobs/550e8400").jobsRoute, true);
   assert.equal(parseRoute("states").statesRoute, true);
   assert.equal(parseRoute("settings/network").settings, true);
+  assert.equal(parseRoute("report-issue").reportIssue, true);
+  assert.equal(parseRoute("report-issue").settings, false);
+  assert.equal(routeHref("report-issue"), "/next/report-issue");
+  assert.equal(routeFromLocation("/next/report-issue"), "report-issue");
+  assert.equal(canonicalizeRoute("report-issue"), undefined);
   assert.equal(parseRoute("viewer").access, "viewer");
   assert.equal(parseRoute("phone").access, null);
   assert.equal(routeHref("/next/settings#report-issue"), "/next/settings#report-issue");

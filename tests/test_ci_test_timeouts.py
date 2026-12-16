@@ -251,13 +251,13 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
         f"    Path({str(teardown_marker)!r}).write_text('cleaned', encoding='utf-8')\n"
         "\n"
         "def test_sum_exceeds_single_deadline(slow_setup) -> None:\n"
-        "    for _ in range(12):\n"
+        "    for _ in range(24):\n"
         "        time.sleep(0.05)\n",
         encoding="utf-8",
     )
-    # Neither setup (0.6s) nor call (0.6s) exceeds 0.9s individually, but their
-    # combined duration (1.2s) exceeds the single shared monotonic deadline.
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.9")
+    # Neither setup (0.6s) nor call (1.2s) exceeds 1.5s individually, but their
+    # combined duration (1.8s) exceeds the single shared monotonic deadline.
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=1.5")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
@@ -453,6 +453,10 @@ def test_2762_blocked_sigint_unblocked_in_teardown_never_leaks_interrupt(
         "import pytest\n"
         "from tests.timeout_guard import TestTimeoutError\n"
         "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
+        "\n"
         "@pytest.fixture\n"
         "def block_sigint():\n"
         "    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})\n"
@@ -478,11 +482,11 @@ def test_2762_blocked_sigint_unblocked_in_teardown_never_leaks_interrupt(
         "    assert True\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.4")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
-    assert "1 failed, 1 passed" in result.stdout, combined
+    assert "1 failed, 2 passed" in result.stdout, combined
     assert teardown_marker.read_text(encoding="utf-8") == "clean"
 
 
@@ -491,6 +495,11 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
     pool_file.write_text(
         "from concurrent.futures import ThreadPoolExecutor\n"
         "import threading\n"
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
         "\n"
         "def test_executor_blocked_in_c_wait() -> None:\n"
         "    stop = threading.Event()\n"
@@ -499,7 +508,7 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
         "        future.result()\n",
         encoding="utf-8",
     )
-    pool_result = _run_pytest_with_conftest(pool_file, "--test-timeout=0.3")
+    pool_result = _run_pytest_with_conftest(pool_file, "--test-timeout=0.5")
     pool_combined = pool_result.stdout + "\n" + pool_result.stderr
     assert pool_result.returncode == 1, pool_combined
     assert "; exiting worker)" in pool_result.stderr, pool_combined
@@ -510,6 +519,11 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
     finally_file = tmp_path / "test_hung_finally_escalation.py"
     finally_file.write_text(
         "import time\n"
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
         "\n"
         "def test_swallows_base_exception_in_finally() -> None:\n"
         "    try:\n"
@@ -523,7 +537,7 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
         "                pass\n",
         encoding="utf-8",
     )
-    escalated_result = _run_pytest_with_conftest(finally_file, "--test-timeout=0.3")
+    escalated_result = _run_pytest_with_conftest(finally_file, "--test-timeout=0.5")
     escalated_combined = escalated_result.stdout + "\n" + escalated_result.stderr
     assert escalated_result.returncode == 1, escalated_combined
     assert "; exiting worker)" in escalated_result.stderr, escalated_combined
@@ -547,6 +561,10 @@ def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
         "import pytest\n"
         "from tests.timeout_guard import active_timeout_count\n"
         "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
+        "\n"
         "class _NoOpDebugger(bdb.Bdb):\n"
         "    def user_line(self, frame) -> None:\n"
         "        pass\n"
@@ -564,15 +582,15 @@ def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
         "    sys.settrace(dbg.trace_dispatch)\n"
         "    try:\n"
         "        assert active_timeout_count() == 0\n"
-        "        time.sleep(0.45)\n"
+        "        time.sleep(0.55)\n"
         "    finally:\n"
         "        sys.settrace(None)\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.4")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 0, combined
-    assert "1 passed" in result.stdout, combined
+    assert "2 passed" in result.stdout, combined
     assert teardown_marker.read_text(encoding="utf-8") == "ok"
 
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { tick } from "svelte";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import {
     bytesPerMiB,
     desktop,
@@ -15,11 +16,11 @@
   import LanguageControl from "./LanguageControl.svelte";
   import LinkNamesControl from "./LinkNamesControl.svelte";
   import Network from "./Network.svelte";
-  import ProblemReport from "./ProblemReport.svelte";
   import RemoteAccess from "./RemoteAccess.svelte";
   import { parityText } from "./parity-text.ts";
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
+  import { text } from "../strings.ts";
   import ToolCheck from "./ToolCheck.svelte";
   import type { UpdateResult } from "./updates.ts";
   import UseTypeControl from "./UseTypeControl.svelte";
@@ -50,7 +51,7 @@
     if (focusNetwork || hashNetwork) {
       void tick().then(() => {
         const section = document.getElementById("network");
-        section?.scrollIntoView({ block: "start" });
+        scrollIntoScrollParent(section, { block: "start" });
         document.getElementById("network-title")?.focus({ preventScroll: true });
       });
     }
@@ -353,8 +354,12 @@
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="settings-rows">
-      <ProblemReport {settings} />
-      <div><a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a></div>
+      <div class="utility-actions">
+        {#if !settings.remote}
+          <a class="ui-button" data-size="small" href="/next/report-issue">{text.reportIssue}</a>
+        {/if}
+        <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
+      </div>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">

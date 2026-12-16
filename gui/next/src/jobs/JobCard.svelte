@@ -3,6 +3,7 @@
   import { tick } from "svelte";
   import Status from "../components/Status.svelte";
   import { desktopLocation } from "../desktop-location.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { formatJobErrorSummary } from "./action-errors.ts";
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
@@ -100,7 +101,7 @@
     logOpen = !logOpen;
     if (logOpen) {
       await tick();
-      logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      scrollIntoScrollParent(logSection, { behavior: "smooth", block: "nearest" });
     }
   }
 </script>

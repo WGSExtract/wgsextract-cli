@@ -9,6 +9,7 @@
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import { activeLocale, formatNumber, message } from "../locale.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
   import { disallowedUse, resolveUseTypeState } from "../use-type.ts";
@@ -92,7 +93,7 @@
     const row = requested && table?.querySelector<HTMLElement>("[data-requested]");
     if (row) {
       row.focus({ preventScroll: true });
-      row.scrollIntoView({ block: "center", inline: "nearest" });
+      scrollIntoScrollParent(row, { block: "center" });
     }
   });
 
