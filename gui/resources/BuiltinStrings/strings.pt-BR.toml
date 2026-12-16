@@ -1378,6 +1378,7 @@
 "next.data.field.prefer-native-gpu" = "Preferir GPU nativa"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "No Windows, o CUDA é usado automaticamente dentro dos limites de memória; desativar força a CPU. Em outros sistemas, ativar pode ignorar os limites de memória."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Arquivos padrão de análise"  # i18n-source-hash:bdb143f1
+"next.data.field.quick" = "Estimativa rápida"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Convenção de fita do fornecedor"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Fita direta grava as chamadas corrigidas. Fita do fornecedor mantém as chamadas na fita reversa quando o fabricante do chip as relatou assim."  # i18n-source-hash:ba2fd436
 "next.data.field.rare-af" = "Limite de frequência rara"  # i18n-source-hash:c35ba1df
@@ -1446,6 +1447,7 @@
 "next.data.field.targets" = "Listar builds de destino"  # i18n-source-hash:70121650
 "next.data.field.tester-sex" = "Sexo da pessoa testada"  # i18n-source-hash:f6fc73e6
 "next.data.field.threads" = "Threads de CPU"  # i18n-source-hash:56bf097a
+"next.data.field.to" = "Formato de destino"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Nome da ferramenta"  # i18n-source-hash:76237a51
 "next.data.field.trait" = "Característica curada"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Arquivo de árvore"  # i18n-source-hash:1c6f23d5
@@ -1581,7 +1583,6 @@
 "next.data.recipe.choose-a-custom-verifybamid2-resource-prefix" = "Escolha um prefixo de recurso VerifyBamID2 personalizado, ou use o modelo de marcador instalado para esta compilação."  # i18n-source-hash:5c821ce6
 "next.data.recipe.choose-a-dorado-model-or-local" = "Escolha um modelo Dorado ou pasta de modelos local para a química da execução."  # i18n-source-hash:f6368b79
 "next.data.recipe.choose-a-file-containing-the-gene" = "Escolha um arquivo contendo os símbolos do gene a incluir."  # i18n-source-hash:eb395b90
-"next.data.recipe.choose-a-format-to-also-save" = "Escolha um formato para também salvar a tabela por cromossomo e resumos de qualidade."  # i18n-source-hash:9ec79a68
 "next.data.recipe.choose-a-format-to-also-save-2" = "Escolha um formato para também salvar as coordenadas de cada marcador e o genótipo como uma tabela."  # i18n-source-hash:64c1f903
 "next.data.recipe.choose-a-gerp-conservation-bigwig-for" = "Escolha uma conservação GERP++ bigWig para esta compilação."  # i18n-source-hash:91cda1c2
 "next.data.recipe.choose-a-local-fasta-file-or" = "Escolha um arquivo FASTA local, ou use a referência FASTA em suas configurações."  # i18n-source-hash:6fb9c4d3
@@ -5171,6 +5172,7 @@
 "next.tools.downloadUncertain" = "Não foi possível confirmar o download. Verifique Trabalhos antes de tentar novamente."  # i18n-source-hash:16426339
 "next.tools.downloadingData" = "Baixando %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Escolha um painel BED."  # i18n-source-hash:0bb82308
+"next.tools.errors.chooseAlignment" = "Escolha um arquivo BAM ou CRAM."  # i18n-source-hash:7d482c4f
 "next.tools.errors.chooseBuild" = "Escolha a construção do alvo."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Escolha um arquivo de microarray."  # i18n-source-hash:54be3bcc
 "next.tools.errors.chooseOption" = "Escolha pelo menos uma opção."  # i18n-source-hash:b8fdad2f

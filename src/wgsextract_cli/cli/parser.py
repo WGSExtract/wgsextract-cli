@@ -822,8 +822,8 @@ def parse_args(
 
     # Parsed again with every default suppressed, the namespace holds only what
     # the user typed, in any spelling argparse accepts. Global options are
-    # accepted at every level (`wgsextract --input X info ...`, `wgsextract info
-    # --input X coverage-sample`), so a subparser's default must not hide a
+    # accepted at every level (`wgsextract --input X info ...`, `wgsextract qc
+    # --input X coverage --quick`), so a subparser's default must not hide a
     # value given above it; occurrences that disagree are a usage error.
     with _defaults_suppressed(parser) as subcommand_dests:
         typed = vars(parser.parse_args(arg_list))

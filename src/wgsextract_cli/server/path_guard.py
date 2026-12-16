@@ -339,7 +339,12 @@ def _coerce(item: ParamField, value: object) -> object:
         if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             raise _type_error(item, "an array of strings")
         return tuple(_expand(item, v) for v in value)
-    if item.spec.path or base is Path or base is str:
+    if (
+        item.spec.path
+        or base is Path
+        or base is str
+        or typing.get_origin(base) is typing.Literal
+    ):
         if not isinstance(value, str):
             raise _type_error(item, "a string")
         if item.spec.path and is_url(value):

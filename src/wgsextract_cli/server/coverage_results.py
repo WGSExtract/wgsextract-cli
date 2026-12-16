@@ -37,10 +37,9 @@ from .transport import (
     LibrarySex,
 )
 
-EXACT = "info/calculate-coverage"
-SAMPLE = "info/coverage-sample"
+COVERAGE = "qc/coverage"
 DETECT_SEX = "sample/detect-sex"
-OPERATIONS = {EXACT, SAMPLE}
+OPERATIONS = {COVERAGE}
 SEX_OPERATIONS = {DETECT_SEX}
 _DIGEST = re.compile(r"wgse-fp1:[0-9a-f]{64}")
 _MAX_BANDS_BYTES = 1 << 20
@@ -468,7 +467,7 @@ def coverage_receipt(
         and params["region"] != details["region"]
     ):
         return None
-    sampled_breadth = job["op"] == SAMPLE
+    sampled_breadth = params.get("quick") is True
     sampled_depth = details.get("depth_method") == DEPTH_SAMPLED
     scoped = bool(region or params.get("by"))
     summary: CoverageSummary = {
@@ -651,7 +650,8 @@ def coverage_outcome(job: Job, resolve: PathResolver) -> CoverageOutcome:
     outcome: CoverageOutcome = {"summary": summary}
     params = job.get("params", {})
     if (
-        job["op"] == EXACT
+        job["op"] == COVERAGE
+        and params.get("quick") is not True
         and (params.get("bins") is True or params.get("with_bins") is True)
         and not params.get("by")
     ):

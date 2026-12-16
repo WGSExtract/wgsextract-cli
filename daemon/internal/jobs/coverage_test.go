@@ -26,7 +26,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -94,7 +94,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	statusRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "query",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -117,7 +117,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	mismatchRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -155,7 +155,7 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 		raw := fmt.Sprintf(`{
 			"schema": "wgsextract.job/1",
 			"id": %q,
-			"op": "info/calculate-coverage",
+			"op": "qc/coverage",
 			"kind": "job",
 			"status": "succeeded",
 			"created": %q,
@@ -264,7 +264,7 @@ func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *te
 		raw := fmt.Sprintf(`{
 			"schema": "wgsextract.job/1",
 			"id": %q,
-			"op": "info/calculate-coverage",
+			"op": "qc/coverage",
 			"kind": "job",
 			"status": "succeeded",
 			"created": "2026-04-12T10:00:00+00:00",

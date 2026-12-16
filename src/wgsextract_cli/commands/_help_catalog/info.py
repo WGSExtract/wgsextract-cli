@@ -11,22 +11,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract info --input sample.cram --detailed",
         "wgsextract info --input sample.cram --format parquet",
     ),
-    "info calculate-coverage": _h(
-        "<input file name>_coverage.tsv, or with --bins <input file name>"
-        "_coverage_bins.tsv (depth bands, or .parquet with --format parquet) "
-        "instead; with --with-bins both .tsv files. With --by, <input>_<bed>_target_coverage.tsv (depth per "
-        "target) and <input>_<bed>_target_summary.txt (on- and off-target "
-        "depth, enrichment and targets below --min-depth). --status writes nothing.",
-        "wgsextract info calculate-coverage --input sample.cram",
-        "wgsextract info calculate-coverage --input sample.cram --bins --format parquet",
-        "wgsextract info calculate-coverage --input sample.bam --by panel.bed --min-depth 20",
-        "wgsextract info calculate-coverage --input sample.cram --status",
-    ),
-    "info coverage-sample": _h(
-        "<input file name>_samplecvg.json; a whole-file run also updates the "
-        "info cache.",
-        "wgsextract info coverage-sample --input sample.cram",
-    ),
     "info chip": _h(
         "Prints the vendor, chip and matching --formats template; --detailed "
         "adds per-chromosome calls, zygosity, reference/variant rates, ploidy "

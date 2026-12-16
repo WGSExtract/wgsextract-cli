@@ -204,7 +204,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   const legacyCoverage = extractFileOrigin(
     makeSaved({
       id: "job-cov",
-      op: "info/calculate-coverage",
+      op: "qc/coverage",
       result: {
         metrics: {
           sequencer: "Illumina Novaseq 6000",
@@ -239,7 +239,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
 test("pickBestOriginResult prefers structured file_origin over older unstructured coverage", () => {
   const legacyCov = makeSaved({
     id: "cov-newer",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     finished: "2026-12-14T10:00:00Z",
     result: { metrics: { sequencer: "Illumina Novaseq 6000" } },
   });

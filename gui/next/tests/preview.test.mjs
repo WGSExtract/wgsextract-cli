@@ -461,7 +461,7 @@ test(
 
       const beforeJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
       initialJobCount = beforeJobs.jobs.length;
-      const submitRes = await fetch(`${firstUrl}/v1/ops/info/coverage-sample`, {
+      const submitRes = await fetch(`${firstUrl}/v1/ops/qc/coverage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ input: "/demo/alex.cram" }),
@@ -628,7 +628,7 @@ test(
       previewUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
       const beforeJobs = await (await fetch(`${previewUrl}/v1/jobs`)).json();
       initialJobCount = beforeJobs.jobs.length;
-      const submitRes = await fetch(`${previewUrl}/v1/ops/info/coverage-sample`, {
+      const submitRes = await fetch(`${previewUrl}/v1/ops/qc/coverage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ input: "/demo/alex.cram" }),

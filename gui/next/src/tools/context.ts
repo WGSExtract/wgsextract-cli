@@ -17,8 +17,7 @@ const alignmentInputs = new Set([
   "reads/align",
   "reads/realign",
   "info",
-  "info/calculate-coverage",
-  "info/coverage-sample",
+  "qc/coverage",
   "lookup/gene",
   "call/all",
   "call/cnv",
@@ -101,7 +100,7 @@ const mixedInputs = new Set([
 export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
-    if (op === "vcf/gvcf-to-vcf") return ["GVCF"];
+    if (op === "vcf/convert") return ["GVCF"];
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];

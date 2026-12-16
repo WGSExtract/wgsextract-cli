@@ -320,9 +320,7 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
                 started: "2026-12-13T10:00:01Z",
                 inputs: { paths: [body.input] },
                 progress:
-                  op === "info/calculate-coverage"
-                    ? { stage: "coverage", fraction: 0.42, fraction_scope: "job" }
-                    : undefined,
+                  op === "qc/coverage" ? { stage: "coverage", fraction: 0.42, fraction_scope: "job" } : undefined,
               },
             ];
             return { status: 202, json: { id } };
@@ -347,8 +345,8 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           assert.equal(new URL(page.url()).pathname, initialPath);
           await coverage.getByText("Calculating… 42%", { exact: true }).waitFor();
           assert.equal(await calcCoverageBtn.isDisabled(), true);
-          const covStart = started.find((entry) => entry.op === "info/calculate-coverage");
-          assert.ok(covStart, "Expected info/calculate-coverage POST");
+          const covStart = started.find((entry) => entry.op === "qc/coverage");
+          assert.ok(covStart, "Expected qc/coverage POST");
           assert.deepEqual(covStart.body, { input: cramPath });
           assert.deepEqual(covStart.origin, { surface: "person", people: ["Gordon Sample"] });
           assert.equal(

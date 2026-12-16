@@ -487,10 +487,11 @@ class TestInfoCoverageSmoke:
         assert rc == 0
         assert "Avg Read Length" in stdout or "Avg Read Length" in stderr
 
-    def test_info_coverage_sample(self):
+    def test_qc_coverage_quick(self):
         args = [
-            "info",
-            "coverage-sample",
+            "qc",
+            "coverage",
+            "--quick",
             "--input",
             self.fake_bam,
             "--outdir",

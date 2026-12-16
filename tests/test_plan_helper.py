@@ -90,8 +90,8 @@ def test_estimate_succeeds_and_fails_closed_for_unallowed_paths(tmp_path: Path) 
     denied_empty = plan_helper.handle_request(
         {
             "action": "estimate",
-            "op": "info/coverage-sample",
-            "params": {"input": str(sample)},
+            "op": "qc/coverage",
+            "params": {"input": str(sample), "quick": True},
             "context": {"allowed": []},
         }
     )
@@ -103,8 +103,8 @@ def test_estimate_succeeds_and_fails_closed_for_unallowed_paths(tmp_path: Path) 
     denied_none = plan_helper.handle_request(
         {
             "action": "estimate",
-            "op": "info/coverage-sample",
-            "params": {"input": str(sample)},
+            "op": "qc/coverage",
+            "params": {"input": str(sample), "quick": True},
             "context": {"allowed": None},
         }
     )
@@ -131,8 +131,8 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     prepared = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/coverage-sample",
-            "params": {"input": str(sample)},
+            "op": "qc/coverage",
+            "params": {"input": str(sample), "quick": True},
             "context": {
                 "allowed": [str(allowed_dir)],
                 "jobs_dir": str(jobs_dir),
@@ -140,7 +140,7 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
         }
     )
     assert prepared["ok"] is True
-    assert prepared["data"]["op"] == "info/coverage-sample"
+    assert prepared["data"]["op"] == "qc/coverage"
     assert prepared["data"]["kind"] == "job"
     assert not (jobs_dir / "owner.guard").exists()
 
@@ -148,8 +148,8 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     denied_empty = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/coverage-sample",
-            "params": {"input": str(sample)},
+            "op": "qc/coverage",
+            "params": {"input": str(sample), "quick": True},
             "context": {"allowed": []},
         }
     )
@@ -161,8 +161,8 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     denied_outside = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/coverage-sample",
-            "params": {"input": str(outside_sample)},
+            "op": "qc/coverage",
+            "params": {"input": str(outside_sample), "quick": True},
             "context": {"allowed": [str(allowed_dir)]},
         }
     )
@@ -174,8 +174,8 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     denied_rel = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/coverage-sample",
-            "params": {"input": "relative.bam"},
+            "op": "qc/coverage",
+            "params": {"input": "relative.bam", "quick": True},
             "context": {"allowed": [str(allowed_dir)]},
         }
     )
@@ -629,7 +629,7 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
     bins_mtime = datetime.fromtimestamp(bins_stat.st_mtime, timezone.utc).isoformat()
     job_doc = {
         "id": "cov-job-1",
-        "op": "info/calculate-coverage",
+        "op": "qc/coverage",
         "status": "succeeded",
         "params": {"input": str(bam), "bins": True},
         "result": {

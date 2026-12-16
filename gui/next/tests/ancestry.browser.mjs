@@ -1435,7 +1435,7 @@ test(
                 jobs: [
                   {
                     id: "job-no-eta",
-                    op: "info/coverage-sample",
+                    op: "qc/coverage",
                     status: "running",
                     created: "2026-01-01T10:00:00Z",
                     started: "2026-01-01T10:00:02Z",

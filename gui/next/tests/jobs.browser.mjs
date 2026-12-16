@@ -824,7 +824,8 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   const coverage = (id, status, path, extra = {}) => ({
     id,
     status,
-    op: "info/coverage-sample",
+    op: "qc/coverage",
+    recipe_selector: "quick",
     created: "2026-12-04",
     inputs: { paths: [path] },
     ...extra,
@@ -2266,7 +2267,7 @@ test(
       },
       ...Array.from({ length: 6 }, (_, i) => ({
         id: `done-${i + 1}`,
-        op: i % 2 === 0 ? "reads/index" : "info/coverage-sample",
+        op: i % 2 === 0 ? "reads/index" : "qc/coverage",
         status: i === 2 ? "cancelled" : "succeeded",
         created: `2026-12-06T0${i}:00:00Z`,
         finished: `2026-12-06T0${i}:10:00Z`,
@@ -2622,7 +2623,8 @@ test(
       },
       {
         id: "user-query",
-        op: "info/coverage-sample",
+        op: "qc/coverage",
+        recipe_selector: "quick",
         kind: "query",
         status: "succeeded",
         created,

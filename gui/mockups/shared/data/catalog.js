@@ -84,7 +84,7 @@
     ["Call small variants", "call/small", "variant", "Align & call", "directions/c/advanced.html"],
     ["Structural variants", "call/sv", "variant", "Align & call", "directions/c/advanced.html"],
     ["Phase variants", "call/phase", "variant", "Align & call", "directions/c/advanced.html"],
-    ["Coverage per chromosome", "info/calculate-coverage", "coverage", "Quality", "directions/c/file.html"],
+    ["Coverage per chromosome", "qc/coverage", "coverage", "Quality", "directions/c/file.html"],
     ["FastQC / fastp read QC", "qc/fastqc", "qc", "Quality", "directions/c/advanced.html"],
     ["Contamination estimate", "qc/contamination", "qc", "Quality", "directions/c/advanced.html"],
     ["Relatedness between samples", "ancestry/relate", "relate", "Quality", "directions/c/advanced.html"],

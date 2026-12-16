@@ -33,7 +33,7 @@ from wgsextract_cli import api
 from wgsextract_cli.api import (
     QcVcfParams,
     VcfCompressParams,
-    VcfGvcfToVcfParams,
+    VcfConvertParams,
     VcfIndexParams,
     VcfInfoParams,
     VcfUnindexParams,
@@ -822,14 +822,16 @@ def _gvcf(tmp_path: Path, ref_alt: str, extra_header: list[str]) -> Path:
     ],
     ids=["gatk", "bcftools"],
 )
-def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_header):
+def test_vcf_convert_to_vcf_keeps_only_the_variant_calls(
+    tmp_path, ref_alt, extra_header
+):
     gvcf = _gvcf(tmp_path, ref_alt, extra_header)
     info = api.vcf.info(VcfInfoParams(vcf_input=gvcf))
     assert info.details is not None and info.details["is_gvcf"] is True
     assert "gVCF: variant calls and reference" in info.text
 
-    result = api.vcf.gvcf_to_vcf(
-        VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o")
+    result = api.vcf.convert(
+        VcfConvertParams(vcf_input=gvcf, to="vcf", outdir=tmp_path / "o")
     )
     out = tmp_path / "o" / "s.vcf.gz"
     assert result.outputs[0].metrics["records"] == 2
@@ -849,11 +851,11 @@ def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_heade
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
-def test_gvcf_to_vcf_refuses_a_vcf_with_no_reference_blocks(tmp_path):
+def test_vcf_convert_refuses_a_vcf_with_no_reference_blocks(tmp_path):
     gvcf = _gvcf(tmp_path, "<*>", [])
-    api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
-    result = api.vcf.gvcf_to_vcf(
-        VcfGvcfToVcfParams(vcf_input=tmp_path / "o" / "s.vcf.gz"), check=False
+    api.vcf.convert(VcfConvertParams(vcf_input=gvcf, to="vcf", outdir=tmp_path / "o"))
+    result = api.vcf.convert(
+        VcfConvertParams(vcf_input=tmp_path / "o" / "s.vcf.gz", to="vcf"), check=False
     )
     assert result.error is not None and "is not a gVCF" in result.error.message
 
@@ -1031,7 +1033,7 @@ def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path, caplog):
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
-def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
+def test_vcf_convert_keeps_the_span_of_symbolic_calls(tmp_path):
     # PR #1740 review: END is a <DEL>'s span, not only a block's.
     header = [
         _GVCF_HEADER[0],
@@ -1044,7 +1046,7 @@ def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
     ]
     plain = _write_vcf(tmp_path / "sv.g.vcf", header, records)
     gvcf = _write_bgzf_vcf(plain, tmp_path / "sv.g.vcf.gz")
-    api.vcf.gvcf_to_vcf(VcfGvcfToVcfParams(vcf_input=gvcf, outdir=tmp_path / "o"))
+    api.vcf.convert(VcfConvertParams(vcf_input=gvcf, to="vcf", outdir=tmp_path / "o"))
     view = _read_vcf_text(tmp_path / "o" / "sv.vcf.gz")
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     assert [(c[1], c[4], c[7]) for c in calls] == [

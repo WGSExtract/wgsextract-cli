@@ -61,7 +61,7 @@ test("jobSubjects preserves person avatar via path, location, and verified Libra
 
   const byPathJob: Job = {
     id: "job-path",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "succeeded",
     created: "2026-12-01T10:00:00Z",
     inputs: { paths: ["/genomes/byron.bam"], sample_selected: false },
@@ -181,7 +181,7 @@ test("groupJobs sorts history chronologically by displayed timestamp (finished ?
 });
 
 test("batch plans, repair plans, groupItems, and search destinations preserve person avatar metadata", () => {
-  const coverage = analyses.find((recipe) => recipe.op === "info/coverage-sample");
+  const coverage = analyses.find((recipe) => recipe.op === "qc/coverage");
   assert.ok(coverage);
   const [byronChoice] = analysisPeople(coverage, [byron]);
   assert.ok(byronChoice);

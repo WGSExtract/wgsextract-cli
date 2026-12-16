@@ -97,7 +97,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 1. Non-nil empty Allowed: []string{} MUST fail closed with 403 path_not_allowed.
 	_, err := ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -107,7 +107,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 2. Input or output outside Allowed -> 403 path_not_allowed.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": filepath.Join(outsideDir, "other.bam"), "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -116,7 +116,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": outsideDir},
 		Outdir:       outsideDir,
@@ -126,14 +126,14 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 3. Relative path or parent traversal -> 400 usage.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": "relative.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
 	assertRequestError(t, err, http.StatusBadRequest, "usage")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": allowedDir + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "outside" + string(os.PathSeparator) + "x.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
@@ -210,7 +210,7 @@ func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.
 	outDir := filepath.Join(allowedDir, "out")
 
 	sub := &PreparedSubmission{
-		Op:              "info/coverage-sample",
+		Op:              "qc/coverage",
 		Kind:            KindJob,
 		Params:          map[string]any{"input": inFile, "outdir": outDir},
 		Outdir:          outDir,

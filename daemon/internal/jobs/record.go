@@ -1190,6 +1190,10 @@ func recipeSelector(op string, params map[string]any) string {
 		if species == "dog" || species == "cat" {
 			return species
 		}
+	case "qc/coverage":
+		if boolParam(params, "quick") {
+			return "quick"
+		}
 	}
 	return ""
 }

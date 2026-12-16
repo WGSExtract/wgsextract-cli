@@ -489,6 +489,8 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         species = params.get("species")
         if isinstance(species, str) and species in ("dog", "cat"):
             return species
+    if op == "qc/coverage" and params.get("quick") is True:
+        return "quick"
     return None
 
 

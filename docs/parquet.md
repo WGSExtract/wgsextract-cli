@@ -12,9 +12,9 @@ same columns, types and provenance in both formats.
 | `methylation pileup` | Every site in modkit's bedMethyl | Not written: `.bedmethyl.gz` is the source | `<stem>.<context>.bedmethyl.parquet`, besides the bedMethyl |
 | `methylation regions` | RefSeq promoters or UCSC CpG islands | `<stem>.<build>.<preset>.methylation.tsv` | `<stem>.<build>.<preset>.methylation.parquet` |
 | `methylation regions --partition-hp` | The same regions, by haplotype | `<stem>.<build>.<preset>.methylation.hp.tsv` | `<stem>.<build>.<preset>.methylation.hp.parquet` |
-| `info` (with `--format`, which implies `--detailed`), `info calculate-coverage`, `info coverage-sample` | Per-chromosome counts and breadth | Written only with `--format` | `<input>_chromosomes.parquet` |
+| `info` (with `--format`, which implies `--detailed`), `qc coverage`, `qc coverage --quick` | Per-chromosome counts and breadth | Written only with `--format` | `<input>_chromosomes.parquet` |
 | The same | QC stats, one row: the manifest's `info` metrics | Written only with `--format` | `<input>_qc.parquet` |
-| `info calculate-coverage --bins` | Depth bands per contig | `<input>_coverage_bins.tsv` | `<input>_coverage_bins.parquet` |
+| `qc coverage --bins` | Depth bands per contig | `<input>_coverage_bins.tsv` | `<input>_coverage_bins.parquet` |
 | `microarray` | Every target's genotype, before liftover and vendor formatting (CHM13 inputs: projected to GRCh37) | Written only with `--format` | `<stem>_genotypes.parquet` |
 
 The vendor microarray files, VCF, BAM/CRAM and bedMethyl files keep their own formats,

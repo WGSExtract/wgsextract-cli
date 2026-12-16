@@ -174,9 +174,7 @@ class PreflightContext:
     variant_verdicts_path: str | None = None
 
 
-_SINGLE_BATCH_ANALYSES = frozenset(
-    {"ancestry/admixture", "info/coverage-sample", "info"}
-)
+_SINGLE_BATCH_ANALYSES = frozenset({"ancestry/admixture", "qc/coverage", "info"})
 
 
 class _EstimateAdapter:
@@ -676,7 +674,8 @@ def _handle_job_coverage(
         params = raw_job.get("params")
         params_map = params if isinstance(params, Mapping) else {}
         if (
-            op_name == coverage_results.EXACT
+            op_name == coverage_results.COVERAGE
+            and params_map.get("quick") is not True
             and (params_map.get("bins") is True or params_map.get("with_bins") is True)
             and not params_map.get("by")
         ):

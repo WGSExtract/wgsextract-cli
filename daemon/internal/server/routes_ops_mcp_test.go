@@ -195,9 +195,9 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "info/coverage-sample",
-				ToolName:      "info_coverage_sample",
-				Command:       "info coverage-sample",
+				Op:            "qc/coverage",
+				ToolName:      "qc_coverage",
+				Command:       "qc coverage",
 				Kind:          jobs.KindQuery,
 				Summary:       "Quick coverage estimate",
 				Certification: "tested",
@@ -238,15 +238,15 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d: %s", route, resp.StatusCode, body)
 		}
-		if !strings.Contains(body, `"info/coverage-sample"`) || !strings.Contains(body, `"call/small"`) {
+		if !strings.Contains(body, `"qc/coverage"`) || !strings.Contains(body, `"call/small"`) {
 			t.Fatalf("GET %s missing ops: %s", route, body)
 		}
 	}
 
-	// 2. GET /v1/ops/info/coverage-sample describes the operation.
-	descResp, descBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/ops/info/coverage-sample", nil, hdrs)
-	if descResp.StatusCode != http.StatusOK || !strings.Contains(descBody, `"command":"info coverage-sample"`) {
-		t.Fatalf("GET /v1/ops/info/coverage-sample = %d: %s", descResp.StatusCode, descBody)
+	// 2. GET /v1/ops/qc/coverage describes the operation.
+	descResp, descBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/ops/qc/coverage", nil, hdrs)
+	if descResp.StatusCode != http.StatusOK || !strings.Contains(descBody, `"command":"qc coverage"`) {
+		t.Fatalf("GET /v1/ops/qc/coverage = %d: %s", descResp.StatusCode, descBody)
 	}
 
 	// 3. POST /v1/estimate enforces offline network=off and forwards caller_checks=1.
@@ -336,10 +336,10 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 	}
 
 	// 6. ?wait=5 returns 200 OK directly once finished.
-	waitResp, waitBody := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/ops/info/coverage-sample?wait=5",
+	waitResp, waitBody := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/ops/qc/coverage?wait=5",
 		map[string]any{"input": inFile}, hdrs)
 	if waitResp.StatusCode != http.StatusOK || !strings.Contains(waitBody, `"status":"succeeded"`) {
-		t.Fatalf("POST /v1/ops/info/coverage-sample?wait=5 = %d: %s", waitResp.StatusCode, waitBody)
+		t.Fatalf("POST /v1/ops/qc/coverage?wait=5 = %d: %s", waitResp.StatusCode, waitBody)
 	}
 }
 
@@ -553,8 +553,8 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "info/coverage-sample",
-				ToolName:      "info_coverage_sample",
+				Op:            "qc/coverage",
+				ToolName:      "qc_coverage",
 				Kind:          jobs.KindQuery,
 				Summary:       "Quick coverage",
 				Certification: "tested",
@@ -686,8 +686,8 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	}{
 		{http.MethodPost, "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`},
 		{http.MethodGet, "/v1/operations", ""},
-		{http.MethodPost, "/v1/estimate", `{"op":"info/coverage-sample","params":{}}`},
-		{http.MethodPost, "/v1/ops/info/coverage-sample", `{}`},
+		{http.MethodPost, "/v1/estimate", `{"op":"qc/coverage","params":{}}`},
+		{http.MethodPost, "/v1/ops/qc/coverage", `{}`},
 	} {
 		req := auth.WithRemoteListener(httptest.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), strings.NewReader(tc.body)))
 		req.RemoteAddr = "192.0.2.10:55555"
@@ -736,11 +736,11 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	}
 
 	listResp, listBody := doMCP(sid, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	if listResp.StatusCode != http.StatusOK || !strings.Contains(listBody, `"info_coverage_sample"`) {
+	if listResp.StatusCode != http.StatusOK || !strings.Contains(listBody, `"qc_coverage"`) {
 		t.Fatalf("tools/list failed: %d %s", listResp.StatusCode, listBody)
 	}
 
-	callResp, callBody := doMCP(sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q}}}`, inFile))
+	callResp, callBody := doMCP(sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q}}}`, inFile))
 	if callResp.StatusCode != http.StatusOK || !strings.Contains(callBody, `"isError":false`) || !strings.Contains(callBody, `"reads":42`) {
 		t.Fatalf("tools/call failed: %d %s", callResp.StatusCode, callBody)
 	}

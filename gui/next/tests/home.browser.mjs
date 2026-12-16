@@ -86,7 +86,7 @@ test(
     };
     const job = {
       id: "mobile-running",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       status: "running",
       created: "2026-12-05T15:00:00Z",
       started: "2026-12-05T15:02:00Z",
@@ -102,7 +102,7 @@ test(
       [`people/${slugFor(personId)}`, "Ada Lovelace"],
       ["add", "Add files"],
       ["jobs", "Jobs"],
-      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+      [`jobs/${coverageJob.id}`, /^Detailed Coverage/],
       ["tasks", "Tasks"],
       [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
       [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
@@ -178,7 +178,7 @@ test(
             await assertTapTarget(close);
             assert.equal(await menu.getAttribute("aria-expanded"), "true");
             await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-            await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+            await drawer.getByRole("link", { name: /^Detailed Coverage/ }).waitFor();
             assert.equal(await close.evaluate((element) => element === document.activeElement), true);
             await page.keyboard.press("Shift+Tab");
             assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
@@ -263,7 +263,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const file = (id, kind, index = "present", sex) => ({
       id,
       name: `${id}.${kind.toLowerCase()}`,
@@ -544,7 +544,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const jobs = [];
     const thirdCheck = Promise.withResolvers();
     const finishCheck = Promise.withResolvers();
@@ -1732,10 +1732,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/info/calculate-coverage", (route) =>
+    await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
-          op: "info/calculate-coverage",
+          op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
             required: ["input"],
@@ -2857,7 +2857,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   };
   await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
   const ops = [
-    { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
+    { op: "qc/coverage", kind: "query", summary: "Coverage" },
     { op: "reads/align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
     { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
@@ -4344,7 +4344,7 @@ test(
             },
             {
               id: "job-ada-cov",
-              op: "info/coverage-sample",
+              op: "qc/coverage",
               status: "running",
               created: "2026-12-06T09:02:00Z",
               started: "2026-12-06T09:02:10Z",

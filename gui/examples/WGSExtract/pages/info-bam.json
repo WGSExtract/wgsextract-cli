@@ -185,8 +185,8 @@
         "path": "scripts/run-wgsextract.sh",
         "arguments": [
           "--json",
-          "info",
-          "calculate-coverage",
+          "qc",
+          "coverage",
           "--status"
         ],
         "optionalArguments": [
@@ -214,8 +214,9 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "coverage-sample",
+              "qc",
+              "coverage",
+              "--quick",
               "--input",
               "{{bam_path}}"
             ],
@@ -247,8 +248,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "calculate-coverage",
+              "qc",
+              "coverage",
               "--with-bins",
               "--input",
               "{{bam_path}}"
@@ -265,7 +266,7 @@
             ]
           },
           "serverOperation": {
-            "operation": "info/calculate-coverage",
+            "operation": "qc/coverage",
             "parameters": {
               "input": "{{bam_path}}",
               "with_bins": true,
@@ -289,8 +290,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "calculate-coverage",
+              "qc",
+              "coverage",
               "--with-bins",
               "--input",
               "{{bam_path}}"
@@ -307,7 +308,7 @@
             ]
           },
           "serverOperation": {
-            "operation": "info/calculate-coverage",
+            "operation": "qc/coverage",
             "parameters": {
               "input": "{{bam_path}}",
               "with_bins": true,
@@ -331,8 +332,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "calculate-coverage",
+              "qc",
+              "coverage",
               "--wes",
               "--input",
               "{{bam_path}}"
@@ -367,8 +368,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "calculate-coverage",
+              "qc",
+              "coverage",
               "--input",
               "{{bam_path}}",
               "--by",

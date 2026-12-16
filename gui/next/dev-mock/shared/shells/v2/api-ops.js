@@ -12,7 +12,7 @@
   var OPS = {
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
     info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
-    "info/calculate-coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
+    "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
     "tools/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
@@ -84,7 +84,6 @@
     "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
     "sign/verify": ["job", "Verify checksums", 5, "Verify file hashes and signature trust"],
-    "info/coverage-sample": ["job", "Sample coverage", 2, "Estimate coverage from sampled windows"],
     "info/chip": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
     "workflow/run": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
     "workflow/batch": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],

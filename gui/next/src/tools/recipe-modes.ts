@@ -108,6 +108,9 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(caller === "freebayes" ? ["reference_evidence"] : []),
     ];
   }
+  if (op === "qc/coverage") {
+    return drafts.quick === true ? ["bins", "with_bins", "by", "wes", "min_depth", "status"] : [];
+  }
   if (op === "qc/vcf") {
     return [
       ...(drafts.engine === "variantqc" ? [] : ["extra_vcf", "ref", "memory"]),

@@ -22,7 +22,7 @@ from tests.server_helpers import Client, _serve, ensure_wgsextractd_binary
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import call as call_api
-from wgsextract_cli.api import info, mygenomes, reads
+from wgsextract_cli.api import mygenomes, qc, reads
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
@@ -947,14 +947,17 @@ def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, opera
     sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
         if operation == "sampled":
-            results = info.coverage_sample(
-                info.CoverageSampleParams(
-                    input=Path(sample.bam), outdir=tmp_path / "coverage", region="chr1"
+            results = qc.coverage(
+                qc.QcCoverageParams(
+                    input=Path(sample.bam),
+                    outdir=tmp_path / "coverage",
+                    region="chr1",
+                    quick=True,
                 )
             )
         else:
-            results = info.calculate_coverage(
-                info.CalculateCoverageParams(
+            results = qc.coverage(
+                qc.QcCoverageParams(
                     input=Path(sample.bam),
                     outdir=tmp_path / "coverage",
                     region="chr1:700-1800" if operation == "regional" else None,
@@ -1144,7 +1147,7 @@ patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_rela
 
             status, job = client.request(
                 "POST",
-                "/ops/info/calculate-coverage?wait=30",
+                "/ops/qc/coverage?wait=30",
                 {"input": reads, "outdir": str(out), "region": "chr1:700-1800"},
                 **auth,
             )

@@ -35,7 +35,7 @@ export interface CoverageOutcome {
 }
 
 export function isCoverageOp(op: string) {
-  return op === "info/calculate-coverage" || op === "info/coverage-sample";
+  return op === "qc/coverage";
 }
 
 export function validDepth(depth: number | null | undefined): depth is number {

@@ -39,7 +39,7 @@
   const optionsHref = $derived(toolFileHref("coverage", person, [file]));
   const canLaunch = $derived(Boolean(calc && canCalculateCoverage(file, installed, remote())));
   const scopeKey = $derived(`${person.id}:${file.id}`);
-  const calcState = $derived(calc ? calc.stateFor("info/calculate-coverage", scopeKey, file.path) : undefined);
+  const calcState = $derived(calc ? calc.stateFor("qc/coverage", scopeKey, file.path) : undefined);
   const status = $derived(
     coverage
       ? message(coverage.sampled ? "next.coverage.sampled" : "next.coverage.measured")
@@ -56,10 +56,10 @@
     const launchPersonId = person.id;
     const launchPersonName = person.name;
     return {
-      onStarted: (id: string) => calc?.trackSubmitted("info/calculate-coverage", boundScopeKey, id, boundSource),
+      onStarted: (id: string) => calc?.trackSubmitted("qc/coverage", boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
         if (!boundSource) return;
-        void calc?.launch("info/calculate-coverage", boundScopeKey, boundSource, {
+        void calc?.launch("qc/coverage", boundScopeKey, boundSource, {
           onlineOnly,
           expectedPersonId: launchPersonId,
           origin: { surface: "person", people: [launchPersonName] },
@@ -95,7 +95,7 @@
           data-size="small"
           data-kind={coverage ? undefined : "primary"}
           disabled={calcState?.busy}
-          onclick={() => file.path && void calc?.launch("info/calculate-coverage", scopeKey, file.path)}
+          onclick={() => file.path && void calc?.launch("qc/coverage", scopeKey, file.path)}
         >
           {calcState?.starting
             ? message("next.ui.guided.guidedRun.starting")
@@ -119,9 +119,9 @@
     </div>
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
       {@const handlers = boundCoverageCallbacks(scopeKey, file.path)}
-      {#key `${person.id}:info/calculate-coverage:${file.id}:${file.path ?? ""}`}
+      {#key `${person.id}:qc/coverage:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
-          op="info/calculate-coverage"
+          op="qc/coverage"
           starting={calcState.starting}
           job={calcState.job}
           jobId={calcState.jobId}

@@ -149,8 +149,8 @@ everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 | --- | --- | --- | --- |
 | First-run setup | `tools/check`, `ref/library-list`, `example-genome/list` | `ref/library` (install), `example-genome/download` | Workspace choice writes config; `ref bootstrap` is CLI-only by design |
 | My genomes (home) | `sample/show` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
-| Add files | `info` (query, cached `.wgse_info.json`), `bam/identify` | `info/calculate-coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
-| File detail | `info`, `sample/show`, `GET /v1/manifest`, `GET /v1/report` | `info/calculate-coverage`, `report` | Coverage chart from `info` (detailed) |
+| Add files | `info` (query, cached `.wgse_info.json`), `bam/identify` | `qc/coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
+| File detail | `info`, `sample/show`, `GET /v1/manifest`, `GET /v1/report` | `qc/coverage`, `report` | Coverage chart from `info` (detailed) |
 | DNA-test files | `ref/status` | `microarray` (`formats` from the destination picker), `ref/microarray-targets` if missing | Destination → format keys: GEDmatch `all`, MyHeritage `myheritage_v2`, FTDNA `ftdna_v3`, … |
 | Ancestry & lineage | manifests of earlier runs | `lineage/y`, `lineage/mt`, `lineage/y-str`, `ancestry/admixture` (PR #683), `ancestry/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
 | Convert | `ref/status` | `bam/to-cram`, `bam/to-bam`, `bam/unalign`, `bam/to-ubam`, `call/all` | |

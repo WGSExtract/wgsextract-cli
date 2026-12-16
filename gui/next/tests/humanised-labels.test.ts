@@ -83,6 +83,9 @@ const RETIRED_OPS = new Set([
   "benchmark",
   "fastq/merge",
   "pet-align",
+  "info/calculate-coverage",
+  "info/coverage-sample",
+  "vcf/gvcf-to-vcf",
 ]);
 
 function loadApiSpec(): MockSchema {
@@ -155,6 +158,8 @@ test("#2282: every API op, catalog op and opLabels entry has a humanised label i
 
   setLocale("en");
   assert.equal(jobTitle({ op: "call/small" }), "Variant calling");
+  assert.equal(jobTitle({ op: "qc/coverage" }), "Detailed Coverage");
+  assert.equal(jobTitle({ op: "qc/coverage", recipe_selector: "quick" }), "Quick coverage estimate");
 });
 
 test("#2282: every API schema field has a humanised label in all locales", (t) => {

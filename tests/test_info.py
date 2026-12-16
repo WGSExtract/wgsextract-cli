@@ -593,7 +593,7 @@ def test_region_coverage_does_not_poison_whole_genome_cache(info_env, monkeypatc
         return {"1": "42 %"}
 
     monkeypatch.setattr(coverage, "run_full_coverage", fake_full_coverage)
-    region_out = _run_info(sample, "info", "calculate-coverage", "-r", "1:1-1000")
+    region_out = _run_info(sample, "qc", "coverage", "-r", "1:1-1000")
     assert "42 %" in region_out
     assert seen == [("sample.bam_1_1_1000_coverage.tsv", None)]
     assert not (sample.parent / "manifests" / f"{sample.name}.wgse_info.json").exists()
@@ -740,7 +740,7 @@ def test_full_coverage_accepts_fresh_legacy_bincvg(tmp_path, monkeypatch):
         render, "run_command", lambda *a, **k: pytest.fail("should reuse legacy")
     )
 
-    collected = CommandResult(command="info calculate-coverage")
+    collected = CommandResult(command="qc coverage")
     with collecting(collected):
         result = render.run_full_coverage(
             str(sample),
@@ -989,8 +989,8 @@ def _half_n_genome_with_bins_template(tmp_path_factory: pytest.TempPathFactory) 
             shutil.copy2(base / name, root / name)
         _run_info(
             root / "s.bam",
-            "info",
-            "calculate-coverage",
+            "qc",
+            "coverage",
             "--with-bins",
             "--ref",
             str(root / "ref.fa"),
@@ -1044,19 +1044,19 @@ def test_breadth_leaves_reference_ns_out_of_the_length(tmp_path, tmp_path_factor
     """Breadth divided by the whole model length, Ns included, so a fully read
     contig with gaps reported well under 100 %."""
     bam, ref = _half_n_genome(tmp_path, tmp_path_factory)
-    _run_info(bam, "info", "calculate-coverage", "--ref", str(ref), "--format", "tsv")
+    _run_info(bam, "qc", "coverage", "--ref", str(ref), "--format", "tsv")
     assert _table_breadth(tmp_path / "s.bam_chromosomes.tsv") == {
         "chr1": "100",
         "chr2": "50",
         "Total": "93",  # 5,400 read of the 5,800 non-N bases
     }
 
-    sampled = _run_info(bam, "info", "coverage-sample", "--ref", str(ref), "-r", "chr1")
+    sampled = _run_info(
+        bam, "qc", "coverage", "--quick", "--ref", str(ref), "-r", "chr1"
+    )
     assert "~100 %" in sampled
     # A partial span's share of the Ns is unknown, so it is a plain fraction.
-    part = _run_info(
-        bam, "info", "calculate-coverage", "--ref", str(ref), "-r", "chr1:1-6000"
-    )
+    part = _run_info(bam, "qc", "coverage", "--ref", str(ref), "-r", "chr1:1-6000")
     assert "83 %" in part
 
 
@@ -1066,9 +1066,7 @@ def test_detailed_coverage_bins_leave_ns_out_and_feed_detailed_info(
     """Detailed Coverage (--with-bins) shows the v4 bin table, N column and
     N-free percentages; Detailed Info then shows the breadth it measured."""
     bam, ref = _half_n_genome(tmp_path, tmp_path_factory)
-    shown = _run_info(
-        bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
-    )
+    shown = _run_info(bam, "qc", "coverage", "--with-bins", "--ref", str(ref))
     assert shown.startswith("Bin Coverage by Sequence Name")
     total = next(line for line in shown.splitlines() if line.startswith("Total"))
     assert total.split()[-2:] == ["93.10", "%"]  # 5,400 of 5,800 non-N bases
@@ -1108,8 +1106,8 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
         _run_info(
             bam,
             "--json",
-            "info",
-            "calculate-coverage",
+            "qc",
+            "coverage",
             "--with-bins",
             "--ref",
             str(ref),
@@ -1119,16 +1117,12 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
     assert _table_breadth_from_cache(tmp_path)["chr1"] == "50 %"
 
     ncnt.write_text(counts, encoding="utf-8")
-    status = json.loads(
-        _run_info(bam, "--json", "info", "calculate-coverage", "--status")
-    )
+    status = json.loads(_run_info(bam, "--json", "qc", "coverage", "--status"))
     assert status["details"]["current"] is True
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
-    shown = _run_info(
-        bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
-    )
+    shown = _run_info(bam, "qc", "coverage", "--with-bins", "--ref", str(ref))
     assert _bins_total(shown) == "93.10"
     report = tmp_path / "s.bam_coverage_bins.tsv"
     rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
@@ -1158,9 +1152,7 @@ def test_bins_report_from_before_n_column_is_reused_with_ns(
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
-    rerun = _run_info(
-        bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
-    )
+    rerun = _run_info(bam, "qc", "coverage", "--with-bins", "--ref", str(ref))
     assert _bins_total(rerun) == "93.10"
     assert "Model N Len" in report.read_text(encoding="utf-8")
 
@@ -1182,9 +1174,7 @@ def test_bins_report_from_1203_is_not_double_n_subtracted(
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
-    shown = _run_info(
-        bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
-    )
+    shown = _run_info(bam, "qc", "coverage", "--with-bins", "--ref", str(ref))
     assert _bins_total(shown) == "93.10"
     rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
     assert next(csv.DictReader(rows, delimiter="\t"))["Depth 0 bases"] == "5000"
@@ -1197,10 +1187,10 @@ def test_partial_region_needs_no_n_counts_and_csv_is_one_table(
     ask for N counts; with --csv and --with-bins only the bins CSV prints."""
     bam, ref = _half_n_genome(tmp_path, tmp_path_factory)
     (tmp_path / "ref_ncnt.csv").unlink()
-    args = ("calculate-coverage", "-r", "chr1:1-6000", "--ref", str(ref))
-    manifest = json.loads(_run_info(bam, "--json", "info", *args))
+    args = ("qc", "coverage", "-r", "chr1:1-6000", "--ref", str(ref))
+    manifest = json.loads(_run_info(bam, "--json", *args))
     assert "n_counts_unavailable" not in {w["code"] for w in manifest["warnings"]}
-    out = _run_info(bam, "info", "--csv", *args, "--with-bins")
+    out = _run_info(bam, *args, "--csv", "--with-bins")
     rows = list(csv.reader(out.splitlines()))
     assert [r[0] for r in rows] == ["Seq Name", "chr1"]
     bins = tmp_path / "s.bam_chr1_1_6000_coverage_bins.tsv"
@@ -1219,7 +1209,5 @@ def test_truncated_bins_report_is_rescanned(tmp_path, tmp_path_factory):
         + "\n",
         encoding="utf-8",
     )
-    shown = _run_info(
-        bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
-    )
+    shown = _run_info(bam, "qc", "coverage", "--with-bins", "--ref", str(ref))
     assert _bins_total(shown) == "93.10"

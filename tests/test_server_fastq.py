@@ -75,7 +75,7 @@ def _busy_fastq_daemon(
             else:
                 os.environ["PATH"] = prev_path
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(busy_work)}
-        status, first = client.request("POST", "/ops/info/calculate-coverage", busy)
+        status, first = client.request("POST", "/ops/qc/coverage", busy)
         assert status == 202 and first["status"] == "running", first
         first_id = str(first["id"])
         yield client, cases_root, busy_work, first_id

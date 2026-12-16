@@ -669,37 +669,34 @@ var nativeGuidedReportOps = map[string]struct{}{
 }
 
 var nativeGuidedCoverageOps = map[string]struct{}{
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"qc/coverage": {},
 }
 
 var nativeGuidedInspectionOps = map[string]struct{}{
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"info":        {},
+	"fastq/info":  {},
+	"vcf/info":    {},
+	"qc/coverage": {},
 }
 
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture":      {},
-	"extract/hirisplex-s":     {},
-	"lineage/y":               {},
-	"lineage/mt":              {},
-	"bam/to-cram":             {},
-	"bam/to-bam":              {},
-	"reads/sort":              {},
-	"bam/unalign":             {},
-	"bam/to-ubam":             {},
-	"reads/subset":            {},
-	"reads/extract":           {},
-	"consensus/dfasta":        {},
-	"info/chip":               {},
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"ancestry/admixture":  {},
+	"extract/hirisplex-s": {},
+	"lineage/y":           {},
+	"lineage/mt":          {},
+	"bam/to-cram":         {},
+	"bam/to-bam":          {},
+	"reads/sort":          {},
+	"bam/unalign":         {},
+	"bam/to-ubam":         {},
+	"reads/subset":        {},
+	"reads/extract":       {},
+	"consensus/dfasta":    {},
+	"info/chip":           {},
+	"info":                {},
+	"fastq/info":          {},
+	"vcf/info":            {},
+	"qc/coverage":         {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {

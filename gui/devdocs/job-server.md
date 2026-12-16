@@ -24,7 +24,7 @@ A bundle can declare such a server in `manifest.json`. Its actions can then run 
   "title": "Coverage",
   "command": { "executable": "{{bundleRoot}}/scripts/run-tool.sh", "arguments": ["coverage", "--input", "{{bam_path}}"] },
   "serverOperation": {
-    "operation": "info/calculate-coverage",
+    "operation": "qc/coverage",
     "parameters": { "input": "{{bam_path}}", "bins": true, "outdir": "{{out_dir}}" }
   }
 }

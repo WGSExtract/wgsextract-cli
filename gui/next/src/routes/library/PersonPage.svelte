@@ -190,7 +190,7 @@
     jobs: () => store,
     onSubmitted: (id) => onSubmitted?.(id),
     onSucceeded: (op) => {
-      if (op === "info/calculate-coverage") refreshLibrary?.();
+      if (op === "qc/coverage") refreshLibrary?.();
       else history.retry();
     },
   });

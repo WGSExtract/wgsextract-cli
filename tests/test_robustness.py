@@ -43,8 +43,8 @@ TIMEOUT = 60
 BARE_COMMANDS = [
     ["info"],
     ["info", "--detailed"],
-    ["info", "calculate-coverage"],
-    ["info", "coverage-sample"],
+    ["qc", "coverage"],
+    ["qc", "coverage", "--quick"],
     ["info", "chip"],
     ["reads", "sort"],
     ["reads", "index"],
@@ -80,8 +80,8 @@ BARE_COMMANDS = [
 DIRECTORY_INPUTS = [
     ["--input", "{dir}", "info"],
     ["--input", "{dir}", "info", "--detailed"],
-    ["--input", "{dir}", "info", "calculate-coverage"],
-    ["--input", "{dir}", "info", "coverage-sample"],
+    ["--input", "{dir}", "qc", "coverage"],
+    ["--input", "{dir}", "qc", "coverage", "--quick"],
     ["--input", "{dir}", "info", "chip"],
     ["--input", "{dir}", "reads", "sort"],
     ["--input", "{dir}", "reads", "index"],

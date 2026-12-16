@@ -90,7 +90,7 @@ def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
     _indexed_bam(bam, [("1", 1000)], 0)
     with _serve(tmp_path, [tmp_path]) as client:
         for op, requires_fasta in (
-            ("info/coverage-sample", False),
+            ("qc/coverage", False),
             ("lineage/y", False),
             ("lineage/mt", True),
             ("ancestry/admixture", True),

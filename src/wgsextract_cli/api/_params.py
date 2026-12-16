@@ -664,6 +664,8 @@ def type_name(tp: Any) -> str:
         return "None"
     if typing.get_origin(tp) is tuple:
         return "tuple[" + ", ".join(type_name(a) for a in typing.get_args(tp)) + "]"
+    if typing.get_origin(tp) is typing.Literal:
+        return "Literal[" + ", ".join(repr(a) for a in typing.get_args(tp)) + "]"
     if tp is Ellipsis:
         return "..."
     return str(getattr(tp, "__name__", tp))

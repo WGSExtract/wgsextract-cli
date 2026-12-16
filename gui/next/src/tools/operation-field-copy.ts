@@ -126,10 +126,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["call/small"], ["next.data.field.mimalloc-bcftools", "next.data.field.mimalloc-bcftools-help"]),
   },
   min_depth: {
-    "info/calculate-coverage": [
-      "next.data.field.low-coverage-threshold",
-      "next.data.field.low-coverage-threshold-help",
-    ],
+    "qc/coverage": ["next.data.field.low-coverage-threshold", "next.data.field.low-coverage-threshold-help"],
     "lookup/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
@@ -275,7 +272,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "annotate/gerp",
         "annotate/gnomad",
         "annotate/gtex",
-        "vcf/gvcf-to-vcf",
+        "vcf/convert",
         "vcf/index",
         "vcf/info",
         "vcf/merge",
@@ -300,7 +297,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "call/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
   },
   wes: {
-    "info/calculate-coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
+    "qc/coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
     "reads/subset": ["next.data.field.wes", "next.data.field.subset-wes-help"],
     "call/small": ["next.data.field.wes-model", "next.data.field.wes-model-help"],
   },
@@ -344,18 +341,15 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "health/target-cnv": {
     input: ["next.data.recipe.input-file", "next.data.field.target-cnv-input-help"],
   },
-  "info/calculate-coverage": {
-    status: ["next.data.field.status", "next.data.field.status-help"],
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
-  },
   "info/chip": {
     detailed: [
       "next.data.recipe.include-detailed-file-facts",
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
     ],
   },
-  "info/coverage-sample": {
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-a-format-to-also-save"],
+  "qc/coverage": {
+    status: ["next.data.field.status", "next.data.field.status-help"],
+    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
   },
   "lineage/mt": {
     tree: ["next.data.recipe.reference-tree", "next.data.field.mt-tree-help"],

@@ -44,7 +44,7 @@ test(
       },
       {
         id: "done-1",
-        op: "info/coverage-sample",
+        op: "qc/coverage",
         status: "succeeded",
         created: "2026-12-15T00:00:00Z",
         finished: "2026-12-15T00:05:00Z",
