@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { expect } from "playwright/test";
-import { launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { readPanel } from "../scripts/ancestry-region-colours.mjs";
 
@@ -1520,3 +1520,317 @@ test("#2355: every region of the reference panel draws its own colour", { timeou
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   assert.equal(new Set(await read(".ancestry-swatch")).size, panel.length, "the dark theme repeats a colour");
 });
+
+test(
+  "#2735: lineage cards use unified hero typography, structured metadata, chip links, and aligned footers",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, SHARED_PREVIEW_ARGS);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: "light" });
+    page.setDefaultTimeout(10_000);
+    await page.clock.install();
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const file = {
+      id: "byron-cram",
+      location: "/data/byron.cram",
+      name: "byron.cram",
+      kind: "CRAM",
+      size_bytes: 500,
+      status: "ready",
+    };
+    const longFile = {
+      id: "byron-long-cram",
+      location: "/data/byron-long.cram",
+      name: "byron-long.cram",
+      kind: "CRAM",
+      size_bytes: 500,
+      status: "ready",
+    };
+    const person = { id: "byron", name: "Byron", files: [file, longFile] };
+    const yJob = {
+      id: "byron-y",
+      op: "lineage/y",
+      status: "succeeded",
+      result: {
+        metrics: {
+          haplogroup: "R-BY3269*(xR-A10683)",
+          haplogroup_marker: "BY3269",
+          path_derived_markers: 530,
+          path_ancestral_markers: 1,
+          terminal_derived_markers: 3,
+          terminal_ancestral_markers: 0,
+          qc1_score: 0.99,
+        },
+        details: {
+          tree: { name: "YFull YTree", version: "14.06.0" },
+          predictions: [{ Hg: "R-BY3269*(xR-A10683)", Valid_markers: 340327 }],
+        },
+      },
+    };
+    const longYCall = "R1b1a1b1a1a2c1a1a1a1a1a1_BY3269_A10683_FT98765";
+    const longYJob = {
+      id: "byron-long-y",
+      op: "lineage/y",
+      status: "succeeded",
+      result: {
+        metrics: {
+          haplogroup: longYCall,
+          haplogroup_marker: "BY3269",
+        },
+      },
+    };
+    const mtJob = {
+      id: "byron-mt",
+      op: "lineage/mt",
+      status: "succeeded",
+      result: {
+        metrics: {
+          haplogroup: "H5",
+          haplogroup_quality: 0.8397,
+        },
+      },
+    };
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [person], unassigned: [] } })
+    );
+    await page.route("**/v1/jobs?source=*", (route) => {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      const jobs =
+        source === longFile.location
+          ? [
+              { id: longYJob.id, op: longYJob.op, status: longYJob.status },
+              { id: mtJob.id, op: mtJob.op, status: mtJob.status },
+            ]
+          : [
+              { id: yJob.id, op: yJob.op, status: yJob.status },
+              { id: mtJob.id, op: mtJob.op, status: mtJob.status },
+            ];
+      return route.fulfill({ json: { jobs } });
+    });
+    await page.route(`**/v1/jobs/${yJob.id}`, (route) => route.fulfill({ json: yJob }));
+    await page.route(`**/v1/jobs/${longYJob.id}`, (route) => route.fulfill({ json: longYJob }));
+    await page.route(`**/v1/jobs/${mtJob.id}`, (route) => route.fulfill({ json: mtJob }));
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+
+    await gotoAndLoadSavedResults(page, `${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`, {
+      ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Byron" }).waitFor(),
+    });
+
+    const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+    const yCard = lineage.locator('.lineage[data-line="y"]');
+    const mtCard = lineage.locator('.lineage[data-line="mt"]');
+    const yCall = yCard.locator(".lineage-call > strong");
+    const mtCall = mtCard.locator(".lineage-call > strong");
+    await yCall.waitFor();
+    await mtCall.waitFor();
+
+    // 1. Unified hero typography and semantic line accent colours (>= 4.5:1 contrast in light & dark).
+    const parseRgb = (value) => value.match(/\d+/g).slice(0, 3).map(Number);
+    const luminance = ([r, g, b]) => {
+      const lin = (c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const contrast = (fg, bg) => {
+      const a = luminance(parseRgb(fg));
+      const b = luminance(parseRgb(bg));
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    };
+    for (const theme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, theme);
+      const metrics = await page.evaluate(() => {
+        const style = (selector) => globalThis.getComputedStyle(document.querySelector(selector));
+        const surface = style(".guided-lines").backgroundColor;
+        const bodyColor = style("body").color;
+        const y = style('.lineage[data-line="y"] .lineage-call > strong');
+        const mt = style('.lineage[data-line="mt"] .lineage-call > strong');
+        return {
+          surface,
+          bodyColor,
+          ySize: parseFloat(y.fontSize),
+          yWeight: Number(y.fontWeight),
+          yColor: y.color,
+          mtSize: parseFloat(mt.fontSize),
+          mtWeight: Number(mt.fontWeight),
+          mtColor: mt.color,
+        };
+      });
+      assert.ok(metrics.ySize >= 17, `${theme}: expected Paternal hero >= 17px, got ${metrics.ySize}`);
+      assert.ok(metrics.mtSize >= 18, `${theme}: expected Maternal hero >= 18px, got ${metrics.mtSize}`);
+      assert.ok(metrics.yWeight >= 700, `${theme}: expected Paternal bold weight, got ${metrics.yWeight}`);
+      assert.ok(metrics.mtWeight >= 700, `${theme}: expected Maternal bold weight, got ${metrics.mtWeight}`);
+      assert.notEqual(metrics.yColor, metrics.bodyColor, `${theme}: Paternal call must use accent colour`);
+      assert.notEqual(metrics.mtColor, metrics.bodyColor, `${theme}: Maternal call must use accent colour`);
+      assert.notEqual(metrics.yColor, metrics.mtColor, `${theme}: Paternal and Maternal must have distinct accents`);
+      assert.ok(contrast(metrics.yColor, metrics.surface) >= 4.5, `${theme}: Paternal contrast below 4.5:1`);
+      assert.ok(contrast(metrics.mtColor, metrics.surface) >= 4.5, `${theme}: Maternal contrast below 4.5:1`);
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+
+    // 2. Two-column desktop grid with vertical divider and horizontally aligned footers.
+    const layout = await page.evaluate(() => {
+      const y = document.querySelector('.lineage[data-line="y"]');
+      const mt = document.querySelector('.lineage[data-line="mt"]');
+      const yFooter = y.querySelector(".lineage-footer");
+      const mtFooter = mt.querySelector(".lineage-footer");
+      const mtStyle = globalThis.getComputedStyle(mt);
+      const yHeading = y.querySelector("h3").getBoundingClientRect();
+      const yFirstChip = y.querySelector(".lineage-external-links .ui-button").getBoundingClientRect();
+      return {
+        yRect: y.getBoundingClientRect(),
+        mtRect: mt.getBoundingClientRect(),
+        yFooterRect: yFooter.getBoundingClientRect(),
+        mtFooterRect: mtFooter.getBoundingClientRect(),
+        mtBorderLeftWidth: parseFloat(mtStyle.borderLeftWidth),
+        yHeadingLeft: yHeading.left,
+        yFirstChipLeft: yFirstChip.left,
+      };
+    });
+    assert.ok(layout.mtRect.left >= layout.yRect.right - 1, "expected side-by-side columns on desktop");
+    assert.ok(layout.mtBorderLeftWidth >= 1, "expected vertical divider between columns on desktop");
+    assert.ok(
+      Math.abs(layout.yFooterRect.top - layout.mtFooterRect.top) <= 1,
+      `expected aligned footers: y=${layout.yFooterRect.top}, mt=${layout.mtFooterRect.top}`
+    );
+    assert.ok(
+      Math.abs(layout.yFirstChipLeft - layout.yHeadingLeft) <= 1,
+      `expected flush-left external link chips: chip=${layout.yFirstChipLeft}, heading=${layout.yHeadingLeft}`
+    );
+
+    // 3. Structured <dl> metadata with tabular-nums and clean Marker evidence disclosure.
+    assert.equal(await yCard.locator("dl.lineage-meta dt").count(), 3);
+    assert.equal(await mtCard.locator("dl.lineage-meta dt").count(), 1);
+    await yCard.getByText("Reported marker", { exact: true }).waitFor();
+    await yCard.getByText("BY3269", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+    await yCard.getByText("Valid markers across the Yleaf panel", { exact: true }).waitFor();
+    await yCard.getByText("340,327", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture count
+    await yCard.getByText("YFull YTree · 14.06.0", { exact: true }).waitFor(); // locator-guard: dynamic — fixture tree version
+    await mtCard.getByText("Quality score", { exact: true }).waitFor();
+    await mtCard.getByText("0.8397", { exact: true }).waitFor(); // locator-guard: dynamic — fixture quality score
+    assert.equal(
+      await yCard
+        .locator("dl.lineage-meta dd")
+        .first()
+        .evaluate((el) => globalThis.getComputedStyle(el).fontVariantNumeric),
+      "tabular-nums"
+    );
+    await yCard.getByText("Marker evidence", { exact: true }).click();
+    await yCard.getByText(/Supported by 530 derived markers/).waitFor();
+
+    // 4. Footer controls: View saved lineage result + Run again reveals quiet secondary button,
+    // and subgrid keeps both cards' footer top borders aligned even when footer heights differ.
+    await yCard.getByRole("link", { name: "View saved lineage result", exact: true }).waitFor();
+    await mtCard.getByRole("link", { name: "View saved lineage result", exact: true }).waitFor();
+    await yCard.getByText("Run again", { exact: true }).click();
+    const rerunButton = yCard.getByRole("button", { name: "Run lineage again", exact: true });
+    await rerunButton.waitFor();
+    assert.equal(
+      await rerunButton.getAttribute("data-kind"),
+      null,
+      "Run lineage again must not use primary button style"
+    );
+    const expandedFooters = await page.evaluate(() => {
+      const yFooter = document.querySelector('.lineage[data-line="y"] .lineage-footer');
+      const mtFooter = document.querySelector('.lineage[data-line="mt"] .lineage-footer');
+      const yRunBody = yFooter.querySelector(".lineage-run-body").getBoundingClientRect();
+      const mtLink = mtFooter.querySelector("a.ui-button").getBoundingClientRect();
+      return {
+        yTop: yFooter.getBoundingClientRect().top,
+        mtTop: mtFooter.getBoundingClientRect().top,
+        yContentBottom: yRunBody.bottom,
+        mtContentBottom: mtLink.bottom,
+      };
+    });
+    assert.ok(
+      expandedFooters.yContentBottom > expandedFooters.mtContentBottom + 20,
+      "expected expanded Paternal footer content to be taller than collapsed Maternal footer"
+    );
+    assert.ok(
+      Math.abs(expandedFooters.yTop - expandedFooters.mtTop) <= 1,
+      `expected aligned footer top borders with unequal footer content: y=${expandedFooters.yTop}, mt=${expandedFooters.mtTop}`
+    );
+
+    // Capture desktop screenshots for light & dark themes, plus verify single-column mobile layout (< 700px).
+    const directory = fileURLToPath(new URL("../../../out/2735-lineage/", import.meta.url));
+    await mkdir(directory, { recursive: true });
+    await yCard.getByText("Run again", { exact: true }).click();
+    await yCard.getByText("Marker evidence", { exact: true }).click();
+    await assertMainFits(page);
+    await capture(page, "lineage-desktop", directory);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    const mobile = await page.evaluate(() => {
+      const y = document.querySelector('.lineage[data-line="y"]');
+      const mt = document.querySelector('.lineage[data-line="mt"]');
+      const mtStyle = globalThis.getComputedStyle(mt);
+      const summaryBox = y.querySelector(".lineage-footer > .lineage-run > summary").getBoundingClientRect();
+      return {
+        yRect: y.getBoundingClientRect(),
+        mtRect: mt.getBoundingClientRect(),
+        mtBorderTopWidth: parseFloat(mtStyle.borderTopWidth),
+        mtBorderLeftWidth: parseFloat(mtStyle.borderLeftWidth),
+        summaryHeight: summaryBox.height,
+      };
+    });
+    assert.ok(mobile.mtRect.top >= mobile.yRect.bottom - 1, "expected stacked single-column layout below 700px");
+    assert.ok(mobile.mtBorderTopWidth >= 1, "expected horizontal divider on narrow mobile");
+    assert.equal(mobile.mtBorderLeftWidth, 0, "expected no vertical divider on narrow mobile");
+    assert.ok(
+      mobile.summaryHeight >= 44,
+      `expected Run again summary touch target >= 44px at 390px viewport, got ${mobile.summaryHeight}`
+    );
+    await assertMainFits(page);
+    await capture(page, "lineage-mobile", directory);
+
+    // 5. Unbroken long Y call wider than a 390px card wraps onto multiple lines without horizontal overflow.
+    await gotoAndLoadSavedResults(page, `${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(longFile.id)}`, {
+      ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Byron" }).waitFor(),
+    });
+    await yCard.getByText(longYCall, { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
+    const longWrap = await page.evaluate(() => {
+      const card = document.querySelector('.lineage[data-line="y"]');
+      const call = card.querySelector(".lineage-call > strong");
+      const style = globalThis.getComputedStyle(call);
+      const lineHeight = parseFloat(style.lineHeight);
+      const cardRect = card.getBoundingClientRect();
+      const callRect = call.getBoundingClientRect();
+      return {
+        singleLineHeight: lineHeight * 1.4,
+        callHeight: callRect.height,
+        callScrollWidth: call.scrollWidth,
+        callClientWidth: call.clientWidth,
+        cardScrollWidth: card.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        callRight: callRect.right,
+        cardRight: cardRect.right,
+      };
+    });
+    assert.ok(
+      longWrap.callHeight > longWrap.singleLineHeight,
+      `expected unbroken long Y call to wrap onto multiple lines: height=${longWrap.callHeight}, singleLine=${longWrap.singleLineHeight}`
+    );
+    assert.ok(
+      longWrap.callScrollWidth <= longWrap.callClientWidth,
+      `expected long Y call scrollWidth <= clientWidth: ${longWrap.callScrollWidth} > ${longWrap.callClientWidth}`
+    );
+    assert.ok(
+      longWrap.cardScrollWidth <= longWrap.cardClientWidth,
+      `expected lineage card scrollWidth <= clientWidth: ${longWrap.cardScrollWidth} > ${longWrap.cardClientWidth}`
+    );
+    assert.ok(
+      longWrap.callRight <= longWrap.cardRight + 1,
+      `expected long Y call right edge inside card: ${longWrap.callRight} > ${longWrap.cardRight}`
+    );
+    await assertMainFits(page);
+  }
+);

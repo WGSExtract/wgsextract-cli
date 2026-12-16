@@ -194,7 +194,6 @@ export const text = {
       formatted,
     }),
   yFinalBranchAncestral: (ancestral: string) => message("next.shell.yFinalBranchAncestral", { ancestral }),
-  yPanelMarkers: (formatted: string) => message("next.shell.yPanelMarkers", { formatted }),
   yQc1: (score: string) => message("next.shell.yQc1", { score }),
   yQc2: (score: string) => message("next.shell.yQc2", { score }),
   yQc3: (score: string) => message("next.shell.yQc3", { score }),
@@ -706,6 +705,9 @@ export const text = {
   },
   get refreshLibrary() {
     return message("next.shell.refreshLibrary");
+  },
+  get refreshing() {
+    return message("app.refreshing.title");
   },
   get libraryEditFailed() {
     return message("next.shell.libraryEditFailed");

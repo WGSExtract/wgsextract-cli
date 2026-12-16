@@ -4,20 +4,31 @@ import { active, type Job, type Progress } from "../../jobs/api.ts";
 import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, Person } from "../../library.ts";
-import { formatList } from "../../locale.ts";
 import { ApiError, type Diagnostic, type Estimate, type PublicDownloadTarget } from "../../tools/api.ts";
+import { repairOnlineOnlyFromEstimate, type RepairOnlineOnly } from "../../tools/inline-repair.ts";
 import { downloadTarget } from "../../tools/public-data.ts";
 import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
-export type PersonCalcOp = "info/calculate-coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
+export type PersonCalcOp =
+  | "info/calculate-coverage"
+  | "info/chip"
+  | "lineage/y"
+  | "lineage/mt"
+  | "ancestry/admixture"
+  | "info"
+  | "fastq/info"
+  | "vcf/info";
 
-export interface PersonCalcOnlineOnly {
-  name: string;
-  references: string[];
-  digest?: string;
-  changed?: boolean;
-}
+const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
+  "info/calculate-coverage",
+  "info/chip",
+  "info",
+  "fastq/info",
+  "vcf/info",
+]);
+
+export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
 export interface PersonCalcLaunchError {
   diagnostic?: Partial<Diagnostic>;
@@ -47,24 +58,14 @@ export function onlineOnlyFromPlan(
   fallbackName: string,
   changed = false
 ): PersonCalcOnlineOnly | undefined {
-  const issues = plan.diagnostics.filter((item) => item.code === "input_online_only");
-  const references = plan.online_only_references ?? [];
-  if (!issues.length && !(plan.online_only_digest && references.length)) return undefined;
-  const names = [
-    ...new Set(
-      issues.map((issue) => (issue.path ? issue.path.split(/[/\\]/).at(-1) || issue.path : "")).filter(Boolean)
-    ),
-  ];
-  return {
-    name: names.length ? formatList(names) : fallbackName,
-    references: [...references],
-    digest: plan.online_only_digest,
-    ...(changed ? { changed: true } : {}),
-  };
+  return repairOnlineOnlyFromEstimate(plan, fallbackName, changed);
 }
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
+  if (op === "info") return { input, detailed: false, cache: false };
+  if (op === "fastq/info") return { input };
+  if (op === "vcf/info") return { vcf_input: input };
   if (op === "info/calculate-coverage") return { input };
   if (op === "info/chip") return { input, detailed: true };
   return { input, download: false, network: "off" };
@@ -151,7 +152,7 @@ export function findActiveCalcJob(
   }
   if (!activeMatching.length) return undefined;
   const targetPath = options.filePath;
-  if (op === "info/calculate-coverage" || op === "info/chip") {
+  if (PER_FILE_OPS.has(op)) {
     if (!targetPath) return undefined;
     return activeMatching.find((job) => jobMatchesPath(job, targetPath));
   }

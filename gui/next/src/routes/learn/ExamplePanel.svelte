@@ -51,7 +51,6 @@
   }
   details :global(dl) {
     margin: 8px 0 0;
-    max-width: 62ch;
   }
   details :global(dt) {
     font-weight: 650;

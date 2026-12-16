@@ -6,11 +6,14 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple, TypedDict
+from typing import Any, Literal, NamedTuple, TypedDict
 
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment.info_cache import cached_info
-from wgsextract_cli.core.alignment.sequencing import platform_from_metadata
+from wgsextract_cli.core.alignment.sequencing import (
+    platform_from_metadata,
+    read_group_platforms,
+)
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.constants import SEQUENCERS
@@ -58,21 +61,32 @@ def is_primary_contig(name: str) -> bool:
     return re.fullmatch(r"\d+|[XY]|[A-F][1-4]", contig_key(name)) is not None
 
 
-def determine_sequencer(qname: str | None, header: str = "") -> str:
-    """Identify sequencer type from QNAME using regex patterns, falling back to
-    the read groups' platform (PL:ULTIMA) for names it doesn't know."""
+def determine_sequencer_with_source(
+    qname: str | None, header: str = ""
+) -> tuple[str, Literal["header", "read_name"] | None]:
+    """Identify sequencer and record whether the alignment header or the read
+    name actually selected it."""
+    rg_platforms = read_group_platforms(header)
+    if rg_platforms == ["ont"]:
+        return "Oxford Nanopore", "header"
     if platform_from_metadata(header, qname) == "ont":
-        return "Oxford Nanopore"
+        return "Oxford Nanopore", "read_name"
     for name, pattern in SEQUENCERS.items():
         if name != "Unknown" and qname and re.search(pattern, qname):
             # Special logic for Dante MGI flow plate ID from legacy
             if "6xxx" in name:
-                return name.replace("6xxx", qname[6:10] + " bad")
-            return name
+                return name.replace("6xxx", qname[6:10] + " bad"), "read_name"
+            return name, "read_name"
     if header and is_ultima_header(header):
-        return ULTIMA_SEQUENCER
+        return ULTIMA_SEQUENCER, "header"
     # If unrecognized, return "Unknown" so we can show the full QNAME in detailed info
-    return "Unknown"
+    return "Unknown", None
+
+
+def determine_sequencer(qname: str | None, header: str = "") -> str:
+    """Identify sequencer type from QNAME using regex patterns, falling back to
+    the read groups' platform (PL:ULTIMA) for names it doesn't know."""
+    return determine_sequencer_with_source(qname, header)[0]
 
 
 def get_file_stats(filepath: str) -> tuple[float, bool]:

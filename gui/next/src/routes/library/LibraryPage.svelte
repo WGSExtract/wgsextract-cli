@@ -17,9 +17,12 @@
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
+  import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
+  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
+  import { summarizeStorageBreakdown } from "./storage-breakdown.ts";
 
   let {
     people,
@@ -70,7 +73,18 @@
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
+  const lineageFilesRevision = $derived(
+    people
+      .flatMap(({ files }) =>
+        files
+          .filter((file) => file.path && ancestrySource(file.path) && supportsLineage(file.path, "y"))
+          .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      )
+      .sort()
+      .join("|")
+  );
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -80,7 +94,7 @@
             : []
         )
       ),
-    () => historyRevision,
+    () => `${historyRevision}|${lineageFilesRevision}`,
     () => installed,
     lineageOps
   );
@@ -223,6 +237,7 @@
       </button>
     </div>
   {/if}
+  <StorageBreakdown {files} />
   <GenomeTable
     {people}
     {unassigned}
@@ -241,10 +256,10 @@
     {disconnected}
   />
 {/if}
-{#if disks.length || files.length}
+{#if disks.length || storage.totalBytes > 0}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
-    {#if files.length}<li>
-        {bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)}
+    {#if storage.totalBytes > 0}<li>
+        {bytes(storage.totalBytes)}
         {message("next.ui.routes.libraryPage.of-genome-files")}
       </li>{/if}
     {#each disks as disk (disk.id)}
@@ -256,8 +271,17 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="/next/learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
-    {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
+    <TermLink mode="tooltip" term="bam" /><span aria-hidden="true"> · </span><TermLink
+      mode="tooltip"
+      term="cram"
+    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="fastq" /><span aria-hidden="true">
+      ·
+    </span><TermLink mode="tooltip" term="vcf" /><span aria-hidden="true"> · </span><TermLink
+      mode="tooltip"
+      term="kit"
+    /><span aria-hidden="true"> · </span><a href="/next/learn/files">
+      {message("next.learn.lesson.files.title")}
+    </a>
   </p>
 {/if}
 {#if restore && unlisted.length}

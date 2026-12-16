@@ -10,7 +10,7 @@
   const supported = $derived(["lineage/y", "lineage/mt", "ancestry/admixture"].includes(op));
   const saved = useSavedResults(
     () => (source ? [source] : []),
-    () => refresh,
+    () => `${refresh}|${file?.generation ?? ""}:${file?.status ?? ""}:${file?.size_gb ?? ""}`,
     () => supported
   );
   const previous = $derived(source && supported ? resultFor(saved.forSource(source), op) : undefined);

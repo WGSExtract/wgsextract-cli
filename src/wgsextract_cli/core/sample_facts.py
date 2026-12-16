@@ -60,11 +60,12 @@ FACTS: dict[str, FactSpec] = {
         # 7: quick inspection adds evidence sources without changing alignment calls.
         # 8: reference-filled dFASTA ([uncalled=ref]) is not used to infer sex (#2633).
         FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 8),
+        # 5: FASTQ read names ending in /1 or /2 match sequencer patterns (#2740).
         FactSpec(
             "platform",
             "Sequencing platform, from read groups, read names or a bounded FASTQ sample.",
             PLATFORMS,
-            4,
+            5,
         ),
         # 2: a VCF's ##reference path counts only by its file name.
         # 3: .vcf.bgz and upper-case VCF names are read as VCFs (#1243).

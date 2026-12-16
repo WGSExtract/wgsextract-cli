@@ -373,7 +373,7 @@
                 <SortableHeader column="name" label={t.toolName} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="status" label={t.toolStatus} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="version" label={t.toolVersion} {sort} disabled={!!active} onSort={toggleSort} />
-                <th scope="col">{t.toolActions}</th>
+                <th scope="col" class="actions-col">{t.toolActions}</th>
               </tr>
             </thead>
             {#if sort}

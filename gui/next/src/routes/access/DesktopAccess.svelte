@@ -133,6 +133,9 @@
   .access-page {
     max-width: 860px;
   }
+  .access-page p {
+    max-width: none;
+  }
   .access-action {
     margin-block: 16px 0;
   }
@@ -161,7 +164,7 @@
   }
   .access-notes :is(p, ul) {
     margin: 0;
-    max-width: 68ch;
+    max-width: none;
     color: var(--c-text-2);
   }
   .access-notes p + p {

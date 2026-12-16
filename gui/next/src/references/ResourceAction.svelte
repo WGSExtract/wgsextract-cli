@@ -120,4 +120,7 @@
     gap: 6px;
     white-space: nowrap;
   }
+  dialog {
+    text-align: start;
+  }
 </style>

@@ -17,6 +17,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.download_progress import format_bytes
+from wgsextract_cli.core.file_origin import extract_vcf_origin, is_clair3_header_line
 from wgsextract_cli.core.imputed_vcf import describe as describe_imputation
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.paths import absolute_path
@@ -70,7 +71,11 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
             sources.append(f"GATK {m.group(1).strip()}")
         elif line.startswith("##DeepVariant_version="):
             sources.append(f"DeepVariant {line.split('=', 1)[1].strip()}")
-        elif "Clair3" in line and line.startswith("##"):
+        elif line.startswith("##DRAGENCommandLine=<"):
+            sources.append("DRAGEN")
+        elif line.startswith("##DRAGEN_version="):
+            sources.append(f"DRAGEN {line.split('=', 1)[1].strip()}")
+        elif is_clair3_header_line(line):
             sources.append("Clair3")
         elif m := _BCFTOOLS_RE.match(line):
             sources.append(f"bcftools {m.group(1)} {m.group(2)}")
@@ -205,6 +210,10 @@ def _render_vcf_info(data: dict[str, Any]) -> str:
         lines.append(f"{'File Content':<28}{data['file_content']}")
     if data.get("sources"):
         lines.append(f"{'Caller / Source':<28}{', '.join(data['sources'][:4])}")
+    origin = data.get("file_origin") or {}
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        lines.append(f"{'Lab / Center':<28}{origin['lab']}{lab_note}")
     if data.get("imputed_by"):
         lines.append(f"{'Imputed By':<28}{data['imputed_by']}")
     idx_label = f"Indexed ({data['index']})" if data.get("index") else "Unindexed"
@@ -296,6 +305,14 @@ def run_vcf_info(params: VcfInfoParams) -> None:
         "present_contigs": present_chroms,
         "file_content": _content_summary(present_chroms),
         "sources": meta["sources"],
+        "file_origin": extract_vcf_origin(
+            header,
+            filename=path,
+            sources=meta["sources"],
+            reference=detection.describe(),
+            build=detection.major_build,
+            samples=meta["samples"],
+        ),
         "fileformat": meta["fileformat"],
         # Decided as the other gVCF-aware commands do: header, then records.
         "is_gvcf": is_gvcf(str(path), header),

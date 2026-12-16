@@ -431,6 +431,7 @@
     color: var(--c-primary);
     font-weight: 600;
     font-size: var(--fs-sm);
+    white-space: nowrap;
   }
   .vep-inline > summary:hover {
     text-decoration: underline;
@@ -439,5 +440,6 @@
     margin-top: 8px;
     padding-top: 8px;
     border-top: 1px solid var(--c-border);
+    text-align: start;
   }
 </style>

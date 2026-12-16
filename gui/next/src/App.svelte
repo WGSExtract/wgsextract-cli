@@ -54,6 +54,7 @@
     type Disk,
     type GenomeFile,
     type JobUpdate,
+    type LibraryReadResult,
     type Person,
   } from "./library.ts";
   import { text } from "./strings.ts";
@@ -128,6 +129,8 @@
   let disksStale = $state(false);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
+  let refreshing = $state(false);
+  let refreshError = $state(false);
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
@@ -466,33 +469,85 @@
 
   let sexRefresh: ReturnType<typeof setTimeout> | undefined;
 
-  async function load(showLoading = true) {
+  function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
+    const previousDisks = disks;
+    ({ people, unassigned, unlisted, version } = library);
+    disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
+    const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
+    if (!library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork))) {
+      sexRefresh = setTimeout(() => {
+        if (!scope.signal.aborted) void load(false);
+      }, 3_000);
+    }
+    libraryReadStartedAt = startedAt;
+    if (!library.stale) disksStale = false;
+    refreshError = false;
+    loadState = "ready";
+    beingMadeWatchers.sync(library, { remote, retryStopped });
+  }
+
+  function markRefreshFailed() {
+    refreshing = false;
+    refreshError = true;
+  }
+
+  async function revalidateLibrary(requestId: number, retryStopped: boolean) {
+    const startedAt = Date.now();
+    try {
+      const fresh = await readLibrary(scope.signal, libraryEdits && !remote, remote, { staleOk: false });
+      if (requestId !== loadId) return;
+      if (!fresh) {
+        markRefreshFailed();
+        return;
+      }
+      applyLibrarySnapshot(fresh, startedAt, retryStopped);
+      refreshing = false;
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (requestId === loadId && !scope.signal.aborted) markRefreshFailed();
+    }
+  }
+
+  async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
     clearTimeout(sexRefresh);
     const requestId = ++loadId;
     const startedAt = Date.now();
-    if (showLoading) loadState = "loading";
+    const hadData = loadState === "ready";
+    const showFullLoading = showLoading && !hadData;
+    const retryStopped = options?.retryStopped ?? showLoading;
+    refreshError = false;
+    if (showFullLoading) loadState = "loading";
+    else if (hadData) refreshing = true;
     try {
-      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote);
+      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote, {
+        staleOk: options?.staleOk,
+      });
       if (requestId !== loadId) return;
       if (!library) {
-        loadState = "unavailable";
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "unavailable";
+        }
         return;
       }
-      ({ people, unassigned, unlisted, version, disks } = library);
-      const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
-      if (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork)) {
-        sexRefresh = setTimeout(() => {
-          if (!scope.signal.aborted) void load(false);
-        }, 3_000);
+      applyLibrarySnapshot(library, startedAt, retryStopped);
+      if (library.stale) {
+        refreshing = true;
+        void revalidateLibrary(requestId, retryStopped);
+        return library;
       }
-      libraryReadStartedAt = startedAt;
-      disksStale = false;
-      loadState = "ready";
-      beingMadeWatchers.sync(library, { remote, retryStopped: showLoading });
+      refreshing = false;
       return library;
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (requestId === loadId && !scope.signal.aborted) loadState = "error";
+      else if (requestId === loadId && !scope.signal.aborted) {
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "error";
+        }
+      }
     }
   }
 
@@ -506,7 +561,7 @@
   function refreshLibrary() {
     dismissEditor();
     if (adding) navigate("");
-    void load();
+    void load(false, { retryStopped: true });
   }
 
   async function edited(message: string, options?: { removed?: boolean; undo?: typeof undo }) {
@@ -585,7 +640,12 @@
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
-    void startDesktopReads(demo ? undefined : () => loadDesktop(true), load, () => jobs.start(), scope.signal);
+    void startDesktopReads(
+      demo ? undefined : () => loadDesktop(true),
+      () => load(true, { staleOk: installed }),
+      () => jobs.start(),
+      scope.signal
+    );
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
@@ -878,6 +938,20 @@
           </div>
         {/if}
         {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
+        {#if loadState === "ready" && refreshError}
+          <div class="library-feedback" role="alert">
+            <span>{text.failed}</span>
+            <button type="button" class="quiet" onclick={() => void load(false, { retryStopped: true })}>
+              {text.retry}
+            </button>
+            <button type="button" class="quiet" onclick={() => (refreshError = false)}>
+              {text.dismiss}
+            </button>
+          </div>
+        {/if}
+        {#if loadState === "ready" && refreshing}
+          <p class="library-refreshing" role="status" aria-live="polite">{text.refreshing}</p>
+        {/if}
         {#if loadState === "loading"}
           <StateLoading label={text.loading} />
         {:else if serverFailed}

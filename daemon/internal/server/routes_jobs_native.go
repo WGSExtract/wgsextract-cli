@@ -668,20 +668,38 @@ var nativeGuidedReportOps = map[string]struct{}{
 	"lineage/mt":          {},
 }
 
+var nativeGuidedCoverageOps = map[string]struct{}{
+	"info/calculate-coverage": {},
+	"info/coverage-sample":    {},
+}
+
+var nativeGuidedInspectionOps = map[string]struct{}{
+	"info":                    {},
+	"fastq/info":              {},
+	"vcf/info":                {},
+	"info/calculate-coverage": {},
+	"info/coverage-sample":    {},
+}
+
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture":  {},
-	"extract/hirisplex-s": {},
-	"lineage/y":           {},
-	"lineage/mt":          {},
-	"bam/to-cram":         {},
-	"bam/to-bam":          {},
-	"reads/sort":          {},
-	"bam/unalign":         {},
-	"bam/to-ubam":         {},
-	"reads/subset":        {},
-	"reads/extract":       {},
-	"consensus/dfasta":    {},
-	"info/chip":           {},
+	"ancestry/admixture":      {},
+	"extract/hirisplex-s":     {},
+	"lineage/y":               {},
+	"lineage/mt":              {},
+	"bam/to-cram":             {},
+	"bam/to-bam":              {},
+	"reads/sort":              {},
+	"bam/unalign":             {},
+	"bam/to-ubam":             {},
+	"reads/subset":            {},
+	"reads/extract":           {},
+	"consensus/dfasta":        {},
+	"info/chip":               {},
+	"info":                    {},
+	"fastq/info":              {},
+	"vcf/info":                {},
+	"info/calculate-coverage": {},
+	"info/coverage-sample":    {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
@@ -936,8 +954,21 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			multisample = ms
 		}
 	}
-	if guidedSelectsSample(job) || (hasMultisample && multisample) {
+	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
+	_, isCoverageOp := nativeGuidedCoverageOps[job.Op]
+	if guidedSelectsSample(job) || (job.Op != "vcf/info" && hasMultisample && multisample) {
 		return false
+	}
+	if isCoverageOp {
+		for _, key := range []string{
+			"region", "regions", "chrom", "chromosome", "chromosomes",
+			"contig", "contigs", "gene", "by", "bed", "targets",
+			"wes", "bins", "status",
+		} {
+			if isTruthyParam(job.Params[key]) {
+				return false
+			}
+		}
 	}
 	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
 		if r, _ := job.Params["region"].(string); r != "" {
@@ -957,7 +988,51 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 	}
+	finishedTime, err := time.Parse(time.RFC3339Nano, job.Finished)
+	if err != nil {
+		finishedTime = time.Now()
+	}
+	if job.Op == "fastq/info" {
+		p, _ := job.Params["input"].(string)
+		if p == "" || len(job.Result.Inputs) == 0 {
+			return false
+		}
+		paramChk := checkJobFileRecordWithExact(jobFileRecord{Path: p}, roots, exactAllowed, false)
+		if paramChk.state != "available" || paramChk.onlineOnly {
+			return false
+		}
+		// Match paths first before reading multi-MiB fingerprints so unrelated
+		// FASTQ receipts never incur quadratic disk reads during library lookups.
+		matchedSource := false
+		matchedParam := false
+		for _, rec := range job.Result.Inputs {
+			chk := checkJobFileRecordWithExact(rec, roots, exactAllowed, true)
+			if chk.state != "available" || chk.onlineOnly {
+				return false
+			}
+			if sameCanonicalPath(chk.resolved, resolvedSource) {
+				matchedSource = true
+			}
+			if sameCanonicalPath(chk.resolved, paramChk.resolved) {
+				matchedParam = true
+			}
+		}
+		if !matchedSource || !matchedParam {
+			return false
+		}
+		for _, rec := range job.Result.Inputs {
+			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
+				return false
+			}
+		}
+		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
+	}
 	inputFields := []string{"input"}
+	if job.Op == "vcf/info" {
+		if v, _ := job.Params["vcf_input"].(string); v != "" {
+			inputFields = []string{"vcf_input"}
+		}
+	}
 	if job.Op == "bam/to-ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
 			if r2, _ := job.Params["r2"].(string); r2 != "" {
@@ -988,8 +1063,9 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	if !matchedSource {
 		return false
 	}
-	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false.
-	if !(hasMultisample && !multisample) {
+	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
+	// except for vcf/info which inspects any VCF/gVCF/BCF file directly.
+	if job.Op != "vcf/info" && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
 				return false
@@ -1000,10 +1076,6 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 				return false
 			}
 		}
-	}
-	finishedTime, err := time.Parse(time.RFC3339Nano, job.Finished)
-	if err != nil {
-		finishedTime = time.Now()
 	}
 	_, isReportOp := nativeGuidedReportOps[job.Op]
 	for _, inpPath := range resolvedInputs {
@@ -1016,7 +1088,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
 				continue
 			}
-			if isReportOp && (isGuidedAlignmentPath(inpPath) || isGuidedAlignmentKind(rec.Kind)) {
+			if (isReportOp || isCoverageOp) && (isGuidedAlignmentPath(inpPath) || isGuidedAlignmentKind(rec.Kind)) {
 				if !verifyGuidedSingleSampleAlignment(ctx, rec, chk.resolved, chk.identity, roots, exactAllowed) {
 					continue
 				}
@@ -1027,6 +1099,9 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		if !matchedRec {
 			return false
 		}
+	}
+	if isInspectionOp {
+		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	foundOutput := false
 	for _, outRec := range job.Result.Outputs {

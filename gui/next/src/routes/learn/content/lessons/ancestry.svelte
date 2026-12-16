@@ -4,35 +4,30 @@
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <section class="v2-section" id="lineage" tabindex="-1">
   <SectionHeading anchor="lineage" title={message("next.ui.routes.ancestry.y-dna-and-mtdna-haplogroups")} />
   <p>
     {message("next.ui.routes.ancestry.a")}
-    <a class="v2-term" href="/next/learn/glossary/haplogroup">{message("next.ui.routes.ancestry.haplogroup")}</a>
-    {message("next.ui.routes.ancestry.names-a-migration-tree-branch-defined")}<a
-      class="v2-term"
-      href="/next/learn/glossary/ydna"
-    >
+    <TermLink term="haplogroup">{message("next.ui.routes.ancestry.haplogroup")}</TermLink>
+    {message("next.ui.routes.ancestry.names-a-migration-tree-branch-defined")}<TermLink term="ydna">
       {message("next.ui.routes.ancestry.y-dna")}
-    </a>{message("next.ui.routes.ancestry.passes-from-father-to-son-so")} <code>J-ZS241</code>{message(
+    </TermLink>{message("next.ui.routes.ancestry.passes-from-father-to-son-so")} <code>J-ZS241</code>{message(
       "next.ui.routes.ancestry.helen-has-no-y-chromosome-and"
-    )}<a class="v2-term" href="/next/learn/glossary/mtdna">
+    )}<TermLink term="mtdna">
       {message("next.ui.routes.ancestry.mtdna")}
-    </a>{message("next.ui.routes.ancestry.passes-from-mother-to-child-through")} <code>K1a1b1a</code>
+    </TermLink>{message("next.ui.routes.ancestry.passes-from-mother-to-child-through")} <code>K1a1b1a</code>
     {message("next.ui.routes.ancestry.and-gordon-s")}
     <code>H1c</code>
     {message("next.ui.routes.ancestry.stops-with-gordon")}
   </p>
   <p>
-    {message("next.ui.routes.ancestry.ten-generations-back-you-have-ancestor")}<a
-      class="v2-term"
-      href="/next/learn/glossary/ystr"
-    >
+    {message("next.ui.routes.ancestry.ten-generations-back-you-have-ancestor")}<TermLink term="ystr">
       {message("next.ui.routes.ancestry.y-strs")}
-    </a>{message("next.ui.routes.ancestry.where-short-reads-size-long-repeats")}
-    <a class="v2-term" href="/next/learn/glossary/heteroplasmy">{message("next.ui.routes.ancestry.heteroplasmy")}</a>.
+    </TermLink>{message("next.ui.routes.ancestry.where-short-reads-size-long-repeats")}
+    <TermLink term="heteroplasmy">{message("next.ui.routes.ancestry.heteroplasmy")}</TermLink>.
   </p>
   <figure data-diagram="inheritance-lines" class="v2-diagram">
     <svg
@@ -161,18 +156,15 @@
 <section class="v2-section" id="autosomal" tabindex="-1">
   <SectionHeading anchor="autosomal" title={message("next.ui.routes.ancestry.autosomal-ancestry-percentages")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/admixture">
+    <TermLink term="admixture">
       {message("next.ui.routes.ancestry.ancestry-proportions")}
-    </a>
+    </TermLink>
     {message("next.ui.routes.ancestry.compare-shuffled-markers-across-chromosomes-against")}
-    <a class="v2-term" href="/next/learn/glossary/refpop">{message("next.ui.routes.ancestry.reference-populations")}</a>
-    {message("next.ui.routes.ancestry.from-cohorts-like-the-human-genome")}<a
-      class="v2-term"
-      href="/next/learn/glossary/hgdp"
-    >
+    <TermLink term="refpop">{message("next.ui.routes.ancestry.reference-populations")}</TermLink>
+    {message("next.ui.routes.ancestry.from-cohorts-like-the-human-genome")}<TermLink term="hgdp">
       HGDP
-    </a>{message("next.ui.routes.ancestry.and")}
-    <a class="v2-term" href="/next/learn/glossary/kg1000">{message("next.ui.routes.ancestry.genomes")}</a>
+    </TermLink>{message("next.ui.routes.ancestry.and")}
+    <TermLink term="kg1000">{message("next.ui.routes.ancestry.genomes")}</TermLink>
     {message("next.ui.routes.ancestry.donors")}
   </p>
   <ExamplePanel
@@ -194,7 +186,7 @@
 <section class="v2-section" id="relatives" tabindex="-1">
   <SectionHeading anchor="relatives" title={message("next.ui.routes.ancestry.checking-family-ties-across-files-on")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/relatedness">{message("next.ui.routes.ancestry.relatedness")}</a>
+    <TermLink term="relatedness">{message("next.ui.routes.ancestry.relatedness")}</TermLink>
     {message("next.ui.routes.ancestry.and-kinship-tools-measure-shared-dna")}
   </p>
 </section>
@@ -202,7 +194,7 @@
   <SectionHeading anchor="limits" title={message("next.ui.routes.ancestry.confidence-ranges-and-reference-gaps")} />
   <p>
     {message("next.ui.routes.ancestry.a")}
-    <a class="v2-term" href="/next/learn/glossary/interval">{message("next.ui.routes.ancestry.interval")}</a>
+    <TermLink term="interval">{message("next.ui.routes.ancestry.interval")}</TermLink>
     {message("next.ui.routes.ancestry.measures-how-much-a-percentage-shifts")}
   </p>
 </section>
@@ -218,17 +210,11 @@
   </p>
   <h2>{message("next.ui.routes.ancestry.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="/next/learn/glossary/haplogroup">{message("next.ui.routes.ancestry.haplogroup-2")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/ydna"
-    >
+    <TermLink term="haplogroup">{message("next.ui.routes.ancestry.haplogroup-2")}</TermLink><TermLink term="ydna">
       {message("next.ui.routes.ancestry.y-dna")}
-    </a><a class="v2-link" href="/next/learn/glossary/mtdna">{message("next.ui.routes.ancestry.mtdna")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/relatedness"
-    >
+    </TermLink><TermLink term="mtdna">{message("next.ui.routes.ancestry.mtdna")}</TermLink><TermLink term="relatedness">
       {message("next.ui.routes.ancestry.kinship")}
-    </a>
+    </TermLink>
   </div>
   <h2>{message("next.ui.routes.ancestry.further-reading")}</h2>
   <p>

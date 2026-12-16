@@ -2648,7 +2648,7 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     await page.getByRole("link", { name: "Open Example Sample" }).click();
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -2728,10 +2728,10 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     assert.deepEqual((await (await inventory).json()).unassigned, []);
     await page.getByRole("link", { name: "Open Bob", exact: true }).click();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.reload();
     await page.getByRole("heading", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -3295,7 +3295,13 @@ test(
       },
       "ada"
     );
-    await page.getByText(/^What’s a VCF/).press("Enter");
+    const vcfTerm = page.getByRole("button", { name: "VCF", exact: true });
+    await vcfTerm.click();
+    const vcfTooltip = page.getByRole("tooltip");
+    await vcfTooltip.waitFor();
+    assert.match(await vcfTooltip.innerText(), /chromosome positions where a sample differs/);
+    await page.keyboard.press("Escape");
+    await vcfTooltip.waitFor({ state: "hidden" });
     await page.getByRole("link", { name: "Why missing from a VCF is not a reference call" }).click();
     await page
       .locator("#missing:focus")
@@ -3489,7 +3495,7 @@ test(
       "/next/jobs/original-coverage"
     );
     const height = async (label) =>
-      (await coverage.getByRole("img", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
+      (await coverage.getByRole("button", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
     const autosome = await height("chr5: ≈ 37×");
     const x = await height("chrX: ≈ 17×");
     const y = await height("chrY: ≈ 16×");
@@ -3509,7 +3515,7 @@ test(
     assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
     await file.selectOption("aligned");
     await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
-    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
+    assert.equal(await coverage.getByRole("button", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
   }
 );
 

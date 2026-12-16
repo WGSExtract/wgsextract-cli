@@ -129,5 +129,6 @@
     border: 1px solid var(--c-border);
     border-radius: var(--v2-r);
     background: var(--c-surface-2);
+    text-align: start;
   }
 </style>

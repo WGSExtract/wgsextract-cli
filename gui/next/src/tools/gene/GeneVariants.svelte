@@ -64,7 +64,9 @@
         <thead>
           <tr>
             <th scope="col">{t("col.position")}</th><th scope="col">{t("col.change")}</th>
-            {#each columns as [label] (label)}<th scope="col">{t(`col.${label}`)}</th>{/each}
+            {#each columns as [label] (label)}<th scope="col" class:num={label === "depth" || label === "gnomad"}>
+                {t(`col.${label}`)}
+              </th>{/each}
           </tr>
         </thead>
         <tbody>
@@ -85,7 +87,9 @@
               </td>
               <td dir="ltr">{v.ref && v.alt ? `${v.ref}>${v.alt}` : "—"}</td>
               {#each columns as [label, key] (key)}
-                <td>{display(label === "hgvs" ? [v.hgvs_p, v.hgvs_c].filter(Boolean).join(" ") : v[key])}</td>
+                <td class:num={label === "depth" || label === "gnomad"}>
+                  {display(label === "hgvs" ? [v.hgvs_p, v.hgvs_c].filter(Boolean).join(" ") : v[key])}
+                </td>
               {/each}
             </tr>
           {:else}<tr><td colspan={columns.length + 2}>{t("noVariants")}</td></tr>{/each}

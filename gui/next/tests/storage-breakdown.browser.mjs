@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const adaId = "1".repeat(32);
+const emptyPersonId = "2".repeat(32);
+
+function makeFixtureLibrary() {
+  return {
+    version: "storage-breakdown-fixture",
+    people: [
+      {
+        id: adaId,
+        name: "Ada Lovelace",
+        files: [
+          {
+            id: "a".repeat(64),
+            name: "ada_R1.fastq.gz",
+            location: "/genomes/ada/ada_R1.fastq.gz",
+            kind: "FASTQ",
+            size_bytes: 38_900_000_000,
+            status: "ready",
+            origin: "lab",
+          },
+          {
+            id: "b".repeat(64),
+            name: "ada_R2.fastq.gz",
+            location: "/genomes/ada/ada_R2.fastq.gz",
+            kind: "FASTQ",
+            size_bytes: 38_900_000_000,
+            status: "ready",
+            origin: "lab",
+          },
+          {
+            id: "c".repeat(64),
+            name: "ada.cram",
+            location: "/genomes/ada/ada.cram",
+            kind: "CRAM",
+            size_bytes: 31_500_000_000,
+            status: "ready",
+            build: "GRCh38",
+            origin: "generated",
+          },
+          {
+            id: "d".repeat(64),
+            name: "ada.vcf.gz",
+            location: "/genomes/ada/ada.vcf.gz",
+            kind: "VCF",
+            size_bytes: 1_200_000_000,
+            status: "ready",
+            build: "GRCh38",
+            origin: "generated",
+          },
+          {
+            id: "e".repeat(64),
+            name: "ada_23andme.txt",
+            location: "/genomes/ada/ada_23andme.txt",
+            kind: "RAW",
+            size_bytes: 27_400_000,
+            status: "ready",
+            origin: "lab",
+          },
+          {
+            id: "f".repeat(64),
+            name: "ada.dfasta.gz",
+            location: "/genomes/ada/ada.dfasta.gz",
+            kind: "dFASTA",
+            size_bytes: 450_000_000,
+            status: "ready",
+            origin: "generated",
+          },
+          {
+            id: "9".repeat(64),
+            name: "ada_cloud.cram",
+            location: "/genomes/ada/ada_cloud.cram",
+            kind: "CRAM",
+            size_bytes: 0,
+            status: "online_only",
+            origin: "lab",
+          },
+          {
+            id: "8".repeat(64),
+            name: "ada_making.bam",
+            location: "/genomes/ada/ada_making.bam",
+            kind: "BAM",
+            size_bytes: 15_000_000_000,
+            status: "being_made",
+            origin: "generated",
+          },
+        ],
+      },
+      {
+        id: emptyPersonId,
+        name: "Grace Hopper",
+        files: [],
+      },
+    ],
+    unassigned: [
+      {
+        id: "7".repeat(64),
+        name: "unassigned.bam",
+        location: "/genomes/unassigned.bam",
+        kind: "BAM",
+        size_bytes: 10_000_000_000,
+        status: "ready",
+      },
+    ],
+  };
+}
+
+async function setupRoutes(page, libraryPayload) {
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "storage-fixture";
+  });
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+  );
+  await page.route(/\/v1\/library(?:\?|$)/, (route) => route.fulfill({ json: libraryPayload }));
+  await page.route("**/v1/disks", (route) =>
+    route.fulfill({ json: { disks: [{ id: "main", name: "/genomes", free_bytes: 500_000_000_000 }] } })
+  );
+  await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/v1/ops*", (route) => route.fulfill({ json: { ops: [] } }));
+}
+
+test(
+  "#2741: mini storage breakdown renders accurately on Library and Person pages with zero overflow at desktop and 360px mobile",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const libraryPayload = makeFixtureLibrary();
+
+    for (const [label, viewport] of [
+      ["desktop 1440×900", { width: 1440, height: 900 }],
+      ["mobile 360×780", { width: 360, height: 780 }],
+    ]) {
+      await t.test(label, async () => {
+        const page = await browser.newPage({ viewport, colorScheme: "light", locale: "en-US" });
+        page.setDefaultTimeout(15_000);
+        try {
+          await setupRoutes(page, libraryPayload);
+
+          // 1. Library page: aggregates Ada's local files + unassigned BAM, excludes being_made, notes online-only
+          await page.goto(`${url}/next/`);
+          const libraryBreakdown = page.getByRole("region", { name: "Storage by file type" });
+          await libraryBreakdown.waitFor();
+
+          const libraryText = await libraryBreakdown.textContent();
+          assert.match(libraryText ?? "", /FASTQ\s*2 · 77\.8 GB/);
+          assert.match(libraryText ?? "", /CRAM \/ BAM\s*2 · 41\.5 GB/);
+          assert.match(libraryText ?? "", /VCF \/ gVCF\s*1 · 1\.2 GB/);
+          assert.match(libraryText ?? "", /dFASTA\s*1 · 450 MB/);
+          assert.match(libraryText ?? "", /Microarray\s*1 · 27\.4 MB/);
+          assert.match(libraryText ?? "", /Total 121 GB/);
+          assert.match(libraryText ?? "", /1 online-only/);
+
+          // Bottom Disk space summary matches the breakdown total (excludes being_made/online_only)
+          const diskSummary = page.getByRole("list", { name: "Disk space" });
+          await diskSummary.waitFor();
+          const diskText = await diskSummary.textContent();
+          assert.match(diskText ?? "", /121 GB\s+of genome files/);
+          assert.doesNotMatch(diskText ?? "", /136 GB\s+of genome files/);
+
+          // Segments use solid fills (never gradients)
+          const segmentStyles = await libraryBreakdown.locator(".storage-segment").evaluateAll((elements) =>
+            elements.map((el) => {
+              const style = globalThis.getComputedStyle(el);
+              return { backgroundImage: style.backgroundImage, backgroundColor: style.backgroundColor };
+            })
+          );
+          assert.equal(segmentStyles.length, 5);
+          for (const style of segmentStyles) {
+            assert.equal(style.backgroundImage, "none", "Storage bar segments must use solid fills, never gradients");
+            assert.notEqual(style.backgroundColor, "rgba(0, 0, 0, 0)");
+          }
+
+          await assertMainFits(page);
+
+          // 2. Person page (Ada): shows Ada's breakdown inside Files section and reacts to Hide generated files
+          await page.goto(`${url}/next/people/${slugFor(adaId)}`);
+          const personBreakdown = page.getByRole("region", { name: "Storage by file type" });
+          await personBreakdown.waitFor();
+
+          const personText = await personBreakdown.textContent();
+          assert.match(personText ?? "", /FASTQ\s*2 · 77\.8 GB/);
+          assert.match(personText ?? "", /CRAM \/ BAM\s*1 · 31\.5 GB/);
+          assert.match(personText ?? "", /VCF \/ gVCF\s*1 · 1\.2 GB/);
+          assert.match(personText ?? "", /dFASTA\s*1 · 450 MB/);
+          assert.match(personText ?? "", /Microarray\s*1 · 27\.4 MB/);
+          assert.match(personText ?? "", /Total 111 GB/);
+          assert.match(personText ?? "", /1 online-only/);
+
+          // Positioned right below Files heading and above the file list
+          const filesHeading = page.getByRole("heading", { name: "Files", exact: true });
+          const headingBox = await filesHeading.boundingBox();
+          const breakdownBox = await personBreakdown.boundingBox();
+          assert.ok(headingBox && breakdownBox && breakdownBox.y >= headingBox.y, "Breakdown sits under Files heading");
+
+          await assertMainFits(page);
+
+          // Toggle "Hide generated files" -> generated CRAM, VCF, dFASTA are hidden; lab FASTQ + Microarray remain
+          const hideGenerated = page.getByRole("checkbox", { name: /Hide generated files/ });
+          await hideGenerated.check();
+          await page.waitForFunction(
+            () => {
+              const region = document.querySelector('section[aria-label="Storage by file type"]');
+              return region?.textContent?.includes("Total 77.8 GB") ?? false;
+            },
+            undefined,
+            { timeout: 5_000 }
+          );
+          const labOnlyText = await personBreakdown.textContent();
+          assert.doesNotMatch(labOnlyText ?? "", /CRAM \/ BAM/);
+          assert.match(labOnlyText ?? "", /FASTQ\s*2 · 77\.8 GB/);
+          assert.match(labOnlyText ?? "", /Microarray\s*1 · 27\.4 MB/);
+          await assertMainFits(page);
+
+          // 3. Empty person page (Grace): breakdown is gracefully omitted
+          await page.goto(`${url}/next/people/${slugFor(emptyPersonId)}`);
+          await page.getByRole("heading", { name: "Grace Hopper", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+          assert.equal(await page.getByRole("region", { name: "Storage by file type" }).count(), 0);
+          await assertMainFits(page);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+);

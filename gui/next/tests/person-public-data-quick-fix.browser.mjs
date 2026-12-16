@@ -1277,3 +1277,379 @@ test(
     assert.equal(started[0].body.input, fileBPath);
   }
 );
+
+test(
+  "#2737: Review fix queues vcf/sort (new_copy: true) inline for multiple uncompressed VCFs whose compressed copy already exists without navigating away",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    const mahyarId = "5".repeat(32);
+    const blocker = "A compressed file with this name already exists. It won't be replaced.";
+    const sortedExistsBlocker = "A sorted file with this name already exists. It won't be replaced.";
+    const unwritableBlocker = "The file's folder isn't writable.";
+    const vcfFiles = [
+      {
+        id: "6".repeat(64),
+        name: "204f661a-ba12-40f4-b815-3acacfa73852.buildcheck_VEP.ann.vcf",
+        location: "/fixture/mahyar/204f661a-ba12-40f4-b815-3acacfa73852.buildcheck_VEP.ann.vcf",
+      },
+      {
+        id: "7".repeat(64),
+        name: "high_impact_variants.vcf",
+        location: "/fixture/mahyar/high_impact_variants.vcf",
+      },
+      {
+        id: "8".repeat(64),
+        name: "nucleus_dna_download.vcf",
+        location: "/fixture/mahyar/nucleus_dna_download.vcf",
+      },
+    ];
+    const fallbackVcfFiles = [
+      {
+        id: "9".repeat(64),
+        name: "already_sorted.vcf",
+        location: "/fixture/mahyar/already_sorted.vcf",
+        blocker: sortedExistsBlocker,
+      },
+      {
+        id: "a".repeat(64),
+        name: "readonly_folder.vcf",
+        location: "/fixture/readonly/readonly_folder.vcf",
+        blocker: unwritableBlocker,
+      },
+    ];
+    const onlineDigest = "f".repeat(64);
+    const refUnconfirmedDigest = "e".repeat(64);
+    let jobs = [];
+    const started = [];
+    let file2Attempts = 0;
+    let libraryReads = 0;
+
+    await setupRoutes(page, {
+      people: () => {
+        libraryReads += 1;
+        return [
+          {
+            id: mahyarId,
+            name: "Mahyar",
+            files: [
+              ...vcfFiles.map((file) => ({
+                ...file,
+                kind: "VCF",
+                size_bytes: 250_000,
+                status: "needs_fix",
+                readiness: {
+                  index_blocker: blocker,
+                },
+              })),
+              ...fallbackVcfFiles.map((file) => ({
+                id: file.id,
+                name: file.name,
+                location: file.location,
+                kind: "VCF",
+                size_bytes: 120_000,
+                status: "needs_fix",
+                readiness: {
+                  index_blocker: file.blocker,
+                },
+              })),
+            ],
+          },
+        ];
+      },
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: (body) => {
+        if (body.op === "vcf/sort" && body.params.input === vcfFiles[2].location) {
+          return {
+            ready: true,
+            diagnostics: [
+              {
+                code: "input_online_only",
+                severity: "warning",
+                path: vcfFiles[2].location,
+                message: "File is online only.",
+              },
+            ],
+            online_only_digest: onlineDigest,
+            online_only_references: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        return {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        };
+      },
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || `vcf-sort-${started.length + 1}`;
+        // File 2 first attempt returns structured 409 reference_unconfirmed to prove InlineRepairAction handles it.
+        if (op === "vcf/sort" && body.input === vcfFiles[1].location && file2Attempts === 0) {
+          file2Attempts += 1;
+          return {
+            status: 409,
+            json: {
+              error: {
+                code: "reference_unconfirmed",
+                message: "Reference folder is online only.",
+              },
+              online_only: {
+                files: [],
+                references: ["/cloud/refs/genomes"],
+                digest: refUnconfirmedDigest,
+              },
+            },
+          };
+        }
+        started.push({
+          op,
+          body,
+          id,
+          url: request.url(),
+          origin: decodeOrigin(request.headers()["x-wgse-origin"]),
+        });
+        jobs = [...jobs, { id, op, status: "queued", created: "2026-12-15T10:00:00Z" }];
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(mahyarId)}`);
+    await page.getByRole("heading", { level: 1, name: "Mahyar" }).waitFor(); // locator-guard: dynamic — fixture person name
+    const personPath = new URL(page.url()).pathname;
+    assert.match(personPath, /^\/next\/people\/mahyar-/);
+
+    await page.locator(".person-notice").getByRole("button", { name: "Review fix", exact: true }).click();
+    const fixDialog = page.getByRole("dialog", { name: "Review fix" });
+    await fixDialog.waitFor();
+
+    // Sorted-destination-exists and unwritable-folder blockers keep the tool-form fallback (no inline Sort and index).
+    for (const fallback of fallbackVcfFiles) {
+      const fallbackRow = fixDialog.locator("li", { hasText: fallback.name });
+      await fallbackRow.getByText(fallback.blocker, { exact: true }).waitFor(); // locator-guard: dynamic — fixture index_blocker message
+      assert.equal(await fallbackRow.getByRole("button", { name: "Sort and index", exact: true }).count(), 0);
+      await fallbackRow.getByRole("link", { name: "Sort & index", exact: true }).waitFor();
+    }
+
+    // Queue file 1 inline: stays inside Review fix, queues vcf/sort with new_copy: true, shows queued -> running -> Done.
+    const row1 = fixDialog.locator("li", { hasText: vcfFiles[0].name });
+    await row1.getByText(blocker, { exact: true }).waitFor(); // locator-guard: dynamic — fixture index_blocker message
+    await row1.getByRole("link", { name: "Review VCF sort", exact: true }).waitFor();
+    await row1.getByRole("button", { name: "Hide from Library", exact: true }).waitFor();
+    await row1.getByRole("button", { name: "Sort and index", exact: true }).click();
+    await row1.getByText("Sort and index queued.", { exact: true }).waitFor();
+    await row1.getByRole("link", { name: "View job", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, personPath, "Clicking Sort and index must never navigate away");
+
+    // File 2 hits structured 409 reference_unconfirmed -> prompts inline OnlineOnlyDialog -> submits with digest!
+    const row2 = fixDialog.locator("li", { hasText: vcfFiles[1].name });
+    await row2.getByRole("button", { name: "Sort and index", exact: true }).click();
+    const refOnlineDialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await refOnlineDialog.waitFor();
+    await refOnlineDialog.getByText("/cloud/refs/genomes").waitFor(); // locator-guard: dynamic — fixture unconfirmed reference path
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes("/v1/ops/vcf/sort") &&
+          response.request().method() === "POST" &&
+          response.status() === 202
+      ),
+      refOnlineDialog.getByRole("button", { name: "Download and continue", exact: true }).click(),
+    ]);
+    await refOnlineDialog.waitFor({ state: "hidden" });
+    await row2.getByText("Sort and index queued.", { exact: true }).waitFor();
+    await row2.getByRole("link", { name: "View job", exact: true }).waitFor();
+
+    // File 3 is cloud online-only: Escape cancels cleanly, re-click prompts again, confirming submits with digest.
+    const row3 = fixDialog.locator("li", { hasText: vcfFiles[2].name });
+    await row3.getByRole("button", { name: "Sort and index", exact: true }).click();
+    const onlineDialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await onlineDialog.waitFor();
+    await page.keyboard.press("Escape");
+    await onlineDialog.waitFor({ state: "hidden" });
+    await row3.getByRole("button", { name: "Sort and index", exact: true }).click();
+    await onlineDialog.waitFor();
+    await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().includes("/v1/ops/vcf/sort") && response.request().method() === "POST"
+      ),
+      onlineDialog.getByRole("button", { name: "Download and continue", exact: true }).click(),
+    ]);
+    await onlineDialog.waitFor({ state: "hidden" });
+    await row3.getByText("Sort and index queued.", { exact: true }).waitFor();
+    await row3.getByRole("link", { name: "View job", exact: true }).waitFor();
+
+    // Verify all 3 jobs queued with non-overwriting new_copy: true and person origin, without leaving Review fix.
+    assert.equal(new URL(page.url()).pathname, personPath);
+    assert.equal(await fixDialog.isVisible(), true);
+    assert.equal(started.length, 3);
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(started[i].op, "vcf/sort");
+      assert.deepEqual(started[i].body, { input: vcfFiles[i].location, new_copy: true });
+      assert.deepEqual(started[i].origin, { surface: "library", people: ["Mahyar"] });
+    }
+    const refUrl = new URL(started[1].url);
+    assert.equal(refUrl.searchParams.get("allow_online_only"), "1");
+    assert.equal(refUrl.searchParams.get("online_only_digest"), refUnconfirmedDigest);
+    const onlineUrl = new URL(started[2].url);
+    assert.equal(onlineUrl.searchParams.get("allow_online_only"), "1");
+    assert.equal(onlineUrl.searchParams.get("online_only_digest"), onlineDigest);
+
+    // Transition job 1 queued -> running -> succeeded and verify inline status updates + Library refresh.
+    const readsBeforeFinish = libraryReads;
+    jobs = jobs.map((job, idx) => (idx === 0 ? { ...job, status: "running" } : job));
+    await row1.getByText("Running", { exact: true }).waitFor();
+
+    const libraryRefresh = page.waitForResponse(
+      (response) => response.url().includes("/v1/library") && response.status() === 200
+    );
+    jobs = jobs.map((job, idx) =>
+      idx === 0 ? { ...job, status: "succeeded", finished: "2026-12-15T10:01:00Z" } : job
+    );
+    await row1.getByText("Done", { exact: true }).waitFor();
+    await row1.getByRole("link", { name: "View job", exact: true }).waitFor();
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await libraryRefresh;
+    assert.ok(libraryReads > readsBeforeFinish, "Library must refresh when queued vcf/sort completes");
+    assert.equal(started.length, 3, "Completed copy-producing vcf/sort must never auto-relaunch");
+  }
+);
+
+test(
+  "InlineRepairAction holds interaction guard while OnlineOnlyDialog is open across focus refresh and releases on Cancel/Escape",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    let yEstimates = 0;
+    const onlineDigest = "d".repeat(64);
+    const indexStarts = [];
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: kenId,
+          name: "Ken McDonald",
+          files: [
+            {
+              id: kenCramId,
+              name: "ken.cram",
+              location: kenCramPath,
+              kind: "CRAM",
+              size_bytes: 14_000_000_000,
+              status: "ready",
+              build: "GRCh38",
+              sex_evidence: { value: "Male", method: "read depth", confidence: "high", declared: true },
+            },
+          ],
+        },
+      ],
+      getJobs: () => [],
+      getSaved: () => [],
+      onEstimate: (body) => {
+        if (body.op === "lineage/y") {
+          yEstimates += 1;
+          return {
+            ready: false,
+            diagnostics: [
+              {
+                code: "index_missing",
+                severity: "error",
+                message: "Missing CRAM index for ken.cram.",
+                path: kenCramPath,
+                repair: { op: "reads/index", path: kenCramPath, params: { input: kenCramPath } },
+              },
+            ],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        if (body.op === "reads/index") {
+          return {
+            ready: true,
+            diagnostics: [
+              { code: "input_online_only", severity: "warning", path: kenCramPath, message: "File is online only." },
+            ],
+            online_only_digest: onlineDigest,
+            online_only_references: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          };
+        }
+        return {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: null,
+          temp_bytes: null,
+          memory_bytes: null,
+          download_bytes: null,
+          uncertainty: [],
+        };
+      },
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || "repair-online-guard";
+        indexStarts.push({ op, body, url: request.url() });
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.goto(`${url}/next/task/haplogroups/${slugFor(kenId)}/${slugFor(kenCramId)}`);
+    const yCard = page.locator('[data-line="y"]');
+    const inlineIndexBtn = yCard.getByRole("button", { name: "Index BAM or CRAM", exact: true });
+    await inlineIndexBtn.waitFor();
+    const estimatesBeforeDialog = yEstimates;
+
+    // Open OnlineOnlyDialog inside guided preflight -> focus refresh must be suppressed while dialog is open!
+    await inlineIndexBtn.click();
+    const onlineDialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await onlineDialog.waitFor();
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.waitForTimeout(300);
+    assert.equal(await onlineDialog.isVisible(), true, "Focus refresh must not unmount an open OnlineOnlyDialog");
+    assert.equal(
+      yEstimates,
+      estimatesBeforeDialog,
+      "Guided preflight must not re-estimate while OnlineOnlyDialog is open"
+    );
+
+    // Cancel clears pendingOnlineOnly and releases the interaction guard so focus refresh resumes.
+    await onlineDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await onlineDialog.waitFor({ state: "hidden" });
+    await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().endsWith("/v1/estimate") && response.request().postDataJSON()?.op === "lineage/y"
+      ),
+      page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus"))),
+    ]);
+    assert.ok(yEstimates > estimatesBeforeDialog, "Closing OnlineOnlyDialog via Cancel must release interaction guard");
+    assert.equal(indexStarts.length, 0);
+  }
+);

@@ -546,7 +546,6 @@
   }
   .viewer-guide p {
     margin: 6px 0 0;
-    max-width: 65ch;
   }
   .viewer-guide a {
     color: var(--c-primary);
