@@ -993,6 +993,135 @@ def test_2758_reheader_bam_replaces_bam_and_index_atomically(
     assert set(tmp_path.iterdir()) == {bam, bai}
 
 
+@needs_tools("samtools")
+@pytest.mark.parametrize("target_kind", ["bam", "bai"])
+def test_2758_reheader_interrupt_right_after_bam_rename_restores_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_kind: str
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    real_replace = os.replace
+    interrupted = False
+    watched = bam if target_kind == "bam" else bai
+
+    def interrupted_replace(source, target):
+        nonlocal interrupted
+        real_replace(source, target)
+        if Path(target) == watched and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupted_replace)
+    with pytest.raises(KeyboardInterrupt):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert interrupted
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@needs_tools("samtools")
+def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    real_replace = os.replace
+
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    def failing_index_replace(source, target):
+        if Path(target) == bai and Path(source).suffix == ".bai":
+            if ".previous-" not in Path(source).name:
+                raise OSError("index publish failed")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "link", refused_link)
+    monkeypatch.setattr(os, "replace", failing_index_replace)
+    with pytest.raises(OSError, match="index publish failed"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@needs_tools("samtools")
+def test_2758_reheader_keeps_private_bam_private_during_indexing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    bam.chmod(0o600)
+    bai.chmod(0o600)
+    real_run_sam_index = alignment_output.run_sam_index
+    observed: list[tuple[int, int]] = []
+
+    def observe_private_staging(file_path, *args, **kwargs):
+        staged = Path(file_path)
+        staged_index = Path(kwargs["index"])
+        assert staged.parent != tmp_path
+        assert staged_index.parent == staged.parent
+        dir_mode = stat.S_IMODE(staged.parent.stat().st_mode)
+        file_mode = stat.S_IMODE(staged.stat().st_mode)
+        observed.append((dir_mode, file_mode))
+        return real_run_sam_index(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", observe_private_staging)
+    alignment_output._ensure_read_group_sample(
+        str(bam), "NA12878", str(tmp_path / "ref.fa")
+    )
+    assert observed == [(0o700, 0o600)]
+    assert stat.S_IMODE(bam.stat().st_mode) == 0o600
+    assert stat.S_IMODE(bai.stat().st_mode) == 0o600
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
 def test_tool_failure_is_clean_and_keeps_recovery_attributes():
     with pytest.raises(
         WGSExtractError, match=r"failed \(exit 7\): useful diagnostic"

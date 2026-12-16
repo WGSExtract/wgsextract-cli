@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.annotation_resources import (
     GNOMAD_URLS,
     CancelEvent,
@@ -29,6 +29,7 @@ from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -765,15 +766,27 @@ def install_bootstrap_support_files(reflib_dir: str) -> bool:
 
 
 def _read_installed_ploidy(path: Path) -> str | None:
+    """Return existing valid ploidy text, or ``None`` if missing or proven invalid.
+
+    Raises ``OnlineOnlyError`` or ``OSError`` when an existing file cannot be
+    inspected or read, so callers never overwrite an unreadable custom file.
+    """
     try:
         info = path.stat()
-    except OSError:
+    except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+    if not stat.S_ISREG(info.st_mode):
+        raise IsADirectoryError(errno.EISDIR, "Not a regular file", str(path))
+    if info.st_size <= 0:
         return None
+    if is_cloud_offline_path(path) and not execution_context.has_online_only_approval(
+        path
+    ):
+        raise OnlineOnlyError(path)
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        with reference_read(path):
+            text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
         return None
     return text if has_ploidy_content(text) else None
 
@@ -790,7 +803,14 @@ def install_ploidy_files(reflib_dir: str) -> bool:
             )
     ok = True
     for alias, output in outputs.items():
-        existing = _read_installed_ploidy(output)
+        try:
+            existing = _read_installed_ploidy(output)
+        except OnlineOnlyError:
+            raise
+        except OSError as e:
+            logging.error("Failed to read existing ploidy file %s: %s", output, e)
+            ok = False
+            continue
         if existing is not None and existing != _OLD_PLOIDY_TEMPLATES[alias]:
             logging.info("Ploidy file already installed: %s", output)
             continue

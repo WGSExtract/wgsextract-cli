@@ -88,16 +88,28 @@ def atomic_output(
     staging_directory: Path | None = None,
     preserve_permissions: bool = False,
     before_replace: Callable[[], None] | None = None,
+    private_staging: bool = False,
 ) -> Iterator[str]:
     final = Path(path)
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
+    private_dir: tempfile.TemporaryDirectory[str] | None = None
+    if private_staging and staging_directory is None:
+        private_dir = tempfile.TemporaryDirectory(
+            dir=final.parent, prefix=".wgse_stage_"
+        )
+        stage_root: Path | None = Path(private_dir.name)
+    else:
+        stage_root = staging_directory
     staged = final.with_name(f".{base}.{uuid.uuid4().hex}.partial{suffix}")
-    if staging_directory is not None:
-        staged = staging_directory / staged.name
+    if stage_root is not None:
+        staged = stage_root / staged.name
     retired: list[tuple[Path, Path]] = []
-    published: list[Path] = []
+    publishing_indexes: list[tuple[Path, Path]] = []
+    published: set[Path] = set()
     previous = Path(f"{staged}.previous")
+    backing_up_primary = False
+    publishing_primary = False
     replaced = False
     indexes = _indexes(final) if retire_indexes else []
     owned_indexes = set(indexes)
@@ -118,7 +130,7 @@ def atomic_output(
                 if Path(str(staged) + ext).is_file()
             ]
             if preserve_permissions:
-                modes = [(final, staged)]
+                modes: list[tuple[Path, Path]] = [(final, staged)]
                 for ext in written:
                     old_index = Path(f"{final}{ext}")
                     if not old_index.is_file() and (final.suffix.lower(), ext) in (
@@ -126,7 +138,11 @@ def atomic_output(
                         (".cram", ".crai"),
                     ):
                         old_index = final.with_suffix(ext)
-                    modes.append((old_index, Path(f"{staged}{ext}")))
+                    staged_index = Path(f"{staged}{ext}")
+                    if old_index.is_file():
+                        modes.append((old_index, staged_index))
+                    elif final.is_file():
+                        apply_source_read_mode(staged_index, final)
                 for old, new in modes:
                     try:
                         info = old.stat()
@@ -134,6 +150,7 @@ def atomic_output(
                         continue
                     if stat.S_ISREG(info.st_mode):
                         _preserve_output_permissions(old, new, info)
+            rename_backup_primary = False
             if written and final.is_file():
                 try:
                     os.link(final, previous)
@@ -145,33 +162,49 @@ def atomic_output(
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
+                    else:
+                        rename_backup_primary = True
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
-                    os.replace(index, backup)
                     retired.append((index, backup))
+                    os.replace(index, backup)
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
             if before_replace is not None:
                 before_replace()
+            if rename_backup_primary:
+                backing_up_primary = True
+                os.replace(final, previous)
+            publishing_primary = True
             os.replace(staged, final)
             replaced = True
             for ext in written:
-                os.replace(str(staged) + ext, str(final) + ext)
-                published.append(Path(str(final) + ext))
+                staged_index = Path(str(staged) + ext)
+                final_index = Path(str(final) + ext)
+                publishing_indexes.append((staged_index, final_index))
+                os.replace(staged_index, final_index)
+                published.add(final_index)
         except BaseException:
-            for index in published:
-                index.unlink(missing_ok=True)
-            if replaced and previous.exists():
+            # Cancellation can arrive just after a rename returns.
+            primary_moved = publishing_primary and (
+                replaced or not os.path.lexists(staged)
+            )
+            primary_backed_up = backing_up_primary and os.path.lexists(previous)
+            for staged_index, final_index in reversed(publishing_indexes):
+                if final_index in published or not os.path.lexists(staged_index):
+                    final_index.unlink(missing_ok=True)
+            if (primary_moved or primary_backed_up) and os.path.lexists(previous):
                 os.replace(previous, final)
-            elif replaced:
+            elif primary_moved:
                 # The old data is gone, so its indexes would describe the new.
                 for _, backup in retired:
                     backup.unlink(missing_ok=True)
                 retired.clear()
-            for index, backup in retired:
-                os.replace(backup, index)
+            for index, backup in reversed(retired):
+                if os.path.lexists(backup):
+                    os.replace(backup, index)
             raise
         else:
             for _, backup in retired:
@@ -183,6 +216,8 @@ def atomic_output(
             Path(f"{previous}.identity").unlink(missing_ok=True)
         for index in _indexes(staged):
             index.unlink(missing_ok=True)
+        if private_dir is not None:
+            private_dir.cleanup()
 
 
 def recover_atomic_output(final: Path, attempt: Path) -> None:

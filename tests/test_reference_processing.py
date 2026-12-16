@@ -748,6 +748,105 @@ def test_2758_ploidy_write_failure_leaves_no_empty_or_temp_file(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg19.write_text("custom ploidy\n", encoding="utf-8")
+    original_inode = hg19.stat().st_ino
+    use_chmod = os.name == "posix" and os.geteuid() != 0
+    if use_chmod:
+        hg19.chmod(0o000)
+    else:
+        real_read_text = Path.read_text
+
+        def denied_read_text(self, *args, **kwargs):
+            if self == hg19:
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            return real_read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", denied_read_text)
+    try:
+        assert not rp.install_ploidy_files(str(tmp_path))
+    finally:
+        if use_chmod:
+            hg19.chmod(0o644)
+
+    assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
+    assert hg19.stat().st_ino == original_inode
+    assert (tmp_path / "ploidy_hg38.txt").read_text(
+        encoding="utf-8"
+    ) == rp._PLOIDY_TEMPLATES["GRCh38"]
+
+    # Online-only placeholder is detected before opening and never overwritten.
+    monkeypatch.setattr(rp, "is_cloud_offline_path", lambda path: Path(path) == hg19)
+    if use_chmod:
+        hg19.chmod(0o000)
+    try:
+        with pytest.raises(OnlineOnlyError):
+            rp.install_ploidy_files(str(tmp_path))
+    finally:
+        if use_chmod:
+            hg19.chmod(0o644)
+    assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
+    assert hg19.stat().st_ino == original_inode
+
+
+def test_2758_online_only_ploidy_placeholder_falls_back_to_valid_local_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.core.ref_library import assets
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    root_hg38 = tmp_path / "ploidy_hg38.txt"
+    local_hg38 = downloads / "ploidy_hg38.txt"
+    root_generic = tmp_path / "ploidy.txt"
+    local_generic = downloads / "ploidy.txt"
+    root_hg38.write_text("placeholder bytes\n", encoding="utf-8")
+    local_hg38.write_text("* * * M 2\n", encoding="utf-8")
+    root_generic.write_text("placeholder bytes\n", encoding="utf-8")
+    local_generic.write_text("* * * M 2\n", encoding="utf-8")
+
+    placeholders = {root_hg38, root_generic}
+    monkeypatch.setattr(
+        assets, "is_cloud_offline_path", lambda path: Path(path) in placeholders
+    )
+    use_chmod = os.name == "posix" and os.geteuid() != 0
+    if use_chmod:
+        for path in placeholders:
+            path.chmod(0o000)
+    try:
+        assert assets.first_installed_ploidy_file([root_hg38, local_hg38]) == str(
+            local_hg38
+        )
+        assert _ploidy_status(str(tmp_path))["files"]["hg38"] == str(local_hg38)
+        assert ReferenceLibrary(str(tmp_path)).ploidy_file == str(local_generic)
+
+        # When no local file exists, the placeholder is still returned without opening it.
+        local_hg38.unlink()
+        assert assets.first_installed_ploidy_file([root_hg38, local_hg38]) == str(
+            root_hg38
+        )
+    finally:
+        if use_chmod:
+            for path in placeholders:
+                path.chmod(0o644)
+
+
 @needs_tools("bcftools")
 def test_ploidy_files_cover_chr_named_references(tmp_path):
     assert rp.install_ploidy_files(str(tmp_path))

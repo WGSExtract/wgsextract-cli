@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import tempfile
 from collections.abc import Callable, Sequence
@@ -273,8 +274,14 @@ def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
         if path.endswith(".cram"):
             run_command(["samtools", "reheader", "-i", new_header.name, path])
         else:
-            with atomic_output(path, preserve_permissions=True) as staged:
-                with open(staged, "wb") as out:
+            with atomic_output(
+                path, preserve_permissions=True, private_staging=True
+            ) as staged:
+                flags = (
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+                )
+                fd = os.open(staged, flags, 0o600)
+                with os.fdopen(fd, "wb") as out:
                     run_command(
                         ["samtools", "reheader", new_header.name, path], stdout=out
                     )
