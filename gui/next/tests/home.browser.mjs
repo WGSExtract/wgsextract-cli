@@ -3295,7 +3295,13 @@ test(
       },
       "ada"
     );
-    await page.getByText(/^What’s a VCF/).press("Enter");
+    const vcfTerm = page.getByRole("button", { name: "VCF", exact: true });
+    await vcfTerm.click();
+    const vcfTooltip = page.getByRole("tooltip");
+    await vcfTooltip.waitFor();
+    assert.match(await vcfTooltip.innerText(), /chromosome positions where a sample differs/);
+    await page.keyboard.press("Escape");
+    await vcfTooltip.waitFor({ state: "hidden" });
     await page.getByRole("link", { name: "Why missing from a VCF is not a reference call" }).click();
     await page
       .locator("#missing:focus")

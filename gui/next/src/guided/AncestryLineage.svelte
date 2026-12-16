@@ -9,7 +9,13 @@
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
+<<<<<<< HEAD
   import { preferredLineage, yHaplogroupDisplay, yMarkerEvidence, yQcDetails } from "../y-result.ts";
+=======
+  import { preferredLineage } from "../y-result.ts";
+  import { text } from "../strings.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
+>>>>>>> topic/term-tooltip-audit
 
   let {
     input,
@@ -36,7 +42,16 @@
 </script>
 
 <section class="guided-section" aria-labelledby="guided-lineage">
-  <h2 id="guided-lineage">{message("next.ui.guided.ancestryLineage.lineage")}</h2>
+  <div class="lineage-heading">
+    <h2 id="guided-lineage">{message("next.ui.guided.ancestryLineage.lineage")}</h2>
+    <span class="lineage-term">
+      <TermLink
+        mode="tooltip"
+        term="haplogroup"
+        definition={message("next.ui.guided.ancestryLineage.a-haplogroup-is-a-branch-of")}
+      />
+    </span>
+  </div>
   {#if source === "kit"}
     <div>
       <strong>{message("next.ui.guided.ancestryLineage.no-lineage-from-this-kit")}</strong>
@@ -215,10 +230,4 @@
       {/each}
     </div>
   {/if}
-  <details class="guided-more">
-    <summary>{message("next.ui.guided.ancestryLineage.what-s-a-haplogroup")}</summary>
-    <p>
-      {message("next.ui.guided.ancestryLineage.a-haplogroup-is-a-branch-of")}
-    </p>
-  </details>
 </section>

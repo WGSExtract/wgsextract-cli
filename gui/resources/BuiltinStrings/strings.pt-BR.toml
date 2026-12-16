@@ -2888,7 +2888,7 @@
 "next.learn.glossary.bam.alias2" = "Arquivo BAM"  # i18n-source-hash:528ccde7
 "next.learn.glossary.bam.full" = "Mapa de Alinhamento Binário"  # i18n-source-hash:2a34212d
 "next.learn.glossary.bam.more" = "Um genoma humano de 30× ocupa cerca de 60-100 GB; mantenha seu índice.bai ou.csi ao lado dele para que as ferramentas possam saltar diretamente para genes individuais."  # i18n-source-hash:0e90f568
-"next.learn.glossary.bam.short" = "Arquivo binário comprimido mantendo cada sequenciamento lido, suas pontuações de qualidade base e onde ele alinhado em uma referência."  # i18n-source-hash:317e04fe
+"next.learn.glossary.bam.short" = "Arquivo binário comprimido que armazena leituras de sequenciamento, suas pontuações de qualidade de base e onde se alinharam em uma referência."  # i18n-source-hash:67a8fc9e
 "next.learn.glossary.bam.term" = "BAM"  # i18n-ignore
 "next.learn.glossary.basecalling.alias1" = "chamada de base"  # i18n-source-hash:e8c7c679
 "next.learn.glossary.basecalling.alias2" = "basecaller"  # i18n-ignore
@@ -3084,7 +3084,7 @@
 "next.learn.glossary.fastq.alias3" = "fastq.gz"  # i18n-ignore
 "next.learn.glossary.fastq.full" = "FASTA com escores de qualidade"  # i18n-source-hash:665f8d21
 "next.learn.glossary.fastq.more" = "Correções de leitura curta emparelhadas vêm como arquivos R1 e R2 correspondentes (cerca de 35-45 GB cada um a 30×) e não têm coordenadas cromossômicas até serem alinhadas."  # i18n-source-hash:b0ee6dac
-"next.learn.glossary.fastq.short" = "Arquivo de texto comprimido diretamente de basecalling com quatro linhas por leitura: identificador, bases DNA, separador e string de qualidade."  # i18n-source-hash:eaa14786
+"next.learn.glossary.fastq.short" = "Arquivo de texto (frequentemente comprimido) vindo diretamente do basecalling com quatro linhas por leitura: identificador, bases de DNA, separador e string de qualidade."  # i18n-source-hash:1634af16
 "next.learn.glossary.fastq.term" = "FASTQ"  # i18n-ignore
 "next.learn.glossary.fastqc.alias1" = "MultiQC"  # i18n-ignore
 "next.learn.glossary.fastqc.alias2" = "fastp"  # i18n-ignore
@@ -4044,7 +4044,6 @@
 "next.references.assembly" = "Montagem"  # i18n-source-hash:2d19798a
 "next.references.auto" = "Automático (HTTPS)"  # i18n-source-hash:993807c3
 "next.references.backToReferences" = "Voltar aos dados de referência"  # i18n-source-hash:8d394b24
-"next.references.basics" = "O que é um genoma de referência, e por que existem vários?"  # i18n-source-hash:714d87b6
 "next.references.bootstrap" = "Arquivos de referência iniciais"  # i18n-source-hash:e4b74c26
 "next.references.bootstrapUpdate" = "Atualização disponível: %{oldVersion} → %{newVersion}"  # i18n-source-hash:ab42fbbb
 "next.references.bootstrapVersion" = "Versão %{version}"  # i18n-source-hash:8e768130
@@ -5225,7 +5224,6 @@
 "next.ui.guided.ancestryLineage.use-mtdna-instead" = "Usar o mtDNA em vez disso"  # i18n-source-hash:da6aff43
 "next.ui.guided.ancestryLineage.valid-markers" = "Marcadores válidos no painel Yleaf"  # i18n-source-hash:f71f93fa
 "next.ui.guided.ancestryLineage.view-saved-lineage-result" = "Ver o resultado da linhagem salva"  # i18n-source-hash:38db02cc
-"next.ui.guided.ancestryLineage.what-s-a-haplogroup" = "O que é um haplogroup?"  # i18n-source-hash:3dc6f4b6
 "next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable" = "A análise do ADN-Y não está disponível."  # i18n-source-hash:a8dcf841
 "next.ui.guided.ancestryProportions.ancestry-proportions" = "Ancestral Roots (uma calculadora de admixture)"  # i18n-source-hash:15012464
 "next.ui.guided.ancestryProportions.ancestry-proportions-table" = "Tabela de mistura Ancestral Roots"  # i18n-source-hash:d39c0e36
@@ -5488,7 +5486,6 @@
 "next.ui.jobs.resultFiles.sign-in-at-gedmatch-com-and" = "Entre no gedmatch.com e reveja os termos de privacidade e as opções de visibilidade do kit."  # i18n-source-hash:3315072d
 "next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers" = "Estas são tabelas de marcadores genéticos, não cópias de um genoma inteiro. O CombinedKit reúne diferentes listas de marcadores de chips. Os sites decidem quais layouts aceitam, e marcadores não chamados ou sobreposição limitada podem afetar as correspondências."  # i18n-source-hash:68974731
 "next.ui.jobs.resultFiles.uploading-shares-genotypes-with-that-site" = "Envio de genótipos de compartilha com esse site. Leia seus termos de privacidade primeiro. WGS Extract não envia esses arquivos."  # i18n-source-hash:98b8ee78
-"next.ui.jobs.resultFiles.what-are-these-files" = "O que são estes arquivos?"  # i18n-source-hash:cb372501
 "next.ui.jobs.resultFiles.what-to-do-next" = "O que fazer a seguir"  # i18n-source-hash:8ce2518b
 "next.ui.jobs.resultOutcome.autosomal-markers-called" = "Marcadores autossômicos chamados"  # i18n-source-hash:67e26b13
 "next.ui.jobs.resultOutcome.made-from" = "Feitos de"  # i18n-source-hash:b2602a6c
@@ -5906,8 +5903,6 @@
 "next.ui.routes.libraryEmpty.add-files" = "Adicionar arquivos"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Adicionar o seu primeiro genoma"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Tente um exemplo"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.bam-and-cram" = "BAM e CRAM"  # i18n-source-hash:75ede6a0
-"next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not" = "armazenam leituras; FASTQ armazena leituras ainda não alinhadas. Um VCF lista chamadas de variantes e um arquivo de microarray contém resultados de genotipagem."  # i18n-source-hash:7a3f5884
 "next.ui.routes.libraryPage.of-genome-files" = "de arquivos de genoma"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Repetir a apresentação"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Resultados da ancestralidade e da linhagem"  # i18n-source-hash:32567e3d
@@ -5939,13 +5934,11 @@
 "next.ui.routes.personSex.declared" = "Declarado"  # i18n-source-hash:8df7435b
 "next.ui.routes.personSex.sample-sex" = "Sexo da amostra:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Provas sexuais por arquivo"  # i18n-source-hash:66b31bd2
-"next.ui.routes.personSources.a-kit-and-a-genome-what" = "Um microarray e um genoma: qual é a diferença?"  # i18n-source-hash:e3a573f8
 "next.ui.routes.personSources.a-kit-checks-a-fixed-set" = "Um microarray verifica um conjunto fixo de marcadores. O sequenciamento lê trechos de DNA ao longo de todo o genoma."  # i18n-source-hash:055d3dcf
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Um site em falta não é o mesmo que uma chamada de referência. Use as chamadas onde presente; converter, realinhar e chamar variantes de leituras requer um BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.microarrays-versus-sequencing" = "Microarrays versus sequenciamento"  # i18n-source-hash:a4efbfc9
 "next.ui.routes.personSources.raw-reads-with-alignment" = "As análises usam %{file}; guarde estas leituras caso queira realinhá-las."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "A maioria das análises precisa primeiro dessas leituras alinhadas em um BAM ou CRAM."  # i18n-source-hash:91683394
-"next.ui.routes.personSources.what-s-a-vcf-and-when" = "O que é um VCF, e quando você iria querer um?"  # i18n-source-hash:4b2f2875
 "next.ui.routes.personTasks.after-the-fix" = "Após a correção"  # i18n-source-hash:2d21c560
 "next.ui.routes.personTasks.after-the-realign" = "Após o realinhamento"  # i18n-source-hash:db53bbc1
 "next.ui.routes.privacy.a-single-gene-region-extract-or" = "Uma tabela variante de extração ou filtro de uma região de um único gene expõe muito menos do que uma GB BAM 90, mesmo que qualquer fatia de DNA pessoal permaneça sensível."  # i18n-source-hash:99536a18
