@@ -65,6 +65,13 @@ const child = spawn(process.execPath, [
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
     WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),
+    // Disable PowerShell and .NET background startup hooks (telemetry, update checks,
+    // diagnostics IPC sockets) that race or crash short-lived test subprocesses (#2774).
+    POWERSHELL_TELEMETRY_OPTOUT: "1",
+    POWERSHELL_UPDATECHECK: "Off",
+    DOTNET_CLI_TELEMETRY_OPTOUT: "1",
+    DOTNET_EnableDiagnostics: "0",
+    DOTNET_NOLOGO: "1",
   },
 });
 
