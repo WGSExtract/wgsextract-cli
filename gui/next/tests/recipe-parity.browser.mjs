@@ -545,7 +545,7 @@ test(
       "consensus/mt": { input: path },
       "call/mt": { input: path },
       "lineage/y-str": { input: path },
-      info: { input: path },
+      inspect: { input: path },
     });
     const outcomes = {
       ystr: {

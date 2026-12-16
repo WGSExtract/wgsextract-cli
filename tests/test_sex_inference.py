@@ -1007,8 +1007,7 @@ def test_2105_y_screen_reuses_current_info_in_the_command_outdir(
     api.inspect.inspect(api.InspectParams(input=bam, detailed=True, outdir=out))
     cache = info_cache_path(bam, out)
     record = json.loads(cache.read_text(encoding="utf-8"))
-    record["sex_inference_version"] = SEX_INFERENCE_VERSION
-    cache.write_text(json.dumps(record), encoding="utf-8")
+    assert record["sex_inference_version"] == SEX_INFERENCE_VERSION
     Path(f"{bam}.bai").unlink()
     assert detect_sex(bam).value == "Unknown"
     result = lineage_y(LineageYParams(input=bam, outdir=out), check=False)
