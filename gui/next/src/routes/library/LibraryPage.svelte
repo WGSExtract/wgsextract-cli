@@ -18,6 +18,7 @@
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
+  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
 
@@ -223,6 +224,7 @@
       </button>
     </div>
   {/if}
+  <StorageBreakdown {files} />
   <GenomeTable
     {people}
     {unassigned}

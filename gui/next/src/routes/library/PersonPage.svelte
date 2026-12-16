@@ -37,6 +37,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import type { QuickFix } from "./repair-plan.ts";
@@ -420,6 +421,7 @@
       </div>
       {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
       {#if visibleFiles.length}
+        <StorageBreakdown files={visibleFiles} />
         <PersonSources
           {person}
           files={visibleFiles}
