@@ -206,7 +206,7 @@ jobs:
           BROWSER_SHARD: ${{ matrix.shard }}/2
         # Keep in step with test:browser in package.json; npm would append
         # --test-shard after the file pattern, where Node ignores it.
-        run: node --test --test-concurrency=1 --test-shard="$BROWSER_SHARD" "tests/*.browser.mjs"
+        run: node --test --test-timeout=120000 --test-concurrency=1 --test-shard="$BROWSER_SHARD" "tests/*.browser.mjs"
 
   next-browser-daemon:
     needs: changes
@@ -238,7 +238,7 @@ jobs:
       - name: Test the new UI against the live daemon
         timeout-minutes: 10
         working-directory: gui/next
-        run: node --test --test-concurrency=1 tests/web-path-picker.browser.mjs
+        run: node --test --test-timeout=120000 --test-concurrency=1 tests/web-path-picker.browser.mjs
 
   test:
     if: ${{ github.event.pull_request.draft != true }}
