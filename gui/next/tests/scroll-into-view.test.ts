@@ -222,6 +222,50 @@ test("scrollIntoScrollParent handles block: 'nearest' for visible, above, below,
   assert.deepEqual(main.scrollCalls[2], { top: 750, behavior: "auto" });
 });
 
+test("scrollIntoScrollParent matches CSSOM block: 'nearest' semantics for tall targets", () => {
+  const { body, makeElement } = createFakeDom();
+  const main = makeElement({
+    tagName: "MAIN",
+    top: 0,
+    height: 400,
+    scrollTop: 500,
+    scrollHeight: 2000,
+    clientHeight: 400,
+    style: { overflowY: "auto" },
+    parentElement: body,
+  });
+
+  // Tall target overlapping the top edge: visible 500..900 (clientHeight=400), target 200..800 (height=600).
+  // Viewport-relative top = 200 - 500 = -300. Must align bottom => 800 - 400 = 400.
+  const tallAboveOverlap = makeElement({ top: -300, height: 600, parentElement: main });
+  scrollIntoScrollParent(tallAboveOverlap as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls, [{ top: 400, behavior: "auto" }]);
+  assert.equal(main.scrollTop, 400);
+
+  // Tall target completely above viewport: visible 1000..1400, target 200..800 (height=600) => align bottom (400).
+  main.scrollTop = 1000;
+  const tallFullyAbove = makeElement({ top: -800, height: 600, parentElement: main });
+  scrollIntoScrollParent(tallFullyAbove as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls[1], { top: 400, behavior: "auto" });
+
+  // Tall target already filling the viewport: visible 400..800, target 200..1000 => do not scroll.
+  const tallFilling = makeElement({ top: -200, height: 800, parentElement: main });
+  scrollIntoScrollParent(tallFilling as unknown as HTMLElement, { block: "nearest" });
+  assert.equal(main.scrollCalls.length, 2);
+
+  // Tall target starting below viewport: visible 400..800, target 950..1550 (height=600) => align top (950).
+  const tallFullyBelow = makeElement({ top: 550, height: 600, parentElement: main });
+  scrollIntoScrollParent(tallFullyBelow as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls[2], { top: 950, behavior: "auto" });
+  assert.equal(main.scrollTop, 950);
+
+  // Tall target overlapping the bottom edge: visible 950..1350, target 1100..1700 (height=600) => align top (1100).
+  const tallBelowOverlap = makeElement({ top: 150, height: 600, parentElement: main });
+  scrollIntoScrollParent(tallBelowOverlap as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls[3], { top: 1100, behavior: "auto" });
+  assert.equal(main.scrollTop, 1100);
+});
+
 test("scrollIntoScrollParent clamps to [0, scrollHeight - clientHeight] for targets near bottom or top", () => {
   const { body, html, makeElement } = createFakeDom();
   const main = makeElement({

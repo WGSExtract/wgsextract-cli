@@ -98,25 +98,24 @@ export function scrollIntoScrollParent(
   const effectiveTop = targetTopInScroll - marginTop;
   const effectiveBottom = targetBottomInScroll + marginBottom;
 
+  const effectiveHeight = effectiveBottom - effectiveTop;
+
   let desiredTop: number;
   if (block === "center") {
-    const effectiveHeight = effectiveBottom - effectiveTop;
     desiredTop = effectiveTop - (clientHeight - effectiveHeight) / 2;
   } else if (block === "nearest") {
     const visibleTop = currentScrollTop;
     const visibleBottom = currentScrollTop + clientHeight;
     if (
       (effectiveTop >= visibleTop && effectiveBottom <= visibleBottom) ||
-      (effectiveTop < visibleTop && effectiveBottom > visibleBottom)
+      (effectiveTop <= visibleTop && effectiveBottom >= visibleBottom)
     ) {
       return;
     }
     if (effectiveTop < visibleTop) {
-      desiredTop = effectiveTop;
-    } else if (effectiveBottom - effectiveTop > clientHeight) {
-      desiredTop = effectiveTop;
+      desiredTop = effectiveHeight <= clientHeight ? effectiveTop : effectiveBottom - clientHeight;
     } else {
-      desiredTop = effectiveBottom - clientHeight;
+      desiredTop = effectiveHeight <= clientHeight ? effectiveBottom - clientHeight : effectiveTop;
     }
   } else {
     desiredTop = effectiveTop;

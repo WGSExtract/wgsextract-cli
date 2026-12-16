@@ -1050,4 +1050,148 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await section.getByText("No other devices are signed in.").waitFor();
     }
   );
+
+  test(
+    "remote sign-in scrolls internally on short landscape viewports and centers on tall viewports",
+    { timeout: 60_000 },
+    async (t) => {
+      const url = sharedUrl;
+      const page = await openPage(t, { viewport: { width: 800, height: 240 }, colorScheme: "light" });
+
+      let signedIn = false;
+      const session = {
+        id: "9".repeat(32),
+        device: "Phone · Landscape",
+        createdAt: "2026-12-06T12:00:00.000Z",
+        lastSeenAt: "2026-12-06T12:05:00.000Z",
+        expiresAt: "2027-01-05T12:00:00.000Z",
+      };
+
+      await routeRemoteDocuments(page, url);
+      await page.route("**/api/remote-access/status", (route) =>
+        route.fulfill({
+          json: {
+            enabled: true,
+            authenticated: signedIn,
+            remote: true,
+            hostName: "studio-mac",
+            ...(signedIn ? { session } : {}),
+          },
+        })
+      );
+      await page.route("**/api/remote-access/login", (route) => {
+        signedIn = true;
+        return route.fulfill({ json: { authenticated: true, session } });
+      });
+      await routeRemoteReadApis(page, { session, isSignedIn: () => signedIn, libraryFileId: "e".repeat(64) });
+
+      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+      await assertMainFits(page);
+
+      const initialMetrics = await page.evaluate(() => {
+        const main = document.querySelector("main.remote-signin-shell");
+        const card = document.querySelector(".remote-signin-card");
+        const button = document.querySelector("button.remote-signin-submit");
+        const mainStyle = main ? globalThis.getComputedStyle(main) : null;
+        const mainRect = main?.getBoundingClientRect();
+        const cardRect = card?.getBoundingClientRect();
+        const buttonRect = button?.getBoundingClientRect();
+        return {
+          windowScrollY: globalThis.scrollY,
+          htmlScrollTop: document.documentElement.scrollTop,
+          bodyScrollTop: document.body.scrollTop,
+          mainOverflowY: mainStyle?.overflowY ?? "",
+          mainClientHeight: main?.clientHeight ?? 0,
+          mainScrollHeight: main?.scrollHeight ?? 0,
+          mainScrollTop: main?.scrollTop ?? -1,
+          mainTop: mainRect?.top ?? -1,
+          mainBottom: mainRect?.bottom ?? -1,
+          cardTop: cardRect?.top ?? -1,
+          cardBottom: cardRect?.bottom ?? -1,
+          buttonBottom: buttonRect?.bottom ?? -1,
+        };
+      });
+
+      assert.equal(initialMetrics.windowScrollY, 0, "window.scrollY must stay 0");
+      assert.equal(initialMetrics.htmlScrollTop, 0, "documentElement.scrollTop must stay 0");
+      assert.equal(initialMetrics.bodyScrollTop, 0, "body.scrollTop must stay 0");
+      assert.equal(initialMetrics.mainOverflowY, "auto", "remote sign-in <main> must use overflow-y: auto");
+      assert.ok(
+        initialMetrics.mainClientHeight > 0 && initialMetrics.mainClientHeight <= 240,
+        `remote sign-in <main> clientHeight (${initialMetrics.mainClientHeight}) must fit within 240px viewport`
+      );
+      assert.ok(
+        initialMetrics.mainScrollHeight > initialMetrics.mainClientHeight,
+        `remote sign-in <main> must overflow vertically at 800x240 (scrollHeight=${initialMetrics.mainScrollHeight}, clientHeight=${initialMetrics.mainClientHeight})`
+      );
+      assert.equal(initialMetrics.mainScrollTop, 0, "remote sign-in <main> should start at scrollTop 0");
+      assert.ok(
+        initialMetrics.cardTop >= initialMetrics.mainTop - 1,
+        `card top (${initialMetrics.cardTop}) must not be clipped above <main> (${initialMetrics.mainTop})`
+      );
+      assert.ok(
+        initialMetrics.buttonBottom > initialMetrics.mainBottom,
+        `submit button (${initialMetrics.buttonBottom}) should start below <main> bottom (${initialMetrics.mainBottom}) so scrolling is exercised`
+      );
+
+      // Verify the card remains vertically centered when the viewport is tall enough.
+      await page.setViewportSize({ width: 800, height: 720 });
+      const tallMetrics = await page.evaluate(() => {
+        const main = document.querySelector("main.remote-signin-shell");
+        const card = document.querySelector(".remote-signin-card");
+        const mainRect = main?.getBoundingClientRect();
+        const cardRect = card?.getBoundingClientRect();
+        return {
+          mainTop: mainRect?.top ?? 0,
+          mainBottom: mainRect?.bottom ?? 0,
+          cardTop: cardRect?.top ?? 0,
+          cardBottom: cardRect?.bottom ?? 0,
+        };
+      });
+      const topGap = tallMetrics.cardTop - tallMetrics.mainTop;
+      const bottomGap = tallMetrics.mainBottom - tallMetrics.cardBottom;
+      assert.ok(
+        topGap > 20 && Math.abs(topGap - bottomGap) <= 2,
+        `Expected card to be vertically centered on tall viewport (topGap=${topGap}, bottomGap=${bottomGap})`
+      );
+
+      // Return to short landscape, scroll the submit button into view inside <main>, and sign in cleanly.
+      await page.setViewportSize({ width: 800, height: 240 });
+      await page.getByLabel("Password").fill("valid-password");
+      const submitButton = page.getByRole("button", { name: "Sign in", exact: true });
+      await submitButton.scrollIntoViewIfNeeded();
+
+      const scrolledMetrics = await page.evaluate(() => {
+        const main = document.querySelector("main.remote-signin-shell");
+        const button = document.querySelector("button.remote-signin-submit");
+        const mainRect = main?.getBoundingClientRect();
+        const buttonRect = button?.getBoundingClientRect();
+        return {
+          windowScrollY: globalThis.scrollY,
+          htmlScrollTop: document.documentElement.scrollTop,
+          bodyScrollTop: document.body.scrollTop,
+          mainScrollTop: main?.scrollTop ?? 0,
+          mainTop: mainRect?.top ?? -1,
+          mainBottom: mainRect?.bottom ?? -1,
+          buttonTop: buttonRect?.top ?? -1,
+          buttonBottom: buttonRect?.bottom ?? -1,
+        };
+      });
+
+      assert.equal(scrolledMetrics.windowScrollY, 0, "scrolling submit button must not scroll window");
+      assert.equal(scrolledMetrics.htmlScrollTop, 0, "scrolling submit button must not scroll documentElement");
+      assert.equal(scrolledMetrics.bodyScrollTop, 0, "scrolling submit button must not scroll body");
+      assert.ok(scrolledMetrics.mainScrollTop > 0, "remote sign-in <main> must scroll internally to reveal submit");
+      assert.ok(
+        scrolledMetrics.buttonTop >= scrolledMetrics.mainTop - 1 &&
+          scrolledMetrics.buttonBottom <= scrolledMetrics.mainBottom + 1,
+        `submit button (${scrolledMetrics.buttonTop}..${scrolledMetrics.buttonBottom}) must be visible inside <main> (${scrolledMetrics.mainTop}..${scrolledMetrics.mainBottom})`
+      );
+
+      await submitButton.click();
+      await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+      assert.equal(signedIn, true);
+    }
+  );
 });
