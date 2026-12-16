@@ -382,4 +382,40 @@ test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported
     }),
     {}
   );
+
+  // Path-valued reference metadata inspects basename first so a parent folder like
+  // /refs/grch38/ cannot mask hg18.fa.gz or trick normalizeBuild into returning grch38.
+  for (const refPath of [
+    "/refs/grch38/hg18.fa.gz",
+    "C:\\refs\\GRCh38\\hg18.fa.gz",
+    "file:///refs/GRCh38/hg18.fa.gz",
+    "refs/hg38/hg18.fa.gz",
+  ]) {
+    assert.equal(hasUnsupportedBuild(refPath), true, `Expected hasUnsupportedBuild(${refPath}) to be true`);
+    assert.equal(normalizeBuild(refPath), undefined, `Expected normalizeBuild(${refPath}) to be undefined`);
+    const file: GenomeFile = {
+      id: `path-ref-${refPath}`,
+      name: "sample.GRCh38.bam",
+      path: "/data/sample.GRCh38.bam",
+      tag: "BAM",
+      ref: refPath,
+      size_gb: 20,
+      status: "ready",
+    };
+    assert.equal(inferFileBuild(file, file.path), undefined, `ref=${refPath} must not infer grch38`);
+    assert.deepEqual(
+      inferredToolProperties({
+        op: "health/pgs",
+        schema: pgsSchema,
+        file,
+        path: file.path,
+      }),
+      {},
+      `inferredToolProperties(ref=${refPath}) must not auto-fill GRCh38`
+    );
+  }
+
+  // Conversely, a valid GRCh38 FASTA stored under an hg18 parent folder still resolves to grch38.
+  assert.equal(hasUnsupportedBuild("/refs/hg18/GRCh38.fa.gz"), false);
+  assert.equal(normalizeBuild("/refs/hg18/GRCh38.fa.gz"), "grch38");
 });

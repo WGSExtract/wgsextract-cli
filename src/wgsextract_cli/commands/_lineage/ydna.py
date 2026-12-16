@@ -113,6 +113,29 @@ def extract_vcf_chromosome(
     return chrom
 
 
+def _alignment_header_build(input_file: str) -> str | None:
+    """Detect an alignment's own build from its header signature, chr1 length,
+    or chrY length without requiring a configured reference library."""
+    from wgsextract_cli.core._header_parsing import sequence_lengths
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.builds import canonical_build
+    from wgsextract_cli.core.ref_library.assets import sequence_signature
+    from wgsextract_cli.core.ref_library.models import identify_reference
+    from wgsextract_cli.ydna.ystr.analysis import header_build
+
+    try:
+        header = get_bam_header(input_file) or ""
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return None
+    lengths = sequence_lengths(header)
+    if not lengths:
+        return None
+    model = identify_reference(header, sequence_signature(lengths))
+    if model and (detected := canonical_build(model.name)):
+        return detected
+    return header_build(lengths)
+
+
 def _yleaf_build(build: str | None) -> str:
     if build and is_hg38_build(build):
         return "hg38"
@@ -209,10 +232,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         with DiploidFastaReader(input_file) as reader:
             dfasta_build = reader.build
     build = (
-        params.build or (get_vcf_build(input_file) if is_vcf else None) or dfasta_build
+        params.build
+        or (get_vcf_build(input_file) if is_vcf else None)
+        or dfasta_build
+        or (
+            _alignment_header_build(input_file)
+            if not is_vcf and not is_dfasta
+            else None
+        )
+        or lib.build
     )
-    if not build:
-        build = lib.build
     yleaf_build = _yleaf_build(build)
     if not is_vcf and not is_dfasta:
         warn_low_depth(

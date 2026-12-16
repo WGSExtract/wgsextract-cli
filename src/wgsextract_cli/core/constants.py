@@ -281,7 +281,6 @@ REFGEN_BY_SNCOUNT = {
 }
 
 REF_GENOME_FILENAMES = {
-    "hg18": "hg18.fa.gz",
     "hg19": "hg19.fa.gz",
     "hg37": "hg19_yseq.fa.gz",
     "hg37w": "hg19_WGSE.fa.gz",
@@ -316,6 +315,7 @@ REF_GENOME_FILENAMES = {
     "T2Tv09": "chm13.draft_v0.9.fasta.gz",
     "Dog_UU_GSD": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
     "Cat_Fca126": "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+    "hg18": "hg18.fa.gz",
 }
 
 # Reference library bootstrap, built by scripts/build_reference_bootstrap.py.

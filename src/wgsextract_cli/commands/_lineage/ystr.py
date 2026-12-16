@@ -100,10 +100,11 @@ def run_y_str(params: YStrParams) -> None:
     log_dependency_info(["samtools"])
 
     lib.verify_fasta()
-    # The header's chrY length identifies the build without a reference library.
-    build = _yleaf_build(
-        params.build or lib.build or header_build(header_lengths(Path(input_file)))
-    )
+    # Inspect the input alignment header (chrY/chr1) before consulting a
+    # library-derived default build so a Y-only hg18 BAM is never masked by a
+    # default hg38 FASTA in the library.
+    input_build = header_build(header_lengths(Path(input_file)))
+    build = _yleaf_build(params.build or input_build or lib.build)
     if is_cram and not lib.fasta:
         raise WGSExtractError(
             "A reference FASTA is needed to decode CRAM; pass it with --ref."

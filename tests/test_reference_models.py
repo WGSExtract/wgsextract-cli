@@ -884,5 +884,118 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
     monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "verify_dependencies", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "log_dependency_info", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.ystr.analysis.header_lengths",
+        lambda _path: {"chrY": 57772954},
+    )
     with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
         ystr.run_y_str(YStrParams(input=fake_bam, outdir=tmp_path / "out_ystr"))
+
+
+@needs_tools("samtools")
+def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch):
+    """When no --ref or reference library is configured (lib.build is None),
+    lineage y still detects an hg18 BAM from its header and raises UsageError
+    before invoking marker analysis."""
+    from pathlib import Path
+
+    from tests.htslib_helpers import sam_to_bam
+    from wgsextract_cli.api._specs.lineage import LineageYParams
+    from wgsextract_cli.commands._lineage import ydna
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import UsageError
+
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:247249719",
+                "@SQ\tSN:chrY\tLN:57772954",
+            ],
+            tmp_path / "sample_hg18.bam",
+        )
+    )
+    empty_lib = ReferenceLibrary("", skip_full_search=True, input_path=bam)
+    assert not empty_lib.root
+    assert empty_lib.build is None
+
+    analyzed = []
+    monkeypatch.setattr(ydna, "resolve_y_lineage_reference", lambda *a, **k: empty_lib)
+    monkeypatch.setattr(ydna, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.yleaf_native.analysis.analyze",
+        lambda *a, **k: analyzed.append((a, k)),
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ydna.run_y_haplogroup(LineageYParams(input=bam, outdir=tmp_path / "out_y"))
+    assert analyzed == []
+
+
+@needs_tools("samtools")
+def test_ystr_rejects_y_only_hg18_bam_even_with_default_hg38_library(
+    tmp_path, monkeypatch
+):
+    """A Y-only hg18 BAM (chrY:57772954, no chr1) must be rejected cleanly by
+    lineage y-str even when a default hg38 FASTA is installed in the library."""
+    from pathlib import Path
+
+    from tests.htslib_helpers import sam_to_bam
+    from wgsextract_cli.api._specs.lineage import YStrParams
+    from wgsextract_cli.commands._lineage import ystr
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import UsageError
+
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chrY\tLN:57772954",
+            ],
+            tmp_path / "y_only_hg18.bam",
+        )
+    )
+    ref_root = tmp_path / "reflib"
+    genomes = ref_root / "genomes"
+    genomes.mkdir(parents=True)
+    hg38_fa = genomes / "hg38.fa.gz"
+    hg38_fa.write_bytes(b"placeholder")
+    Path(f"{hg38_fa}.fai").write_text("chr1\t248956422\t0\t60\t61\n", encoding="utf-8")
+
+    default_hg38_lib = ReferenceLibrary(
+        ref_root, skip_full_search=True, input_path=bam, verify_download=False
+    )
+    assert default_hg38_lib.build == "hg38"
+
+    analyzed = []
+    monkeypatch.setattr(
+        ystr, "resolve_y_lineage_reference", lambda *a, **k: default_hg38_lib
+    )
+    monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.ystr.analysis.analyze",
+        lambda *a, **k: analyzed.append((a, k)),
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ystr.run_y_str(YStrParams(input=bam, outdir=tmp_path / "out_ystr"))
+    assert analyzed == []
+
+
+def test_default_reference_fasta_prefers_hg19_over_legacy_hg18(tmp_path):
+    """Installing hg18.fa.gz alongside hg19.fa.gz must never make legacy hg18
+    the library's default reference FASTA."""
+    from pathlib import Path
+
+    from wgsextract_cli.core.ref_library.resolver import default_reference_fasta
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    for name, chr1_len in (("hg18.fa.gz", 247249719), ("hg19.fa.gz", 249250621)):
+        fasta = genomes / name
+        fasta.write_bytes(b"placeholder")
+        Path(f"{fasta}.fai").write_text(
+            f"chr1\t{chr1_len}\t0\t60\t61\n", encoding="utf-8"
+        )
+
+    chosen = default_reference_fasta(tmp_path)
+    assert chosen is not None
+    assert Path(chosen).name == "hg19.fa.gz"

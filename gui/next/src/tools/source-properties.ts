@@ -56,9 +56,23 @@ const INCOMPATIBLE_T2T_VERSION_RE =
 
 const UNSUPPORTED_BUILD36_RE = /^(?:36|b36|build[\s_-]*36|hg18h?|ncbi[\s_-]*36)$/i;
 
+function referenceTargetName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Preserve human build labels like "GRCh37 / hg19", while inspecting only the
+  // basename of file paths or URLs like "/refs/grch38/hg18.fa.gz".
+  const looksLikePath =
+    trimmed.includes("\\") ||
+    /^(?:https?:|ftp:|file:|\/|\.{1,2}\/|[a-z]:\/)/i.test(trimmed) ||
+    /(?:^|\/)[^/\s]+\.[a-z0-9]{1,6}(?:\.(?:gz|bgz))?$/i.test(trimmed);
+  if (!looksLikePath) return trimmed;
+  const withoutQuery = (trimmed.split("?")[0] ?? trimmed).replace(/[/\\]+$/, "");
+  return withoutQuery.split(/[/\\]/).at(-1) ?? trimmed;
+}
+
 export function hasIncompatibleT2tVersion(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
   if (!key) return false;
   if (!/(?:t2t|chm13)/.test(key)) return false;
   return INCOMPATIBLE_T2T_VERSION_RE.test(key);
@@ -66,7 +80,7 @@ export function hasIncompatibleT2tVersion(raw: string | null | undefined): boole
 
 export function hasUnsupportedBuild(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
   if (!key) return false;
   if (hasIncompatibleT2tVersion(key)) return true;
   if (UNSUPPORTED_BUILD36_RE.test(key)) return true;
@@ -78,7 +92,7 @@ export function hasUnsupportedBuild(raw: string | null | undefined): boolean {
 
 export function normalizeBuild(raw: string | null | undefined): CanonicalBuild | undefined {
   if (!raw) return undefined;
-  const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const key = referenceTargetName(raw).toLowerCase().replace(/\s+/g, " ");
   if (!key || hasUnsupportedBuild(key)) return undefined;
   if (EXACT_GRCH38.has(key)) return "grch38";
   if (EXACT_GRCH37.has(key)) return "grch37";
