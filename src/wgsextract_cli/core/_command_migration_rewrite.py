@@ -366,10 +366,19 @@ def _rewrite_result_dict(
     changed |= _rewrite_result_runs(document.get("metrics"), renamed_commands)
 
     details = document.get("details")
-    if isinstance(details, dict) and _rewrite_report_sections(
-        details.get("sections"), renamed_commands
-    ):
-        changed = True
+    if isinstance(details, dict):
+        if _rewrite_report_sections(details.get("sections"), renamed_commands):
+            changed = True
+        interpretation = details.get("interpretation")
+        if isinstance(interpretation, dict):
+            command = interpretation.get("command")
+            if (
+                isinstance(command, str)
+                and (rewritten := _rewrite_command_prefix(command, renamed_commands))
+                is not None
+            ):
+                interpretation["command"] = rewritten
+                changed = True
     return changed
 
 

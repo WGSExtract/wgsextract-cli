@@ -166,7 +166,7 @@ tokens = {
     "extract/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
     "extract/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
-    "report.gene_list": list(builtin_ids()),
+    "report/make.gene_list": list(builtin_ids()),
     "health/pgs.trait": list(CURATED),
     "call/all.types": CALL_TYPES,
     "annotate/chain.annotations": [*_VCF_STEPS, "vep", "gtex"],

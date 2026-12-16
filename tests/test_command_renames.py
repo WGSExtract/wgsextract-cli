@@ -1887,3 +1887,47 @@ def test_bare_group_report_recommendations_migrate_once_and_stay_idempotent(
         "wgsextract report diff --before a.json --after b.json",
     ]
     assert migrate_paths([report_path]).rewritten == 0
+
+
+def test_lookup_interpretation_command_migrates_once_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    lookup_details = {
+        "schema": "wgsextract.lookup/1",
+        "interpretation": {
+            "status": "no_report",
+            "command": "wgsextract report --input /tmp/sample.vcf.gz",
+        },
+    }
+    manifest_path = tmp_path / "lookup.manifest.json"
+    manifest_path.write_text(
+        json.dumps(_manifest("lookup", details=lookup_details)), encoding="utf-8"
+    )
+    job_doc = _job_doc("job-lookup", "lookup", "lookup")
+    job_doc["result"] = _manifest("lookup", details=lookup_details)
+    job_path = tmp_path / "job-lookup.json"
+    job_path.write_text(json.dumps(job_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    migrated_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert migrated_manifest["command"] == "lookup variant"
+    assert (
+        migrated_manifest["details"]["interpretation"]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )
+    migrated_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert migrated_job["op"] == "lookup/variant"
+    assert migrated_job["result"]["command"] == "lookup variant"
+    assert (
+        migrated_job["result"]["details"]["interpretation"]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )
+
+    # Second pass must be a no-op.
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (
+        json.loads(manifest_path.read_text(encoding="utf-8"))["details"][
+            "interpretation"
+        ]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )

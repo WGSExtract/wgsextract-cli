@@ -373,7 +373,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "lineage/y-str": {
     min_mapq: ["next.data.field.min-mapq", "next.data.field.ystr-min-mapq-help"],
   },
-  lookup: {
+  "lookup/variant": {
     input: ["next.data.recipe.input-file", "next.data.field.lookup-input-help"],
   },
   "methylation/pileup": {
@@ -426,7 +426,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     output: ["next.data.field.restored-read-1", "next.data.field.restored-read-1-help"],
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
-  report: { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
+  "report/make": { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
   "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],
   },
