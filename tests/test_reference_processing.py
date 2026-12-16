@@ -693,6 +693,61 @@ def test_ploidy_write_failure_is_reported(tmp_path):
     assert (tmp_path / "ploidy_hg19.txt").is_file()
 
 
+def test_2758_empty_ploidy_file_is_not_installed_and_is_regenerated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg38 = tmp_path / "ploidy_hg38.txt"
+    hg19.write_text("", encoding="utf-8")
+    hg38.write_text("  \n\t\n", encoding="utf-8")
+
+    status_before = _ploidy_status(str(tmp_path))
+    assert not status_before["installed"]
+    assert status_before["files"] == {"hg19": "", "hg38": ""}
+
+    generic = tmp_path / "ploidy.txt"
+    generic.write_text("", encoding="utf-8")
+    lib = ReferenceLibrary(str(tmp_path))
+    assert lib.ploidy_file is None
+    generic.unlink()
+
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
+    assert hg38.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh38"]
+    status_after = _ploidy_status(str(tmp_path))
+    assert status_after["installed"]
+    assert status_after["files"] == {"hg19": str(hg19), "hg38": str(hg38)}
+    assert set(tmp_path.iterdir()) == {hg19, hg38}
+
+
+def test_2758_ploidy_write_failure_leaves_no_empty_or_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    def interrupted_replace(*args, **kwargs):
+        raise OSError("simulated crash before publish")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.atomic_output.os.replace", interrupted_replace
+    )
+
+    assert not rp.install_ploidy_files(str(tmp_path))
+    assert not (tmp_path / "ploidy_hg19.txt").exists()
+    assert not (tmp_path / "ploidy_hg38.txt").exists()
+    assert list(tmp_path.iterdir()) == []
+
+
 @needs_tools("bcftools")
 def test_ploidy_files_cover_chr_named_references(tmp_path):
     assert rp.install_ploidy_files(str(tmp_path))

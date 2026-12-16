@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 import tempfile
 from collections.abc import Callable, Sequence
@@ -274,11 +273,21 @@ def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
         if path.endswith(".cram"):
             run_command(["samtools", "reheader", "-i", new_header.name, path])
         else:
-            rewritten = path + ".reheader"
-            with open(rewritten, "wb") as out:
-                run_command(["samtools", "reheader", new_header.name, path], stdout=out)
-            os.replace(rewritten, path)
-            _index_output(path)
+            with atomic_output(path, preserve_permissions=True) as staged:
+                with open(staged, "wb") as out:
+                    run_command(
+                        ["samtools", "reheader", new_header.name, path], stdout=out
+                    )
+                if not Path(staged).stat().st_size:
+                    raise WGSExtractError(
+                        f"Reheadering alignment did not produce a non-empty {path}"
+                    )
+                staged_index = Path(written_index(staged))
+                run_sam_index(staged, index=staged_index)
+                if not staged_index.is_file() or not staged_index.stat().st_size:
+                    raise WGSExtractError(
+                        f"Indexing reheadered alignment did not produce {written_index(path)}"
+                    )
     finally:
         Path(new_header.name).unlink(missing_ok=True)
     logging.info(f"Added the sample name {sample} to the read groups of {path}.")

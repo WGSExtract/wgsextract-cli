@@ -31,6 +31,7 @@ from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.metadata_io import (
@@ -823,6 +824,40 @@ def input_stem(path: PathInput) -> str:
         if name.lower().endswith(extension):
             return name[: -len(extension)]
     return Path(name).stem
+
+
+def has_ploidy_content(text: str) -> bool:
+    """Whether ``text`` holds at least one non-comment ploidy line."""
+    return any(
+        line.strip() and not line.lstrip().startswith("#") for line in text.splitlines()
+    )
+
+
+def is_installed_ploidy_file(path: PathInput) -> bool:
+    """Whether ``path`` is a readable, non-empty ploidy file within read scope."""
+    if not read_scope.may_follow(path):
+        return False
+    file = Path(path)
+    try:
+        info = file.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        return False
+    if not online_only.may_read(file) or is_cloud_offline_path(file):
+        return True
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return has_ploidy_content(text)
+
+
+def first_installed_ploidy_file(paths: Iterable[PathInput]) -> str:
+    for path in paths:
+        if is_installed_ploidy_file(path):
+            return fspath(path)
+    return ""
 
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:

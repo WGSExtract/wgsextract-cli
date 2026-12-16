@@ -879,6 +879,120 @@ def test_failed_atomic_alignment_index_never_publishes_partial_sidecar(
     assert set(tmp_path.iterdir()) == {output, index}
 
 
+@needs_tools("samtools")
+def test_2758_reheader_bam_indexing_failure_keeps_published_bam_and_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+
+    def interrupted_index(file_path, threads="1", *, index=None, prefer_sambamba=True):
+        target = Path(index) if index is not None else Path(f"{file_path}.bai")
+        target.write_bytes(b"corrupt partial index")
+        raise RuntimeError("interrupted reheader indexing")
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", interrupted_index)
+    with pytest.raises(RuntimeError, match="interrupted reheader indexing"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+def test_2758_reheader_bam_rewrite_failure_keeps_published_bam_and_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    bai = Path(f"{bam}.bai")
+    bam.write_bytes(b"original bam bytes")
+    bai.write_bytes(b"original bai bytes")
+
+    def fake_run_command(cmd, **kwargs):
+        if cmd[:2] == ["samtools", "view"]:
+            return SimpleNamespace(stdout="@HD\tVN:1.6\n@RG\tID:rg1\tPL:PACBIO\n")
+        if cmd[:2] == ["samtools", "reheader"]:
+            kwargs["stdout"].write(b"truncated reheadered bam")
+            raise RuntimeError("interrupted reheader")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(alignment_output, "run_command", fake_run_command)
+    with pytest.raises(RuntimeError, match="interrupted reheader"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert bam.read_bytes() == b"original bam bytes"
+    assert bai.read_bytes() == b"original bai bytes"
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@needs_tools("samtools")
+def test_2758_reheader_bam_replaces_bam_and_index_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    real_run_sam_index = alignment_output.run_sam_index
+    indexed_paths: list[Path] = []
+
+    def observe_index(file_path, *args, **kwargs):
+        indexed_paths.append(Path(file_path))
+        assert Path(file_path) != bam
+        assert bam.read_bytes() == original_bam
+        assert bai.read_bytes() == original_bai
+        return real_run_sam_index(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", observe_index)
+    alignment_output._ensure_read_group_sample(
+        str(bam), "NA12878", str(tmp_path / "ref.fa")
+    )
+    assert len(indexed_paths) == 1
+    header = run_command(
+        ["samtools", "view", "-H", str(bam)], capture_output=True
+    ).stdout
+    assert "SM:NA12878" in header
+    assert bam.read_bytes() != original_bam
+    assert bai.read_bytes() != original_bai
+    idxstats = run_command(
+        ["samtools", "idxstats", str(bam)], capture_output=True
+    ).stdout
+    assert "chr1\t1000\t1\t0" in idxstats
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
 def test_tool_failure_is_clean_and_keeps_recovery_attributes():
     with pytest.raises(
         WGSExtractError, match=r"failed \(exit 7\): useful diagnostic"
