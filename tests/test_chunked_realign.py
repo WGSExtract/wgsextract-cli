@@ -65,19 +65,25 @@ def _resolve_command_path(
     cwd: str | os.PathLike[str] | None = None,
 ) -> Path | None:
     try:
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
         has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
         if not has_sep:
-            found = shutil.which(exe, path=path_env)
+            path_val = os.environ.get("PATH", "") if path_env is None else path_env
+            if not path_val:
+                return None
+            resolved_path = os.pathsep.join(
+                str(base_dir / (entry or "."))
+                if not Path(entry).is_absolute()
+                else entry
+                for entry in path_val.split(os.pathsep)
+            )
+            found = shutil.which(exe, path=resolved_path)
             if not found:
                 return None
             candidate = Path(found)
         else:
             raw = Path(exe)
-            if raw.is_absolute():
-                candidate = raw
-            else:
-                base_dir = Path(cwd) if cwd is not None else Path.cwd()
-                candidate = base_dir / raw
+            candidate = raw if raw.is_absolute() else (base_dir / raw)
         resolved = candidate.resolve(strict=True)
         if not (resolved.is_file() and os.access(resolved, os.X_OK)):
             return None
@@ -1085,15 +1091,25 @@ prev_spawn = process_registry.ProcessRegistry.spawn
 
 def _resolve_exe(exe, path_env=None, cwd=None):
     try:
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
         has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
         if not has_sep:
-            found = shutil.which(exe, path=path_env)
+            path_val = os.environ.get("PATH", "") if path_env is None else path_env
+            if not path_val:
+                return None
+            resolved_path = os.pathsep.join(
+                str(base_dir / (entry or "."))
+                if not Path(entry).is_absolute()
+                else entry
+                for entry in path_val.split(os.pathsep)
+            )
+            found = shutil.which(exe, path=resolved_path)
             if not found:
                 return None
             cand = Path(found)
         else:
             raw = Path(exe)
-            cand = raw if raw.is_absolute() else ((Path(cwd) if cwd is not None else Path.cwd()) / raw)
+            cand = raw if raw.is_absolute() else (base_dir / raw)
         resolved = cand.resolve(strict=True)
         if not (resolved.is_file() and os.access(resolved, os.X_OK)):
             return None
@@ -1193,6 +1209,7 @@ def _hooked_spawn(self, key, command, *, factory=None, **kwargs):
         or factory is not None
         or kwargs.get("shell")
         or kwargs.get("executable") is not None
+        or kwargs.get("stdout") != subprocess.PIPE
     ):
         return prev_spawn(self, key, command, factory=factory, **kwargs)
     cmd = [os.fspath(p) for p in command]
@@ -1228,7 +1245,6 @@ def _hooked_spawn(self, key, command, *, factory=None, **kwargs):
         dict_spec
         and pinned_samtools is not None
         and stdin in (None, subprocess.DEVNULL)
-        and kwargs.get("stdout") == subprocess.PIPE
         and len(cmd) == 3
         and cmd[1] == "dict"
         and not cmd[2].startswith("-")
