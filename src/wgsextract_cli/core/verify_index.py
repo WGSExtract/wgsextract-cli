@@ -521,37 +521,42 @@ def _inspect_binary_index(
                 n_chunk = reader.count(16)
                 chunks = reader.take(f"<{2 * n_chunk}Q")
                 if bin_id == pseudo:
-                    if n_chunk >= 1:
-                        ref_beg, ref_end = chunks[0], chunks[1]
-                        if ref_beg != 0 or ref_end != 0:
-                            if ref_beg > ref_end:
+                    if n_chunk != 2:
+                        return (
+                            "invalid",
+                            None,
+                            f"Index metadata bin must contain exactly 2 chunks, found {n_chunk}.",
+                        )
+                    ref_beg, ref_end = chunks[0], chunks[1]
+                    if ref_beg != 0 or ref_end != 0:
+                        if ref_beg > ref_end:
+                            return (
+                                "invalid",
+                                None,
+                                "Index metadata chunk has reversed offsets.",
+                            )
+                        if ref_beg > 0:
+                            beg_bo = ref_beg >> 16
+                            if beg_bo > main_size:
                                 return (
                                     "invalid",
                                     None,
-                                    "Index metadata chunk has reversed offsets.",
+                                    "Index metadata offset points past end of file.",
                                 )
-                            if ref_beg > 0:
-                                beg_bo = ref_beg >> 16
-                                if beg_bo > main_size:
-                                    return (
-                                        "invalid",
-                                        None,
-                                        "Index metadata offset points past end of file.",
-                                    )
-                                if beg_bo < main_size:
-                                    all_bgzf_offsets.add(beg_bo)
-                                start_voffs.append(ref_beg)
-                            if ref_end > 0:
-                                end_bo = ref_end >> 16
-                                if end_bo > main_size:
-                                    return (
-                                        "invalid",
-                                        None,
-                                        "Index metadata offset points past end of file.",
-                                    )
-                                if end_bo < main_size:
-                                    all_bgzf_offsets.add(end_bo)
-                                end_voffs.append(ref_end)
+                            if beg_bo < main_size:
+                                all_bgzf_offsets.add(beg_bo)
+                            start_voffs.append(ref_beg)
+                        if ref_end > 0:
+                            end_bo = ref_end >> 16
+                            if end_bo > main_size:
+                                return (
+                                    "invalid",
+                                    None,
+                                    "Index metadata offset points past end of file.",
+                                )
+                            if end_bo < main_size:
+                                all_bgzf_offsets.add(end_bo)
+                            end_voffs.append(ref_end)
                     continue
 
                 if csi and loffset > 0:
@@ -567,6 +572,7 @@ def _inspect_binary_index(
 
                 if n_chunk > 0:
                     non_empty_indices.add(ref_idx)
+                    prev_end: int | None = None
                     for i in range(0, 2 * n_chunk, 2):
                         c_beg, c_end = chunks[i], chunks[i + 1]
                         if c_beg >= c_end:
@@ -575,6 +581,13 @@ def _inspect_binary_index(
                                 None,
                                 "Index contains an empty or reversed chunk range.",
                             )
+                        if prev_end is not None and c_beg < prev_end:
+                            return (
+                                "invalid",
+                                None,
+                                "Index bin contains overlapping or out-of-order chunks.",
+                            )
+                        prev_end = c_end
                         beg_bo = c_beg >> 16
                         end_bo = c_end >> 16
                         if beg_bo >= main_size or end_bo > main_size:
@@ -923,11 +936,13 @@ def _refresh_index_mtime(
     index_fd: int,
     index_id: _FileIdentity,
     *,
+    kind: Literal["bam", "cram", "vcf", "bcf"],
     touch: bool,
 ) -> tuple[bool, bool, str | None]:
     """Advance ``index_fd`` mtime past ``main_fd`` using held-FD utime only.
 
-    Never falls back to pathname-based ``os.utime(path, ...)``.
+    Re-checks file identities and companion sidecar exclusivity immediately
+    before touching; never falls back to pathname-based ``os.utime(path, ...)``.
     Returns ``(refreshed, changed_during_verify, note)``.
     """
     if not _identities_unchanged(
@@ -937,6 +952,15 @@ def _refresh_index_mtime(
             False,
             True,
             "The file or index changed during verification; timestamp was not updated.",
+        )
+    existing_now = _existing_sidecars(main_path, kind)
+    if len(existing_now) != 1 or os.path.normcase(
+        os.fspath(existing_now[0])
+    ) != os.path.normcase(os.fspath(index_path)):
+        return (
+            False,
+            True,
+            "Companion index sidecars changed during verification; timestamp was not updated.",
         )
     if index_id.mtime_ns >= main_id.mtime_ns or not touch:
         return False, False, None
@@ -1090,9 +1114,17 @@ def _walk_cram_containers(
                 "CRAM file exceeds the bounded container inspection limit; rebuild the index instead.",
             )
         remaining = cram_size - offset
+        budget_limited = max_header_bytes < remaining
         initial_size = min(4096, max_header_bytes, remaining)
         hdr = _pread_all(main_fd, offset, initial_size)
         if len(hdr) < 10:
+            if budget_limited and len(hdr) == initial_size:
+                return (
+                    "inconclusive",
+                    None,
+                    "CRAM container header exceeds the bounded verification size limit; "
+                    "rebuild the index instead.",
+                )
             return "invalid", None, "Truncated CRAM container header."
         try:
             length = struct.unpack_from("<i", hdr, 0)[0]
@@ -1132,16 +1164,32 @@ def _walk_cram_containers(
                         "CRAM container header exceeds the bounded verification size limit; "
                         "rebuild the index instead.",
                     )
-                hdr = _pread_all(main_fd, offset, min(needed + 64, remaining))
+                hdr = _pread_all(
+                    main_fd, offset, min(needed + 64, max_header_bytes, remaining)
+                )
             landmarks: list[int] = []
             for _ in range(num_landmarks):
                 lm, pos = _read_itf8(hdr, pos)
                 landmarks.append(lm)
             if major >= 3:
                 if pos + 4 > len(hdr):
+                    if budget_limited and len(hdr) == max_header_bytes:
+                        return (
+                            "inconclusive",
+                            None,
+                            "CRAM container header exceeds the bounded verification size limit; "
+                            "rebuild the index instead.",
+                        )
                     return "invalid", None, "Truncated CRAM container header CRC."
                 pos += 4  # container header CRC32
         except (IndexError, struct.error):
+            if budget_limited and len(hdr) == max_header_bytes:
+                return (
+                    "inconclusive",
+                    None,
+                    "CRAM container header exceeds the bounded verification size limit; "
+                    "rebuild the index instead.",
+                )
             return "invalid", None, "Corrupt CRAM container header."
         if length < 0 or offset + pos + length > cram_size:
             return "invalid", None, "CRAM container extends past end of file."
@@ -1969,7 +2017,14 @@ def verify_alignment_index(
                 contigs_sampled += 1
 
         refreshed, changed, refresh_note = _refresh_index_mtime(
-            path, main_fd, main_id, index_path, index_fd, index_id, touch=touch
+            path,
+            main_fd,
+            main_id,
+            index_path,
+            index_fd,
+            index_id,
+            kind=fmt,
+            touch=touch,
         )
         if changed:
             return IndexVerificationResult(
@@ -2340,7 +2395,14 @@ def verify_variant_index(
             contigs_sampled += 1
 
         refreshed, changed, refresh_note = _refresh_index_mtime(
-            path, main_fd, main_id, index_path, index_fd, index_id, touch=touch
+            path,
+            main_fd,
+            main_id,
+            index_path,
+            index_fd,
+            index_id,
+            kind=kind,
+            touch=touch,
         )
         if changed:
             return IndexVerificationResult(

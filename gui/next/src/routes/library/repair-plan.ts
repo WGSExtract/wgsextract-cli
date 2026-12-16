@@ -86,6 +86,26 @@ export function staleIndexRebuildRepair(file: GenomeFile): RepairHint | undefine
   return { op: verify.op, path: verify.path, params: hint ? hint.params : { input: verify.path } };
 }
 
+export interface ReviewFixEntry {
+  file: GenomeFile;
+  syntheticMissing?: boolean;
+}
+
+export function resolveLiveFixes(
+  entries: readonly ReviewFixEntry[] | undefined,
+  files: readonly GenomeFile[]
+): GenomeFile[] | undefined {
+  if (!entries) return undefined;
+  return entries.map(({ file, syntheticMissing }) => {
+    const current = files.find((candidate) => candidate.id === file.id);
+    if (!current) return file;
+    if (syntheticMissing && current.readiness?.index !== "missing" && current.generation === file.generation) {
+      return file;
+    }
+    return current;
+  });
+}
+
 export function showReviewAddIndex(file: GenomeFile): boolean {
   const readiness = file.readiness;
   return Boolean(

@@ -145,6 +145,16 @@ def _make_stale(main_file: Path, index_file: Path, delta_sec: int = 3600) -> int
     return stale_ns
 
 
+def _assert_refreshed_if_supported(
+    refreshed: object, main_file: Path, index_file: Path
+) -> None:
+    if os.utime in os.supports_fd:
+        assert refreshed is True
+        assert index_file.stat().st_mtime_ns >= main_file.stat().st_mtime_ns
+    else:
+        assert refreshed is False
+
+
 def test_bam_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:
     bam, bai = _make_bam(
         tmp_path,
@@ -163,9 +173,8 @@ def test_bam_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:
     assert res.status == "ok"
     assert res.metrics["index_valid"] is True
     assert res.metrics["contigs_sampled"] == 3
-    assert res.metrics["timestamp_refreshed"] is True
     assert res.metrics["index_path"] == str(bai)
-    assert bai.stat().st_mtime_ns >= bam.stat().st_mtime_ns
+    _assert_refreshed_if_supported(res.metrics["timestamp_refreshed"], bam, bai)
 
 
 def test_bam_verify_no_touch_leaves_mtime_unchanged(tmp_path: Path) -> None:
@@ -199,8 +208,7 @@ def test_cram_verify_stale_valid_without_reference(tmp_path: Path) -> None:
     assert res.status == "ok"
     assert res.metrics["index_valid"] is True
     assert res.metrics["contigs_sampled"] == 3
-    assert res.metrics["timestamp_refreshed"] is True
-    assert crai.stat().st_mtime_ns >= cram.stat().st_mtime_ns
+    _assert_refreshed_if_supported(res.metrics["timestamp_refreshed"], cram, crai)
 
 
 def test_vcf_and_bcf_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:
@@ -219,8 +227,7 @@ def test_vcf_and_bcf_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:
     assert res.status == "ok"
     assert res.metrics["index_valid"] is True
     assert res.metrics["contigs_sampled"] == 3
-    assert res.metrics["timestamp_refreshed"] is True
-    assert tbi.stat().st_mtime_ns >= vcfgz.stat().st_mtime_ns
+    _assert_refreshed_if_supported(res.metrics["timestamp_refreshed"], vcfgz, tbi)
 
     bcf_file, csi = _make_vcf(tmp_path, "sample_bcf", records, contigs, bcf=True)
     _make_stale(bcf_file, csi)
@@ -229,8 +236,9 @@ def test_vcf_and_bcf_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:
     assert bcf_res.status == "ok"
     assert bcf_res.metrics["index_valid"] is True
     assert bcf_res.metrics["contigs_sampled"] == 3
-    assert bcf_res.metrics["timestamp_refreshed"] is True
-    assert csi.stat().st_mtime_ns >= bcf_file.stat().st_mtime_ns
+    _assert_refreshed_if_supported(
+        bcf_res.metrics["timestamp_refreshed"], bcf_file, csi
+    )
 
 
 def test_corrupt_and_mismatched_indexes_fail_without_touching_mtime(
@@ -396,9 +404,10 @@ def test_cli_and_preflight_verify_index(tmp_path: Path) -> None:
     assert estimate["steps"] == ["Verify alignment index"]
     assert estimate["threads"] == 1
 
-    # CLI invocation refreshes stale BAM index timestamp and exits cleanly.
+    # CLI invocation refreshes stale BAM index timestamp when supported and exits cleanly.
     main(["reads", "index", "--input", str(bam), "--verify"])
-    assert bai.stat().st_mtime_ns >= bam.stat().st_mtime_ns
+    if os.utime in os.supports_fd:
+        assert bai.stat().st_mtime_ns >= bam.stat().st_mtime_ns
 
     # CLI invocation for VCF --verify --no-touch succeeds without changing mtime.
     vcfgz, tbi = _make_vcf(
@@ -649,16 +658,22 @@ def test_readonly_verify_no_touch_submission_on_readonly_dir(tmp_path: Path) -> 
             folders = write_folders(op, sub.values, None)
             assert os.path.normcase(str(ro_dir)) not in folders
 
-        # Actually execute read-only --verify --no-touch under chmod 0o555 without parent write access.
-        bam_res = reads.index(ReadsIndexParams(input=bam, verify=True, touch=False))
-        assert bam_res.status == "ok"
-        assert bam_res.metrics["index_valid"] is True
-        assert bam_res.metrics["timestamp_refreshed"] is False
+        # Actually execute read-only --verify --no-touch under production worker read_scope
+        # and chmod 0o555 without parent directory write access.
+        from wgsextract_cli.core import read_scope
 
-        vcf_res = vcf.index(VcfIndexParams(vcf_input=vcfgz, verify=True, touch=False))
-        assert vcf_res.status == "ok"
-        assert vcf_res.metrics["index_valid"] is True
-        assert vcf_res.metrics["timestamp_refreshed"] is False
+        with read_scope.limited_to_folders([out_dir], files=allowed_files):
+            bam_res = reads.index(ReadsIndexParams(input=bam, verify=True, touch=False))
+            assert bam_res.status == "ok"
+            assert bam_res.metrics["index_valid"] is True
+            assert bam_res.metrics["timestamp_refreshed"] is False
+
+            vcf_res = vcf.index(
+                VcfIndexParams(vcf_input=vcfgz, verify=True, touch=False)
+            )
+            assert vcf_res.status == "ok"
+            assert vcf_res.metrics["index_valid"] is True
+            assert vcf_res.metrics["timestamp_refreshed"] is False
     finally:
         ro_dir.chmod(0o755)
 
@@ -757,8 +772,7 @@ def test_hash_prefixed_sam_read_name_not_dropped(tmp_path: Path) -> None:
     outcome = verify_alignment_index(bam, touch=True)
     assert outcome.valid is True
     assert outcome.contigs_sampled == 1
-    assert outcome.timestamp_refreshed is True
-    assert bai.stat().st_mtime_ns >= bam.stat().st_mtime_ns
+    _assert_refreshed_if_supported(outcome.timestamp_refreshed, bam, bai)
 
 
 def test_clamped_mtime_reports_timestamp_refreshed_false(
@@ -896,7 +910,7 @@ def test_cram_same_container_middle_slice_deletion_rejected(tmp_path: Path) -> N
     _make_stale(cram, crai)
     ok_res = verify_alignment_index(cram, touch=True)
     assert ok_res.valid is True
-    assert ok_res.timestamp_refreshed is True
+    _assert_refreshed_if_supported(ok_res.timestamp_refreshed, cram, crai)
 
     # Delete the middle slice row -> must be rejected without touching mtime!
     deleted_mid = "\n".join([crai_lines[0], crai_lines[2]]) + "\n"
@@ -961,7 +975,7 @@ def test_placed_unmapped_and_unplaced_bam_reads_verified_against_idxstats(
 
     ok_res = verify_alignment_index(bam, touch=True)
     assert ok_res.valid is True
-    assert ok_res.timestamp_refreshed is True
+    _assert_refreshed_if_supported(ok_res.timestamp_refreshed, bam, bai)
 
     # Swap in a header-only BAI -> placed-unmapped read u1 must trigger rejection!
     _empty, empty_bai = _make_bam(tmp_path, "empty_for_unmapped", (("chr1", 1000, ()),))
@@ -994,7 +1008,7 @@ def test_ctime_change_detected_between_verify_and_refresh(tmp_path: Path) -> Non
         assert bam.stat().st_size == main_id.size
         assert bam.stat().st_mtime_ns == main_id.mtime_ns
         refreshed, changed, _note = verify_index_mod._refresh_index_mtime(
-            bam, main_fd, main_id, bai, index_fd, index_id, touch=True
+            bam, main_fd, main_id, bai, index_fd, index_id, kind="bam", touch=True
         )
         assert changed is True
         assert refreshed is False
@@ -1025,3 +1039,123 @@ def test_descendant_holding_stdout_after_launcher_exit_is_killed_cleanly() -> No
     assert err and "timed out" in err.lower()
     assert elapsed < 5.0
     assert sum(len(procs) for procs in proc_registry.processes.values()) == before_count
+
+
+def test_consecutive_out_of_order_chunks_and_extra_metadata_chunk_rejected(
+    tmp_path: Path,
+) -> None:
+    """Round 3 #1: reject overlapping/out-of-order consecutive chunks and non-2-chunk metadata bins."""
+    bam, bai = _make_bam(tmp_path, "chunk_order", (("chr1", 1000, (10, 50)),))
+    orig = bai.read_bytes()
+
+    # Locate ref 0 bins in BAI: BAI\x01 + n_ref(4) + n_bin(4)
+    pos = 8
+    (n_bin,) = struct.unpack_from("<i", orig, pos)
+    pos += 4
+    bin_spans: list[tuple[int, int, int, int]] = []  # (bid, start, end, n_chunk)
+    cur = pos
+    for _ in range(n_bin):
+        (bid,) = struct.unpack_from("<I", orig, cur)
+        (n_chunk,) = struct.unpack_from("<i", orig, cur + 4)
+        bin_end = cur + 8 + n_chunk * 16
+        bin_spans.append((bid, cur, bin_end, n_chunk))
+        cur = bin_end
+    linear_tail = orig[cur:]
+
+    # 1. Data bin with 2 consecutive overlapping/out-of-order chunks (prev_end > next_beg)
+    data_bin = next(item for item in bin_spans if item[0] != 37450 and item[3] >= 1)
+    bid, bstart, bend, _ = data_bin
+    c_beg, c_end = struct.unpack_from("<2Q", orig, bstart + 8)
+    rebuilt_data = (
+        orig[:bstart]
+        + struct.pack("<Ii", bid, 2)
+        + struct.pack("<4Q", c_beg, c_end, c_beg, c_end)
+        + orig[bend:]
+    )
+    bai.write_bytes(rebuilt_data)
+    stale_1 = _make_stale(bam, bai)
+    res_1 = verify_alignment_index(bam, touch=True)
+    assert res_1.valid is False
+    assert res_1.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_1
+
+    # 2. Metadata pseudo-bin (37450) with an extra 3rd chunk pair (n_chunk == 3)
+    meta_bin = next(item for item in bin_spans if item[0] == 37450)
+    mbid, mstart, mend, mn = meta_bin
+    assert mn == 2
+    rebuilt_meta = (
+        orig[:mstart]
+        + struct.pack("<Ii", mbid, 3)
+        + orig[mstart + 8 : mend]
+        + struct.pack("<2Q", 0, 0)
+        + orig[mend:]
+    )
+    assert rebuilt_meta.endswith(linear_tail)
+    bai.write_bytes(rebuilt_meta)
+    stale_2 = _make_stale(bam, bai)
+    res_2 = verify_alignment_index(bam, touch=True)
+    assert res_2.valid is False
+    assert res_2.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_2
+
+
+def test_competing_companion_appearing_mid_verification_blocks_refresh(
+    tmp_path: Path,
+) -> None:
+    """Round 3 #2: re-enumerating sidecars before utime refuses refresh if a competing index appeared."""
+    bam, bai = _make_bam(tmp_path, "mid_race", (("chr1", 1000, (10,)),))
+    stale_ns = _make_stale(bam, bai)
+
+    with verify_index_mod._pinned_pair(bam, bai) as (
+        main_fd,
+        main_id,
+        index_fd,
+        index_id,
+        err,
+    ):
+        assert err is None and main_fd is not None and main_id is not None
+        assert index_fd is not None and index_id is not None
+        # A competing .csi appears while verification is in progress.
+        Path(f"{bam}.csi").write_bytes(b"competing")
+        refreshed, changed, note = verify_index_mod._refresh_index_mtime(
+            bam, main_fd, main_id, bai, index_fd, index_id, kind="bam", touch=True
+        )
+        assert changed is True
+        assert refreshed is False
+        assert note and "sidecars" in note.lower()
+        assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_cram_header_budget_cap_and_eof_distinction(tmp_path: Path) -> None:
+    """Round 3 #3: cap every CRAM header read by max_header_bytes and distinguish budget vs EOF."""
+    cram, _crai = _make_cram(
+        tmp_path, "hdr_budget", (("chr1", 1000, (10, 200)),), remove_ref=True
+    )
+    cram_size = cram.stat().st_size
+    fd = os.open(cram, os.O_RDONLY)
+    try:
+        # 1. max_header_bytes < 10 on a valid full-sized CRAM -> inconclusive (budget), NOT invalid!
+        status_tiny, _, _ = verify_index_mod._walk_cram_containers(
+            fd, cram_size, max_header_bytes=8
+        )
+        assert status_tiny == "inconclusive"
+
+        # 2. Budget just large enough for actual header (where needed + 64 > max_header_bytes) succeeds.
+        status_ok, containers, _ = verify_index_mod._walk_cram_containers(
+            fd, cram_size, max_header_bytes=64
+        )
+        assert status_ok == "ok" and containers and len(containers) >= 1
+    finally:
+        os.close(fd)
+
+    # 3. Physically truncated CRAM with only 8 bytes after 26-byte file definition -> invalid (EOF)!
+    trunc = tmp_path / "trunc.cram"
+    trunc.write_bytes(cram.read_bytes()[:34])
+    tfd = os.open(trunc, os.O_RDONLY)
+    try:
+        status_eof, _, _ = verify_index_mod._walk_cram_containers(
+            tfd, trunc.stat().st_size, max_header_bytes=4096
+        )
+        assert status_eof == "invalid"
+    finally:
+        os.close(tfd)

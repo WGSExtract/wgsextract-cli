@@ -7,6 +7,7 @@ import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src
 import {
   fixReviewRepairs,
   indexRepair,
+  resolveLiveFixes,
   showReviewAddIndex,
   staleIndexRebuildRepair,
   verifyIndexRepair,
@@ -769,4 +770,34 @@ test("verifyIndexRepair offers fast verification only for stale indexes across B
     }),
     { refreshed: "unknown" }
   );
+
+  // resolveLiveFixes reflects missing -> ready even when main-file generation is unchanged,
+  // while preserving only explicitly tagged syntheticMissing viewer overrides.
+  const missingFile = makeFile({
+    id: "f-missing",
+    generation: "gen-1",
+    status: "needs_fix",
+    readiness: { index: "missing" },
+  });
+  const refreshedReady = makeFile({
+    id: "f-missing",
+    generation: "gen-1",
+    status: "ready",
+    readiness: { index: "present" },
+  });
+  const ordinary = resolveLiveFixes([{ file: missingFile }], [refreshedReady]);
+  assert.equal(ordinary?.[0]?.status, "ready");
+  assert.equal(ordinary?.[0]?.readiness?.index, "present");
+
+  const viewerSynthetic = resolveLiveFixes([{ file: missingFile, syntheticMissing: true }], [refreshedReady]);
+  assert.equal(viewerSynthetic?.[0]?.readiness?.index, "missing");
+
+  const refreshedNewGen = makeFile({
+    id: "f-missing",
+    generation: "gen-2",
+    status: "ready",
+    readiness: { index: "present" },
+  });
+  const viewerAfterGenChange = resolveLiveFixes([{ file: missingFile, syntheticMissing: true }], [refreshedNewGen]);
+  assert.equal(viewerAfterGenChange?.[0]?.readiness?.index, "present");
 });
