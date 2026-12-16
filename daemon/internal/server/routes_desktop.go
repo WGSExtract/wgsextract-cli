@@ -282,6 +282,13 @@ func (s *Server) activeConfigFilePath() string {
 	return ""
 }
 
+func (s *Server) explicitConfigFilePath() string {
+	if !s.cfg.ExplicitConfigFile {
+		return ""
+	}
+	return s.activeConfigFilePath()
+}
+
 func (s *Server) activeWorkspaceDir() string {
 	s.bundleMu.RLock()
 	wsDir := s.workspaceDir
@@ -813,15 +820,15 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
 		}
-		machineDoc, merr := s.readMachineConfigTOMLDoc()
-		if merr != nil {
-			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read machine settings file.", Code: "config_read_failed"}
+		baseDoc, berr := s.readBaseConfigTOMLDoc(lockedTarget)
+		if berr != nil {
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read base settings files.", Code: "config_read_failed"}
 		}
 		doc, rerr := readConfigTOMLDoc(lockedTarget)
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml.", Code: "config_read_failed"}
 		}
-		current := extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
+		current := extractEditableSettings(mergeConfigTOMLDocs(baseDoc, doc))
 		if len(body.Expected) > 0 {
 			for k, expVal := range body.Expected {
 				if _, updating := body.Values[k]; !updating || !settingValuesEqual(current[k], expVal) {
@@ -852,7 +859,7 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 				return werr
 			}
 		}
-		updatedValues = extractEditableSettings(mergeConfigTOMLDocs(machineDoc, doc))
+		updatedValues = extractEditableSettings(mergeConfigTOMLDocs(baseDoc, doc))
 		return nil
 	})
 	if err != nil {
@@ -1758,27 +1765,63 @@ func normalizeConfigAliases(doc map[string]any) map[string]any {
 	return out
 }
 
-func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
-	normDefaults := normalizeConfigAliases(defaults)
-	normOverlay := normalizeConfigAliases(overlay)
-	if len(normDefaults) == 0 {
-		return normOverlay
+// ActiveLegacyConfigPath returns the single active legacy per-user config.toml
+// path (matching Python core/config.py's active_legacy_config_path), or "" if none exists.
+func ActiveLegacyConfigPath() string {
+	candidates := legacyConfigCandidates()
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return candidate
+		}
 	}
-	merged := make(map[string]any, len(normDefaults)+len(normOverlay))
-	for k, v := range normDefaults {
+	return ""
+}
+
+func legacyConfigCandidates() []string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		if home == "" {
+			return nil
+		}
+		return []string{
+			filepath.Join(home, ".config", "wgsextract", "config.toml"),
+			filepath.Join(home, "Library", "Application Support", "wgsextract", "config.toml"),
+		}
+	case "windows":
+		base := strings.TrimSpace(os.Getenv("WIN_PD_OVERRIDE_LOCAL_APPDATA"))
+		if base == "" {
+			base = strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+		}
+		if base == "" {
+			return nil
+		}
+		return []string{filepath.Join(base, "theontho", "wgsextract", "config.toml")}
+	default:
+		base := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+		if base == "" || !filepath.IsAbs(base) {
+			if home == "" {
+				return nil
+			}
+			base = filepath.Join(home, ".config")
+		}
+		return []string{filepath.Join(base, "wgsextract", "config.toml")}
+	}
+}
+
+func mergeNestedTOMLMaps(base, overlay map[string]any) map[string]any {
+	merged := make(map[string]any, len(base)+len(overlay))
+	for k, v := range base {
 		merged[k] = v
 	}
-	for k, v := range normOverlay {
-		if defTbl, okDef := normDefaults[k].(map[string]any); okDef {
+	for k, v := range overlay {
+		if baseTbl, okBase := base[k].(map[string]any); okBase {
 			if ovTbl, okOv := v.(map[string]any); okOv {
-				sub := make(map[string]any, len(defTbl)+len(ovTbl))
-				for sk, sv := range defTbl {
-					sub[sk] = sv
-				}
-				for sk, sv := range ovTbl {
-					sub[sk] = sv
-				}
-				merged[k] = sub
+				merged[k] = mergeNestedTOMLMaps(baseTbl, ovTbl)
 				continue
 			}
 		}
@@ -1787,8 +1830,61 @@ func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
 	return merged
 }
 
-func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
+func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
+	normDefaults := normalizeConfigAliases(defaults)
+	normOverlay := normalizeConfigAliases(overlay)
+	if len(normDefaults) == 0 {
+		return normOverlay
+	}
+	return mergeNestedTOMLMaps(normDefaults, normOverlay)
+}
+
+func (s *Server) shouldLayerLegacyConfig(userTarget string) bool {
+	if s.cfg.ExplicitConfigFile {
+		return false
+	}
+	if s.cfg.ConfigFilePath == "" {
+		return true
+	}
+	wsDir := s.activeWorkspaceDir()
+	if wsDir == "" {
+		return false
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if resolvedWS, err := auth.RealPathAllowingMissing(wsCfg); err == nil {
+		wsCfg = resolvedWS
+	}
+	return filepath.Clean(userTarget) == filepath.Clean(wsCfg)
+}
+
+func (s *Server) readBaseConfigTOMLDoc(userTarget string) (map[string]any, error) {
+	if s.cfg.ExplicitConfigFile {
+		return map[string]any{}, nil
+	}
 	defaults, err := s.readMachineConfigTOMLDoc()
+	if err != nil {
+		return nil, err
+	}
+	if s.shouldLayerLegacyConfig(userTarget) {
+		if legacyPath := ActiveLegacyConfigPath(); legacyPath != "" {
+			resolvedLegacy := legacyPath
+			if r, rerr := auth.RealPathAllowingMissing(legacyPath); rerr == nil {
+				resolvedLegacy = r
+			}
+			if userTarget == "" || filepath.Clean(resolvedLegacy) != filepath.Clean(userTarget) {
+				legacyDoc, lerr := readConfigTOMLDoc(resolvedLegacy)
+				if lerr != nil {
+					return nil, fmt.Errorf("legacy config %s: %w", legacyPath, lerr)
+				}
+				defaults = mergeConfigTOMLDocs(defaults, legacyDoc)
+			}
+		}
+	}
+	return defaults, nil
+}
+
+func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
+	baseDoc, err := s.readBaseConfigTOMLDoc(userTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -1796,7 +1892,7 @@ func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, 
 	if err != nil {
 		return nil, fmt.Errorf("user config %s: %w", userTarget, err)
 	}
-	return mergeConfigTOMLDocs(defaults, userDoc), nil
+	return mergeConfigTOMLDocs(baseDoc, userDoc), nil
 }
 
 // activeUseType resolves effective use_type (user config.toml over machine defaults),

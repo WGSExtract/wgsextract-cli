@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.config import (
+    explicit_config_path,
     get_config_path,
     mygenomes_library,
     settings,
@@ -156,7 +157,7 @@ def build_go_daemon_command(
     port: int,
     jobs_dir: Path | None,
     library_registry: Path | None,
-    config_path: Path,
+    config_path: Path | None = None,
     allowed_roots: Sequence[Path],
     python_executable: str,
     browse_roots: Sequence[Path] = (),
@@ -187,9 +188,9 @@ def build_go_daemon_command(
         str(port),
         "--python",
         python_executable,
-        "--config-file",
-        str(config_path),
     ]
+    if config_path is not None:
+        cmd.extend(["--config-file", str(config_path)])
     if workspace_dir is not None:
         cmd.extend(["--workspace-dir", str(workspace_dir)])
     if max_jobs is not None:
@@ -767,9 +768,8 @@ def _serve_go(
 
     token = secrets.token_urlsafe(32)
     is_mcp = transport == "http"
-    janitor = (
-        None if is_mcp else CacheJanitor(get_config_path(), working_copy_overrides)
-    )
+    explicit_cfg = explicit_config_path()
+    janitor = None if is_mcp else CacheJanitor(explicit_cfg, working_copy_overrides)
     with tempfile.TemporaryDirectory(prefix="wgsextractd-port-", dir=state) as tmpdir:
         port_file = Path(tmpdir) / "backend.port"
         private_mcp_discovery = Path(tmpdir) / "mcp.json" if is_mcp else None
@@ -779,7 +779,7 @@ def _serve_go(
             port=port,
             jobs_dir=None if is_mcp else state / "jobs",
             library_registry=None if is_mcp else state / "library.json",
-            config_path=get_config_path(),
+            config_path=explicit_cfg,
             allowed_roots=roots,
             browse_roots=browse_roots,
             python_executable=sys.executable,

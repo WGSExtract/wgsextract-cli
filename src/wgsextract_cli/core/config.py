@@ -267,6 +267,20 @@ def legacy_config_paths() -> list[Path]:
     return paths
 
 
+def active_legacy_config_path() -> Path | None:
+    """Return the single active legacy config file, if one exists.
+
+    On platforms with multiple legacy candidates (macOS checks
+    ``~/.config/wgsextract/config.toml`` before Application Support), only the
+    highest-precedence existing candidate is active; an inactive fallback file
+    is never loaded.
+    """
+    for legacy in legacy_config_paths():
+        if legacy.is_file():
+            return legacy
+    return None
+
+
 def workspace_config_path() -> Path:
     """config.toml in the users workspace."""
     from wgsextract_cli.core.users_workspace import users_workspace
@@ -277,14 +291,19 @@ def workspace_config_path() -> Path:
 def default_config_path() -> Path:
     """Primary config.toml path (and where ``save_config`` writes by default):
     the users workspace config when it exists or when no legacy config exists,
-    otherwise the existing legacy config for an older install."""
+    otherwise the active legacy config for an older install."""
     workspace_config = workspace_config_path()
     if workspace_config.is_file():
         return workspace_config
-    for legacy in legacy_config_paths():
-        if legacy.is_file():
-            return legacy
+    if legacy := active_legacy_config_path():
+        return legacy
     return workspace_config
+
+
+def explicit_config_path() -> Path | None:
+    """Return the explicitly selected ``--config`` path, or None when using
+    default layered discovery."""
+    return _state().path
 
 
 def get_config_path() -> Path:
@@ -306,8 +325,9 @@ def config_layer_paths() -> list[Path]:
     """Ordered config files from lowest to highest precedence.
 
     When an explicit ``--config`` path is selected, only that file is read.
-    Otherwise, machine-wide defaults (when installed) sit beneath any existing
-    legacy per-user config files, which sit beneath the users-workspace config.
+    Otherwise, machine-wide defaults (when installed) sit beneath the single
+    active legacy per-user config file (if any), which sits beneath the
+    users-workspace config.
     """
     selected = _state().path
     if selected is not None:
@@ -334,9 +354,9 @@ def config_layer_paths() -> list[Path]:
         *(path.resolve() for path in legacy_paths),
     }
     if primary.resolve() in standard_targets:
-        for legacy in reversed(legacy_paths):
-            if legacy.is_file() and legacy.resolve() != primary.resolve():
-                _add(legacy)
+        legacy = active_legacy_config_path()
+        if legacy is not None and legacy.resolve() != primary.resolve():
+            _add(legacy)
 
     if primary.is_file() or not layers:
         _add(primary)
@@ -369,11 +389,26 @@ def _read_toml(path: Path, *, settings_errors: bool) -> dict[str, Any]:
         raise WGSExtractError(f"Invalid UTF-8 in {path} at byte {e.start + 1}") from e
 
 
+def _record_origins(
+    origins: dict[str, Path],
+    mapping: Mapping[str, Any],
+    layer_path: Path,
+    prefix: str = "",
+) -> None:
+    """Record ``layer_path`` for each key and nested mapping key in ``mapping``."""
+    for key, value in mapping.items():
+        dotted = f"{prefix}.{key}" if prefix else key
+        origins[dotted] = layer_path
+        if isinstance(value, Mapping):
+            _record_origins(origins, value, layer_path, dotted)
+
+
 def load_config_with_origins() -> tuple[dict[str, Any], dict[str, Path]]:
     """Load effective settings along with the config file that supplied each key.
 
-    Table entries are keyed as ``"<table>.<key>"`` (matching ``configuration_rows``).
-    Later layers override earlier layers key-by-key.
+    Nested mapping entries are keyed by their dotted path (e.g.
+    ``"storage.working_copies"``, ``"y_trees.mytree.tree"``). Later layers
+    override earlier layers recursively key-by-key.
     """
     merged: dict[str, Any] = {}
     origins: dict[str, Path] = {}
@@ -382,12 +417,7 @@ def load_config_with_origins() -> tuple[dict[str, Any], dict[str, Path]]:
         if not layer:
             continue
         merged = _layered(merged, layer)
-        for key, value in layer.items():
-            if isinstance(value, Mapping):
-                for subkey in value:
-                    origins[f"{key}.{subkey}"] = layer_path
-            else:
-                origins[key] = layer_path
+        _record_origins(origins, layer, layer_path)
     return merged, origins
 
 
@@ -414,13 +444,14 @@ def _machine_defaults() -> dict[str, Any]:
 
 
 def _layered(defaults: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-    """``config`` over ``defaults``, merging the tables both have."""
+    """``config`` over ``defaults``, recursively merging nested tables."""
     if not defaults:
-        return config
+        return dict(config)
     merged = {**defaults, **config}
     for key, value in defaults.items():
-        if isinstance(value, dict) and isinstance(config.get(key), dict):
-            merged[key] = {**value, **config[key]}
+        overlay = config.get(key)
+        if isinstance(value, dict) and isinstance(overlay, dict):
+            merged[key] = _layered(value, overlay)
     return merged
 
 

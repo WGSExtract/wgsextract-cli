@@ -214,7 +214,7 @@ func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local b
 		pctx = ws.nativeJobs.PreflightContext(s.cfg.AllowDestructive, s.cfg.AllowReferenceRemoval)
 	}
 	pctx.Allowed = s.effectiveNativeAllowedRoots(ws)
-	if pctx.ConfigPath == "" {
+	if pctx.ConfigPath == "" && s.cfg.ExplicitConfigFile {
 		pctx.ConfigPath = s.activeConfigFilePath()
 	}
 	if ws.nativeLibrary != nil {

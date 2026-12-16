@@ -15,6 +15,7 @@ import pytest
 from tests.home_isolation import (
     StateSnapshot,
     isolate_home,
+    merged_real_config_text,
     snapshot_state,
     snapshot_targets,
     state_changes,
@@ -281,7 +282,9 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         )
 
 
-_REAL_CONFIG = get_config_path()
+_REAL_CONFIG_LAYERS: tuple[Path, ...] = tuple(
+    path for path in config_module.config_layer_paths() if path.is_file()
+)
 
 
 def _isolate(
@@ -351,16 +354,7 @@ def _isolate_user_config(
     saved = dict(settings)
     real = ""
     if request.node.get_closest_marker("real_config") is not None:
-        real = (
-            _REAL_CONFIG.read_text(encoding="utf-8-sig")
-            if _REAL_CONFIG.is_file()
-            else ""
-        )
-        real = "".join(
-            line + "\n"
-            for line in real.splitlines()
-            if not line.lstrip().startswith("state_directory")
-        )
+        real = merged_real_config_text(_REAL_CONFIG_LAYERS)
     _isolate(monkeypatch, _new_home(request.config, tmp_path_factory), real)
     try:
         yield

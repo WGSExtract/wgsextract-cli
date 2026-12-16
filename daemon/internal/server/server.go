@@ -63,6 +63,9 @@ type Config struct {
 	NativePickerPort int
 	// ConfigFilePath is the optional path to config.toml storing [remote_access] and [server] settings.
 	ConfigFilePath string
+	// ExplicitConfigFile is true when the caller explicitly passed --config / --config-file,
+	// isolating config reads, workers, and preflight to ConfigFilePath alone (no legacy or machine layering).
+	ExplicitConfigFile bool
 	// MachineConfigFilePath is the optional path to a machine-wide install's default config.toml.
 	MachineConfigFilePath string
 	// SessionsFilePath is the optional path to remote-sessions.json for persistent sessions.
@@ -677,9 +680,13 @@ func New(cfg Config) (*Server, error) {
 				if cfg.PreflightAllowed != nil {
 					allowed = append([]string(nil), cfg.PreflightAllowed...)
 				}
+				var mcpConfigPath string
+				if cfg.ExplicitConfigFile {
+					mcpConfigPath = cfg.ConfigFilePath
+				}
 				mcpOpts = jobs.ManagerOptions{
 					JobsDir:    tmpDir,
-					ConfigPath: cfg.ConfigFilePath,
+					ConfigPath: mcpConfigPath,
 					Allowed:    allowed,
 					Card:       cardOverride,
 				}
