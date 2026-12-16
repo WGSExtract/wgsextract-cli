@@ -28,7 +28,7 @@ function myHeritageChipResult() {
     },
     details: {
       vendor_version: "MyHeritage v2",
-      totals: { num_probes: 700000, nocalls: 7000 },
+      totals: { num_probes: 700000, nocalls: 7000, heterozygous_pct: 28.4 },
     },
     outputs: [{ path: "/fixture/toni/WGSEv6/myheritage_v2_raw_info.html", role: "raw_info_html" }],
   };
@@ -785,12 +785,11 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             0
           );
 
-          // Launch from the second file row: selects it in PersonMicroarrayStats and runs info/chip inline.
+          // Launch from the second file row: runs info/chip inline on the row (Person page no longer duplicates Microarray stats card).
+          assert.equal(await page.getByRole("region", { name: "Microarray stats", exact: true }).count(), 0);
           await rowMhBtn.click();
-          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
-          const select = stats.getByLabel("Microarray file", { exact: true });
-          await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
-          assert.equal(await select.inputValue(), zipMhId);
+          await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
+          await rowMh.locator("progress").waitFor();
           assert.equal(await rowMhBtn.isDisabled(), true);
 
           const chipStart = started.find((entry) => entry.op === "info/chip");
@@ -801,28 +800,15 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             await rowMh.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
             jobPath(chipStart.id)
           );
-          assert.equal(await rowMh.getByRole("status").count(), 0, "Non-owner row omits duplicate live status region");
-          assert.equal(await rowMh.getByText("55%").count(), 0, "Non-owner row omits duplicate percentage"); // locator-guard: dynamic — fixture progress percentage
-          assert.equal(await visiblePercentCount(page, "55%"), 1, "Only the progress owner announces live percentage");
-          assert.equal(await visibleProgressCount(page), 1, "Single progress bar while both section and row track job");
-
-          // Selecting the other file in PersonMicroarrayStats transfers ownership (progress bar + percentage) to the running row.
-          await select.selectOption(zip23Id);
-          await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
-          await rowMh.locator("progress").waitFor();
-          assert.equal(
-            await visiblePercentCount(page, "55%"),
-            1,
-            "Still one live percentage after switching section file"
-          );
-          assert.equal(await visibleProgressCount(page), 1, "Still one progress bar after switching section file");
+          assert.equal(await visiblePercentCount(page, "55%"), 1, "Only the running row announces live percentage");
+          assert.equal(await visibleProgressCount(page), 1, "Single progress bar while running row tracks job");
 
           await assertMainFits(page);
           await page.setViewportSize({ width: 390, height: 844 });
           await assertMainFits(page);
           await page.setViewportSize({ width: 1440, height: 900 });
 
-          // Complete job and verify both the file row and PersonMicroarrayStats update.
+          // Complete job and verify the file row updates with View report + Recalculate.
           const chipResult = myHeritageChipResult();
           saved = [
             {
@@ -1001,6 +987,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           // Launch from Library All files row for Toni Li.
           await btn23.click();
           await row23.getByRole("link", { name: "View job", exact: true }).waitFor();
+          await page.getByText("55%").first().waitFor(); // locator-guard: dynamic — fixture progress percentage
           const toniStart = started.find((entry) => entry.body.input === zip23Path);
           assert.ok(toniStart, "Expected info/chip POST for Library All files row");
           assert.deepEqual(toniStart.body, { input: zip23Path, detailed: true });
@@ -1163,11 +1150,6 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await page.locator("main").getByRole("link", { name: "Toni Li", exact: true }).click(); // locator-guard: dynamic — fixture person name
           await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
 
-          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
-          const statsStartingBtn = stats.getByRole("button", { name: "Starting…", exact: true });
-          await statsStartingBtn.waitFor();
-          assert.equal(await statsStartingBtn.isDisabled(), true, "Person card stays busy during in-flight estimate");
-
           const personRow = page.locator(".source-files .file-row", { hasText: "23andme_v5.zip" });
           const rowStartingBtn = personRow.getByRole("button", { name: "Starting…", exact: true });
           await rowStartingBtn.waitFor();
@@ -1176,7 +1158,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
 
           // Release /v1/estimate and verify only one info/chip submission occurs and reconciles on Person page.
           releaseEstimate.allow();
-          await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
+          await personRow.getByText("Calculating… 55%", { exact: true }).waitFor();
           await personRow.getByRole("link", { name: "View job", exact: true }).waitFor();
           assert.equal(estimateCount, 1, "Only one /v1/estimate call occurred");
           assert.equal(
@@ -1211,7 +1193,6 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           }));
           await refreshCompletedChipJob(page, url, zip23Path);
 
-          await stats.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
           await personRow.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
           assert.equal(
             await personRow.getByRole("link", { name: "View report", exact: true }).getAttribute("href"),

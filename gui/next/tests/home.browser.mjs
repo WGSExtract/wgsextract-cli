@@ -4609,7 +4609,7 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
   await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
   await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
   await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
-  assert.equal(await fileRow("ada_R1.fastq.gz").locator("svg[data-wgse-icon]").count(), 0);
+  await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
 
   const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
   await unassigned

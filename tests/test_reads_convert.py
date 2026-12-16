@@ -255,7 +255,6 @@ def test_dispatch_clears_inherited_input_before_workspace_scope(
         yield
 
     monkeypatch.setattr(dispatch, "workspace_scope", fake_workspace_scope)
-    monkeypatch.setattr(dispatch, "_run_command", lambda *_a, **_k: None)
     args.func = lambda _a: None
 
     dispatch.dispatch_command(args, explicit)

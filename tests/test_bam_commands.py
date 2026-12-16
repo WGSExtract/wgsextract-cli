@@ -1091,7 +1091,7 @@ def test_unalign_failure_removes_partial_fastqs(genome, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="drive letters are Windows'")
-@pytest.mark.parametrize("command", ["fastq", "merge"])
+@pytest.mark.parametrize("command", ["merge", "fastq"])
 def test_a_drive_relative_output_name_is_refused(genome, tmp_path, command):
     # Review of PR #442: `D:evil.fq` wrote into drive D's working folder,
     # ignoring --outdir.

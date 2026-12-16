@@ -525,6 +525,10 @@ test(
       assertInsideViewport(await tooltip.boundingBox(), viewport, 0, `${label} sex-note tooltip`);
     }
 
+    // Dismiss tooltip before expanding Chromosome coverage disclosure.
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+
     // Expanding Chromosome coverage reveals the note inside the details disclosure.
     const disclosure = coverage.locator("details").filter({ hasText: "Chromosome coverage" });
     await disclosure.locator("summary").click();

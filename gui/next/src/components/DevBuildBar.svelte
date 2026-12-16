@@ -110,7 +110,7 @@
     return () => {
       observer.disconnect();
       try {
-        if (bar.matches(":popover-open")) bar.hidePopover();
+        bar.hidePopover?.();
       } catch {
         // Ignore teardown errors when element is already removed.
       }

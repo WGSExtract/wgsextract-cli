@@ -77,6 +77,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   tandem_repeats: "Tandem-repeat BED",
   target_root: "My Genomes library folder for examples",
   threads: "CPU threads",
+  to: "Target output format",
   tree: "Haplogroup tree",
   uncalled: "How positions without a call are written",
   vep_cache: "VEP cache folder",

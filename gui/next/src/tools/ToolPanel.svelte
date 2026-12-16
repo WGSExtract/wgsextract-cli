@@ -183,10 +183,17 @@
   <p>
     {preferred
       ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", {
-          preferred: operationLabel(preferred),
+          preferred: operationLabel(
+            preferred,
+            preferred === "qc/coverage" && tool.slug === "coverage-sample" ? "quick" : undefined
+          ),
         })
       : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", {
-          value1: formatList(ops.map((op) => operationLabel(op))),
+          value1: formatList(
+            ops.map((op) =>
+              operationLabel(op, op === "qc/coverage" && tool.slug === "coverage-sample" ? "quick" : undefined)
+            )
+          ),
         })}
   </p>
   {#if offered.length}<a class="ui-button" data-size="small" href={href()}>

@@ -78,6 +78,7 @@ test("normalizes build aliases and rejects ambiguous names", () => {
   assert.equal(normalizeBuild("hs38DH"), "grch38");
   assert.equal(normalizeBuild("GRCh38.p14"), "grch38");
   assert.equal(normalizeBuild("GRCh37"), "grch37");
+  assert.equal(normalizeBuild("GRCh37 / hg19"), "grch37");
   assert.equal(normalizeBuild("hg19"), "grch37");
   assert.equal(normalizeBuild("b37"), "grch37");
   assert.equal(normalizeBuild("T2T-CHM13v2.0"), "t2t");
@@ -390,6 +391,7 @@ test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported
     "C:\\refs\\GRCh38\\hg18.fa.gz",
     "file:///refs/GRCh38/hg18.fa.gz",
     "file:///refs/hg18.fa.gz#GRCh38",
+    "file:///refs/hg18.fa.gz?build=GRCh38",
     "refs/hg38/hg18.fa.gz",
     "refs/GRCh38/hg18 reference.fa.gz",
   ]) {
