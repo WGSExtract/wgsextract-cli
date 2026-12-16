@@ -210,7 +210,4 @@
     line-height: 1.45;
     white-space: normal;
   }
-  .definition[hidden] {
-    display: none;
-  }
 </style>

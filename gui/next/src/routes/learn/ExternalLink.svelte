@@ -6,6 +6,7 @@
   import { licenseTermsUrl } from "../../../../app/shared/policy.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
+  import { resolveExternalLinkAction } from "./external-link-mode.ts";
   import { text } from "./text.ts";
 
   let {
@@ -44,21 +45,22 @@
       return;
     }
     const token = desktopToken();
-    const isRemote = remote();
-    const isLocalDesktop = localDesktop();
+    const action = resolveExternalLinkAction({
+      sampleDerived,
+      hasToken: Boolean(token),
+      remote: remote(),
+      localDesktop: localDesktop(),
+    });
     failure = undefined;
-    // Static docs/repo links in browser preview, remote sessions, or remote Tailscale/LAN
-    // browsers (where localDesktop() is false and host xdg-open cannot reach the viewer's
-    // browser) open synchronously in a new browser tab on trusted activation.
-    if (!sampleDerived && (!token || isRemote || !isLocalDesktop)) {
+    if (action === "window_open") {
       window.open(target.href, "_blank", "noopener,noreferrer");
       return;
     }
-    if (sampleDerived && !token && !isRemote) {
+    if (action === "preview_unavailable") {
       failure = "preview";
       return;
     }
-    const openInBrowserTab = isRemote || !isLocalDesktop;
+    const openInBrowserTab = action === "docs_link_tab";
     pending = true;
     const tab = openInBrowserTab ? window.open("about:blank", "_blank") : null;
     if (openInBrowserTab && !tab) {

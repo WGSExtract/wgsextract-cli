@@ -604,3 +604,30 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
     assert isinstance(origin, dict)
     assert origin["paired"] is False
     assert origin["platform"] == "Illumina"
+
+    # Two interleaved lane files (sample_L001.fastq + sample_L002.fastq, each starting
+    # with a /1, /2 pair) must be recognized as paired, never single-end.
+    lane_dir = tmp_path / "interleaved_lanes"
+    lane_dir.mkdir()
+    interleaved_reads = (
+        "@A00123:45:H2K3LDSX2:1:1101:1000:1000/1\n"
+        + ("ACGT" * 25)
+        + "\n+\n"
+        + ("I" * 100)
+        + "\n"
+        "@A00123:45:H2K3LDSX2:1:1101:1000:1000/2\n"
+        + ("TGCA" * 25)
+        + "\n+\n"
+        + ("I" * 100)
+        + "\n"
+    )
+    l1 = lane_dir / "sample_L001.fastq"
+    l2 = lane_dir / "sample_L002.fastq"
+    l1.write_text(interleaved_reads, encoding="utf-8")
+    l2.write_text(interleaved_reads, encoding="utf-8")
+    lane_res = api.fastq.info(FastqInfoParams(input=l1))
+    assert lane_res.details is not None
+    assert lane_res.details["layout"] == "interleaved pairs"
+    lane_origin = lane_res.details["file_origin"]
+    assert isinstance(lane_origin, dict)
+    assert lane_origin["paired"] is True

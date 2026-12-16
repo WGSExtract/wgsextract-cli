@@ -184,7 +184,9 @@ def run_fastq_info(params: FastqInfoParams) -> None:
         result.add_input(f.path, "fastq")
 
     entries = [_file_entry(f) for f in files]
-    interleaved_input = len(files) == 1 and interleaved(files[0].path)
+    interleaved_flags = [interleaved(f.path) for f in files]
+    interleaved_input = bool(files) and all(interleaved_flags)
+    any_interleaved = any(interleaved_flags)
     known = [e for e in entries if e["reads"] is not None]
     reads = sum(e["reads"] for e in known) if len(known) == len(entries) else None
     bases = (
@@ -197,14 +199,13 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     size_bytes = sum(e["size_bytes"] for e in entries)
     platform_info = _platform(source)
     layout = _layout(files, interleaved_input)
-    # Derive paired status from layout so single-end Illumina FASTQs with CASAVA
-    # `1:N:0:...` headers (and no R1 filename token) still report single-end,
-    # while explicit lone R1/R2 filenames keep paired unknown (None).
+    # Derive paired status from verified layout: multi-file sets with mixed
+    # interleaving stay unknown (None) rather than falling back to single-end.
     paired: bool | None = (
         True
         if layout in ("interleaved pairs", "paired (R1 and R2 files)")
         else False
-        if layout == "single-end"
+        if layout == "single-end" and not any_interleaved
         else None
     )
     runs = sorted({e["run"] for e in entries if e["run"]})
