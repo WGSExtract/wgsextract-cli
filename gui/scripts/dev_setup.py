@@ -597,32 +597,82 @@ def smoke(command: list[str] | None = None) -> None:
 
 DAEMON_GO_MOD = REPO_ROOT / "daemon" / "go.mod"
 
+GoVersionTuple = tuple[int, int, int, int, int, int]
+_GO_PRERELEASE_RANK = {"alpha": 1, "beta": 2, "rc": 3}
+_GO_VERSION_CORE = r"(\d+)\.(\d+)(?:\.(\d+))?(?:-?(alpha|beta|rc)(\d+))?"
+_GO_VERSION_TUPLE_RE = re.compile(rf"^(?:go)?{_GO_VERSION_CORE}$", re.IGNORECASE)
+_GO_VERSION_OUTPUT_RE = re.compile(rf"\bgo({_GO_VERSION_CORE})(?=\s|$)", re.IGNORECASE)
+
+
+def _build_go_version_tuple(
+    major: str,
+    minor: str,
+    patch: str | None,
+    prerelease_tag: str | None,
+    prerelease_num: str | None,
+) -> GoVersionTuple:
+    if prerelease_tag is None:
+        return (int(major), int(minor), int(patch or 0), 1, 0, 0)
+    return (
+        int(major),
+        int(minor),
+        int(patch or 0),
+        0,
+        _GO_PRERELEASE_RANK[prerelease_tag.lower()],
+        int(prerelease_num or 0),
+    )
+
+
+def parse_go_version_tuple(text: str) -> GoVersionTuple | None:
+    """Parse a Go version string into (major, minor, patch, is_final, prerelease_rank, prerelease_num).
+
+    Final releases have is_final=1; prereleases have is_final=0 with alpha < beta < rc,
+    matching go.dev/doc/toolchain#version ordering (e.g. go1.27beta1 < go1.27rc1 < go1.27.0).
+    """
+    match = _GO_VERSION_TUPLE_RE.match(text.strip())
+    if not match:
+        return None
+    return _build_go_version_tuple(
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4),
+        match.group(5),
+    )
+
 
 def read_required_go_version(
     go_mod_path: Path = DAEMON_GO_MOD,
-) -> tuple[str, tuple[int, int, int]] | None:
-    """Return (raw_version, (major, minor, patch)) declared in daemon/go.mod."""
+) -> tuple[str, GoVersionTuple] | None:
+    """Return (raw_version, version_tuple) declared in daemon/go.mod."""
     try:
         content = go_mod_path.read_text(encoding="utf-8")
     except OSError:
         return None
-    match = re.search(r"^go\s+((\d+)\.(\d+)(?:\.(\d+))?)", content, re.MULTILINE)
+    match = re.search(r"^go\s+(\S+)", content, re.MULTILINE)
+    if not match:
+        return None
+    raw_version = match.group(1)
+    parsed = parse_go_version_tuple(raw_version)
+    if parsed is None:
+        return None
+    return (raw_version, parsed)
+
+
+def parse_go_version(output: str) -> tuple[str, GoVersionTuple] | None:
+    """Parse `go version` output into (raw_version, version_tuple)."""
+    match = _GO_VERSION_OUTPUT_RE.search(output)
     if not match:
         return None
     return (
         match.group(1),
-        (int(match.group(2)), int(match.group(3)), int(match.group(4) or 0)),
-    )
-
-
-def parse_go_version(output: str) -> tuple[str, tuple[int, int, int]] | None:
-    """Parse `go version` output into (raw_version, (major, minor, patch))."""
-    match = re.search(r"\bgo((\d+)\.(\d+)(?:\.(\d+))?)", output)
-    if not match:
-        return None
-    return (
-        match.group(1),
-        (int(match.group(2)), int(match.group(3)), int(match.group(4) or 0)),
+        _build_go_version_tuple(
+            match.group(2),
+            match.group(3),
+            match.group(4),
+            match.group(5),
+            match.group(6),
+        ),
     )
 
 
@@ -652,7 +702,7 @@ def probe_go_version(
     executable: str,
     *,
     clear_goroot: bool = False,
-) -> tuple[str, tuple[int, int, int], str] | None:
+) -> tuple[str, GoVersionTuple, str] | None:
     """Run `<executable> version` and parse its Go version tuple."""
     env: dict[str, str] | None = None
     if clear_goroot:

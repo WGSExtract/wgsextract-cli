@@ -33,24 +33,44 @@ export function readRequiredGoVersion(goModPath = daemonGoModPath) {
   return match ? match[1] : null;
 }
 
+const GO_PRERELEASE_RANK = { alpha: 1, beta: 2, rc: 3 };
+const GO_VERSION_TUPLE_RE = /^(?:go)?(\d+)\.(\d+)(?:\.(\d+))?(?:-?(alpha|beta|rc)(\d+))?$/i;
+const GO_VERSION_OUTPUT_RE = /\bgo((\d+)\.(\d+)(?:\.(\d+))?(?:-?(alpha|beta|rc)(\d+))?)(?=\s|$)/i;
+
+function buildGoVersionTuple(major, minor, patch, prereleaseTag, prereleaseNum) {
+  if (!prereleaseTag) {
+    return [Number(major), Number(minor), Number(patch ?? 0), 1, 0, 0];
+  }
+  return [
+    Number(major),
+    Number(minor),
+    Number(patch ?? 0),
+    0,
+    GO_PRERELEASE_RANK[prereleaseTag.toLowerCase()],
+    Number(prereleaseNum),
+  ];
+}
+
 export function parseGoVersionTuple(text) {
-  const match = /^(?:go)?(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(text ?? "").trim());
+  const match = GO_VERSION_TUPLE_RE.exec(String(text ?? "").trim());
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+  return buildGoVersionTuple(match[1], match[2], match[3], match[4], match[5]);
 }
 
 export function parseGoVersionOutput(output) {
-  const match = /\bgo((\d+)\.(\d+)(?:\.(\d+))?)/.exec(String(output ?? ""));
+  const match = GO_VERSION_OUTPUT_RE.exec(String(output ?? ""));
   if (!match) return null;
   return {
     version: match[1],
-    tuple: [Number(match[2]), Number(match[3]), Number(match[4] ?? 0)],
+    tuple: buildGoVersionTuple(match[2], match[3], match[4], match[5], match[6]),
   };
 }
 
-function compareVersionTuples(left, right) {
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] - right[i];
+export function compareVersionTuples(left, right) {
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i += 1) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0);
+    if (diff !== 0) return diff;
   }
   return 0;
 }
@@ -113,8 +133,8 @@ export function pixiDevGoCandidates(root = repoRoot, platform = os.platform()) {
   return [path.join(pixiEnv, "bin", "go")];
 }
 
-function findPixiDevGo({ repoRoot: root = repoRoot, pixiGoPath = undefined, platform = os.platform() } = {}) {
-  if (pixiGoPath === null) return null;
+function findPixiDevGoCandidates({ repoRoot: root = repoRoot, pixiGoPath = undefined, platform = os.platform() } = {}) {
+  if (pixiGoPath === null) return [];
   let candidates;
   if (typeof pixiGoPath === "string") {
     candidates = [pixiGoPath];
@@ -123,7 +143,7 @@ function findPixiDevGo({ repoRoot: root = repoRoot, pixiGoPath = undefined, plat
   } else {
     candidates = pixiDevGoCandidates(root, platform);
   }
-  return candidates.find((candidate) => isUsableGoFile(candidate, platform)) ?? null;
+  return candidates.filter((candidate) => isUsableGoFile(candidate, platform));
 }
 
 function envWithoutGoroot(env) {
@@ -186,60 +206,71 @@ export function resolveGoExecutable(
   const requiredVersion = readRequiredGoVersion(goModPath);
   const requiredTuple = requiredVersion ? parseGoVersionTuple(requiredVersion) : null;
   const pathGo = findGoOnPath(env, platform);
-  const pixiGo = findPixiDevGo({ repoRoot: root, pixiGoPath, platform });
+  const pixiCandidates = findPixiDevGoCandidates({ repoRoot: root, pixiGoPath, platform });
 
+  const candidates = [];
   if (pathGo) {
-    const pathInfo = requiredTuple ? probeGoVersion(pathGo, env) : null;
-    const pathTooOld = Boolean(
-      requiredTuple && pathInfo && compareVersionTuples(pathInfo.tuple, requiredTuple) < 0,
-    );
-    if (!pathTooOld) {
-      return {
-        command: pathGo,
-        source: "path",
-        env,
-        version: pathInfo?.version ?? null,
-        tooOld: false,
-      };
-    }
-    if (pixiGo && !isSameFile(pathGo, pixiGo)) {
-      const pixiEnv = envForPixiGo(env, pixiGo, platform);
-      const pixiInfo = probeGoVersion(pixiGo, env, { clearGoroot: true });
-      if (pixiInfo && compareVersionTuples(pixiInfo.tuple, requiredTuple) >= 0) {
-        return {
-          command: pixiGo,
-          source: "pixi-dev",
-          env: pixiEnv,
-          version: pixiInfo.version,
-          tooOld: false,
-        };
-      }
-    }
-    return {
+    candidates.push({
       command: pathGo,
       source: "path",
       env,
-      version: pathInfo.version,
-      tooOld: true,
-    };
+      clearGoroot: false,
+    });
   }
-
-  if (pixiGo) {
-    const pixiEnv = envForPixiGo(env, pixiGo, platform);
-    const pixiInfo = requiredTuple ? probeGoVersion(pixiGo, env, { clearGoroot: true }) : null;
-    const pixiTooOld = Boolean(
-      requiredTuple && pixiInfo && compareVersionTuples(pixiInfo.tuple, requiredTuple) < 0,
-    );
-    return {
+  for (const pixiGo of pixiCandidates) {
+    if (pathGo && isSameFile(pathGo, pixiGo)) {
+      continue;
+    }
+    candidates.push({
       command: pixiGo,
       source: "pixi-dev",
-      env: pixiEnv,
-      version: pixiInfo?.version ?? null,
-      tooOld: pixiTooOld,
+      env: envForPixiGo(env, pixiGo, platform),
+      clearGoroot: true,
+    });
+  }
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  if (!requiredTuple) {
+    const first = candidates[0];
+    return {
+      command: first.command,
+      source: first.source,
+      env: first.env,
+      version: null,
+      tooOld: false,
     };
   }
 
-  return null;
+  let firstTooOld = null;
+  for (const candidate of candidates) {
+    const info = probeGoVersion(candidate.command, env, { clearGoroot: candidate.clearGoroot });
+    if (!info) {
+      continue;
+    }
+    if (compareVersionTuples(info.tuple, requiredTuple) >= 0) {
+      return {
+        command: candidate.command,
+        source: candidate.source,
+        env: candidate.env,
+        version: info.version,
+        tooOld: false,
+      };
+    }
+    if (!firstTooOld) {
+      firstTooOld = {
+        command: candidate.command,
+        source: candidate.source,
+        env: candidate.env,
+        version: info.version,
+        tooOld: true,
+      };
+    }
+  }
+
+  return firstTooOld;
 }
 
 export function missingGoErrorMessage(

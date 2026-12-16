@@ -5,8 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import {
   buildWgsextractd,
+  compareVersionTuples,
   daemonGoModPath,
   missingGoErrorMessage,
+  parseGoVersionOutput,
+  parseGoVersionTuple,
   readRequiredGoVersion,
   resolveGoExecutable,
 } from "../scripts/wgsextractd-bin.mjs";
@@ -49,6 +52,71 @@ exit 1
   );
   chmodSync(filePath, 0o755);
 }
+
+function writeBrokenStub(filePath, scriptBody) {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `#!/bin/sh\n${scriptBody}\n`, "utf8");
+  chmodSync(filePath, 0o755);
+}
+
+test("parseGoVersionTuple and parseGoVersionOutput preserve Go prerelease ordering", () => {
+  assert.deepEqual(parseGoVersionTuple("1.27"), [1, 27, 0, 1, 0, 0]);
+  assert.deepEqual(parseGoVersionTuple("1.27.0"), [1, 27, 0, 1, 0, 0]);
+  assert.deepEqual(parseGoVersionTuple("go1.27.5"), [1, 27, 5, 1, 0, 0]);
+  assert.deepEqual(parseGoVersionTuple("go1.27alpha1"), [1, 27, 0, 0, 1, 1]);
+  assert.deepEqual(parseGoVersionTuple("1.27beta1"), [1, 27, 0, 0, 2, 1]);
+  assert.deepEqual(parseGoVersionTuple("go1.27rc1"), [1, 27, 0, 0, 3, 1]);
+  assert.deepEqual(parseGoVersionTuple("go1.27.0-rc1"), [1, 27, 0, 0, 3, 1]);
+  assert.equal(parseGoVersionTuple("not-a-version"), null);
+  assert.equal(parseGoVersionTuple("go1.27rc"), null);
+  assert.equal(parseGoVersionTuple("go1.27broken"), null);
+
+  assert.deepEqual(parseGoVersionOutput("go version go1.27rc1 linux/amd64"), {
+    version: "1.27rc1",
+    tuple: [1, 27, 0, 0, 3, 1],
+  });
+  assert.deepEqual(parseGoVersionOutput("go version go1.27beta1 darwin/arm64"), {
+    version: "1.27beta1",
+    tuple: [1, 27, 0, 0, 2, 1],
+  });
+  assert.deepEqual(parseGoVersionOutput("go version go1.27.0-rc1 windows/amd64"), {
+    version: "1.27.0-rc1",
+    tuple: [1, 27, 0, 0, 3, 1],
+  });
+  assert.equal(parseGoVersionOutput("go version go1.27broken linux/amd64"), null);
+  assert.equal(parseGoVersionOutput("garbage output"), null);
+
+  const ordered = [
+    "1.26.9",
+    "1.27alpha1",
+    "1.27alpha2",
+    "1.27beta1",
+    "1.27rc1",
+    "1.27rc2",
+    "1.27rc10",
+    "1.27.0",
+    "1.27.1-rc1",
+    "1.27.1",
+    "1.27.5",
+  ];
+  for (let i = 0; i < ordered.length - 1; i += 1) {
+    const left = parseGoVersionTuple(ordered[i]);
+    const right = parseGoVersionTuple(ordered[i + 1]);
+    assert.ok(left && right);
+    assert.ok(
+      compareVersionTuples(left, right) < 0,
+      `Expected ${ordered[i]} < ${ordered[i + 1]}`,
+    );
+  }
+  assert.equal(
+    compareVersionTuples(parseGoVersionTuple("1.27"), parseGoVersionTuple("1.27.0")),
+    0,
+  );
+  assert.equal(
+    compareVersionTuples(parseGoVersionTuple("go1.27rc1"), parseGoVersionTuple("go1.27.0-rc1")),
+    0,
+  );
+});
 
 test("readRequiredGoVersion reads the version declared in daemon/go.mod", () => {
   const expected = /^go\s+(\S+)/m.exec(readFileSync(daemonGoModPath, "utf8"))?.[1];
@@ -255,6 +323,148 @@ test(
       assert.equal(preferredPath.command, goodGo);
       assert.equal(preferredPath.source, "path");
       assert.equal(preferredPath.tooOld, false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "resolveGoExecutable and buildWgsextractd treat broken go shims as unusable and fall back to Pixi dev",
+  { skip: process.platform === "win32" },
+  () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wgsextractd-broken-go-"));
+    try {
+      const goMod = path.join(dir, "go.mod");
+      writeFileSync(goMod, "module example.invalid/test\n\ngo 1.27.0\n", "utf8");
+
+      const pixiGo = path.join(dir, ".pixi", "envs", "dev", "bin", "go");
+      writeExecutableStub(pixiGo, "go version go1.27.5 linux/amd64");
+
+      const cases = [
+        { name: "nonzero-exit", body: "echo 'broken go shim' >&2\nexit 127" },
+        { name: "garbage-output", body: "echo 'not a go version string'\nexit 0" },
+      ];
+
+      for (const { name, body } of cases) {
+        const brokenPathDir = path.join(dir, `broken-${name}`);
+        writeBrokenStub(path.join(brokenPathDir, "go"), body);
+
+        // With valid Pixi dev Go present -> broken PATH shim is skipped and Pixi dev Go is selected.
+        const resolved = resolveGoExecutable(envWithPath(brokenPathDir), {
+          repoRoot: dir,
+          goModPath: goMod,
+        });
+        assert.ok(resolved, `${name}: should fall back to Pixi dev Go`);
+        assert.equal(resolved.command, pixiGo);
+        assert.equal(resolved.source, "pixi-dev");
+        assert.equal(resolved.version, "1.27.5");
+        assert.equal(resolved.tooOld, false);
+
+        const outBin = path.join(dir, `out-${name}`, "wgsextractd");
+        buildWgsextractd(outBin, {
+          env: envWithPath(brokenPathDir),
+          repoRoot: dir,
+          goModPath: goMod,
+        });
+        assert.equal(existsSync(outBin), true);
+
+        // Without Pixi dev Go -> returns null and buildWgsextractd raises an actionable error.
+        const unresolved = resolveGoExecutable(envWithPath(brokenPathDir), {
+          pixiGoPath: null,
+          goModPath: goMod,
+        });
+        assert.equal(unresolved, null, `${name}: broken PATH Go must not resolve as usable`);
+
+        assert.throws(
+          () => buildWgsextractd(path.join(dir, `out-fail-${name}`, "wgsextractd"), {
+            env: envWithPath(brokenPathDir),
+            pixiGoPath: null,
+            goModPath: goMod,
+          }),
+          (error) => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /Go 1\.27\.0 or newer/);
+            assert.match(error.message, /pixi install -e dev/);
+            assert.match(error.message, /https:\/\/go\.dev\/dl\//);
+            return true;
+          },
+        );
+      }
+
+      // Broken Pixi dev Go alone (empty PATH) must also be treated as unusable.
+      const brokenPixiRoot = path.join(dir, "broken-pixi-root");
+      const brokenPixiGo = path.join(brokenPixiRoot, ".pixi", "envs", "dev", "bin", "go");
+      writeBrokenStub(brokenPixiGo, "echo 'garbage'\nexit 0");
+      const emptyPathDir = path.join(dir, "empty-path");
+      mkdirSync(emptyPathDir, { recursive: true });
+      assert.equal(
+        resolveGoExecutable(envWithPath(emptyPathDir), {
+          repoRoot: brokenPixiRoot,
+          goModPath: goMod,
+        }),
+        null,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "resolveGoExecutable and buildWgsextractd reject prerelease Go on PATH against final daemon/go.mod requirement",
+  { skip: process.platform === "win32" },
+  () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wgsextractd-prerelease-go-"));
+    try {
+      const goMod = path.join(dir, "go.mod");
+      writeFileSync(goMod, "module example.invalid/test\n\ngo 1.27.0\n", "utf8");
+
+      const pixiGo = path.join(dir, ".pixi", "envs", "dev", "bin", "go");
+      writeExecutableStub(pixiGo, "go version go1.27.5 linux/amd64");
+
+      for (const prerelease of ["1.27rc1", "1.27beta1", "1.27.0-rc1"]) {
+        const prePathDir = path.join(dir, `pre-${prerelease}`);
+        writeExecutableStub(path.join(prePathDir, "go"), `go version go${prerelease} linux/amd64`);
+
+        // With Pixi dev Go (1.27.5) present -> prerelease PATH Go is skipped in favor of Pixi dev Go.
+        const fallback = resolveGoExecutable(envWithPath(prePathDir), {
+          repoRoot: dir,
+          goModPath: goMod,
+        });
+        assert.ok(fallback);
+        assert.equal(fallback.command, pixiGo);
+        assert.equal(fallback.source, "pixi-dev");
+        assert.equal(fallback.version, "1.27.5");
+        assert.equal(fallback.tooOld, false);
+
+        // Without Pixi dev Go -> prerelease PATH Go is flagged tooOld and fails cleanly.
+        const rejected = resolveGoExecutable(envWithPath(prePathDir), {
+          pixiGoPath: null,
+          goModPath: goMod,
+        });
+        assert.ok(rejected);
+        assert.equal(rejected.tooOld, true);
+        assert.equal(rejected.version, prerelease);
+
+        assert.throws(
+          () => buildWgsextractd(path.join(dir, `out-${prerelease}`, "wgsextractd"), {
+            env: envWithPath(prePathDir),
+            pixiGoPath: null,
+            goModPath: goMod,
+          }),
+          (error) => {
+            assert.ok(error instanceof Error);
+            assert.ok(
+              error.message.includes(`Go ${prerelease}`),
+              `Expected error to mention Go ${prerelease}, got: ${error.message}`,
+            );
+            assert.match(error.message, /Go 1\.27\.0 or newer/);
+            assert.match(error.message, /pixi install -e dev/);
+            return true;
+          },
+        );
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

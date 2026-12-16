@@ -766,25 +766,72 @@ class NpmCiRetryTests(unittest.TestCase):
             go_mod = root / "go.mod"
             go_mod.write_text("module example.invalid/test\n\ngo 1.27.0\n", "utf-8")
             self.assertEqual(
-                setup.read_required_go_version(go_mod), ("1.27.0", (1, 27, 0))
+                setup.read_required_go_version(go_mod),
+                ("1.27.0", (1, 27, 0, 1, 0, 0)),
             )
 
             short_mod = root / "short.mod"
             short_mod.write_text("module example.invalid/test\n\ngo 1.28\n", "utf-8")
             self.assertEqual(
-                setup.read_required_go_version(short_mod), ("1.28", (1, 28, 0))
+                setup.read_required_go_version(short_mod),
+                ("1.28", (1, 28, 0, 1, 0, 0)),
             )
             self.assertIsNone(setup.read_required_go_version(root / "missing.mod"))
 
             self.assertEqual(
                 setup.parse_go_version("go version go1.26.4 linux/amd64"),
-                ("1.26.4", (1, 26, 4)),
+                ("1.26.4", (1, 26, 4, 1, 0, 0)),
             )
             self.assertEqual(
                 setup.parse_go_version("go version go1.27 darwin/arm64"),
-                ("1.27", (1, 27, 0)),
+                ("1.27", (1, 27, 0, 1, 0, 0)),
+            )
+            self.assertEqual(
+                setup.parse_go_version("go version go1.27rc1 linux/amd64"),
+                ("1.27rc1", (1, 27, 0, 0, 3, 1)),
+            )
+            self.assertEqual(
+                setup.parse_go_version("go version go1.27beta1 linux/amd64"),
+                ("1.27beta1", (1, 27, 0, 0, 2, 1)),
+            )
+            self.assertEqual(
+                setup.parse_go_version("go version go1.27.0-rc1 windows/amd64"),
+                ("1.27.0-rc1", (1, 27, 0, 0, 3, 1)),
             )
             self.assertIsNone(setup.parse_go_version("not a go version"))
+            self.assertIsNone(
+                setup.parse_go_version("go version go1.27broken linux/amd64")
+            )
+
+            ordered = [
+                "1.26.9",
+                "1.27alpha1",
+                "1.27alpha2",
+                "1.27beta1",
+                "1.27rc1",
+                "1.27rc2",
+                "1.27rc10",
+                "1.27.0",
+                "1.27.1-rc1",
+                "1.27.1",
+                "1.27.5",
+            ]
+            tuples = [setup.parse_go_version_tuple(item) for item in ordered]
+            for idx in range(len(tuples) - 1):
+                left, right = tuples[idx], tuples[idx + 1]
+                self.assertIsNotNone(left)
+                self.assertIsNotNone(right)
+                self.assertLess(
+                    left, right, f"Expected {ordered[idx]} < {ordered[idx + 1]}"
+                )
+            self.assertEqual(
+                setup.parse_go_version_tuple("1.27"),
+                setup.parse_go_version_tuple("1.27.0"),
+            )
+            self.assertEqual(
+                setup.parse_go_version_tuple("go1.27rc1"),
+                setup.parse_go_version_tuple("go1.27.0-rc1"),
+            )
 
             # POSIX Pixi dev Go layout.
             self.assertIsNone(setup.pixi_dev_go_path(root, platform_name="linux"))
@@ -847,7 +894,7 @@ class NpmCiRetryTests(unittest.TestCase):
                     "probe_go_version",
                     return_value=(
                         "1.27.5",
-                        (1, 27, 5),
+                        (1, 27, 5, 1, 0, 0),
                         "go version go1.27.5 linux/amd64",
                     ),
                 ) as mock_probe,
@@ -880,7 +927,7 @@ class NpmCiRetryTests(unittest.TestCase):
                     "probe_go_version",
                     return_value=(
                         "1.26.4",
-                        (1, 26, 4),
+                        (1, 26, 4, 1, 0, 0),
                         "go version go1.26.4 linux/amd64",
                     ),
                 ),
@@ -906,7 +953,7 @@ class NpmCiRetryTests(unittest.TestCase):
                     "probe_go_version",
                     return_value=(
                         "1.27.5",
-                        (1, 27, 5),
+                        (1, 27, 5, 1, 0, 0),
                         "go version go1.27.5 linux/amd64",
                     ),
                 ) as mock_probe,
@@ -917,11 +964,19 @@ class NpmCiRetryTests(unittest.TestCase):
             # 3. Old Go (1.26.4) on PATH + present Pixi dev Go (1.27.5) -> falls back to Pixi dev Go.
             def probe_side_effect(
                 executable: str, *, clear_goroot: bool = False
-            ) -> tuple[str, tuple[int, int, int], str] | None:
+            ) -> tuple[str, setup.GoVersionTuple, str] | None:
                 if executable == "/usr/bin/go":
-                    return ("1.26.4", (1, 26, 4), "go version go1.26.4 linux/amd64")
+                    return (
+                        "1.26.4",
+                        (1, 26, 4, 1, 0, 0),
+                        "go version go1.26.4 linux/amd64",
+                    )
                 if executable == str(pixi_go) and clear_goroot:
-                    return ("1.27.5", (1, 27, 5), "go version go1.27.5 linux/amd64")
+                    return (
+                        "1.27.5",
+                        (1, 27, 5, 1, 0, 0),
+                        "go version go1.27.5 linux/amd64",
+                    )
                 return None
 
             with (
@@ -941,6 +996,86 @@ class NpmCiRetryTests(unittest.TestCase):
                     (str(pixi_go),),
                 )
                 self.assertTrue(mock_probe.call_args_list[1].kwargs["clear_goroot"])
+
+    def test_ensure_daemon_runtime_rejects_prerelease_go_against_final_requirement(
+        self,
+    ) -> None:
+        for prerelease in ("1.27rc1", "1.27beta1", "1.27.0-rc1"):
+            with (
+                self.subTest(prerelease=prerelease),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                daemon_dir = root / "daemon"
+                daemon_dir.mkdir()
+                (daemon_dir / "go.mod").write_text(
+                    "module example.invalid/daemon\n\ngo 1.27.0\n", "utf-8"
+                )
+                pixi_go = (
+                    root / ".pixi" / "envs" / "dev" / "Library" / "bin" / "go.exe"
+                    if sys.platform == "win32"
+                    else root / ".pixi" / "envs" / "dev" / "bin" / "go"
+                )
+
+                pre_output = f"go version go{prerelease} linux/amd64"
+                parsed_pre = setup.parse_go_version(pre_output)
+                self.assertIsNotNone(parsed_pre)
+                assert parsed_pre is not None
+
+                pixi_output = "go version go1.27.5 linux/amd64"
+                parsed_pixi = setup.parse_go_version(pixi_output)
+                self.assertIsNotNone(parsed_pixi)
+                assert parsed_pixi is not None
+
+                # 1. Without Pixi dev Go -> prerelease PATH Go does not satisfy 1.27.0.
+                with (
+                    patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
+                    patch.object(setup, "prebuilt_daemon_path", return_value=None),
+                    patch.object(
+                        setup,
+                        "probe_go_version",
+                        return_value=(parsed_pre[0], parsed_pre[1], pre_output),
+                    ),
+                    self.assertRaises(RuntimeError) as pre_err,
+                ):
+                    setup.ensure_daemon_runtime(repo_root=root)
+                msg = str(pre_err.exception)
+                self.assertIn(f"Go {prerelease}", msg)
+                self.assertIn("Go 1.27.0 or newer", msg)
+                self.assertIn("pixi install -e dev", msg)
+
+                # 2. With Pixi dev Go (1.27.5) present -> prefers Pixi dev Go.
+                pixi_go.parent.mkdir(parents=True)
+                pixi_go.write_bytes(b"")
+
+                def probe_prerelease_then_pixi(
+                    executable: str,
+                    *,
+                    clear_goroot: bool = False,
+                    pre: tuple[str, setup.GoVersionTuple] = parsed_pre,
+                    pre_out: str = pre_output,
+                    pixi: tuple[str, setup.GoVersionTuple] = parsed_pixi,
+                    pixi_out: str = pixi_output,
+                    pixi_path: Path = pixi_go,
+                ) -> tuple[str, setup.GoVersionTuple, str] | None:
+                    if executable == "/usr/bin/go":
+                        return (pre[0], pre[1], pre_out)
+                    if executable == str(pixi_path) and clear_goroot:
+                        return (pixi[0], pixi[1], pixi_out)
+                    return None
+
+                with (
+                    patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
+                    patch.object(
+                        setup,
+                        "probe_go_version",
+                        side_effect=probe_prerelease_then_pixi,
+                    ) as mock_probe,
+                ):
+                    setup.ensure_daemon_runtime(repo_root=root)
+                    self.assertEqual(mock_probe.call_count, 2)
+                    self.assertEqual(mock_probe.call_args_list[1].args, (str(pixi_go),))
+                    self.assertTrue(mock_probe.call_args_list[1].kwargs["clear_goroot"])
 
 
 if __name__ == "__main__":
