@@ -3836,8 +3836,10 @@
 "next.library.repair.sortVcf" = "%{name} e seu índice (.tbi ou .csi) ao lado do original"  # i18n-source-hash:bd683798
 "next.library.repair.staleIndexHint" = "Copiar ou mover arquivos pode alterar as datas mesmo quando o índice ainda corresponde. Verificar testa o índice existente em ~1 segundo antes de reconstruir."  # i18n-source-hash:b424999d
 "next.library.repair.variant" = "Índice de variação (.tbi ou.csi)"  # i18n-source-hash:3c5c4b4d
+"next.library.repair.verifyCancelled" = "A verificação do índice foi cancelada."  # i18n-source-hash:ac15329b
 "next.library.repair.verifyFailed" = "Não foi possível validar o índice existente. Reconstrua o índice para substituí-lo."  # i18n-source-hash:d62ab450
 "next.library.repair.verifyQueued" = "Verificando índice…"  # i18n-source-hash:429d517b
+"next.library.repair.verifyReadonly" = "O índice parece válido, mas sua data não pôde ser atualizada."  # i18n-source-hash:dab13435
 "next.library.repair.verifyRun" = "Verificar índice"  # i18n-source-hash:946ce936
 "next.library.repair.verifyValid" = "Índice verificado. Atualizando biblioteca…"  # i18n-source-hash:2efbb49f
 "next.library.sex.declared" = "declarado"  # i18n-source-hash:0baff051

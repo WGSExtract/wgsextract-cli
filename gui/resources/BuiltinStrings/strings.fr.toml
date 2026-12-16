@@ -3836,8 +3836,10 @@
 "next.library.repair.sortVcf" = "%{name} et son index (.tbi ou .csi) à côté de l'original"  # i18n-source-hash:bd683798
 "next.library.repair.staleIndexHint" = "La copie ou le déplacement de fichiers peut modifier les horodatages même si l’index correspond toujours. Vérifier teste l’index existant en ~1 seconde avant de le reconstruire."  # i18n-source-hash:b424999d
 "next.library.repair.variant" = "Indice de variation (.tbi ou .csi)"  # i18n-source-hash:3c5c4b4d
+"next.library.repair.verifyCancelled" = "La vérification de l’index a été annulée."  # i18n-source-hash:ac15329b
 "next.library.repair.verifyFailed" = "Impossible de valider l’index existant. Reconstruisez l’index pour le remplacer."  # i18n-source-hash:d62ab450
 "next.library.repair.verifyQueued" = "Vérification de l’index…"  # i18n-source-hash:429d517b
+"next.library.repair.verifyReadonly" = "L’index semble valide, mais son horodatage n’a pas pu être mis à jour."  # i18n-source-hash:dab13435
 "next.library.repair.verifyRun" = "Vérifier l’index"  # i18n-source-hash:946ce936
 "next.library.repair.verifyValid" = "Index vérifié. Actualisation de la bibliothèque…"  # i18n-source-hash:2efbb49f
 "next.library.sex.declared" = "déclaré"  # i18n-source-hash:0baff051

@@ -1823,3 +1823,129 @@ test(
     assert.equal(await fixMissingRow.getByRole("button", { name: "Verify index", exact: true }).count(), 0);
   }
 );
+
+test(
+  "Verify index distinguishes cancelled and valid-but-not-refreshed outcomes without promoting Rebuild index",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    let jobs = [];
+    const cancelledBamId = "5".repeat(64);
+    const cancelledBamPath = "/fixture/cancel_stale.bam";
+    const readonlyVcfId = "6".repeat(64);
+    const readonlyVcfPath = "/fixture/readonly_stale.vcf.gz";
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: ladanId,
+          name: "Ladan Sample",
+          files: [
+            {
+              id: cancelledBamId,
+              name: "cancel_stale.bam",
+              location: cancelledBamPath,
+              kind: "BAM",
+              size_bytes: 1_000_000,
+              status: "needs_fix",
+              readiness: {
+                index: "stale",
+                coordinate_sorted: true,
+                repairs: [{ op: "reads/index", path: cancelledBamPath, params: { input: cancelledBamPath } }],
+              },
+            },
+            {
+              id: readonlyVcfId,
+              name: "readonly_stale.vcf.gz",
+              location: readonlyVcfPath,
+              kind: "VCF",
+              size_bytes: 150_000,
+              status: "needs_fix",
+              readiness: {
+                index: "stale",
+                repairs: [{ op: "vcf/index", path: readonlyVcfPath, params: { input: readonlyVcfPath } }],
+              },
+            },
+          ],
+        },
+      ],
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: () => ({
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+        uncertainty: [],
+      }),
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || `verify-edge-${jobs.length + 1}`;
+        if (op === "reads/index" && body.verify === true) {
+          jobs = [
+            ...jobs,
+            { id, op, status: "cancelled", created: "2026-12-15T10:00:00Z", finished: "2026-12-15T10:00:01Z" },
+          ];
+          return { status: 202, json: { id } };
+        }
+        if (op === "vcf/index" && body.verify === true) {
+          jobs = [
+            ...jobs,
+            {
+              id,
+              op,
+              status: "succeeded",
+              created: "2026-12-15T10:00:02Z",
+              finished: "2026-12-15T10:00:03Z",
+              result: {
+                metrics: {
+                  index_valid: true,
+                  timestamp_refreshed: false,
+                  reason:
+                    "Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).",
+                },
+              },
+            },
+          ];
+          return { status: 202, json: { id } };
+        }
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(ladanId)}`);
+    await page.getByRole("heading", { level: 1, name: "Ladan Sample" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // 1. Cancelled verification stays neutral, keeps Verify index primary, and does NOT promote Rebuild index!
+    const cancelRow = page.locator(".source-files > li", { hasText: "cancel_stale.bam" });
+    await cancelRow.getByRole("button", { name: "Verify index", exact: true }).click();
+    await cancelRow.getByText("Index verification was cancelled.", { exact: true }).waitFor();
+    assert.equal(
+      await cancelRow.getByRole("button", { name: "Verify index", exact: true }).getAttribute("data-kind"),
+      "primary"
+    );
+    assert.equal(
+      await cancelRow.getByRole("button", { name: "Rebuild index", exact: true }).getAttribute("data-kind"),
+      null
+    );
+
+    // 2. Valid-but-not-refreshed surfaces backend explanation and keeps stale status & Rebuild unpromoted!
+    const roRow = page.locator(".source-files > li", { hasText: "readonly_stale.vcf.gz" });
+    await roRow.getByRole("button", { name: "Verify index", exact: true }).click();
+    await roRow
+      .getByText("Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).") // locator-guard: dynamic — fixture backend metric reason
+      .waitFor();
+    assert.equal(await roRow.getByText("Index is older than file", { exact: true }).count(), 1);
+    assert.equal(
+      await roRow.getByRole("button", { name: "Rebuild index", exact: true }).getAttribute("data-kind"),
+      null
+    );
+  }
+);

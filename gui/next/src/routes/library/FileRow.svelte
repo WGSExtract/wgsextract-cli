@@ -26,6 +26,7 @@
   import { extractMicroarrayStatsSummary, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { canCalculateMicroarrayStats } from "./person-calc.ts";
   import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
+  import type { VerifyRepairOutcome } from "../../tools/inline-repair.ts";
   import { staleIndexRebuildRepair, verifyIndexRepair } from "./repair-plan.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
   import type { ReadGroup } from "./read-pairs.ts";
@@ -200,6 +201,7 @@
     person ? { surface: "library" as const, people: [person.name] } : { surface: "library" as const }
   );
   let verifyFailure = $state("");
+  let verifyNote = $state("");
   let verifyPassed = $state(false);
   let verifyTrackedKey = "";
 
@@ -208,17 +210,30 @@
     if (nextKey !== verifyTrackedKey) {
       verifyTrackedKey = nextKey;
       verifyFailure = "";
+      verifyNote = "";
       verifyPassed = false;
     }
   });
 
-  function handleStaleVerifySucceeded() {
+  function handleStaleVerified(outcome: VerifyRepairOutcome) {
     verifyFailure = "";
-    verifyPassed = true;
+    if (outcome.refreshed) {
+      verifyNote = "";
+      verifyPassed = true;
+    } else {
+      verifyPassed = false;
+      verifyNote = outcome.note || message("next.library.repair.verifyReadonly");
+    }
     refreshLibrary?.();
   }
 
+  function handleStaleVerifyCancelled() {
+    verifyFailure = "";
+  }
+
   function handleStaleVerifyFailed(detail?: string) {
+    verifyNote = "";
+    verifyPassed = false;
     verifyFailure = detail || message("next.library.repair.verifyFailed");
   }
 
@@ -420,6 +435,8 @@
       {:else}
         {#if verifyFailure}
           <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
+        {:else if verifyNote}
+          <p class="file-stale-status" role="status">{verifyNote}</p>
         {:else}
           <p class="file-stale-hint">{message("next.library.repair.staleIndexHint")}</p>
         {/if}
@@ -431,7 +448,8 @@
               origin={staleRepairOrigin}
               primary
               onSubmitted={onRepairSubmitted}
-              onRepaired={handleStaleVerifySucceeded}
+              onVerified={handleStaleVerified}
+              onCancelled={handleStaleVerifyCancelled}
               onFailed={handleStaleVerifyFailed}
             />
           {/if}

@@ -435,7 +435,7 @@ def _check_one(
         )
     if (
         name in {"reads/index", "vcf/index"}
-        and not values.get("verify")
+        and not (values.get("verify") and values.get("touch") is False)
         and (blocker := index_access_problem(path, kind, guard))
     ):
         return (

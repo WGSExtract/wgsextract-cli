@@ -364,6 +364,7 @@ def run_index(params: ReadsIndexParams) -> None:
         outcome = verify_alignment_index(source, touch=params.touch)
         metrics: dict[str, str | int | float | bool | None] = {
             "index_valid": outcome.valid,
+            "inconclusive": outcome.inconclusive,
             "contigs_sampled": outcome.contigs_sampled,
             "timestamp_refreshed": outcome.timestamp_refreshed,
         }
@@ -372,6 +373,10 @@ def run_index(params: ReadsIndexParams) -> None:
         if outcome.reason:
             metrics["reason"] = outcome.reason
         current_result().add_metrics(**metrics)
+        if outcome.inconclusive or outcome.valid is None:
+            raise WGSExtractError(
+                f"Index verification was inconclusive for {source.name}: {outcome.reason}"
+            )
         if not outcome.valid:
             raise WGSExtractError(
                 f"Index verification failed for {source.name}: {outcome.reason}"

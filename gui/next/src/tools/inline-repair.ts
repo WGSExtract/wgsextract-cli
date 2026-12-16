@@ -229,6 +229,28 @@ function pauseOrFocus(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export interface VerifyRepairOutcome {
+  refreshed: boolean;
+  note?: string;
+}
+
+export function verifyRepairOutcome(job: Job | ToolJob | undefined): VerifyRepairOutcome {
+  const metrics = job?.result && "metrics" in job.result ? job.result.metrics : undefined;
+  if (
+    metrics &&
+    typeof metrics === "object" &&
+    "timestamp_refreshed" in metrics &&
+    metrics.timestamp_refreshed === false
+  ) {
+    const reason = "reason" in metrics && typeof metrics.reason === "string" ? metrics.reason.trim() : "";
+    return {
+      refreshed: false,
+      note: reason || message("next.library.repair.verifyReadonly"),
+    };
+  }
+  return { refreshed: true };
+}
+
 export function repairJobError(job: Job | ToolJob): string | undefined {
   const err =
     job.error ?? ("error" in (job.result ?? {}) ? (job.result as { error?: { message?: string } }).error : undefined);

@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import os
 import shutil
+import struct
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +17,8 @@ import pytest
 from wgsextract_cli.api import reads, vcf
 from wgsextract_cli.api._specs.reads import ReadsIndexParams
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
+from wgsextract_cli.core import verify_index as verify_index_mod
+from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.verify_index import (
     verify_alignment_index,
     verify_variant_index,
@@ -400,3 +406,352 @@ def test_cli_and_preflight_verify_index(tmp_path: Path) -> None:
     stale_tbi_ns = _make_stale(vcfgz, tbi)
     main(["vcf", "index", "--vcf-input", str(vcfgz), "--verify", "--no-touch"])
     assert tbi.stat().st_mtime_ns == stale_tbi_ns
+
+
+def test_header_only_bai_with_identical_contigs_rejected(tmp_path: Path) -> None:
+    """Finding #1: a header-only BAM's BAI with identical @SQ contigs must be rejected."""
+    contigs_populated = (
+        ("chr1", 1000, (10, 200)),
+        ("chr2", 1000, (50, 300)),
+        ("chr3", 1000, (100,)),
+    )
+    contigs_empty = (
+        ("chr1", 1000, ()),
+        ("chr2", 1000, ()),
+        ("chr3", 1000, ()),
+    )
+    pop_bam, pop_bai = _make_bam(tmp_path, "populated", contigs_populated)
+    _empty_bam, empty_bai = _make_bam(tmp_path, "header_only", contigs_empty)
+    shutil.copyfile(empty_bai, pop_bai)
+    stale_ns = _make_stale(pop_bam, pop_bai)
+
+    outcome = verify_alignment_index(pop_bam, touch=True)
+    assert outcome.valid is False
+    assert outcome.timestamp_refreshed is False
+    assert pop_bai.stat().st_mtime_ns == stale_ns
+
+
+def test_damage_confined_to_unsampled_contig_linear_offset_rejected(
+    tmp_path: Path,
+) -> None:
+    """Finding #1: damage in an unsampled contig's BAI linear offset must be caught."""
+    # 5 contigs -> sampled contigs are indices 0, 2, 4; contig index 1 (chr2) is unsampled.
+    bam, bai = _make_bam(
+        tmp_path,
+        "five_contigs",
+        (
+            ("chr1", 1000, (10,)),
+            ("chr2", 1000, (20,)),
+            ("chr3", 1000, (30,)),
+            ("chr4", 1000, (40,)),
+            ("chr5", 1000, (50,)),
+        ),
+    )
+    raw = bytearray(bai.read_bytes())
+    # Walk BAI binary layout to contig index 1 (chr2) and corrupt its linear offset (ioffset).
+    pos = 4  # skip BAI\x01
+    (n_ref,) = struct.unpack_from("<i", raw, pos)
+    pos += 4
+    assert n_ref == 5
+    corrupted = False
+    for ref_idx in range(n_ref):
+        (n_bin,) = struct.unpack_from("<i", raw, pos)
+        pos += 4
+        for _ in range(n_bin):
+            pos += 4  # bin_id
+            (n_chunk,) = struct.unpack_from("<i", raw, pos)
+            pos += 4 + n_chunk * 16
+        (n_intv,) = struct.unpack_from("<i", raw, pos)
+        pos += 4
+        if ref_idx == 1 and n_intv > 0:
+            # Point the linear offset at byte 1 (not a BGZF block header!).
+            struct.pack_into("<Q", raw, pos, 1 << 16)
+            corrupted = True
+            break
+        pos += n_intv * 8
+    assert corrupted
+    bai.write_bytes(bytes(raw))
+    stale_ns = _make_stale(bam, bai)
+
+    outcome = verify_alignment_index(bam, touch=True)
+    assert outcome.valid is False
+    assert outcome.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_index_probe_limit_returns_inconclusive_without_touching(
+    tmp_path: Path,
+) -> None:
+    """Finding #1: exceeding max_index_bytes must return inconclusive, never valid."""
+    bam, bai = _make_bam(tmp_path, "oversize", (("chr1", 1000, (10, 200)),))
+    stale_ns = _make_stale(bam, bai)
+
+    outcome = verify_alignment_index(bam, touch=True, max_index_bytes=16)
+    assert outcome.inconclusive is True
+    assert outcome.valid is None
+    assert outcome.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_ns
+
+    vcfgz, tbi = _make_vcf(
+        tmp_path, "oversize_vcf", (("chr1", 10, "A", "G"),), (("chr1", 1000),)
+    )
+    stale_tbi_ns = _make_stale(vcfgz, tbi)
+    vcf_outcome = verify_variant_index(
+        vcfgz, compression="bgzf", touch=True, max_index_bytes=16
+    )
+    assert vcf_outcome.inconclusive is True
+    assert vcf_outcome.valid is None
+    assert vcf_outcome.timestamp_refreshed is False
+    assert tbi.stat().st_mtime_ns == stale_tbi_ns
+
+
+def test_cram_empty_gzip_crai_and_deleted_row_rejected(tmp_path: Path) -> None:
+    """Finding #2: empty gzip CRAI and CRAI with a deleted mapped row must be rejected."""
+    cram, crai = _make_cram(
+        tmp_path,
+        "multi",
+        (
+            ("chr1", 1000, (10, 200)),
+            ("chr2", 1000, (50, 400)),
+            ("chr3", 1000, (100, 600)),
+        ),
+        remove_ref=True,
+    )
+    original_lines = gzip.decompress(crai.read_bytes()).decode("ascii").splitlines()
+    assert len(original_lines) >= 2
+
+    # 1. Empty gzip CRAI on populated CRAM
+    crai.write_bytes(gzip.compress(b""))
+    stale_empty_ns = _make_stale(cram, crai)
+    res_empty = verify_alignment_index(cram, touch=True)
+    assert res_empty.valid is False
+    assert res_empty.timestamp_refreshed is False
+    assert crai.stat().st_mtime_ns == stale_empty_ns
+
+    # 2. CRAI with one complete mapped row deleted
+    partial = "\n".join(original_lines[:-1]) + "\n"
+    crai.write_bytes(gzip.compress(partial.encode("ascii")))
+    stale_partial_ns = _make_stale(cram, crai)
+    res_partial = verify_alignment_index(cram, touch=True)
+    assert res_partial.valid is False
+    assert res_partial.timestamp_refreshed is False
+    assert crai.stat().st_mtime_ns == stale_partial_ns
+
+
+def test_cram_streaming_crai_budgets_return_inconclusive(tmp_path: Path) -> None:
+    """Finding #7: bounded streaming CRAI parser returns inconclusive on byte/row exhaustion."""
+    cram, crai = _make_cram(
+        tmp_path,
+        "budget",
+        (("chr1", 1000, (10,)), ("chr2", 1000, (50,))),
+        remove_ref=True,
+    )
+    stale_ns = _make_stale(cram, crai)
+
+    res_rows = verify_alignment_index(cram, touch=True, max_crai_rows=1)
+    assert res_rows.inconclusive is True
+    assert res_rows.valid is None
+    assert res_rows.timestamp_refreshed is False
+    assert crai.stat().st_mtime_ns == stale_ns
+
+    res_bytes = verify_alignment_index(cram, touch=True, max_crai_bytes=8)
+    assert res_bytes.inconclusive is True
+    assert res_bytes.valid is None
+    assert res_bytes.timestamp_refreshed is False
+    assert crai.stat().st_mtime_ns == stale_ns
+
+
+def test_symlink_and_hardlink_sidecar_refused_and_preflight_keeps_guard(
+    tmp_path: Path,
+) -> None:
+    """Finding #3: reject symlinked/hard-linked indexes and keep index_access_problem when touch=True."""
+    from wgsextract_cli.server.operation_specs import get_operation_spec
+    from wgsextract_cli.server.path_guard import PathGuard
+    from wgsextract_cli.server.preflight_readiness import check_inputs
+
+    # 1. Symlinked BAI refused
+    bam_s, bai_s = _make_bam(tmp_path, "sym_bam", (("chr1", 1000, (10,)),))
+    real_bai = tmp_path / "external_real.bai"
+    shutil.move(str(bai_s), str(real_bai))
+    bai_s.symlink_to(real_bai)
+    res_sym = verify_alignment_index(bam_s, touch=True)
+    assert res_sym.valid is False
+    assert res_sym.timestamp_refreshed is False
+
+    # 2. Hard-linked BAI refused
+    bam_h, bai_h = _make_bam(tmp_path, "hard_bam", (("chr1", 1000, (10,)),))
+    hard_alias = tmp_path / "hard_alias.bai"
+    os.link(bai_h, hard_alias)
+    stale_h_ns = _make_stale(bam_h, bai_h)
+    res_hard = verify_alignment_index(bam_h, touch=True)
+    assert res_hard.valid is False
+    assert res_hard.timestamp_refreshed is False
+    assert bai_h.stat().st_mtime_ns == stale_h_ns
+
+    # 3. Preflight keeps index_access_problem active when touch=True (default verify)
+    guard = PathGuard([tmp_path])
+    op = get_operation_spec("reads/index")
+    assert op is not None
+    readiness = check_inputs(
+        "reads/index",
+        ReadsIndexParams(input=bam_h, verify=True, touch=True),
+        {"input": str(bam_h), "verify": True, "touch": True},
+        {"input": [bam_h]},
+        guard,
+        set(),
+    )
+    assert any(
+        d["code"] == "index_destination_unavailable" for d in readiness.diagnostics
+    )
+
+
+def test_readonly_verify_no_touch_submission_on_readonly_dir(tmp_path: Path) -> None:
+    """Finding #4: --verify --no-touch succeeds on a read-only input directory without adding it to write_folders."""
+    from wgsextract_cli.server.job_paths import prepare_submission, write_folders
+    from wgsextract_cli.server.operation_specs import get_operation_spec
+    from wgsextract_cli.server.path_guard import PathGuard
+
+    ro_dir = tmp_path / "ro_mount"
+    ro_dir.mkdir()
+    out_dir = tmp_path / "out_dir"
+    out_dir.mkdir()
+    bam, bai = _make_bam(ro_dir, "ro_sample", (("chr1", 1000, (10,)),))
+    vcfgz, tbi = _make_vcf(
+        ro_dir, "ro_variants", (("chr1", 10, "A", "G"),), (("chr1", 1000),)
+    )
+    _make_stale(bam, bai)
+    _make_stale(vcfgz, tbi)
+
+    ro_dir.chmod(0o555)
+    try:
+        # Exact-file read-only grant (outside writable directory roots).
+        guard = PathGuard([out_dir], files=[bam, vcfgz])
+        for op_name, payload in (
+            ("reads/index", {"input": str(bam), "verify": True, "touch": False}),
+            ("vcf/index", {"vcf_input": str(vcfgz), "verify": True, "touch": False}),
+        ):
+            op = get_operation_spec(op_name)
+            assert op is not None
+            sub = prepare_submission(
+                op,
+                payload,
+                guard,
+                allowed=[str(out_dir)],
+                allowed_files=[str(bam), str(vcfgz)],
+                network="off",
+                allow_large_download=False,
+                rerun=False,
+                default_outdir=None,
+            )
+            assert sub.diagnostic is None
+            folders = write_folders(op, sub.values, None)
+            assert os.path.normcase(str(ro_dir)) not in folders
+    finally:
+        ro_dir.chmod(0o755)
+
+
+def test_no_touch_without_verify_rejected_before_any_write(tmp_path: Path) -> None:
+    """Finding #5: --no-touch without --verify raises UsageError before touching the index."""
+    bam, bai = _make_bam(tmp_path, "guard_bam", (("chr1", 1000, (10,)),))
+    orig_bam_bytes = bai.read_bytes()
+    orig_bam_mtime = _make_stale(bam, bai)
+
+    with pytest.raises(UsageError, match="--no-touch"):
+        ReadsIndexParams(input=bam, verify=False, touch=False)
+    assert bai.read_bytes() == orig_bam_bytes
+    assert bai.stat().st_mtime_ns == orig_bam_mtime
+
+    vcfgz, tbi = _make_vcf(
+        tmp_path, "guard_vcf", (("chr1", 10, "A", "G"),), (("chr1", 1000),)
+    )
+    orig_tbi_bytes = tbi.read_bytes()
+    orig_tbi_mtime = _make_stale(vcfgz, tbi)
+
+    with pytest.raises(UsageError, match="--no-touch"):
+        VcfIndexParams(vcf_input=vcfgz, verify=False, touch=False)
+    assert tbi.read_bytes() == orig_tbi_bytes
+    assert tbi.stat().st_mtime_ns == orig_tbi_mtime
+
+
+def test_probe_deadline_and_early_reject_clean_up_process_registry() -> None:
+    """Finding #6: stalled child times out cleanly and early-rejected record reaps & unregisters."""
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    before_count = sum(len(procs) for procs in proc_registry.processes.values())
+
+    # 1. Stalled child exceeds monotonic deadline
+    start = time.monotonic()
+    ok, err, recs, timed_out = verify_index_mod._probe_records(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        contig_col=0,
+        pos_col=1,
+        expected_contig="chr1",
+        timeout_sec=0.35,
+    )
+    elapsed = time.monotonic() - start
+    assert ok is False
+    assert timed_out is True
+    assert recs == []
+    assert err and "timed out" in err.lower()
+    assert elapsed < 5.0
+    assert sum(len(procs) for procs in proc_registry.processes.values()) == before_count
+
+    # 2. Wrong contig on first line triggers early exit and still reaps + unregisters child
+    ok2, err2, _recs2, timed_out2 = verify_index_mod._probe_records(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; print('chrWRONG\\t10', flush=True); time.sleep(30)",
+        ],
+        contig_col=0,
+        pos_col=1,
+        expected_contig="chr1",
+        timeout_sec=5.0,
+    )
+    assert ok2 is False
+    assert timed_out2 is False
+    assert err2 and "chrWRONG" in err2
+    assert sum(len(procs) for procs in proc_registry.processes.values()) == before_count
+
+
+def test_hash_prefixed_sam_read_name_not_dropped(tmp_path: Path) -> None:
+    """Finding #10: valid SAM records whose QNAME starts with '#' must not be stripped."""
+    sam = tmp_path / "hash_qname.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        "@SQ\tSN:chr1\tLN:1000\n"
+        "#read_1\t0\tchr1\t42\t60\t20M\t*\t0\t0\t"
+        + ("ACGT" * 5)
+        + "\t"
+        + ("I" * 20)
+        + "\n",
+        encoding="utf-8",
+    )
+    bam = tmp_path / "hash_qname.bam"
+    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
+    bai = Path(f"{bam}.bai")
+    _make_stale(bam, bai)
+
+    outcome = verify_alignment_index(bam, touch=True)
+    assert outcome.valid is True
+    assert outcome.contigs_sampled == 1
+    assert outcome.timestamp_refreshed is True
+    assert bai.stat().st_mtime_ns >= bam.stat().st_mtime_ns
+
+
+def test_clamped_mtime_reports_timestamp_refreshed_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding #11: if filesystem clamps/ignores mtime below main file, report timestamp_refreshed=False."""
+    bam, bai = _make_bam(tmp_path, "clamped", (("chr1", 1000, (10, 100)),))
+    stale_ns = _make_stale(bam, bai)
+
+    # Simulate a filesystem where os.utime succeeds silently without advancing mtime.
+    monkeypatch.setattr(os, "utime", lambda *_args, **_kwargs: None)
+
+    outcome = verify_alignment_index(bam, touch=True)
+    assert outcome.valid is True
+    assert outcome.timestamp_refreshed is False
+    assert outcome.reason and "filesystem" in outcome.reason.lower()
+    assert bai.stat().st_mtime_ns == stale_ns

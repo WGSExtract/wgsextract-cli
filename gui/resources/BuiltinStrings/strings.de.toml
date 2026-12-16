@@ -3836,8 +3836,10 @@
 "next.library.repair.sortVcf" = "%{name} und sein Index (.tbi oder .csi) neben dem Original"  # i18n-source-hash:bd683798
 "next.library.repair.staleIndexHint" = "Beim Kopieren oder Verschieben können sich Zeitstempel ändern, auch wenn der Index weiterhin passt. Prüfen testet den vorhandenen Index in ca. 1 Sekunde vor einer Neuerstellung."  # i18n-source-hash:b424999d
 "next.library.repair.variant" = "Variantenindex (.tbi oder.csi)"  # i18n-source-hash:3c5c4b4d
+"next.library.repair.verifyCancelled" = "Die Indexprüfung wurde abgebrochen."  # i18n-source-hash:ac15329b
 "next.library.repair.verifyFailed" = "Der vorhandene Index konnte nicht bestätigt werden. Erstellen Sie den Index neu, um ihn zu ersetzen."  # i18n-source-hash:d62ab450
 "next.library.repair.verifyQueued" = "Index wird geprüft…"  # i18n-source-hash:429d517b
+"next.library.repair.verifyReadonly" = "Der Index scheint gültig zu sein, aber sein Zeitstempel konnte nicht aktualisiert werden."  # i18n-source-hash:dab13435
 "next.library.repair.verifyRun" = "Index prüfen"  # i18n-source-hash:946ce936
 "next.library.repair.verifyValid" = "Index bestätigt. Bibliothek wird aktualisiert…"  # i18n-source-hash:2efbb49f
 "next.library.sex.declared" = "erklärt"  # i18n-source-hash:0baff051

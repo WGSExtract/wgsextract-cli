@@ -64,6 +64,11 @@ class VcfIndexParams(_VcfFileParams):
         action="boolean_optional",
     )
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.verify and not self.touch:
+            raise UsageError("--no-touch can only be used together with --verify.")
+
     def write_folders(self) -> Iterator[Path]:
         if self.verify and not self.touch:
             return

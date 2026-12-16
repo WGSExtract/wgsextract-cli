@@ -11,7 +11,7 @@
   import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
   import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
-  import { canInlineRepair, repairKey } from "../../tools/inline-repair.ts";
+  import { canInlineRepair, repairKey, type VerifyRepairOutcome } from "../../tools/inline-repair.ts";
   import { fileIssue, isAlignment, isVariant } from "./model.ts";
   import { fixReviewRepairs, possibleSources, showReviewAddIndex, verifyIndexRepair } from "./repair-plan.ts";
 
@@ -43,15 +43,28 @@
   const checking = new SvelteSet<string>();
   const diagnoses = new SvelteMap<string, Partial<Diagnostic>>();
   const verifyFailures = new SvelteMap<string, string>();
+  const verifyNotes = new SvelteMap<string, string>();
   const verifyPassed = new SvelteSet<string>();
 
-  function handleVerifySucceeded(fileId: string) {
+  function handleVerified(fileId: string, outcome: VerifyRepairOutcome) {
     verifyFailures.delete(fileId);
-    verifyPassed.add(fileId);
+    if (outcome.refreshed) {
+      verifyNotes.delete(fileId);
+      verifyPassed.add(fileId);
+    } else {
+      verifyPassed.delete(fileId);
+      verifyNotes.set(fileId, outcome.note || message("next.library.repair.verifyReadonly"));
+    }
     checked();
   }
 
+  function handleVerifyCancelled(fileId: string) {
+    verifyFailures.delete(fileId);
+  }
+
   function handleVerifyFailed(fileId: string, detail?: string) {
+    verifyNotes.delete(fileId);
+    verifyPassed.delete(fileId);
     verifyFailures.set(fileId, detail || message("next.library.repair.verifyFailed"));
   }
 
@@ -105,6 +118,7 @@
         {@const showAddIndex = showReviewAddIndex(file)}
         {@const verifyRepair = verifyIndexRepair(file)}
         {@const verifyFailure = verifyFailures.get(file.id)}
+        {@const verifyNote = verifyNotes.get(file.id)}
         {@const verifySucceeded = verifyPassed.has(file.id)}
         {@const directRepairs = fixReviewRepairs(file)}
         {@const repairOrigin = fileOwner
@@ -127,8 +141,11 @@
                 message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
               }}
             />
-            {#if verifyRepair && !verifyFailure}
+            {#if verifyRepair && !verifyFailure && !verifyNote}
               <p class="verify-hint">{message("next.library.repair.staleIndexHint")}</p>
+            {/if}
+            {#if verifyNote}
+              <p class="verify-status" role="status">{verifyNote}</p>
             {/if}
             {#if verifyFailure}
               <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
@@ -170,7 +187,8 @@
                   origin={repairOrigin}
                   primary
                   onSubmitted={submitted}
-                  onRepaired={() => handleVerifySucceeded(file.id)}
+                  onVerified={(outcome: VerifyRepairOutcome) => handleVerified(file.id, outcome)}
+                  onCancelled={() => handleVerifyCancelled(file.id)}
                   onFailed={(detail: string | undefined) => handleVerifyFailed(file.id, detail)}
                 />
               {/if}

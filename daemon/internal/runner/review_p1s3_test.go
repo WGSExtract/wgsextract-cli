@@ -331,3 +331,12 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 		t.Fatalf("expected serverOperation.parameters.force=true, got %+v", forced.ServerOperation)
 	}
 }
+
+func TestVcfIndexExcludedFromExistingOutputReuse(t *testing.T) {
+	if _, ok := excludedFullCommands["vcf index"]; !ok {
+		t.Fatal("expected vcf index to be excluded from Classic existing-output reuse")
+	}
+	if _, ok := excludedFullCommands["reads index"]; !ok {
+		t.Fatal("expected reads index to remain excluded from Classic existing-output reuse")
+	}
+}

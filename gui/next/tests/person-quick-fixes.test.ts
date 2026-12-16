@@ -27,6 +27,7 @@ import {
   reserveActiveRepair,
   submitRepairOnce,
   verifyRepairFor,
+  verifyRepairOutcome,
   waitForRepairJob,
 } from "../src/tools/inline-repair.ts";
 import { downloadTarget } from "../src/tools/public-data.ts";
@@ -714,4 +715,48 @@ test("verifyIndexRepair offers fast verification only for stale indexes across B
   });
   assert.equal(failedOutcome, "failed");
   assert.equal(terminalError, "Index verification failed for sample.vcf.gz: corrupt TBI.");
+
+  // verifyRepairOutcome distinguishes refreshed vs valid-but-not-refreshed (read-only/clamped).
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ok-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: { metrics: { index_valid: true, timestamp_refreshed: true } },
+    }),
+    { refreshed: true }
+  );
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ro-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: {
+        metrics: {
+          index_valid: true,
+          timestamp_refreshed: false,
+          reason: "Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).",
+        },
+      },
+    }),
+    {
+      refreshed: false,
+      note: "Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).",
+    }
+  );
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ro-2",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: { metrics: { index_valid: true, timestamp_refreshed: false } },
+    }),
+    {
+      refreshed: false,
+      note: "Index looks valid, but its timestamp could not be updated.",
+    }
+  );
 });
