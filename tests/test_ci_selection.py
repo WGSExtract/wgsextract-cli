@@ -2407,7 +2407,7 @@ def test_2606_r3_relative_and_dual_bindings_to_imported_wrapper(
         "tests/test_dual_binding.py",
         "tests/test_rel_dynamic.py",
     ]
-    assert select_tests([f"{app}/commands/examples.py"], repository=root) == [
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
         "tests/test_rel_dynamic.py"
     ]
 
