@@ -490,7 +490,7 @@ def test_full_help_unescapes_percent_signs(capsys):
     parser.print_full_help(cli_parser)
     out = capsys.readouterr().out
     assert "%%" not in out
-    assert "smaller than BAM" in out
+    assert "95% intervals" in out
 
 
 def test_emoji_formatter_does_not_mutate_record():

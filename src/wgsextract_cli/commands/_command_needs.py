@@ -324,7 +324,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
-        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
+        "reads convert": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
