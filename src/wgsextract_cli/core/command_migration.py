@@ -18,6 +18,7 @@ import json
 import logging
 import math
 import os
+import stat
 import sys
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any
 
+from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.sample_workspace_format import tomllib
 
 from ._command_migration_rewrite import (
@@ -54,6 +56,7 @@ DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
 IN_PROGRESS_FILENAME = "command-migration.in-progress.json"
 _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
+_MAX_MIGRATION_METADATA_BYTES = 10 << 20  # 10 MiB, matches Go config/marker caps
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
 LEGACY_LIBRARY_COMMANDS = frozenset(
@@ -447,14 +450,65 @@ _ISOLATED_CONFIG_STRING_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+def _read_regular_file_bytes(
+    path: Path, *, max_bytes: int = _MAX_MIGRATION_METADATA_BYTES
+) -> bytes | None:
+    """Read a regular non-symlink file without following symlinks or blocking on FIFOs."""
+    try:
+        linfo = os.lstat(path)
+    except OSError:
+        return None
+    if (
+        stat.S_ISLNK(linfo.st_mode)
+        or is_reparse_link(linfo)
+        or not stat.S_ISREG(linfo.st_mode)
+        or linfo.st_size > max_bytes
+    ):
+        return None
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    stream = None
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > max_bytes:
+            return None
+        if os.name != "nt" and not os.path.samestat(linfo, opened):
+            return None
+        if os.name == "nt" and linfo.st_ino and opened.st_ino != linfo.st_ino:
+            return None
+        stream = os.fdopen(fd, "rb")
+        fd = -1
+        raw = stream.read(max_bytes + 1)
+    except OSError:
+        return None
+    finally:
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+        elif fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+    if len(raw) > max_bytes:
+        return None
+    return raw
+
+
 def _read_isolated_config_values(config_path: Path) -> dict[str, Any]:
     """Read ONLY migration root/exclude settings from ``config_path`` without
     layering ambient user or machine-wide defaults. Matches Go's
     ``readMigrationConfig`` 1:1."""
     expanded = Path(os.path.expanduser(os.fspath(config_path)))
-    try:
-        raw = expanded.read_bytes()
-    except OSError:
+    raw = _read_regular_file_bytes(expanded)
+    if raw is None:
         return {}
     try:
         doc = tomllib.loads(raw.decode("utf-8"))
@@ -599,9 +653,12 @@ def marker_path(state_dir: Path | None = None) -> Path:
 
 
 def _read_marker(path: Path) -> dict[str, Any] | None:
+    raw = _read_regular_file_bytes(path)
+    if raw is None:
+        return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
         return None
     if (
         isinstance(data, dict)

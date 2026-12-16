@@ -192,7 +192,7 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if err := runCtx.Err(); err != nil {
 		return out, fmt.Errorf("startup command migration %w", err)
 	}
-	rawConfigRoots, rawConfigExcludes, err := readMigrationConfig(runCtx, configPath)
+	rawConfigRoots, rawConfigExcludes, configUsable, err := readMigrationConfig(runCtx, configPath)
 	if err != nil {
 		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
@@ -312,7 +312,7 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if workspaceDir != "" {
 		args = append(args, "--workspace-dir", workspaceDir)
 	}
-	if configPath != "" {
+	if configUsable && configPath != "" {
 		args = append(args, "--config", configPath)
 	}
 	for _, root := range extraRoots {
@@ -509,7 +509,7 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	if !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, errNotRegularMigrationFile
 	}
-	f, err := os.Open(path)
+	f, err := openRegularFileReadOnly(path, allowSymlink)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +518,7 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxBytes {
+	if !fi.Mode().IsRegular() || fi.Size() > maxBytes || (!allowSymlink && !os.SameFile(info, fi)) {
 		return nil, errNotRegularMigrationFile
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
@@ -852,24 +852,28 @@ func dirHasAnyEntry(ctx context.Context, dir string) (bool, error) {
 
 // readMigrationConfig extracts target roots and excluded directories from config.toml,
 // supporting all Python CONFIG_ALIASES from src/wgsextract_cli/core/config.py.
-// Non-regular files (such as FIFOs, sockets, or devices) are rejected before open.
-func readMigrationConfig(ctx context.Context, configPath string) (roots []string, excludes []string, err error) {
+// Symlinks and non-regular files (such as FIFOs, sockets, or devices) are rejected before open.
+// usable reports whether configPath was read as a regular file and may be forwarded via --config.
+func readMigrationConfig(ctx context.Context, configPath string) (roots []string, excludes []string, usable bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if configPath == "" {
-		return nil, nil, nil
+		return nil, nil, false, nil
 	}
-	raw, err := readRegularFileBounded(ctx, configPath, true, maxMigrationConfigBytes)
+	raw, err := readRegularFileBounded(ctx, configPath, false, maxMigrationConfigBytes)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, ctxErr
+			return nil, nil, false, ctxErr
 		}
-		return nil, nil, nil
+		return nil, nil, false, nil
 	}
 	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, nil, nil
+	if err := toml.Unmarshal(raw, &doc); err != nil {
+		return nil, nil, false, nil
+	}
+	if doc == nil {
+		return nil, nil, true, nil
 	}
 
 	resolveAliasKey := func(canonical string, aliases ...string) string {
@@ -920,7 +924,7 @@ func readMigrationConfig(ctx context.Context, configPath string) (roots []string
 	if v := resolveAliasKey("temp_directory"); v != "" {
 		excludes = append(excludes, v)
 	}
-	return roots, excludes, nil
+	return roots, excludes, true, nil
 }
 
 func resolveExcludedPaths(ctx context.Context, raw []string) ([]string, error) {

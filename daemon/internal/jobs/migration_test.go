@@ -803,9 +803,12 @@ func TestReadMigrationConfigAliasesAndExclusions(t *testing.T) {
 	if err := os.WriteFile(cfg1, []byte(toml1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	roots, excludes, err := readMigrationConfig(context.Background(), cfg1)
+	roots, excludes, usable, err := readMigrationConfig(context.Background(), cfg1)
 	if err != nil {
 		t.Fatalf("readMigrationConfig(cfg1): %v", err)
+	}
+	if !usable {
+		t.Fatalf("expected regular cfg1 to be usable")
 	}
 	wantRoots := map[string]bool{outAlias: true, genomesAlias: true, allowedDir: true}
 	for _, r := range roots {
@@ -835,9 +838,12 @@ func TestReadMigrationConfigAliasesAndExclusions(t *testing.T) {
 	if err := os.WriteFile(cfg2, []byte(toml2), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	roots2, _, err := readMigrationConfig(context.Background(), cfg2)
+	roots2, _, usable2, err := readMigrationConfig(context.Background(), cfg2)
 	if err != nil {
 		t.Fatalf("readMigrationConfig(cfg2): %v", err)
+	}
+	if !usable2 {
+		t.Fatalf("expected regular cfg2 to be usable")
 	}
 	for _, r := range roots2 {
 		if r == outAlias || r == genomesAlias {

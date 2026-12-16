@@ -1563,3 +1563,107 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
         assert (
             updated_cohort["participants"][1]["ancestry"]["sha256"] == updated_lower_sha
         )
+
+
+def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
+    tmp_path: Path,
+) -> None:
+    """P1 (#2767): _read_isolated_config_values and _read_marker must reject
+    symlinks and non-regular files (including FIFOs on Unix) without blocking."""
+    linked_outdir = tmp_path / "linked_outdir"
+    linked_outdir.mkdir()
+    linked_manifest = linked_outdir / "legacy.manifest.json"
+    linked_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+
+    real_cfg = tmp_path / "real-config.toml"
+    real_cfg.write_text(
+        f'output_directory = "{linked_outdir.as_posix()}"\n', encoding="utf-8"
+    )
+    real_marker = tmp_path / MARKER_FILENAME
+    marker_payload = {
+        "schema": command_migration.MARKER_SCHEMA,
+        "version": command_migration.MIGRATION_VERSION,
+        "migrated_roots": [str(tmp_path)],
+    }
+    real_marker.write_text(json.dumps(marker_payload), encoding="utf-8")
+
+    # Sanity check: regular files are read normally.
+    assert command_migration._read_isolated_config_values(real_cfg) == {
+        "output_directory": linked_outdir.as_posix()
+    }
+    assert command_migration._read_marker(real_marker) == marker_payload
+
+    # Non-regular directory paths are rejected.
+    assert command_migration._read_isolated_config_values(tmp_path) == {}
+    assert command_migration._read_marker(tmp_path) is None
+
+    # Symlinks to regular config/marker files must be rejected without following.
+    cfg_symlink = tmp_path / "symlink-config.toml"
+    marker_symlink = tmp_path / "symlink-marker.json"
+    try:
+        cfg_symlink.symlink_to(real_cfg)
+        marker_symlink.symlink_to(real_marker)
+    except (OSError, NotImplementedError):
+        symlinks_supported = False
+    else:
+        symlinks_supported = True
+
+    if symlinks_supported:
+        assert command_migration._read_isolated_config_values(cfg_symlink) == {}
+        assert command_migration._read_marker(marker_symlink) is None
+
+        # Isolated CLI invocation with a symlinked config must not read linked_outdir.
+        iso_state = tmp_path / "iso_state"
+        iso_jobs = iso_state / "server" / "jobs"
+        iso_jobs.mkdir(parents=True)
+        rc = command_migration._cli_main(
+            [
+                "--isolated",
+                "--state-dir",
+                str(iso_state),
+                "--jobs-dir",
+                str(iso_jobs),
+                "--config",
+                str(cfg_symlink),
+            ]
+        )
+        assert rc == 0
+        assert (
+            json.loads(linked_manifest.read_text(encoding="utf-8"))["command"]
+            == "info calculate-coverage"
+        )
+
+    # On Unix, FIFOs (named pipes with no writer) must be rejected without blocking.
+    if hasattr(os, "mkfifo"):
+        fifo_cfg = tmp_path / "fifo-config.toml"
+        fifo_marker = tmp_path / "fifo-marker.json"
+        os.mkfifo(fifo_cfg, 0o600)
+        os.mkfifo(fifo_marker, 0o600)
+        fifo_cfg_link = tmp_path / "fifo-config-link.toml"
+        fifo_cfg_link.symlink_to(fifo_cfg)
+
+        started = time.monotonic()
+        assert command_migration._read_isolated_config_values(fifo_cfg) == {}
+        assert command_migration._read_isolated_config_values(fifo_cfg_link) == {}
+        assert command_migration._read_marker(fifo_marker) is None
+
+        # Also verify _cli_main --isolated with a FIFO config does not block.
+        fifo_state = tmp_path / "fifo_state"
+        fifo_jobs = fifo_state / "server" / "jobs"
+        fifo_jobs.mkdir(parents=True)
+        rc = command_migration._cli_main(
+            [
+                "--isolated",
+                "--state-dir",
+                str(fifo_state),
+                "--jobs-dir",
+                str(fifo_jobs),
+                "--config",
+                str(fifo_cfg),
+            ]
+        )
+        elapsed = time.monotonic() - started
+        assert rc == 0
+        assert elapsed < 2.0, f"FIFO rejection took too long ({elapsed:.2f}s)"
