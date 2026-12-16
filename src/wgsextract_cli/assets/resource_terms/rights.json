@@ -560,6 +560,15 @@
       "restrictions": "Noncommercial; attribution required; no sharing of adapted material."
     },
     {
+      "catalog": "runtime",
+      "entries": ["yfull-mtree"],
+      "source_url": "https://github.com/YFullTeam/MTree/releases/tag/haplogrep-1.02.24222",
+      "license": "CC-BY-4.0",
+      "license_url": "https://github.com/YFullTeam/MTree/blob/31341643ec43062b4ac87539e9c71252c954c231/LICENSE.md",
+      "attribution": "YFull MTree 1.02.24222, packaged for Haplogrep 3 by YFull; used unmodified.",
+      "restrictions": "Attribution and indication of changes."
+    },
+    {
       "catalog": "release",
       "entries": ["aligner-bench-data-1", "remote-test-data-1", "ci-hs38-1", "v0.1.0/benchmark-hg19-mini"],
       "source_url": "https://www.internationalgenome.org/",

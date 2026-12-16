@@ -175,6 +175,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   "mitotree-rcrs": "next.data.choice.mitotree-rcrs",
   "phylotree-fu-rcrs": "next.data.choice.phylotree-fu-rcrs",
   "phylotree-rcrs": "next.data.choice.phylotree-rcrs",
+  "yfull-mtree-rcrs": "next.data.choice.yfull-mtree-rcrs",
   PPY23: "next.data.choice.ppy23",
   YfilerPlus: "next.data.choice.yfiler-plus",
   "Y-12": "next.data.choice.y-12",

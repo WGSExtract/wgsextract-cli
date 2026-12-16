@@ -832,9 +832,8 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.ref_library.resolver import library_roots
 
-    tree_ids = _split_tree_ids(
-        getattr(args, "tree", None) or settings.get("haplogrep_tree"),
-        haplogrep_trees.DEFAULT_TREE,
+    tree_ids = haplogrep_trees.selected_tree_ids(
+        str(getattr(args, "tree", None) or settings.get("haplogrep_tree") or "")
     )
     ref = _given_path(args, "ref")
     explicit_lib = (library_roots(ref).root if ref else None) or _explicit_library(ref)

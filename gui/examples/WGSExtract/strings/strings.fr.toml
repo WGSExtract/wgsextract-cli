@@ -1335,7 +1335,7 @@
 "controls.cli.lineage_build.label" = "Version du génome"  # i18n-source-hash:e2a3c2fc
 "controls.cli.lineage_build.tooltip" = "Remplacer la version de référence détectée pour cette exécution."  # i18n-source-hash:714d89f6
 "controls.cli.haplogrep_tree.label" = "Arbre Haplogrep"  # i18n-source-hash:936f6b37
-"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial)."  # i18n-source-hash:73d833f9
+"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial). Chaque analyse utilise aussi l'arbre YFull MTree."  # i18n-source-hash:3b23c51a
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu-rcrs"  # i18n-ignore i18n-source-hash:98eefb47
 "options.cli.value.phylotree-rcrs.title" = "phylotree-rcrs"  # i18n-ignore i18n-source-hash:7ba8f751
 "options.cli.value.mitotree-rcrs.title" = "mitotree-rcrs"  # i18n-ignore i18n-source-hash:0ce2758b
@@ -1639,7 +1639,7 @@
 "actions.library.yleaf-tables-delete.confirm.message" = "Cela retire tous les arbres Y-ADN Yleaf et leurs tables des données de référence sélectionnées. La détermination de l’haplogroupe Y en aura besoin jusqu’à leur réinstallation."  # i18n-source-hash:937cd86f
 "actions.library.yleaf-tables-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.yleaf-tables-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
-"actions.library.haplogrep-trees-install.tooltip" = "Télécharger et vérifier tous les arbres mitochondriaux Haplogrep 3 (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree ; ~25 Mo) dans les données de référence."  # i18n-source-hash:679da9d1
+"actions.library.haplogrep-trees-install.tooltip" = "Télécharger et vérifier tous les arbres mitochondriaux Haplogrep 3 (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree, YFull MTree ; ~25 Mo) dans les données de référence."  # i18n-source-hash:956ee3f7
 "actions.library.haplogrep-trees-delete.tooltip" = "Supprimer tous les arbres mitochondriaux Haplogrep installés des données de référence."  # i18n-source-hash:75b49daf
 "actions.library.haplogrep-trees-delete.confirm.title" = "Supprimer les arbres mito Haplogrep ?"  # i18n-source-hash:cc8d2271
 "actions.library.haplogrep-trees-delete.confirm.message" = "Cela retire tous les arbres mitochondriaux Haplogrep 3 des données de référence sélectionnées. La détermination de l’haplogroupe ADNmt en aura besoin jusqu’à leur réinstallation."  # i18n-source-hash:e6d5a969

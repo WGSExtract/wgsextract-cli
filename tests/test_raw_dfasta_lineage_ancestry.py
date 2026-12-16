@@ -274,7 +274,8 @@ def test_lineage_mt_dfasta_matches_vcf_rcrs_and_chm13(tmp_path: Path):
         )
     )
     assert res_dfna.metrics["haplogroup"] == res_vcf.metrics["haplogroup"]
-    vcf_call, dfna_call = haplogrep_calls(tmp_path)
+    # Each run calls the default tree, then YFull's, on the same records.
+    vcf_call, _, dfna_call, _ = haplogrep_calls(tmp_path)
     # Every variant position, REF, and ALT sent to Haplogrep matches identically.
     # (fake_haplogrep records [CHROM, POS, REF, ALT, GT]).
     assert [(r[0], r[1], r[2], r[3]) for r in dfna_call["records"]] == [

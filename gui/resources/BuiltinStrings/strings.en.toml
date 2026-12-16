@@ -1082,6 +1082,7 @@
 "next.data.choice.y-37" = "Y-37"
 "next.data.choice.y-67" = "Y-67"
 "next.data.choice.yfiler-plus" = "Yfiler Plus"
+"next.data.choice.yfull-mtree-rcrs" = "YFull MTree (rCRS)"
 "next.data.convert.bam" = "BAM"
 "next.data.convert.cram" = "CRAM"
 "next.data.convert.fastq" = "FASTQ"

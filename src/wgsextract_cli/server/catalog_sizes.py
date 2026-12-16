@@ -38,6 +38,7 @@ def _pinned_resource_sizes() -> dict[str, int]:
         aadr_resources,
         cytobands,
         dbsnp_paths,
+        haplogrep_trees,
         pgs_reference,
         regulatory_data,
     )
@@ -47,6 +48,7 @@ def _pinned_resource_sizes() -> dict[str, int]:
         **PINNED_EXAMPLE_FILE_SIZES,
         **cytobands.CYTOBAND_SIZES,
         **dbsnp_paths.DBSNP_SIZES,
+        **{t["url"]: t["size"] for t in haplogrep_trees.MANIFEST["trees"].values()},
         aadr_resources.AADR_2M_URL: aadr_resources.AADR_2M_SIZE,
         pgs_reference.URL: pgs_reference.SIZE,
         regulatory_data.URL: regulatory_data.SIZE,

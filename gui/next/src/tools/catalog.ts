@@ -281,7 +281,7 @@ const entries = [
       return message("next.data.catalog.mtdna-haplogroup");
     },
     ops: ["lineage/mt"],
-    keywords: "haplogrep phylotree mitotree maternal",
+    keywords: "haplogrep phylotree mitotree yfull mtree maternal",
   },
   {
     slug: "mtdna",

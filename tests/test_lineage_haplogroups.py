@@ -1019,6 +1019,23 @@ def _calls(tmp_path: Path) -> list[dict]:
     return [json.loads(line) for line in lines]
 
 
+def _haplogrep_call(tmp_path: Path) -> dict:
+    """What one ``lineage mt`` run gave Haplogrep: the same input for the default
+    tree and the YFull tree every run also calls (#2768)."""
+    call, yfull = _calls(tmp_path)
+    assert [_called_tree(c) for c in (call, yfull)] == [
+        "phylotree-fu-rcrs",
+        "yfull-mtree-rcrs",
+    ]
+    assert yfull["records"] == call["records"]
+    return call
+
+
+def _called_tree(call: dict) -> str:
+    argv = call["argv"]
+    return argv[argv.index("--tree") + 1].partition("@")[0]
+
+
 def _vcf(path: Path, contigs: dict[str, int], body: str, meta: str = "") -> str:
     from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 
@@ -1660,7 +1677,7 @@ def test_mt_haplogroup_from_vcf_hands_haplogrep_only_mtdna(tmp_path, capsys, mt)
         "--haplogrep-path", _haplogrep(tmp_path),
         *(["--tree-links"] if mt == "chrM" else []),
     )  # fmt: skip
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     # contract: Haplogrep must not use a remote tree repository on classify.
     assert "repositories: []" in call["cfg"]
     assert call["records"] == [[mt, "73", "A", "G", "1"], [mt, "263", "A", "G", "1"]]
@@ -1728,7 +1745,7 @@ def test_mt_haplogroup_from_bam_calls_haploid_mtdna_variants(tmp_path):
         "lineage", "mt", "--input", bam, "--ref", str(ref),
         "--haplogrep-path", _haplogrep(tmp_path),
     )  # fmt: skip
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     assert [(*r[:2], r[3], r[4].split(":")[0]) for r in call["records"]] == [
         ("chrM", "150", "C", "1")
     ]
@@ -1801,7 +1818,7 @@ def test_mt_haplogroup_warns_unless_the_chrm_is_confirmed_rcrs_827(tmp_path, chr
     )
     unconfirmed = "mt_reference_unconfirmed" in {w.code for w in result.warnings}
     assert unconfirmed is (chrm == "unrecognised")
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     assert [r[:2] + r[3:4] for r in call["records"]] == [["chrM", "2011", "C"]]
 
 
@@ -1870,7 +1887,7 @@ def test_mt_haplogroup_maps_a_chm13_chrm_onto_rcrs_positions_832(tmp_path, at_10
     result = _classify(
         bam, tmp_path / "o", ref=ref, haplogrep_path=_haplogrep(tmp_path)
     )
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     expected = [["chrM", "750", "A", "G"]]
     expected += [["chrM", "10208", "T", "C"]] if at_10208 == "C" else []
     assert [r[:4] for r in call["records"]] == expected
@@ -1909,7 +1926,7 @@ def test_mt_haplogroup_renormalises_chm13_indels_against_rcrs_832(tmp_path, samp
     meta = f"##contig=<ID=chrM,length=16569,md5={CHM13_CHRM_MD5}>\n"
     vcf = _vcf(tmp_path / "kit.vcf.gz", {}, body, meta)
     _classify(vcf, tmp_path / "o", haplogrep_path=_haplogrep(tmp_path))
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     assert [tuple(r[1:4]) for r in call["records"]] == expected
 
 
@@ -1966,7 +1983,7 @@ def test_mt_haplogroup_refuses_a_mixed_call_at_rcrs_10208_on_chm13_832(
         assert not (tmp_path / "calls.jsonl").exists()
     else:
         _classify(vcf, tmp_path / "o", haplogrep_path=_haplogrep(tmp_path))
-        (call,) = _calls(tmp_path)
+        call = _haplogrep_call(tmp_path)
         assert [r[1:4] for r in call["records"]] == expected
 
 
@@ -1983,7 +2000,7 @@ def test_mt_haplogroup_keeps_the_anchor_of_a_chm13_gvcf_record_832(tmp_path, alt
     )
     vcf = _vcf(tmp_path / "kit.vcf.gz", {}, body, _CHM13_META)
     _classify(vcf, tmp_path / "o", haplogrep_path=_haplogrep(tmp_path))
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     assert ["10208", "T", "C"] in [r[1:4] for r in call["records"]]
     if alt == "CA":
         assert ["10209", "T", "A"] in [r[1:4] for r in call["records"]]
@@ -2087,7 +2104,7 @@ def test_mt_haplogroup_without_a_haplogroup_names_the_reference(
             "lineage", "mt", "--input", bam,
             "--haplogrep-path", _haplogrep(tmp_path, result),
         )  # fmt: skip
-    (call,) = _calls(tmp_path)
+    call = _haplogrep_call(tmp_path)
     assert [r[:2] for r in call["records"]] == [["chrM", "150"]]
 
 
@@ -2134,7 +2151,7 @@ def test_1052_mt_tree_needs_download_consent_then_runs_offline(
     assert not mini_tree.downloads
     assert _classify(vcf, tmp_path / "out", download=True, **options).exit_code == 0
     assert _classify(vcf, tmp_path / "out", **options).exit_code == 0
-    assert len(mini_tree.downloads) == 1
+    assert len(mini_tree.downloads) == 2  # the default and YFull trees, once
     assert not blocked_network
 
 
@@ -2147,7 +2164,35 @@ def test_haplogrep3_classifies_with_the_chosen_tree(tmp_path, mini_tree):
         assert result.details["tree"]["id"] == (tree or "phylotree-fu-rcrs")
         assert result.details["haplogrep_version"] == "3.2.2"
     _classify(vcf, tmp_path / "again")
-    assert len(mini_tree.downloads) == 2  # each tree once, then reused
+    assert len(mini_tree.downloads) == 3  # each tree once, then reused
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("tree", "expected"),
+    [
+        (None, ["phylotree-fu-rcrs", "yfull-mtree-rcrs"]),
+        ("mitotree-rcrs", ["mitotree-rcrs", "yfull-mtree-rcrs"]),
+        ("yfull-mtree-rcrs", ["yfull-mtree-rcrs"]),
+        (
+            "yfull-mtree-rcrs, phylotree-fu-rcrs",
+            ["phylotree-fu-rcrs", "yfull-mtree-rcrs"],
+        ),
+        (
+            "yfull-mtree-rcrs,mitotree-rcrs",
+            ["yfull-mtree-rcrs", "mitotree-rcrs"],
+        ),
+    ],
+)
+def test_2768_every_mt_run_calls_the_yfull_tree_once(
+    tmp_path, mini_tree, tree, expected
+):
+    vcf = _mt_vcf(tmp_path / "kit.vcf.gz", mini_tree.vcf_body([100, 200, 300]))
+    tool = _haplogrep(tmp_path)
+    result = _classify(vcf, tmp_path / "out", tree=tree, haplogrep_path=tool)
+    assert [_called_tree(c) for c in _calls(tmp_path)] == expected
+    assert [c["id"] for c in result.details["tree_calls"]] == expected
+    assert result.details["tree"]["id"] == expected[0]
 
 
 def test_mt_haplogroup_refuses_haplogrep_2(tmp_path):
@@ -2200,7 +2245,7 @@ def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     tree_xml.write_text("<phylotree/>", encoding="utf-8")
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
     assert tree_xml.read_bytes() == original
-    assert len(mini_tree.downloads) == 2
+    assert len(mini_tree.downloads) == 3  # only the modified tree again
 
 
 @needs_haplogrep3
@@ -2370,6 +2415,7 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
     for tid, ver, name in (
         ("phylotree-fu-rcrs", "1.2", "PhyloTree 17 FU"),
         ("mitotree-rcrs", "1.0.0", "FamilyTreeDNA Mitotree"),
+        ("yfull-mtree-rcrs", "1.0", "YFull MTree"),
     ):
         tpath = tmp_path / "trees" / tid / "tree.yaml"
         tpath.parent.mkdir(parents=True, exist_ok=True)
@@ -2426,13 +2472,18 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
                 haplogrep_path=fake_haplogrep,
             )
         )
-    assert len(classify_inputs) == 2
-    assert classify_inputs[0] == classify_inputs[1]
+    assert len(classify_inputs) == 3
+    assert len(set(classify_inputs)) == 1
     assert [c["id"] for c in result.details["tree_calls"]] == [
         "phylotree-fu-rcrs",
         "mitotree-rcrs",
+        "yfull-mtree-rcrs",
     ]
-    assert [c["haplogroup"] for c in result.details["tree_calls"]] == ["H1a", "H1a1"]
+    assert [c["haplogroup"] for c in result.details["tree_calls"]] == [
+        "H1a",
+        "H1a1",
+        "H1a1",
+    ]
 
     # Secondary failure must fail the run rather than report success.
     classify_inputs.clear()

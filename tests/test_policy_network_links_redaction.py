@@ -89,6 +89,9 @@ def test_lineage_links_match_central_policy_with_yfull_hras_ftdna_parity() -> No
     assert lineage_links.tree_links_for("mitotree-rcrs", "H1a", mitochondrial=True) == [
         ("FTDNA mtDNA", "https://discover.familytreedna.com/mtdna/H1a/tree"),
     ]
+    assert lineage_links.tree_links_for(
+        "yfull-mtree-rcrs", "H1a", mitochondrial=True
+    ) == [("YFull mtDNA", "https://www.yfull.com/mtree/H1a/")]
     assert lineage_links.tree_links_for("phylotree", "H1a", mitochondrial=True) == [
         ("YFull mtDNA", "https://www.yfull.com/mtree/H1a/"),
         ("HRAS mtDNA", "https://hras.yseq.net/?dna_type=mt&hg=H1a"),
