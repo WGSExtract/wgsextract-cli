@@ -96,6 +96,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
+        "docs/improvement-audit-2026-12.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",

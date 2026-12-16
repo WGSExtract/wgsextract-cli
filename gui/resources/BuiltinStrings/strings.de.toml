@@ -1381,6 +1381,7 @@
 "next.data.field.rare-af" = "Grenzwert für seltene Varianten"  # i18n-source-hash:c35ba1df
 "next.data.field.read-ids" = "Read-ID-Datei"  # i18n-source-hash:22757765
 "next.data.field.read-ids-help" = "Nur die in dieser Datei genannten Reads basecallen, eine Read-ID pro Zeile."  # i18n-source-hash:4b163d84
+"next.data.field.reads-convert-input-help" = "BAM- oder CRAM-Datei. Wählen Sie bei der Konvertierung in ein unaligniertes BAM entweder diese Datei oder Read-1-FASTQ, nicht beides."  # i18n-source-hash:c2437b0c
 "next.data.field.redownload" = "Komplett neu herunterladen"  # i18n-source-hash:ea1225c2
 "next.data.field.redownload-help" = "Vorhandene und unvollständige Downloads verwerfen. Sonst bleiben fertige Dateien erhalten und unterbrochene Downloads werden fortgesetzt."  # i18n-source-hash:64a4fd65
 "next.data.field.ref-vcf-tab" = "Microarray-SNP-Zieltabelle"  # i18n-source-hash:8d875572

@@ -1381,6 +1381,7 @@
 "next.data.field.rare-af" = "Limite de frequência rara"  # i18n-source-hash:c35ba1df
 "next.data.field.read-ids" = "Arquivo de IDs de leitura"  # i18n-source-hash:22757765
 "next.data.field.read-ids-help" = "Fazer o basecalling apenas das leituras listadas neste arquivo, um ID de leitura por linha."  # i18n-source-hash:4b163d84
+"next.data.field.reads-convert-input-help" = "Arquivo BAM ou CRAM. Ao converter para BAM não alinhado, escolha este arquivo ou o FASTQ de leitura 1, não ambos."  # i18n-source-hash:c2437b0c
 "next.data.field.redownload" = "Baixar tudo de novo"  # i18n-source-hash:ea1225c2
 "next.data.field.redownload-help" = "Descartar downloads existentes e parciais. Caso contrário, os arquivos concluídos são mantidos e os downloads interrompidos continuam."  # i18n-source-hash:64a4fd65
 "next.data.field.ref-vcf-tab" = "Tabela de alvos SNP de microarray"  # i18n-source-hash:8d875572

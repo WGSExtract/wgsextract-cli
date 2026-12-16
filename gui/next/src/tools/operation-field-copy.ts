@@ -402,6 +402,9 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "reads/basecall": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-pod5-file-or-a"],
   },
+  "reads/convert": {
+    input: ["next.data.recipe.input-file", "next.data.field.reads-convert-input-help"],
+  },
   "reads/merge": {
     inputs: ["next.data.recipe.input-files", "next.data.recipe.choose-two-or-more-coordinate-sorted"],
   },

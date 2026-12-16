@@ -4620,8 +4620,8 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
 
   // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
   await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
-  const tasks = page.locator(".person-options");
-  await tasks.waitFor();
+  const tasks = page.locator(".person-section");
+  await tasks.locator(".person-options").first().waitFor();
   for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
     assert.ok(
       (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,

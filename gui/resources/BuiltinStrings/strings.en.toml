@@ -1381,6 +1381,7 @@
 "next.data.field.rare-af" = "Rare frequency cutoff"
 "next.data.field.read-ids" = "Read IDs file"
 "next.data.field.read-ids-help" = "Basecall only the reads named in this file, one read ID per line."
+"next.data.field.reads-convert-input-help" = "BAM or CRAM file. When converting to unaligned BAM, choose either this file or Read 1 FASTQ, not both."
 "next.data.field.redownload" = "Download again from scratch"
 "next.data.field.redownload-help" = "Discard existing and partial downloads. Otherwise completed files are kept and interrupted downloads resume."
 "next.data.field.ref-vcf-tab" = "Microarray SNP target table"
