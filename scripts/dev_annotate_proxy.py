@@ -894,6 +894,8 @@ class ClaudeTmuxSink:
             )
         buffer_name = f"wgse-ann-{secrets.token_hex(6)}"
         tmp_path: Path | None = None
+        buffer_loaded = False
+        buffer_handled = False
         try:
             with tempfile.NamedTemporaryFile(
                 mode="w",
@@ -915,6 +917,7 @@ class ClaudeTmuxSink:
                     delivered=False,
                     error=f"tmux load-buffer failed: {detail}".strip(": "),
                 )
+            buffer_loaded = True
             # Atomic check-and-deliver inside tmux's server loop: if Claude exited
             # during load-buffer, neither paste-buffer nor send-keys runs.
             deliver_cmd = (
@@ -944,7 +947,10 @@ class ClaudeTmuxSink:
                     delivered=False,
                     error=f"tmux if-shell failed: {detail}".strip(": "),
                 )
-            if atomic_proc.stdout.strip() != "DELIVERED":
+            out_marker = atomic_proc.stdout.strip()
+            if out_marker in {"DELIVERED", "NOT_CLAUDE"}:
+                buffer_handled = True
+            if out_marker != "DELIVERED":
                 return DeliveryResult(
                     delivered=False,
                     error=(
@@ -956,6 +962,12 @@ class ClaudeTmuxSink:
         except (OSError, subprocess.SubprocessError) as exc:
             return DeliveryResult(delivered=False, error=f"tmux delivery failed: {exc}")
         finally:
+            if buffer_loaded and not buffer_handled:
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    self._runner(
+                        [tmux_bin, "delete-buffer", "-b", buffer_name],
+                        timeout=5.0,
+                    )
             if tmp_path is not None:
                 try:
                     tmp_path.unlink(missing_ok=True)
@@ -963,13 +975,32 @@ class ClaudeTmuxSink:
                     pass
 
 
+def _valid_kill_pid(pid: object) -> int | None:
+    if isinstance(pid, bool) or not isinstance(pid, int):
+        return None
+    if not (2 <= pid <= 0x7FFFFFFF):
+        return None
+    return pid
+
+
+def _kill_process_group(pid: int, sig: int) -> bool:
+    """Delegate POSIX process-group signals to canonical safe_killpg when available."""
+    try:
+        from wgsextract_cli.core.process_registry import safe_killpg
+    except ImportError:
+        return False
+    try:
+        safe_killpg(pid, sig)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _terminate_child_process(proc: Any) -> None:
     """Terminate a timed-out child process (and its process group on POSIX)."""
-    pid = proc.pid if isinstance(proc, subprocess.Popen) else None
-    if sys.platform != "win32" and isinstance(pid, int) and pid > 0:
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
+    pid = _valid_kill_pid(proc.pid) if isinstance(proc, subprocess.Popen) else None
+    if sys.platform != "win32" and pid is not None:
+        if not _kill_process_group(pid, signal.SIGTERM):
             with contextlib.suppress(OSError):
                 proc.terminate()
     else:
@@ -980,10 +1011,8 @@ def _terminate_child_process(proc: Any) -> None:
         return
     except (subprocess.TimeoutExpired, OSError):
         pass
-    if sys.platform != "win32" and isinstance(pid, int) and pid > 0:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except OSError:
+    if sys.platform != "win32" and pid is not None:
+        if not _kill_process_group(pid, signal.SIGKILL):
             with contextlib.suppress(OSError):
                 proc.kill()
     else:
@@ -1080,6 +1109,7 @@ class ClaudePrintSink:
                 ),
             )
         argv = [resolved_bin, *extra_flags, "-p", prompt]
+        proc: Any = None
         try:
             proc = self._spawner(
                 argv,
@@ -1097,6 +1127,8 @@ class ClaudePrintSink:
             )
             watcher.start()
         except Exception as exc:
+            if proc is not None:
+                _terminate_child_process(proc)
             self._semaphore.release()
             return DeliveryResult(
                 delivered=False,
@@ -1630,9 +1662,12 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             if len(cl_values) != 1:
                 raise _BodyReadError(400, "duplicate Content-Length header")
             raw_cl = cl_values[0].strip()
-            if not raw_cl.isdigit():
+            if not (raw_cl and raw_cl.isascii() and raw_cl.isdigit()):
                 raise _BodyReadError(400, "invalid Content-Length header")
-            return False, int(raw_cl)
+            try:
+                return False, int(raw_cl)
+            except ValueError as exc:
+                raise _BodyReadError(400, "invalid Content-Length header") from exc
         return False, None
 
     def end_headers(self) -> None:
@@ -1650,10 +1685,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         if "close" in _connection_header_tokens(list(self.headers.items())):
             self.close_connection = True
         if not self._validate_host_header():
-            if self.headers.get("Transfer-Encoding") or self.headers.get(
-                "Content-Length"
-            ):
-                self.close_connection = True
+            self.close_connection = True
             return
         try:
             self._request_framing = self._validate_framing_headers()

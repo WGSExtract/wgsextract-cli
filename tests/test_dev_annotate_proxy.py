@@ -1453,3 +1453,127 @@ def test_queue_cli_reads_toml_config_and_allows_flag_override(
         == 0
     )
     assert [i["id"] for i in json.loads(capsys.readouterr().out)] == ["ann-cli"]
+
+
+def test_tmux_if_shell_failure_deletes_staged_buffer(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    calls: list[list[str]] = []
+
+    def fake_runner(
+        argv: list[str], *, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if argv[1] == "list-panes":
+            return subprocess.CompletedProcess(
+                argv, 0, stdout=f"%1\twork:0.0\tclaude\t{repo}\n", stderr=""
+            )
+        if argv[1] == "load-buffer":
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        if argv[1] == "if-shell":
+            return subprocess.CompletedProcess(
+                argv, 1, stdout="", stderr="server exited"
+            )
+        if argv[1] == "delete-buffer":
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected tmux call: {argv}")
+
+    sink = proxy.ClaudeTmuxSink(
+        repo,
+        runner=fake_runner,
+        which=lambda name: "/usr/bin/tmux" if name == "tmux" else None,
+    )
+    res = sink.deliver({"id": "ann-buf-cleanup"}, "Clean buffer on failure")
+    assert res.delivered is False
+    assert "if-shell failed" in res.error
+    load_call = next(c for c in calls if c[1] == "load-buffer")
+    del_calls = [c for c in calls if c[1] == "delete-buffer"]
+    assert len(del_calls) == 1
+    assert del_calls[0][3] == load_call[3]
+
+
+def test_claude_print_watcher_start_failure_terminates_child_and_frees_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    terminated = False
+    waited = False
+
+    class FakeProc:
+        pid = 54321
+
+        def terminate(self) -> None:
+            nonlocal terminated
+            terminated = True
+
+        def kill(self) -> None:
+            nonlocal terminated
+            terminated = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            nonlocal waited
+            waited = True
+            return 0
+
+    def fake_spawner(*_a: Any, **_kw: Any) -> FakeProc:
+        return FakeProc()
+
+    real_thread = threading.Thread
+
+    class FailingThread:
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("cannot start thread")
+
+    monkeypatch.setattr(proxy.threading, "Thread", FailingThread)
+    sink = proxy.ClaudePrintSink(
+        repo,
+        claude_bin="claude",
+        max_concurrent=1,
+        timeout=5.0,
+        which=lambda name: "/usr/local/bin/claude" if name == "claude" else None,
+        spawner=fake_spawner,
+    )
+    res = sink.deliver({"id": "ann-watch-fail"}, "Watchdog failure test")
+    assert res.delivered is False
+    assert "cannot start thread" in res.error
+    assert terminated is True
+    assert waited is True
+
+    # Semaphore slot was cleanly released after child cleanup.
+    monkeypatch.setattr(proxy.threading, "Thread", real_thread)
+    res2 = sink.deliver({"id": "ann-watch-ok"}, "Slot recovered")
+    assert res2.delivered is True
+
+
+def test_non_ascii_content_length_returns_400_cleanly(tmp_path: Path) -> None:
+    cfg = proxy.ProxyConfig(
+        listen="127.0.0.1:0",
+        upstream="http://127.0.0.1:9",
+        repo=tmp_path,
+        queue=tmp_path / "q.jsonl",
+        sink="queue",
+    )
+    server = proxy.create_proxy_server(cfg, sink=proxy.QueueSink())
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        host, port = server.server_address[:2]
+        with socket.create_connection((host, port), timeout=5.0) as sock:
+            raw = (
+                f"POST /__dev/annotations HTTP/1.1\r\n"
+                f"Host: {host}:{port}\r\n"
+                f"Origin: http://{host}:{port}\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length: ²\r\n"
+                f"\r\n"
+            ).encode("latin-1")
+            sock.sendall(raw)
+            resp = sock.recv(4096).decode("latin-1")
+            assert "400" in resp.splitlines()[0]
+    finally:
+        server.shutdown()
+        server.server_close()
