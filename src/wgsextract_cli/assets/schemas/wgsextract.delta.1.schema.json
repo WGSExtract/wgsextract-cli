@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wgsextract:schema:delta:1",
   "title": "wgsextract.delta/1",
-  "description": "The semantic difference between two runs' result manifests (report-delta's details). See docs/recheck-and-delta.md.",
+  "description": "The semantic difference between two runs' result manifests (report diff's details). See docs/recheck-and-delta.md.",
   "type": "object",
   "properties": {
     "schema": {

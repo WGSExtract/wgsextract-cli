@@ -11,8 +11,5 @@ from ..info import (
     CoverageSampleParams as CoverageSampleParams,
 )
 from ..info import (
-    InfoGeneParams as InfoGeneParams,
-)
-from ..info import (
     InfoParams as InfoParams,
 )

@@ -478,6 +478,17 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         engine = params.get("engine")
         if isinstance(engine, str) and engine in ("variantqc", "granite"):
             return engine
+    if op == "reads/merge":
+        if (
+            params.get("merge_lanes")
+            or params.get("merge_runs")
+            or params.get("interleave")
+        ):
+            return "fastq"
+    if op == "reads/align":
+        species = params.get("species")
+        if isinstance(species, str) and species in ("dog", "cat"):
+            return species
     return None
 
 

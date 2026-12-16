@@ -5,14 +5,12 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import (
-    CLI_READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
-)
-from wgsextract_cli.api._runtime import (
     INPUT_ARGS as INPUT_ARGS,
 )
 from wgsextract_cli.api._runtime import (
     CancelToken,
     bind_reference_input_checker,
+    is_cli_read_only,
     validate_alignment_preflight,
     workspace_scope,
 )
@@ -144,7 +142,9 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
                 _rendering_progress(line),
                 local_reference_lookup(),
             ):
-                record_certification(result, result.command)
+                record_certification(
+                    result, result.command, species=getattr(args, "species", None)
+                )
                 _run(args, explicit_dests, result)
         finally:
             root.removeHandler(tail)
@@ -183,7 +183,7 @@ def _to_stdout(text: str) -> None:
 def _card_path(args: argparse.Namespace, result: CommandResult) -> Path | None:
     """Where this run's card goes, or None when it gets none. A run with a
     card always writes its manifest too, for the full paths."""
-    command = str(getattr(args, "command", None) or "")
+    command = result.command or str(getattr(args, "command", None) or "")
     # A --status run only reports on existing outputs; it writes nothing.
     if reports_status(args) or not card_wanted(command, getattr(args, "card", None)):
         return None
@@ -365,7 +365,7 @@ def _run_command(
         args.outdir
         and not status
         and not private
-        and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+        and not is_cli_read_only(result.command)
     ):
         created = make_output_folder(args.outdir)
         if getattr(args, "_default_outdir", False):
@@ -378,15 +378,15 @@ def _run_handler(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output_mode
     from wgsextract_cli.core.working_copies import working_copy_options
 
+    read_only = is_cli_read_only(
+        str(getattr(args, "_command", None) or getattr(args, "command", None) or "")
+    )
     with (
         # The parser already applied config. Don't let --threads auto re-read it.
         execution_context.bound(
             compression_threads=getattr(args, "threads", None) or "auto"
         ),
-        keep_awake(
-            bool(getattr(args, "keep_awake", False))
-            and getattr(args, "command", None) not in READ_ONLY_COMMANDS
-        ),
+        keep_awake(bool(getattr(args, "keep_awake", False)) and not read_only),
         working_copy_options(
             working_copies=getattr(args, "working_copies", None),
             working_copy_dir=getattr(args, "working_copy_dir", None),
@@ -397,7 +397,7 @@ def _run_handler(args: argparse.Namespace) -> None:
         from wgsextract_cli.core.temp_directory import run_temporary_directory
 
         with atomic_output_mode(bool(getattr(args, "atomic_output", False))):
-            if getattr(args, "command", None) in READ_ONLY_COMMANDS:
+            if read_only:
                 args.func(args)
             else:
                 with run_temporary_directory(

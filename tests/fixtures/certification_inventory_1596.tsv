@@ -1,5 +1,3 @@
-analyze batch-gen	Tested
-analyze comprehensive	Tested
 ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
@@ -8,14 +6,14 @@ bam to-bam	Tested
 bam to-cram	Tested
 bam to-ubam	Tested
 bam unalign	Tested
-benchmark	Tested
+dev benchmark	Tested
 cohort summarize	Tested
 config	Tested
-deps check	Tested
-deps install	Experimental
-deps list	Tested
-deps ready	Tested
-deps uninstall	Experimental
+tools check	Tested
+tools install	Experimental
+tools list	Tested
+tools ready	Tested
+tools remove	Experimental
 example-genome download	Experimental
 example-genome list	Tested
 consensus mt	Tested
@@ -40,18 +38,17 @@ info	Tested
 info calculate-coverage	Tested
 info chip	Tested
 info coverage-sample	Tested
-info gene	Tested
 lineage mt	Tested
 lineage y	Tested
 lineage y-private	Experimental
 lineage y-str	Tested
-lookup	Tested
+lookup gene	Tested
+lookup variant	Tested
 methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
-pet-align	Tested
 qc contamination	Tested
-qc fake-data	Tested
+dev fake-data	Tested
 qc fastp	Tested
 qc fastqc	Tested
 qc multiqc	Tested
@@ -91,7 +88,7 @@ ref imputation	Tested
 ref index	Validated
 ref library	Tested
 ref microarray-targets	Tested
-ref needs	Tested
+tools needs	Tested
 ref pharmgkb	Tested
 ref phylop	Tested
 ref recheck	Experimental
@@ -102,8 +99,8 @@ ref status	Tested
 ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
-report	Tested
-report-delta	Tested
+report diff	Tested
+report make	Tested
 report-issue	Tested
 sample set	Tested
 sample show	Tested
@@ -141,3 +138,5 @@ vep delete	Tested
 vep download	Experimental
 annotate vep	Tested
 vep verify	Tested
+workflow batch	Tested
+workflow run	Tested

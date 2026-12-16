@@ -62,7 +62,7 @@ def _report_doc(sections: dict[str, Any]) -> dict[str, Any]:
 def _report_result_manifest(sections: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema": RESULT_SCHEMA,
-        "command": "report",
+        "command": "report make",
         "status": "ok",
         "exit_code": 0,
         "inputs": [{"path": "/tmp/sample", "kind": "dir", "role": "workspace"}],
@@ -79,15 +79,15 @@ def _report_job_doc(job_id: str, sections: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema": job_record.RECORD_SCHEMA,
         "id": job_id,
-        "op": "report/build",
+        "op": "report/make",
         "kind": "job",
         "params": {"workspace": "/tmp/sample"},
         "status": "succeeded",
         "created": "2026-12-02T00:00:00+00:00",
         "invocation": {
-            "argv": ["wgsextract", "report", "--workspace", "/tmp/sample"],
+            "argv": ["wgsextract", "report", "make", "--workspace", "/tmp/sample"],
             "shell": "posix",
-            "command": "wgsextract report --workspace /tmp/sample",
+            "command": "wgsextract report make --workspace /tmp/sample",
         },
         "result": _report_result_manifest(sections),
     }
@@ -226,7 +226,7 @@ def test_migrate_paths_rewrites_report_latest_attempt_standalone_embedded_and_id
     assert acmg_source["latest_attempt"]["status"] == "cancelled"
 
     job_doc = json.loads(embedded_job.read_text(encoding="utf-8"))
-    assert job_doc["op"] == "report/build"
+    assert job_doc["op"] == "report/make"
     assert job_doc["invocation"] is not None
     lineage_source = job_doc["result"]["details"]["sections"]["lineage"]["sources"][0]
     assert lineage_source["command"] == "lineage mt"

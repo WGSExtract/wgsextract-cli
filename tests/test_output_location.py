@@ -9,7 +9,6 @@ import pytest
 
 from wgsextract_cli.api import ExtractRegionParams
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.api.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.ancestry import (
     AncestryAdmixtureParams,
     AncestryRelateParams,
@@ -17,6 +16,7 @@ from wgsextract_cli.api.ancestry import (
 from wgsextract_cli.api.call import CallPhaseParams
 from wgsextract_cli.api.health import HealthPanelBedParams
 from wgsextract_cli.api.vcf import VcfExportParams
+from wgsextract_cli.api.workflow import WorkflowRunParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.output_location import (
     default_output_directory,
@@ -107,9 +107,9 @@ def test_1087_vcf_override_places_outputs_beside_the_file_actually_read(tmp_path
 
 
 def test_comprehensive_defaults_to_the_primary_input_or_no_folder_for_a_batch(tmp_path):
-    alignment = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
+    alignment = WorkflowRunParams(input=tmp_path / "lab" / "sample.bam")
     assert with_config_defaults(alignment).outdir == tmp_path / "lab" / "WGSEv6"
-    batch = AnalyzeComprehensiveParams(batch=tmp_path / "batch.csv")
+    batch = WorkflowRunParams(batch=tmp_path / "batch.csv")
     assert with_config_defaults(batch).outdir is None
 
 

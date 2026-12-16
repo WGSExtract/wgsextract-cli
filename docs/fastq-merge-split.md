@@ -5,7 +5,7 @@ Nucleus Genomics sends a NovaSeq X sample as 16 files, an R1/R2 pair per lane
 (`sample_S16_L001_R1_001.fastq.gz` to `_L008_R2_001`). A 30x genome is often
 sequenced on more than one run (flowcell). Some files are interleaved, and some
 vendors merge runs into one file: DANTE has merged a WGS and an exome run, and
-even two samples. `fastq merge` and `reads split` handle both directions, and
+even two samples. `reads merge` and `reads split` handle both directions, and
 neither changes its inputs. In the app they are **Merge FASTQs** and **Split
 FASTQ** under **FASTQ Management** on **FASTQ: Extract & Transform**, working from
 **FASTQ R1**.
@@ -23,7 +23,7 @@ takes seconds on any size of sample. In the app it is **FASTQ Info** on
 
 ## Merge
 
-`fastq merge --input <any one file>` finds the sample's other FASTQs beside
+`reads merge --input <any one file>` (or `reads merge <any one file>`) finds the sample's other FASTQs beside
 it: the files whose names differ only in the read token (`_R1`, `_1`), the lane
 token (`_L001`, `_L01`) and Illumina's chunk number (`_001`). Each file's run
 and lane come from its first read name: the flowcell and lane of an Illumina

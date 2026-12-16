@@ -52,7 +52,7 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 	// 1. Nil and empty-string WorkspaceLease MUST marshal as JSON null, never "".
 	empty := ""
 	for name, leasePtr := range map[string]*string{"nil": nil, "empty": &empty} {
-		line, err := (WorkerRequest{Op: "deps/list", WorkspaceLease: leasePtr}).MarshalLine()
+		line, err := (WorkerRequest{Op: "tools/list", WorkspaceLease: leasePtr}).MarshalLine()
 		if err != nil {
 			t.Fatalf("%s MarshalLine: %v", name, err)
 		}
@@ -139,7 +139,7 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	snap, err := mgr.Submit(SubmitRequest{
-		Op:     "deps/list",
+		Op:     "tools/list",
 		Kind:   KindQuery,
 		Params: map[string]any{},
 	})
@@ -222,7 +222,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	// While exclusive remove-* lease is held, ordinary job submission MUST fail with 409 in_use.
-	if _, err := mgr.Submit(SubmitRequest{Op: "deps/list", Kind: KindQuery}); err == nil {
+	if _, err := mgr.Submit(SubmitRequest{Op: "tools/list", Kind: KindQuery}); err == nil {
 		t.Fatal("expected Submit to fail with 409 in_use while exclusive remove-* lease is active")
 	} else {
 		var reqErr *RequestError
@@ -233,7 +233,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 
 	// Releasing exclusive lease allows ordinary jobs again.
 	exclLease.Release()
-	snap, err := mgr.Submit(SubmitRequest{Op: "deps/list", Kind: KindQuery})
+	snap, err := mgr.Submit(SubmitRequest{Op: "tools/list", Kind: KindQuery})
 	if err != nil {
 		t.Fatalf("expected Submit to succeed after exclusive lease released, got: %v", err)
 	}
@@ -375,7 +375,7 @@ func TestLimitPreflightEvaluatorEnforcesSharedConcurrencyBound(t *testing.T) {
 	<-entered
 
 	// Second concurrent call (even on a different method like Estimate or ListLookups) MUST fail with 429 busy.
-	_, err := limited.Estimate(context.Background(), EstimateRequest{Op: "deps/list", Params: map[string]any{}})
+	_, err := limited.Estimate(context.Background(), EstimateRequest{Op: "tools/list", Params: map[string]any{}})
 	var reqErr *RequestError
 	if !errors.As(err, &reqErr) || reqErr.Status != http.StatusTooManyRequests || reqErr.Code != "busy" {
 		t.Fatalf("expected 429 busy when preflight semaphore saturated, got %v", err)
@@ -422,7 +422,7 @@ func (b *blockingStubPreflight) Estimate(context.Context, EstimateRequest) (map[
 }
 
 func (b *blockingStubPreflight) PrepareSubmission(context.Context, PrepareRequest) (*PreparedSubmission, error) {
-	return &PreparedSubmission{Op: "deps/list", Kind: KindQuery}, nil
+	return &PreparedSubmission{Op: "tools/list", Kind: KindQuery}, nil
 }
 
 func (b *blockingStubPreflight) ListLookups(context.Context, PreflightContext) ([]LookupSpec, error) {

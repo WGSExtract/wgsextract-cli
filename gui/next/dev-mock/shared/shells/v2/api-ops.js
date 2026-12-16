@@ -15,8 +15,8 @@
     "info/calculate-coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
-    "deps/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
-    "deps/list": ["query", "List tools", 0, "List tools and their installation status"],
+    "tools/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
+    "tools/list": ["query", "List tools", 0, "List tools and their installation status"],
     "reads/realign": ["job", "Realign", 216, "Realign a BAM or CRAM to another reference"],
     "reads/align": ["job", "Align", 300, "Align FASTQ reads to a reference"],
     "reads/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
@@ -32,7 +32,7 @@
     "lineage/mt": ["job", "mtDNA haplogroup", 1, "Find the maternal haplogroup"],
     "lineage/y-str": ["job", "Y-STR markers", 4, "Read Y-STR markers"],
     "ancestry/admixture": ["job", "Ancestry", 3, "Estimate ancestry proportions"],
-    report: ["job", "Personal report", 6, "Build the personal report"],
+    "report/make": ["job", "Personal report", 6, "Build the personal report"],
     "ref/library": ["net", "Download reference", 0.9, "Install a reference genome"],
     "ref/index": ["net", "Download indexes", 17, "Download (or build) aligner indexes"],
     "ref/imputation": ["net", "Download the 1000 Genomes panel", 30, "Install the imputation panel"],
@@ -86,8 +86,8 @@
     "sign/verify": ["job", "Verify checksums", 5, "Verify file hashes and signature trust"],
     "info/coverage-sample": ["job", "Sample coverage", 2, "Estimate coverage from sampled windows"],
     "info/chip": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
-    "analyze/comprehensive": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
-    "analyze/batch-gen": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],
+    "workflow/run": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
+    "workflow/batch": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],
     "qc/multiqc": ["job", "MultiQC", 2, "Combine existing quality reports"],
     "qc/multiqc-metrics": ["job", "Export MultiQC metrics", 0.2, "Export custom-content files"],
     "vcf/filter": ["job", "Filter variants", 2, "Keep matching variants in a new VCF"],
@@ -102,7 +102,6 @@
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
     "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
-    "pet-align": ["job", "Align pet reads", 240, "Align and call a dog or cat genome"],
     "ref/gerp": ["net", "Download GERP++", 3, "Install conservation scores"],
     "ref/phylop": ["net", "Download phyloP", 10, "Install conservation scores"],
   };
@@ -136,7 +135,7 @@
     "reads/index": [["Index", 1]],
     /* analyze.py's journal steps: info, both haplogroups, snp and indel
      * calling, then annotate and discovery per VCF */
-    "analyze/comprehensive": [["Sample facts", 6], ["Maternal haplogroup", 3], ["Paternal haplogroup", 3],
+    "workflow/run": [["Sample facts", 6], ["Maternal haplogroup", 3], ["Paternal haplogroup", 3],
       ["Call SNPs", 40], ["Call indels", 44], ["Annotate", 18], ["Find significant variants", 6]],
   };
 
@@ -237,11 +236,19 @@
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
       return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);
     }
-    if (op === "reads/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
+    if (op === "reads/merge") {
+      if (p.merge_lanes || p.merge_runs || p.interleave) {
+        if (p.interleave) return output(stem + "_interleaved.fastq.gz", size, "fastq");
+        return ["R1", "R2"].map(function (mate) {
+          return { path: dir + "/" + stem + "_" + mate + ".fastq.gz", gb: size, kind: "fastq", role: "output" };
+        });
+      }
+      return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
+    }
     if (op === "reads/repair") return output(stem + "_repaired.bam", bamSize, "bam");
     if (op === "vcf/repair") return output(stem + (p.source === "ftdna" ? "_repaired.vcf" : "_prepared.vcf.gz"), size, "vcf");
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
-    if (op === "analyze/batch-gen") return output("batch.csv", 0.00001, "csv");
+    if (op === "workflow/batch") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];
     if (op === "qc/multiqc") return [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
     if (op === "qc/multiqc-metrics") return [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }];
@@ -262,13 +269,13 @@
       var model = base(p.model || "hac").replace(/[^a-zA-Z0-9._-]/g, "_");
       return output(stem + "." + model + ".bam", size * 0.25, "bam");
     }
-    if (op === "pet-align") {
+    if (op === "reads/align" && (p.species === "dog" || p.species === "cat")) {
       var petStem = stem.replace(/_R?1(_001)?$/, "") + "_" + p.species;
       var petKind = String(p.format || "BAM").toLowerCase();
       return output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind)
         .concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
     }
-    if (op === "analyze/comprehensive") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
+    if (op === "workflow/run") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
     if (op === "consensus/apply") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
     if (op === "consensus/dfasta") return output(stem + ".dfna" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
     if (op === "consensus/to-gvcf") return output(stem + ".g.vcf.gz", p.region ? 0.001 : 0.3, "vcf");

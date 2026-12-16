@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,7 @@ SHARED_CLI_HELP = messages.CLI_HELP
 PLATFORMS = ("illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore")
 ALIGNERS = ("auto", "bwa", "bwa-mem2", "bwa-mem3", "minimap2", "pbmm2", "bonefish")
 PRESETS = ("sr", "map-pb", "map-hifi", "map-ont", "ccs", "subread")
+SPECIES = ("human", "dog", "cat")
 REALIGN_STEPS = ("extract", "align", "index")
 
 
@@ -136,6 +137,10 @@ _ENGINE_UI = {
 @dataclass(frozen=True, kw_only=True)
 class ReadsAlignParams(Params):
     """Align FASTQ reads (or a BAM/CRAM of long or Ultima reads) to ``ref`` as ``<reads stem>_aligned.bam`` (or ``.cram``) with its index.
+    With ``species`` set to ``dog`` or ``cat``, aligns FASTQ reads against the
+    species reference (a FASTA or a reference library whose ``genomes`` folder
+    holds the NCBI reference) as ``<reads stem>_<species>.bam`` (or ``.cram``)
+    and calls variants to ``<reads stem>_<species>.vcf.gz``.
     ``r1`` is required; the CLI's ``--genome`` may fill it in from a sample
     workspace."""
 
@@ -144,6 +149,7 @@ class ReadsAlignParams(Params):
         **_ENGINE_UI,
         "r1": ("essentials", "Read 1", -2, False),
         "r2": ("essentials", "Read 2", -1, False),
+        "species": ("essentials", "Species", 23, True),
         "input": ("essentials", "Aligned sample for reference detection", 25, True),
     }
 
@@ -162,6 +168,12 @@ class ReadsAlignParams(Params):
         help=SHARED_CLI_HELP["arg_r2"],
         doc="Read 2 FASTQ, for pairs.",
         path="file",
+    )
+    species: str = param(
+        "human",
+        help="Species to align (default: human). dog or cat aligns reads "
+        "against the species reference and calls variants to a VCF.",
+        choices=SPECIES,
     )
     preset: str | None = param(
         None,
@@ -229,8 +241,44 @@ class ReadsAlignParams(Params):
         if self.r1 is None:
             # Optional on the command line, where --genome may find the reads.
             raise UsageError("--r1 is required unless --genome resolves read inputs.")
+        if self.species != "human":
+            for flag, is_set in (
+                ("--preset", self.preset is not None),
+                ("--platform", self.platform is not None),
+                ("--aligner", self.aligner != "auto"),
+                ("--fast", self.fast),
+                ("--gpu", self.gpu),
+                ("--no-gpu-memory-check", self.no_gpu_memory_check),
+                ("--sample", self.sample is not None),
+                ("--long-read", self.long_read),
+                ("--input", self.input is not None),
+                ("--input-ref", self.input_ref is not None),
+            ):
+                if is_set:
+                    raise UsageError(
+                        f"{flag} does not apply to --species {self.species}."
+                    )
         validate_read_group_value("--sample", self.sample)
         validate_read_group_value("--r1 file name", self.r1.name)
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        if self.species != "human":
+            return ("input",)
+        return ()
+
+    def preflight(self) -> None:
+        super().preflight()
+        if self.species != "human":
+            for name, flag in (
+                ("native_aligners", "--native-aligners"),
+                ("prefer_native_gpu", "--prefer-native-gpu"),
+                ("dense_suffix_array", "--dense-suffix-array"),
+                ("output_profile", "--output-profile"),
+            ):
+                if self.explicitly_set(name):
+                    raise UsageError(
+                        f"{flag} does not apply to --species {self.species}."
+                    )
 
 
 @dataclass(frozen=True, kw_only=True)

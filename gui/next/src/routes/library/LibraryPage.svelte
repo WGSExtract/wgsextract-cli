@@ -6,12 +6,15 @@
   import { batchText as batchCopy } from "../../batch/strings.ts";
   import type { BatchPlan } from "../../batch/plan.ts";
   import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
+  import { localPath } from "../../guided/operations.ts";
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
-  import type { Job, Progress } from "../../jobs/api.ts";
+  import type { Job, JobsApi, Progress } from "../../jobs/api.ts";
   import { bytes, jobHref } from "../../jobs/format.ts";
   import type { ActiveWork } from "../../jobs/rail.ts";
+  import { sharedJobsStore } from "../../jobs/store.svelte.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage, type LineageSummary } from "../../y-result.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
@@ -20,7 +23,9 @@
   import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
   import StorageBreakdown from "./StorageBreakdown.svelte";
-  import { fileIssue } from "./model.ts";
+  import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
+  import { fileIssue, isMicroarray } from "./model.ts";
+  import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
   import { summarizeStorageBreakdown } from "./storage-breakdown.ts";
 
@@ -30,6 +35,8 @@
     unlisted,
     files,
     jobs,
+    api,
+    onSubmitted,
     rail,
     jobProgress,
     progress,
@@ -53,6 +60,8 @@
     unlisted: GenomeFile[];
     files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
     rail: ActiveWork;
     jobProgress: (job: Job) => Progress | undefined;
     progress: Record<string, JobUpdate>;
@@ -71,10 +80,12 @@
     confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
     disconnected?: boolean;
   } = $props();
+  const { remote } = desktopLocation();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
   const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
+  const chipOps = new Set(["info/chip"]);
   const lineageFilesRevision = $derived(
     people
       .flatMap(({ files }) =>
@@ -97,6 +108,52 @@
     () => `${historyRevision}|${lineageFilesRevision}`,
     () => installed,
     lineageOps
+  );
+  const rawFiles = $derived(
+    files.filter(
+      (file) => isMicroarray(file) && file.status === "ready" && !fileIssue(file) && file.path && localPath(file.path)
+    )
+  );
+  const rawFilesRevision = $derived(
+    rawFiles
+      .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      .sort()
+      .join("|")
+  );
+  const chipHistory = useSavedResults(
+    () => (remote() ? [] : rawFiles.flatMap(({ path }) => (path ? [path] : []))),
+    () => `${historyRevision}|${rawFilesRevision}`,
+    () => installed && !remote(),
+    chipOps
+  );
+  const chipSaved = $derived(
+    rawFiles.flatMap((file) => {
+      if (!file.path) return [];
+      const lookup = chipHistory.forSource(file.path);
+      return lookup.state === "ready"
+        ? lookup.jobs.filter((job) => job.op === "info/chip").map((job) => ({ file, job }))
+        : [];
+    })
+  );
+  const jobsStore = sharedJobsStore();
+  const calc = jobsStore
+    ? createPersonCalcRunner({
+        jobs: () => jobsStore,
+        onSubmitted: (id) => onSubmitted?.(id),
+        onSucceeded: () => chipHistory.retry(),
+      })
+    : undefined;
+  const microarrayStats = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    calc && installed && !remote()
+      ? {
+          calc,
+          api,
+          scopeKey: (file: GenomeFile, owner?: Person) => `${owner?.id ?? "unassigned"}:${file.id}`,
+          origin: (owner?: Person) => ({ surface: "library", ...(owner ? { people: [owner.name] } : {}) }),
+          latestJob: (file: GenomeFile) => latestMicroarrayStatsJob(file, chipSaved),
+          onSubmitted,
+        }
+      : undefined
   );
   let details = $state(false);
 
@@ -252,6 +309,7 @@
     {unlist}
     {lineage}
     {quickFix}
+    {microarrayStats}
     {openViewer}
     {disconnected}
   />
@@ -271,15 +329,18 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <TermLink mode="tooltip" term="bam" /><span aria-hidden="true"> · </span><TermLink
+    <TermLink mode="tooltip" term="bam" /><span class="term-sep" aria-hidden="true">·</span><TermLink
       mode="tooltip"
       term="cram"
-    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="fastq" /><span aria-hidden="true">
+    /><span class="term-sep" aria-hidden="true">·</span><TermLink mode="tooltip" term="fastq" /><span
+      class="term-sep"
+      aria-hidden="true"
+    >
       ·
-    </span><TermLink mode="tooltip" term="vcf" /><span aria-hidden="true"> · </span><TermLink
+    </span><TermLink mode="tooltip" term="vcf" /><span class="term-sep" aria-hidden="true">·</span><TermLink
       mode="tooltip"
       term="kit"
-    /><span aria-hidden="true"> · </span><a href="/next/learn/files">
+    /><span class="term-sep" aria-hidden="true">·</span><a href="/next/learn/files">
       {message("next.learn.lesson.files.title")}
     </a>
   </p>

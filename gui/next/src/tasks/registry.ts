@@ -82,7 +82,7 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     get label() {
       return message("next.jobs.task.lookup");
     },
-    ops: ["lookup"],
+    ops: ["lookup/variant"],
   },
   {
     slug: "fastq-archive",
@@ -106,11 +106,11 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     ops: ["ancestry/roh"],
   },
   {
-    slug: "report-delta",
+    slug: "report-diff",
     get label() {
       return message("next.jobs.task.reportDelta");
     },
-    ops: ["report-delta"],
+    ops: ["report/diff"],
   },
   {
     slug: "vcf-compare",
@@ -296,8 +296,8 @@ export const tasks: readonly TaskDefinition[] = [
       group: "health",
       kinds: [...alignments, ...vcfKinds],
       page: "tools",
-      parts: [{ tool: "report-delta" }],
-      aliases: "report delta compare reports",
+      parts: [{ tool: "report-diff" }],
+      aliases: "report diff delta compare reports",
     },
     "next.tasks.reportChanges.name",
     "next.tasks.reportChanges.about"

@@ -234,7 +234,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
           : formText.selectAtLeastTwoFiles;
   }
   if (
-    ctx.op === "analyze/comprehensive" &&
+    ctx.op === "workflow/run" &&
     ctx.multi &&
     ctx.sourcePerson &&
     ctx.multiSelected.some((entry) => entry.person && entry.person.id !== ctx.sourcePerson)
@@ -267,10 +267,11 @@ export function toolLibraryChoices(
   library: Library | undefined,
   person: string | null,
   primary: readonly Field[],
-  op: string
+  op: string,
+  slug?: string
 ) {
   return libraryChoices(library, person).flatMap((entry) => {
-    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name, slug));
     const path = sourcePath(entry.file);
     if (!field || !path) return [];
     const array = fieldType(field.schema) === "array";

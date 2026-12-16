@@ -13,7 +13,7 @@ const SKIP_OPERATIONS = new Set([
   "sample/unset",
   "sample/detect-sex",
   "mygenomes/set",
-  "qc/fake-data",
+  "dev/fake-data",
   "vep/download",
   "vep/delete",
   "vep/verify",

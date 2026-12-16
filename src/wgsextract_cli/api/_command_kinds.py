@@ -12,7 +12,7 @@ READ_ONLY_COMMANDS = frozenset(
         "info",
         "info chip",
         "fastq info",
-        "lookup",
+        "lookup variant",
         "sample show",
         "mygenomes list",
         "mygenomes show",
@@ -20,10 +20,10 @@ READ_ONLY_COMMANDS = frozenset(
         "ref status",
         "ref recheck",
         "ref library-list",
-        "report-delta",
+        "report diff",
         "example-genome list",
-        "deps check",
-        "deps list",
+        "tools check",
+        "tools list",
     }
 )
 
@@ -32,8 +32,30 @@ READ_ONLY_COMMANDS = frozenset(
 # `sample` only reads and edits the small workspace file; `mygenomes` only
 # its library's catalogs.
 CLI_READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
+    {"help", "config", "report-issue", "sample", "mygenomes", "serve"}
 )
+
+CLI_READ_ONLY_SUBCOMMANDS = frozenset(
+    {
+        "tools check",
+        "tools list",
+        "tools ready",
+        "tools needs",
+        "tools install",
+        "tools remove",
+    }
+)
+
+
+def is_cli_read_only(command: str) -> bool:
+    """Whether ``command`` only reports or manages non-sample state: mustn't
+    create the configured output folder, write a result card, or touch a
+    sample workspace."""
+    words = command.split()
+    if not words:
+        return False
+    return words[0] in CLI_READ_ONLY_COMMANDS or command in CLI_READ_ONLY_SUBCOMMANDS
+
 
 CALL_TYPES = ("snp", "indel", "sv", "cnv")
 

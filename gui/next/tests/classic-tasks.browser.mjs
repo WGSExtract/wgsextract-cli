@@ -148,8 +148,12 @@ const catalogOps = [
   { op: "lineage/mt", kind: "job", params: { required: ["input"], properties: { input: path } } },
   { op: "ancestry/admixture", kind: "job", params: { required: ["input"], properties: { input: path } } },
   { op: "reads/realign", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "pet-align", kind: "job", params: { required: ["r1"], properties: { r1: path } } },
-  { op: "analyze/comprehensive", kind: "job", params: { properties: { input: path } } },
+  {
+    op: "reads/align",
+    kind: "job",
+    params: { required: ["r1"], properties: { r1: path, species: { type: "string", enum: ["human", "dog", "cat"] } } },
+  },
+  { op: "workflow/run", kind: "job", params: { properties: { input: path } } },
 ];
 
 function mockInventory(t2tState) {

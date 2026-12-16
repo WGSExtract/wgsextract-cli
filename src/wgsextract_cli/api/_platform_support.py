@@ -198,8 +198,8 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         require_native_tool(
             "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
         )
-    if command == "deps" and (deps_tool := getattr(args, "tool", None)):
-        require_native_tool(str(deps_tool))
+    if command == "tools" and (tools_tool := getattr(args, "tool", None)):
+        require_native_tool(str(tools_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:

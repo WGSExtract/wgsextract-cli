@@ -1,4 +1,4 @@
-"""``qc``: quality reports for reads and variants, and fake test data.
+"""``qc``: quality reports for reads and variants.
 
 ``fastp`` trims reads; ``fastqc``, ``vcf`` and ``multiqc`` report on reads,
 variants and earlier results. Outputs go to ``outdir``, else beside the
@@ -28,7 +28,6 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import threads_param as threads_param
 from ._specs.qc import SVD_PANEL_SUFFIXES as SVD_PANEL_SUFFIXES
-from ._specs.qc import FakeDataParams as FakeDataParams
 from ._specs.qc import FastpParams as FastpParams
 from ._specs.qc import FastqcParams as FastqcParams
 from ._specs.qc import MultiqcMetricsParams as MultiqcMetricsParams
@@ -122,22 +121,7 @@ def contamination(
     )
 
 
-def fake_data(
-    params: FakeDataParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Generate the fake data (output roles ``reference``, ``alignment``,
-    ``variants``, ``fastq_r1`` and ``fastq_r2``, by type)."""
-    from wgsextract_cli.commands.qc import run_fake_data
-
-    return execute(params, run_fake_data, progress=progress, cancel=cancel, check=check)
-
-
 __all__ = [
-    "FakeDataParams",
     "FastpParams",
     "FastqcParams",
     "MultiqcMetricsParams",
@@ -145,7 +129,6 @@ __all__ = [
     "QcContaminationParams",
     "QcVcfParams",
     "contamination",
-    "fake_data",
     "fastp",
     "fastqc",
     "multiqc",

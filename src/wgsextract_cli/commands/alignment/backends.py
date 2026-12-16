@@ -231,7 +231,7 @@ def _sort_and_mark_ultima(
         logging.warning(
             "GATK isn't installed, so duplicates are marked with samtools markdup, "
             "by where reads start only. Ultima's flow mode also needs their ends "
-            "to match; install GATK (see `wgsextract deps`) for it."
+            "to match; install GATK (see `wgsextract tools`) for it."
         )
         run_streamed_alignment(
             stages[-1],

@@ -586,7 +586,7 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
     )
     assert "no eligible same-type match" in caplog.text
     assert "CNVs are unassessed" in caplog.text
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     document = json.loads(
         Path(_output(report, "report_json")).read_text(encoding="utf-8")
     )
@@ -689,7 +689,7 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     assert rows["10100"]["sv_freq"] == "common" and rows["10100"]["sv_af"] == "0.3"
     assert rows["99000"]["sv_freq"] == ""
 
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     document = json.loads(
         Path(_output(report, "report_json")).read_text(encoding="utf-8")
     )

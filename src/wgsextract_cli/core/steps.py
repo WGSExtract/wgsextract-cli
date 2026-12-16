@@ -1,6 +1,6 @@
 """Step-level resume for long multi-step workflows.
 
-A workflow (realign, DeepVariant, analyze comprehensive) runs as named steps.
+A workflow (realign, DeepVariant, workflow run) runs as named steps.
 Each step declares its inputs, outputs, params and tools. When a step
 finishes, the step journal (``<output>.steps.json``, beside the workflow's
 main output) records:

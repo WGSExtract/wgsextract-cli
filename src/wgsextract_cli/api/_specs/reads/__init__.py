@@ -15,6 +15,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "PRESETS": (".align", "PRESETS"),
     "REALIGN_STEPS": (".align", "REALIGN_STEPS"),
     "SHARED_CLI_HELP": (".align", "SHARED_CLI_HELP"),
+    "SPECIES": (".align", "SPECIES"),
     "ReadsAlignParams": (".align", "ReadsAlignParams"),
     "ReadsBasecallParams": (".align", "ReadsBasecallParams"),
     "ReadsRealignParams": (".align", "ReadsRealignParams"),
@@ -64,6 +65,9 @@ if TYPE_CHECKING:
     )
     from .align import (
         SHARED_CLI_HELP as SHARED_CLI_HELP,
+    )
+    from .align import (
+        SPECIES as SPECIES,
     )
     from .align import (
         ReadsAlignParams as ReadsAlignParams,

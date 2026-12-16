@@ -124,7 +124,7 @@ class BenchmarkThreadPlan:
 class BenchmarkJob:
     """What every benchmark step needs: how to run its CLI child (threads,
     memory, log level, sleep override) and where the real dataset comes from.
-    ``run_benchmark`` builds one from ``BenchmarkParams``."""
+    ``run_benchmark`` builds one from ``DevBenchmarkParams``."""
 
     threads: int | None = None
     memory: str | None = None

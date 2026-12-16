@@ -81,7 +81,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["ref", "microarray-targets", "--ref", str(library)], 2),
         (["microarray", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
-        (["report", "--input", bam, "--outdir", str(tmp_path)], 0),
+        (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
     ]  # fmt: skip
     # Start fresh and instrument Python sockets before importing the CLI.
     # The network-namespace extraction test below covers native subprocesses.
@@ -557,8 +557,8 @@ def test_1052_explicit_real_benchmark_download_is_not_blocked(tmp_path):
         archive.writestr("README", "deliberately lacks benchmark inputs")
     cache = tmp_path / "datasets"
     with serving(body.getvalue()) as server:
-        result = api.benchmark.benchmark(
-            api.BenchmarkParams(
+        result = api.dev.benchmark(
+            api.DevBenchmarkParams(
                 dataset="real",
                 profile="smoke",
                 outdir=tmp_path / "benchmark",

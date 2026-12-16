@@ -136,7 +136,7 @@
     if (key === undefined || !file) return;
     const ops = offered;
     const inference = new AbortController();
-    void opForFiles(ops, [file], inference.signal).then((op) => {
+    void opForFiles(ops, [file], inference.signal, tool.slug).then((op) => {
       if (!inference.signal.aborted) inferred = { key, ops, op };
     });
     return () => inference.abort();
@@ -160,7 +160,7 @@
 {#if linkAmbiguous}
   <p role="alert">{text.linkAmbiguous}</p>
   <a class="back" href={href()}>{message("next.ui.tools.toolsPage.back-to-tool-options")}</a>
-{:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "info/gene")}
+{:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "lookup/gene")}
   {#if (!personSlug && !fileSlug) || library !== undefined}
     {#key `${route}:${person ?? ""}:${file ?? ""}`}<GenePage {library} {person} {file} {openViewer} />{/key}
   {:else}

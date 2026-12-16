@@ -173,6 +173,11 @@ def _rewrite_command_prefix(
 ) -> str | None:
     prefix = "wgsextract " if value.startswith("wgsextract ") else ""
     body = value[len(prefix) :]
+    # Bare-root commands that became groups (e.g. ``report`` -> ``report make``,
+    # ``lookup`` -> ``lookup variant``) must not re-match their own targets.
+    for target in set(renamed_commands.values()):
+        if body == target or (body.startswith(target) and body[len(target)].isspace()):
+            return None
     for old, new in sorted(
         renamed_commands.items(), key=lambda item: len(item[0]), reverse=True
     ):
@@ -261,6 +266,10 @@ def _rewrite_step_argv(
 ) -> list[str] | None:
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
         return None
+    for target in set(renamed_commands.values()):
+        target_words = target.split()
+        if argv[: len(target_words)] == target_words:
+            return None
     for old in sorted(renamed_commands, key=len, reverse=True):
         words = old.split()
         if argv[: len(words)] == words:
@@ -278,10 +287,10 @@ def _rewrite_step_journal(
     if not isinstance(workflow, str) or not isinstance(steps, dict):
         return False
     # Some workflow identifiers (e.g. the reads realignment workflow) were
-    # not renamed with their commands. Only change the one tied to its path.
+    # not renamed with their commands. Only change the ones tied to their path.
     current = (
-        "annotate chain"
-        if renamed_commands.get(workflow) == "annotate chain"
+        renamed_commands[workflow]
+        if renamed_commands.get(workflow) in {"annotate chain", "workflow run"}
         else workflow
     )
     changed = current != workflow
@@ -291,7 +300,7 @@ def _rewrite_step_journal(
             continue
         old_params = record.get("params")
         new_params = old_params
-        if workflow == "analyze comprehensive" and isinstance(old_params, dict):
+        if current == "workflow run" and isinstance(old_params, dict):
             if (
                 argv := _rewrite_step_argv(old_params.get("command"), renamed_commands)
             ) is not None:
@@ -357,10 +366,19 @@ def _rewrite_result_dict(
     changed |= _rewrite_result_runs(document.get("metrics"), renamed_commands)
 
     details = document.get("details")
-    if isinstance(details, dict) and _rewrite_report_sections(
-        details.get("sections"), renamed_commands
-    ):
-        changed = True
+    if isinstance(details, dict):
+        if _rewrite_report_sections(details.get("sections"), renamed_commands):
+            changed = True
+        interpretation = details.get("interpretation")
+        if isinstance(interpretation, dict):
+            command = interpretation.get("command")
+            if (
+                isinstance(command, str)
+                and (rewritten := _rewrite_command_prefix(command, renamed_commands))
+                is not None
+            ):
+                interpretation["command"] = rewritten
+                changed = True
     return changed
 
 

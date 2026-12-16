@@ -373,9 +373,12 @@
         <a href="/next/learn/reference">{t.learnReference}</a>
       </p>
       <p class="utility-caption">
-        <TermLink mode="tooltip" term="reference" definition={t.coordinateMap} /><span aria-hidden="true">
+        <TermLink mode="tooltip" term="reference" definition={t.coordinateMap} /><span
+          class="term-sep"
+          aria-hidden="true"
+        >
           ·
-        </span><TermLink mode="tooltip" term="build" /><span aria-hidden="true"> · </span><TermLink
+        </span><TermLink mode="tooltip" term="build" /><span class="term-sep" aria-hidden="true">·</span><TermLink
           mode="tooltip"
           term="liftover"
         />

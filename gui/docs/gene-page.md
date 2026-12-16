@@ -3,7 +3,7 @@
 **Gene page**, in the WGS Extract sidebar below **Genome viewer**, shows one
 gene from your own files: its transcripts and exons, your variants in it with
 their annotations, and how well your reads cover each exon. **Show gene** reads
-files on this computer with `wgsextract info gene`. It does not download data
+files on this computer with `wgsextract lookup gene`. It does not download data
 or send information about your genome.
 
 In New UI, search for **Look up a gene or variant**. Choose a person to add their reads
@@ -22,7 +22,7 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
 - **Callable depth**: the reads an exon base needs to count as callable;
   empty uses the `confidence_min_depth` setting.
 
-**Show gene** runs `wgsextract info gene` and shows:
+**Show gene** runs `wgsextract lookup gene` and shows:
 
 - **Transcripts and exons**: the RefSeq transcripts `wgsextract ref gene-map`
   installed, longest coding sequence first. The diagram draws the chosen
@@ -38,7 +38,7 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
   pathogenic or likely pathogenic. The CLI tags each row, so the page and the
   export apply the same rules. **Where each annotation comes from** lists the
   VCF header lines (tool versions, the files annotated from) behind each column.
-- **Export TSV** writes the shown rows with `info gene --export` as
+- **Export TSV** writes the shown rows with `lookup gene --export` as
   `<vcf stem>_<GENE>_<filter>_variants.tsv`, in the `WGSEv6/` folder beside your
   files or your output folder, and **Show in folder** reveals it.
 - **Open in genome viewer** opens the [genome viewer](genome-viewer.md) at the

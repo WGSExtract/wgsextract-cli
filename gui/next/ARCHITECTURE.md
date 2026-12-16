@@ -174,7 +174,7 @@ The native update menu reuses the shell’s consent-checked updater; Classic
 and Next use the same consent store. Next opens a standalone welcome screen
 when network consent is pending. Choosing to stay offline opens the Library
 and Add actions without starting a download or installing any tools.
-Tool inventory checks run the CLI server's `deps/list` operation in Off mode.
+Tool inventory checks run the CLI server's `tools/list` operation in Off mode.
 Only the on-device inventory requests diagnostic locations and environment
 metadata. Setup and the copyable problem report use the redacted summary.
 Settings show home-relative workspace labels and local free space; the workspace

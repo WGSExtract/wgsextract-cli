@@ -581,7 +581,7 @@ def test_sambamba_crash_retries_with_samtools_and_produces_indexed_reads(
     _sh_fake_sambamba(tmp_path, monkeypatch, "kill -SEGV $$", subcommand=subcommand)
     if subcommand == "view":
         fast_run_wgsextract(
-            "qc", "fake-data", "--legacy-bam", "--coverage", "0.002",
+            "dev", "fake-data", "--legacy-bam", "--coverage", "0.002",
             "--type", "bam", "--ref", genome["ref"], "--outdir", str(tmp_path),
         )  # fmt: skip
         bam = tmp_path / "fake.bam"

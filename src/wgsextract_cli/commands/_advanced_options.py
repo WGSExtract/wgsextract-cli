@@ -87,7 +87,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--model-type",
         "--no-gpu-memory-check",
     ),
-    "benchmark": (
+    "dev benchmark": (
         "--seed",
         "--target-count",
         "--dataset-zip",

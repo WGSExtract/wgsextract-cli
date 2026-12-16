@@ -151,7 +151,7 @@
             {@const receipt = file.receipt}
             {@const outputIndex = file.outputIndex}
             {@const reader =
-              job.op === "report" && file.role === "report_json"
+              job.op === "report/make" && file.role === "report_json"
                 ? "report"
                 : job.op === "vcf/export" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
                   ? "variants"
@@ -231,7 +231,9 @@
     <div class="file-explainer job-muted">
       <p>{message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}</p>
       <p>
-        <TermLink mode="tooltip" term="kit" /><span aria-hidden="true"> · </span><a href="/next/learn/files/kits">
+        <TermLink mode="tooltip" term="kit" /><span class="term-sep" aria-hidden="true">·</span><a
+          href="/next/learn/files/kits"
+        >
           {message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}
         </a>
       </p>

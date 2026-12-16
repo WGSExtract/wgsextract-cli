@@ -29,7 +29,7 @@ def blocked_launch(executable: str, error: OSError) -> str | None:
 def launch_error_message(executable: str, error: OSError) -> str:
     return blocked_launch(executable, error) or (
         f"Could not start {Path(executable).name}: {error.strerror or error}. "
-        "Run 'wgsextract deps check' to validate installed tools."
+        "Run 'wgsextract tools check' to validate installed tools."
     )
 
 

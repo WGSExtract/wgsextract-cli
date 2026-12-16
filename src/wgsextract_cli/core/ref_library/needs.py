@@ -1,6 +1,6 @@
 """The reference data a command line needs and the library lacks.
 
-``wgsextract ref needs`` answers this before a command runs, so the desktop
+``wgsextract tools needs`` answers this before a command runs, so the desktop
 app can offer to install a missing reference genome or annotation file
 instead of starting a run that would fail (or, like ``info`` on a CRAM, finish
 without the read-based numbers).
@@ -28,7 +28,7 @@ from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengt
 # consensus sequences, typing and the like.
 GENOME_COMMANDS = frozenset(
     {
-        "analyze comprehensive",
+        "workflow run",
         "ancestry admixture",
         "bam to-cram",
         "consensus mt",
@@ -58,7 +58,7 @@ VCF_GENOME_COMMANDS = frozenset(
 
 # Commands that take both a BAM/CRAM ``--input`` and a separate ``--vcf-input``
 # rather than reading a VCF in place of ``--input``.
-ALIGNMENT_AND_VCF_COMMANDS = frozenset({"info gene"})
+ALIGNMENT_AND_VCF_COMMANDS = frozenset({"lookup gene"})
 
 # Commands whose --input is a BAM/CRAM they read only the header or index of,
 # or not at all, so a CRAM's reference isn't needed.
@@ -70,7 +70,7 @@ HEADER_ONLY_COMMANDS = frozenset(
         "sample show",
         "sample set",
         "sample unset",
-        "report",
+        "report make",
     }
 )
 
@@ -129,7 +129,7 @@ class MissingReference:
     """Reference data the command needs that isn't installed."""
 
     id: str  # catalog code or annotation resource, e.g. "hs37d5", "clinvar"
-    kind: str  # "genome", "annotation" or "tool" (commands/ref/needs.py)
+    kind: str  # "genome", "annotation" or "tool" (`tools needs`)
     name: str  # e.g. "hs37d5", "ClinVar"
     reason: str
     # The `wgsextract` arguments that install it, or None when nothing can.
@@ -295,7 +295,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
         not input_path
         or not input_path.lower().endswith((".bam", ".cram"))
         or not Path(input_path).is_file()
-        or command.split()[0] in {"ref", "help", "deps", "serve"}
+        or command.split()[0] in {"ref", "help", "tools", "serve"}
         or reads_vcf(command, args)
     ):
         return None
@@ -623,9 +623,9 @@ def annotation_need(command: str, args: argparse.Namespace) -> AnnotationNeed | 
 
 
 def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference | None:
-    """The RefSeq transcript and exon models ``info gene`` reads for hg19/hg38,
+    """The RefSeq transcript and exon models ``lookup gene`` reads for hg19/hg38,
     installed by ``wgsextract ref gene-map``, when the library lacks them."""
-    if command != "info gene":
+    if command != "lookup gene":
         return None
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.builds import build_from_chr1_length
@@ -649,7 +649,7 @@ def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference
             return None
         builds.add(build_from_chr1_length(lengths))
     if len(builds) > 1 or None in builds:
-        return None  # Mismatched or unknown input builds: let info gene explain.
+        return None  # Mismatched or unknown input builds: let lookup gene explain.
     detected = next(iter(builds), None)
     requested = getattr(args, "build", None)
     if requested and detected and requested != detected:

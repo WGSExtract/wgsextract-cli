@@ -16,6 +16,7 @@
     field,
     idPrefix = "",
     op,
+    slug,
     value,
     retainsCombinedKit,
     restriction,
@@ -27,6 +28,7 @@
     field: PresentedField;
     idPrefix?: string;
     op: string;
+    slug?: string;
     value?: Draft;
     retainsCombinedKit?: boolean;
     restriction?: UseTypeRestrictionInfo;
@@ -215,7 +217,7 @@
         label={field.label}
         {...pathPicker(op, field)}
         selectedPath={typeof value === "string" && type !== "array" ? value : undefined}
-        formats={sourceFormats(op, field.name)}
+        formats={sourceFormats(op, field.name, slug)}
         disabled={disabled || (type === "array" && lines.length >= (schema.maxItems ?? Infinity))}
         {choose}
         {onChooseLibrary}

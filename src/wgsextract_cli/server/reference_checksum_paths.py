@@ -58,7 +58,6 @@ if TYPE_CHECKING:
         RefSpliceaiParams,
     )
     from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
-    from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
     from wgsextract_cli.api._specs.extract import CallYParams, ExtractRegionParams
     from wgsextract_cli.api._specs.health import (
@@ -67,14 +66,15 @@ if TYPE_CHECKING:
         HealthPgxParams,
         HealthTargetCnvParams,
     )
-    from wgsextract_cli.api._specs.info import InfoGeneParams
     from wgsextract_cli.api._specs.lineage import YPrivateParams
+    from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.ref import (
         RefGeneMapParams,
         RefGnomadSvParams,
         RefSomalierParams,
     )
     from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
+    from wgsextract_cli.api._specs.workflow import WorkflowRunParams
     from wgsextract_cli.api.vcf_specs.annotations import (
         AnnotateChainParams,
         AnnotateGnomadSvParams,
@@ -161,7 +161,7 @@ CHECKSUM_OPERATIONS = frozenset(
         "ref status",
         "ref test-genome",
         "ref ybrowse",
-        "analyze comprehensive",
+        "workflow run",
         "ancestry relate",
         "call y",
         "extract region",
@@ -169,7 +169,7 @@ CHECKSUM_OPERATIONS = frozenset(
         "health pgs",
         "health pgx",
         "health target-cnv",
-        "info gene",
+        "lookup gene",
         "methylation regions",
         "lineage y-private",
         "annotate chain",
@@ -291,7 +291,7 @@ def _inferred_annotation_tracks(
 
 
 def _analyze_annotation_paths(
-    params: AnalyzeComprehensiveParams,
+    params: WorkflowRunParams,
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.vcf_input import (
         detect_vcf_type,
@@ -574,7 +574,7 @@ def _gene_lookup_paths(params: Params) -> Iterator[tuple[str, Path]]:
 
 
 def _info_gene_transcript_paths(
-    params: InfoGeneParams,
+    params: LookupGeneParams,
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.gene_models import transcripts_path
     from wgsextract_cli.core.gene_summary import TRANSCRIPT_BUILDS
@@ -1237,8 +1237,8 @@ def reference_checksum_paths(
     if params.COMMAND == "call small" and hasattr(params, "backend_params"):
         params = cast(Any, params).backend_params()
     cmd = params.COMMAND
-    if cmd == "analyze comprehensive":
-        yield from _analyze_annotation_paths(cast("AnalyzeComprehensiveParams", params))
+    if cmd == "workflow run":
+        yield from _analyze_annotation_paths(cast("WorkflowRunParams", params))
     elif cmd == "annotate custom":
         yield from _custom_annotation_paths(
             cast("AnnotateCustomParams", params), report_unconfirmed_annotation
@@ -1500,5 +1500,5 @@ def reference_checksum_paths(
         )
     elif cmd in _GENE_LOOKUP_COMMANDS:
         yield from _gene_lookup_paths(params)
-    elif cmd == "info gene":
-        yield from _info_gene_transcript_paths(cast("InfoGeneParams", params))
+    elif cmd == "lookup gene":
+        yield from _info_gene_transcript_paths(cast("LookupGeneParams", params))

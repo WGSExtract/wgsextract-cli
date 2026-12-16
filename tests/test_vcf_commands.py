@@ -461,6 +461,7 @@ def test_report_of_another_sample_leaves_out_a_run_on_vcf_input(tmp_path, capsys
         report = _cli_json(
             capsys,
             "report",
+            "make",
             "--input",
             vcf,
             "--results",
@@ -521,7 +522,9 @@ def test_trio_on_a_vcf_only_genome_is_the_genomes_report_vcf(tmp_path, capsys):
     assert trio["status"] == "ok", trio["error"]
     assert _inputs(trio)[0] == ("proband", "child.vcf.gz")
 
-    report = _cli_json(capsys, "--config", str(config), "report", "--genome", "child")
+    report = _cli_json(
+        capsys, "--config", str(config), "report", "make", "--genome", "child"
+    )
     assert report["status"] == "ok", report["error"]
     document = next(o["path"] for o in report["outputs"] if o["path"].endswith(".json"))
     assert (

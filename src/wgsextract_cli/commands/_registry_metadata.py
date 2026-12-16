@@ -18,6 +18,7 @@ class CommandTier:
     name: str
     tier: str
     summary: str
+    hidden: bool = False
 
 
 # Top-level commands by tier. The core tier is the consumer journey, in the
@@ -58,12 +59,12 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "report",
         CORE,
-        "Summarise a sample's results in one local HTML report.",
+        "Build or compare a sample's local HTML report.",
     ),
     CommandTier(
         "ref", SETUP, "Download and check reference genomes and annotation data."
     ),
-    CommandTier("deps", SETUP, "Check, install and remove the external tools."),
+    CommandTier("tools", SETUP, "Check, install and remove external tools and models."),
     CommandTier(
         "example-genome", SETUP, "Download public example genomes to practise on."
     ),
@@ -95,8 +96,8 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         ADVANCED,
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
-    CommandTier("qc", ADVANCED, "Read and VCF quality reports; fake test data."),
-    CommandTier("fastq", ADVANCED, "Describe and merge FASTQ files by lane and run."),
+    CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
+    CommandTier("fastq", ADVANCED, "Describe a sample's FASTQ files by lane and run."),
     CommandTier(
         "raw",
         ADVANCED,
@@ -104,28 +105,25 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier(
-        "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
+        "workflow", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),
     CommandTier(
         "methylation",
         ADVANCED,
         "5mC/5hmC methylation from Nanopore and PacBio reads.",
     ),
-    CommandTier(
-        "pet-align", ADVANCED, "Align and call variants for a cat or dog genome."
-    ),
     CommandTier("sign", ADVANCED, "Checksum and sign output files; verify them."),
     CommandTier(
         "lookup",
         ADVANCED,
-        "Genotype and evidence at an rsID, locus or gene.",
+        "Genotype, evidence and local summary at a variant or gene.",
     ),
     CommandTier(
-        "report-delta",
+        "dev",
         ADVANCED,
-        "What changed between two reports: findings, releases.",
+        "Developer-only test data and benchmarking.",
+        hidden=True,
     ),
-    CommandTier("benchmark", ADVANCED, "Time the main workflows on test data."),
     CommandTier(
         "serve", ADVANCED, "Local HTTP/JSON and MCP server for apps and AI agents."
     ),
@@ -163,6 +161,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "annotate spliceai",
         "annotate alphamissense",
         "annotate phylop",
+        "report diff",
     }
 )
 
@@ -198,7 +197,7 @@ class Journey:
 _THEN_VARIANTS = (
     ("call small", "call SNPs into a VCF"),
     ("annotate vep", "predict each variant's effect on genes"),
-    ("report", "summarise everything in one HTML report"),
+    ("report make", "summarise everything in one HTML report"),
 )
 
 # The documentation's "start from what you have" paths: generated into
@@ -207,7 +206,7 @@ JOURNEYS: tuple[Journey, ...] = (
     Journey(
         "Nothing yet (a first run)",
         (
-            ("deps check", "check that the external tools are installed"),
+            ("tools check", "check that the external tools are installed"),
             ("ref bootstrap", "download the small shared files, e.g. liftover chains"),
             ("ref library", "download a reference genome"),
             ("example-genome download", "get a public example genome to practise on"),

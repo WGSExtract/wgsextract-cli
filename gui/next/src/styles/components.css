@@ -332,3 +332,6 @@
     overflow-wrap: anywhere;
   }
 }
+.term-sep {
+  padding-inline: 0.35em;
+}

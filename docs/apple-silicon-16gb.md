@@ -59,7 +59,7 @@ HG002 was sequenced to **35x**, not 30x; neither trial measures a 30x duration.
 Two passes ran every command family:
 
 - **Fake genomes** from the test fixtures: 53 commands, each within 30 s
-  except `deps check`, and at most 4.1 GiB (`reads realign`). `deps check` took
+  except `tools check`, and at most 4.1 GiB (`reads realign`). `tools check` took
   74 s on its first, cold run; it now takes about 10 s
   ([#552](https://github.com/WGSExtract/wgsextract-cli/pull/552)). 44 passed.
   Of the 9 that exited non-zero, 7 stopped for the right reason, with a clear
@@ -75,7 +75,7 @@ Two passes ran every command family:
   The other two were faults:
   - `bam unalign` was run without its required `--r1`/`--r2` (a test-script
     error); given them it passes in 4 s;
-  - `analyze comprehensive` stopped at the Y haplogroup step instead of going
+  - `workflow run` stopped at the Y haplogroup step instead of going
     on to call variants. That is fixed in
     [#577](https://github.com/WGSExtract/wgsextract-cli/pull/577).
 - **5 million real HG002 read pairs** (about 0.5x) aligned to hs38. Everything
@@ -162,7 +162,7 @@ in the first item has since been removed; the other changes remain in use.
 - **`call small` and `call small --variants indel` used one core.** They now call contigs in
   parallel when `--threads` is above 1, with identical records: 849 s became
   211 s ([#560](https://github.com/WGSExtract/wgsextract-cli/pull/560)).
-- **`deps check` took 32 s warm (74 s cold)**, mostly asking Pixi to size the checkout. It now
+- **`tools check` took 32 s warm (74 s cold)**, mostly asking Pixi to size the checkout. It now
   takes 9.8 s ([#552](https://github.com/WGSExtract/wgsextract-cli/pull/552)).
 - **`reads realign`'s FASTQ extraction showed 0% for 23 minutes.** It now reports
   how much of the input it has read, then how many reads it has written

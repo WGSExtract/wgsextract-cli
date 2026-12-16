@@ -673,7 +673,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     )
     complete = tmp_path / "complete"
     args = [
-        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        "--config", str(config), "workflow", "run", "--vcf-inputs",
         str(sample), "--sample", "CHILD", "--ref", str(ref),
         "--outdir", str(complete), "--threads", "1",
     ]  # fmt: skip

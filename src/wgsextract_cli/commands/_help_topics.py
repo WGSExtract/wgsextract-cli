@@ -123,7 +123,7 @@ copy with DELETE /v1/working-copies/{id}.
   1       the command failed; the error says why
   2       usage error: an unknown command or option, or a bad value; nothing
           ran ('Did you mean ...?' suggests a fix)
-  3       a required external tool is missing ('wgsextract deps check')
+  3       a required external tool is missing ('wgsextract tools check')
   128+N   stopped by signal N (130 is Ctrl-C)
 
 With --json, the result document's exit_code and error.kind say the same
@@ -173,7 +173,7 @@ Key flags are discovery hints, not a complete invocation. The
 commands of the typed Python API also carry a JSON Schema of their
 parameters ("input_schema"; "x-cli-flag" names each flag and
 "x-cli-positional" each positional argument). "tools" are the
-external tools a command checks for ('wgsextract deps check' shows which
+external tools a command checks for ('wgsextract tools check' shows which
 are installed) and "runtime" is instant, seconds, minutes, hours or
 download (on a 30x genome unless "runtime_text" says otherwise). New fields may
 appear under the same schema, so ignore keys you don't know; a renamed or

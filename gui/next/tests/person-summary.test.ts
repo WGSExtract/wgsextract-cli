@@ -344,7 +344,7 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   });
   const probeJob = makeJob({
     id: "j-probe",
-    op: "deps/list",
+    op: "tools/list",
     status: "running",
     inputs: { paths: ["/fixture/idle.cram"] },
   });

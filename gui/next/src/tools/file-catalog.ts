@@ -7,7 +7,7 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.merge-fastq-files");
     },
-    ops: ["fastq/merge"],
+    ops: ["reads/merge"],
   },
   {
     slug: "split-fastq",
@@ -65,4 +65,4 @@ export const fileTools = [
   },
 ] as const satisfies readonly ToolLink[];
 
-export type FileOperation = (typeof fileTools)[number]["ops"][number];
+export type FileOperation = Exclude<(typeof fileTools)[number]["ops"][number], "reads/merge">;

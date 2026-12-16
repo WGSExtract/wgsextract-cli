@@ -89,7 +89,7 @@ def _fixture_project(path: Path, env: dict[str, str]) -> None:
     (path / "pixi.toml").write_text(
         f'[workspace]\nname = "installer-fixture"\nchannels = []\n'
         f'platforms = ["{os_name}-{arch}"]\nrequires-pixi = ">=0.82.0"\n'
-        '[tasks]\nwgsextract = "echo fixture"\n',
+        '[tasks]\nwgsextract = "echo fixture"\ndeps-check = "echo fixture deps-check"\n',
         encoding="utf-8",
     )
     subprocess.run([pixi, "lock"], cwd=path, env=env, check=True, timeout=30)

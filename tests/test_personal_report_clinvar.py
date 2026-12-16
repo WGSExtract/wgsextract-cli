@@ -417,15 +417,15 @@ def test_1052_report_missing_gene_list_requires_download(
     sample, served_lists, blocked_network, monkeypatch
 ):
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
-    refused = api.report.build(api.ReportParams(workspace=sample), check=False)
+    refused = api.report.make(api.ReportMakeParams(workspace=sample), check=False)
     assert refused.exit_code == 2
     assert refused.error and "gene list" in refused.error.message
     assert "--download" in refused.error.message
     assert not served_lists.downloads
-    accepted = api.report.build(api.ReportParams(workspace=sample, download=True))
+    accepted = api.report.make(api.ReportMakeParams(workspace=sample, download=True))
     assert accepted.exit_code == 0
     assert len(served_lists.downloads) == 1
-    assert api.report.build(api.ReportParams(workspace=sample)).exit_code == 0
+    assert api.report.make(api.ReportMakeParams(workspace=sample)).exit_code == 0
     assert not blocked_network
 
 
@@ -443,7 +443,7 @@ def test_without_a_verified_list_clinvar_calls_are_not_placed(
         (*_mid("MUTYH"), "Pathogenic", "MUTYH:4595"),
         ("chr6", 1000, "Likely_pathogenic", "OTHER:1"),
     )
-    code, _ = _cli("report", "--workspace", str(sample))
+    code, _ = _cli("report", "make", "--workspace", str(sample))
     assert code == 0
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
@@ -762,7 +762,9 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
         f"{brca2[0]}\t{brca2[1]}\t{brca2[1] + 10}\tBRCA2\n",
         encoding="utf-8",
     )
-    code, _ = _cli("report", "--workspace", str(sample), "--gene-list", str(bed))
+    code, _ = _cli(
+        "report", "make", "--workspace", str(sample), "--gene-list", str(bed)
+    )
     assert code == 0
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
@@ -793,7 +795,7 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
         (*brca2, "Pathogenic", "BRCA2:675"),
         (*mutyh, "Pathogenic", ""),
     )
-    result = api.report.build(api.ReportParams(workspace=sample))
+    result = api.report.make(api.ReportMakeParams(workspace=sample))
     clinvar = result.details["sections"]["clinvar"]
     assert [f["gene"] for f in clinvar["findings"]] == ["BRCA2"]
     assert (clinvar["counts"]["outside_gene_list"], clinvar["counts"]["unplaced"]) == (
@@ -836,7 +838,9 @@ def test_a_bed_gene_keeps_every_interval(sample, tmp_path):
 
 
 def test_an_unknown_gene_list_is_a_usage_error(sample):
-    code, _ = _cli("report", "--workspace", str(sample), "--gene-list", "acmg-sf-9")
+    code, _ = _cli(
+        "report", "make", "--workspace", str(sample), "--gene-list", "acmg-sf-9"
+    )
     assert code == 2
     assert not list(sample.glob("*_personal_report*"))
 
@@ -857,7 +861,7 @@ def test_a_malformed_gene_list_file_is_a_usage_error(
     bad = tmp_path / name
     bad.write_text(text, encoding="utf-8")
     with pytest.raises(api.CommandFailed, match=error):
-        api.report.build(api.ReportParams(workspace=sample, gene_list=str(bad)))
+        api.report.make(api.ReportMakeParams(workspace=sample, gene_list=str(bad)))
     assert not list(sample.glob("*_personal_report*"))
 
 

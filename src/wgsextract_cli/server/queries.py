@@ -1263,7 +1263,7 @@ QUERIES: dict[str, LookupQuery] = {
         Query[ReportInputs](
             "report_section",
             "report",
-            "Read a sample's personal report (from the report operation): each "
+            "Read a sample's personal report (from the report make operation): each "
             "section's status and summary, or one section in full.",
             ReportInputs,
             report_section,

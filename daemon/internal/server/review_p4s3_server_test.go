@@ -242,10 +242,10 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 
 	spawner := &staticResultSpawner{
 		buildResult: func(spec jobs.WorkerLaunchSpec) map[string]any {
-			if spec.Request.Op == "report" {
+			if spec.Request.Op == "report/make" {
 				return map[string]any{
 					"schema":    "wgsextract.result/1",
-					"command":   "report",
+					"command":   "report make",
 					"status":    "ok",
 					"exit_code": 0,
 					"outputs": []any{
@@ -289,7 +289,7 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	reportSnap, err := mgr.Submit(jobs.SubmitRequest{Op: "report", Kind: jobs.KindJob, Params: map[string]any{}})
+	reportSnap, err := mgr.Submit(jobs.SubmitRequest{Op: "report/make", Kind: jobs.KindJob, Params: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +657,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 		buildResult: func(jobs.WorkerLaunchSpec) map[string]any {
 			return map[string]any{
 				"schema":    "wgsextract.result/1",
-				"command":   "report",
+				"command":   "report make",
 				"status":    "ok",
 				"exit_code": 0,
 				"outputs": []any{
@@ -693,7 +693,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 	}
 	defer mgr2.Close(context.Background())
 
-	snap, err := mgr1.Submit(jobs.SubmitRequest{Op: "report", Kind: jobs.KindJob, Params: map[string]any{}})
+	snap, err := mgr1.Submit(jobs.SubmitRequest{Op: "report/make", Kind: jobs.KindJob, Params: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1136,7 +1136,7 @@ func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
 	base := evalTestDir(t)
 	spawner := &staticResultSpawner{
 		buildResult: func(jobs.WorkerLaunchSpec) map[string]any {
-			return map[string]any{"schema": "wgsextract.result/1", "command": "deps list", "status": "ok", "exit_code": 0}
+			return map[string]any{"schema": "wgsextract.result/1", "command": "tools list", "status": "ok", "exit_code": 0}
 		},
 	}
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
@@ -1149,7 +1149,7 @@ func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "deps/list", Kind: jobs.KindQuery, Params: map[string]any{}})
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "tools/list", Kind: jobs.KindQuery, Params: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}

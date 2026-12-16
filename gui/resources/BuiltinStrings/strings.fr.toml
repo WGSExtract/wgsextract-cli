@@ -1021,6 +1021,7 @@
 "next.data.choice.hs38d1v0" = "GRCh38 (hs38d1v0)"  # i18n-ignore
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"  # i18n-ignore
 "next.data.choice.https" = "HTTPS"  # i18n-ignore
+"next.data.choice.human" = "Humain"  # i18n-source-hash:e31663b1
 "next.data.choice.imprinted-dmrs" = "DMR soumis à empreinte"  # i18n-source-hash:2abd3e6f
 "next.data.choice.ion-torrent" = "Ion Torrent"  # i18n-ignore
 "next.data.choice.keep" = "Conserver"  # i18n-source-hash:466fc492
@@ -2307,10 +2308,10 @@
 "next.data.run.repair-ftdna-vcf.action" = "Réparer une copie"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-vcf.lesson" = "Écrire une copie réparée. Sélectionner FamilyTreeDNA pour corriger les anciennes valeurs FILTER."  # i18n-source-hash:b97b21b9
 "next.data.run.repair-ftdna-vcf.output" = "VCF réparé"  # i18n-source-hash:b84ef55b
-"next.data.run.report-delta.action" = "Comparer les rapports"  # i18n-source-hash:f3e7590a
-"next.data.run.report-delta.lesson" = "Met en évidence les résultats ajoutés, retirés ou reclassés, les changements de génotype ou de confiance, les sections en échec et les mises à jour de références tout en ignorant l’horodatage et l’ordre."  # i18n-source-hash:9b1e468b
-"next.data.run.report-delta.output" = "Résumé de comparaison des rapports"  # i18n-source-hash:29c51c50
-"next.data.run.report-delta.summary" = "Compare deux manifestes de rapports personnels enregistrés pour voir ce qui a changé entre deux exécutions."  # i18n-source-hash:57fb8616
+"next.data.run.report-diff.action" = "Comparer les rapports"  # i18n-source-hash:f3e7590a
+"next.data.run.report-diff.lesson" = "Met en évidence les résultats ajoutés, retirés ou reclassés, les changements de génotype ou de confiance, les sections en échec et les mises à jour de références tout en ignorant l’horodatage et l’ordre."  # i18n-source-hash:9b1e468b
+"next.data.run.report-diff.output" = "Résumé de comparaison des rapports"  # i18n-source-hash:29c51c50
+"next.data.run.report-diff.summary" = "Compare deux manifestes de rapports personnels enregistrés pour voir ce qui a changé entre deux exécutions."  # i18n-source-hash:57fb8616
 "next.data.run.sample-detect-sex.action" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
 "next.data.run.sample-detect-sex.lesson" = "Lit des indices chrX et chrY hors PAR bornés depuis un alignement indexé, un VCF mono-échantillon indexé, un fichier brut de microarray ou un FASTA diploïde, sans créer d’index ni remplacer une déclaration manuelle."  # i18n-source-hash:5409f02b
 "next.data.run.sample-detect-sex.output" = "Sexe de l’échantillon issu des indices locaux"  # i18n-source-hash:1bcc1977
@@ -6020,9 +6021,7 @@
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Preuves de sexe par dossier"  # i18n-source-hash:66b31bd2
-"next.ui.routes.personSources.a-kit-checks-a-fixed-set" = "Un microarray vérifie un ensemble fixe de marqueurs. Le séquençage lit des segments d’ADN sur l’ensemble du génome."  # i18n-source-hash:055d3dcf
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
-"next.ui.routes.personSources.microarrays-versus-sequencing" = "Microarrays versus séquençage"  # i18n-source-hash:a4efbfc9
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Après la correction"  # i18n-source-hash:2d21c560

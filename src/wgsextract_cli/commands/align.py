@@ -305,6 +305,11 @@ if TYPE_CHECKING:
 
 def run_align(params: ReadsAlignParams) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
+    if params.species != "human":
+        from .pet import run_pet
+
+        run_pet(params)
+        return
     add_read_inputs(params.r1, params.r2)
     job = AlignJob.of(params)
     for field in ("r1", "r2"):

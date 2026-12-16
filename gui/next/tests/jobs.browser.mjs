@@ -741,7 +741,7 @@ test(
         json: {
           jobs: [
             { id: "running", op: "reads/realign", status: "running", created },
-            { id: "background", op: "deps/list", status: "running", created },
+            { id: "background", op: "tools/list", status: "running", created },
             { id: "queued", op: "reads/sort", status: "queued", created },
             {
               id: "transfer",
@@ -1151,7 +1151,7 @@ test("#2062: report section disclaimers and advisories precede their findings", 
     },
   };
   await page.route(endpoint, (route) =>
-    route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } })
+    route.fulfill({ json: { id: "health-report", op: "report/make", status: "succeeded" } })
   );
   await page.route(`${endpoint}/report?*`, (route) => {
     const selected = new URL(route.request().url()).searchParams.get("section");
@@ -1162,7 +1162,7 @@ test("#2062: report section disclaimers and advisories precede their findings", 
       json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) },
     });
   });
-  await page.goto(`${url}/next/task/personal-report?op=report&receipt=health-report`);
+  await page.goto(`${url}/next/task/personal-report?op=report%2Fmake&receipt=health-report`);
   const reader = page.getByRole("region", { name: "Read saved report" });
   for (const [label, section, notices] of [
     [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
@@ -2633,8 +2633,8 @@ test(
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
       { id: "probe-ref-lib", op: "ref/library-list", kind: "query", status: "succeeded", created },
       { id: "probe-examples", op: "example-genome/list", kind: "query", status: "succeeded", created },
-      { id: "probe-deps-list", op: "deps/list", kind: "query", status: "succeeded", created },
-      { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {
         id: "probe-auto-query",
         op: "mygenomes/scan",
@@ -2643,7 +2643,7 @@ test(
         created,
         origin: { surface: "automatic" },
       },
-      { id: "probe-internal-query", op: "report-delta", kind: "query", status: "succeeded", created },
+      { id: "probe-internal-query", op: "report/diff", kind: "query", status: "succeeded", created },
     ];
     await page.route("**/api/next/settings", (route) =>
       route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })

@@ -488,7 +488,7 @@ def pixi_install_command(tool: str) -> str | None:
     )
     if callable(catalog_binary) and isinstance(catalog_map, dict):
         if catalog_binary(tool):
-            return f"wgsextract deps install {tool}"
+            return f"wgsextract tools install {tool}"
         if tool in catalog_map and runtime.is_windows_host():
             # A release replaces the Pixi build only where Pixi has none.
             return None
@@ -496,7 +496,7 @@ def pixi_install_command(tool: str) -> str | None:
         from wgsextract_cli.core import _managed_binary_paths
 
         if _managed_binary_paths.has_managed_binary(tool):
-            return f"wgsextract deps install {tool}"
+            return f"wgsextract tools install {tool}"
         if (
             _managed_binary_paths.is_managed_binary_tool(tool)
             and runtime.is_windows_host()
@@ -528,7 +528,7 @@ def pixi_environment_argv(action: str, env: str) -> list[str] | None:
 
 
 def can_manage_environments() -> bool:
-    """Whether ``deps install`` / ``deps uninstall`` can run here: a Pixi and
+    """Whether ``tools install`` / ``tools remove`` can run here: a Pixi and
     this installation's own manifest (see ``pixi_environment_argv``)."""
     return bool(_resolve_pixi_command() and _pixi_manifest_args())
 

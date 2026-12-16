@@ -153,7 +153,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("gene", "next.data.recipe.gene"),
     ],
   },
-  report: {
+  "report/make": {
     action: "next.data.recipe.make-the-report",
     output: "next.data.recipe.personal-report-and-evidence-tables",
     topic: "health",
@@ -267,7 +267,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "modified_bases",
     "device"
   ),
-  "analyze/batch-gen": recipe(
+  "workflow/batch": recipe(
     "next.data.run.analyze-batch-gen.action",
     "next.data.run.analyze-batch-gen.output",
     "next.data.run.analyze-batch-gen.lesson",
@@ -332,7 +332,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     region,
     field("ploidy", "next.data.recipe.baseline-copies")
   ),
-  "analyze/comprehensive": {
+  "workflow/run": {
     ...recipe(
       "next.data.run.analyze-comprehensive.action",
       "next.data.run.analyze-comprehensive.output",
@@ -466,7 +466,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     field("expr", "next.data.recipe.include-expression"),
     "exclude_near_gaps"
   ),
-  "info/gene": recipe(
+  "lookup/gene": recipe(
     "next.data.run.info-gene.action",
     "next.data.run.info-gene.output",
     "next.data.run.info-gene.lesson",
@@ -600,15 +600,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "presets",
     "build",
     "pad_kb"
-  ),
-  "pet-align": recipe(
-    "next.data.run.pet-align.action",
-    "next.data.run.pet-align.output",
-    "next.data.run.pet-align.lesson",
-    "species",
-    "r1",
-    "r2",
-    alignmentFormat
   ),
   "health/pgs": pgsRecipe,
   "health/pgx": recipe(
@@ -891,6 +882,19 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "fastq"
   ),
 };
+
+export const petAlignRecipe: Recipe = recipe(
+  "next.data.run.pet-align.action",
+  "next.data.run.pet-align.output",
+  "next.data.run.pet-align.lesson",
+  segments("species", "next.data.recipe.species", [
+    choice("dog", "next.data.choice.dog"),
+    choice("cat", "next.data.choice.cat"),
+  ]),
+  "r1",
+  "r2",
+  alignmentFormat
+);
 
 export const smallCallerRecipes: Readonly<Record<string, Recipe>> = {
   deepvariant: {

@@ -38,6 +38,7 @@ from ._specs.reads import PLATFORMS as PLATFORMS
 from ._specs.reads import PRESETS as PRESETS
 from ._specs.reads import REALIGN_STEPS as REALIGN_STEPS
 from ._specs.reads import SHARED_CLI_HELP as SHARED_CLI_HELP
+from ._specs.reads import SPECIES as SPECIES
 from ._specs.reads import ReadsAlignParams as ReadsAlignParams
 from ._specs.reads import ReadsArchiveParams as ReadsArchiveParams
 from ._specs.reads import ReadsBasecallParams as ReadsBasecallParams
@@ -157,8 +158,9 @@ def merge(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Merge the inputs (output role ``merged_alignment``; the
-    ``merged_inputs`` metric counts them)."""
+    """Merge BAM/CRAM alignments (output role ``merged_alignment``; metric
+    ``merged_inputs``) or a sample's FASTQs (roles ``fastq_r1``, ``fastq_r2``,
+    ``fastq_interleaved`` or ``fastq``, each with its ``reads``)."""
     from wgsextract_cli.commands._bam_merge import run_merge
 
     return execute(params, run_merge, progress=progress, cancel=cancel, check=check)

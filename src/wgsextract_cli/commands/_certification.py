@@ -86,38 +86,43 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_info.py",
             "Sampled chromosome breadth checked on fixture alignments with reference gaps.",
         ),
-        "info gene": tested(
-            "2026-11-25",
-            "test_exon_callability.py",
-            "Exon coverage and callability checked on fixture alignments.",
-        ),
         "info chip": tested(
             "2026-11-25",
             "test_microarray_revisions.py",
             "Chip revision identification and listing checked on fixture microarray files.",
         ),
     },
-    "deps": {
-        "deps check": tested(
+    "tools": {
+        "tools check": tested(
             "2026-11-25",
             "test_dependency_probes.py",
             "Local dependency probes checked.",
         ),
-        "deps list": tested(
+        "tools list": tested(
             "2026-11-25", "test_deps_manage.py", "Local dependency inventory checked."
         ),
-        "deps ready": tested(
+        "tools ready": tested(
             "2026-11-25", "test_deps_ready.py", "Local dependency readiness checked."
         ),
-        "deps install": experimental(
+        "tools needs": tested(
+            "2026-11-25",
+            "test_ref_needs.py",
+            "Offline readiness checked against fixture resource states.",
+        ),
+        "tools install": experimental(
             "2026-11-25",
             "External installers are mocked in fixture tests.",
             f"{REPO}/blob/main/tests/test_deps_manage.py",
         ),
-        "deps uninstall": experimental(
+        "tools remove": experimental(
             "2026-11-25",
             "External uninstallers are mocked in fixture tests.",
             f"{REPO}/blob/main/tests/test_deps_manage.py",
+        ),
+        "tools model clair3-onnx": experimental(
+            "2026-12-01",
+            "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
+            f"{REPO}/issues/1120",
         ),
     },
     "example-genome": {
@@ -165,14 +170,14 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_fastq_info.py",
             "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
         ),
-        "fastq merge": tested(
-            "2026-11-29",
-            "test_fastq_sets.py",
-            "Per-lane and per-run fixture FASTQs merged and interleaved; reads checked.",
-        ),
     },
-    "benchmark": {
-        "benchmark": tested(
+    "dev": {
+        "dev fake-data": tested(
+            "2026-11-25",
+            "test_fake_data_generation.py",
+            "Generated fixture alignments and variants checked with real tools.",
+        ),
+        "dev benchmark": tested(
             "2026-11-25",
             "test_benchmark.py",
             "Benchmark orchestration and outputs checked on fixture inputs.",
@@ -597,11 +602,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_contamination.py",
             "Fixture contamination workflow and report checks.",
         ),
-        "qc fake-data": tested(
-            "2026-11-25",
-            "test_fake_data_generation.py",
-            "Generated fixture alignments and variants checked with real tools.",
-        ),
     },
     "ref": {
         "ref aadr": experimental(
@@ -661,11 +661,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_dense_suffix_array.py",
             "Dense suffix array artifacts checked on fixture FASTAs.",
         ),
-        "ref clair3-onnx": experimental(
-            "2026-12-01",
-            "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
-            f"{REPO}/issues/1120",
-        ),
         "ref count-ns": tested(
             "2026-11-25",
             "test_ref_commands.py",
@@ -695,11 +690,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_ref_test_genome.py",
             "Build identification checked on fixture references and alignments.",
-        ),
-        "ref needs": tested(
-            "2026-11-25",
-            "test_ref_needs.py",
-            "Offline readiness checked against fixture resource states.",
         ),
         "ref gene-map": tested(
             "2026-11-25",
@@ -789,10 +779,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
     "reads": {
         "reads align": validated(
             "2026-11-25",
-            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs. The optional bonefish backend is Experimental.",
+            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs "
+            "(human). Dog/cat alignment (--species dog|cat) is Tested on fixture "
+            "FASTQs; the optional bonefish backend is Experimental.",
             ("Windows",),
             f"{REPO}/blob/main/docs/windows.md#wgse-bwa-and-optional-nvidia-cuda",
             f"{REPO}/blob/main/tests/test_alignment_commands.py",
+            f"{REPO}/blob/main/tests/test_pet_align.py",
         ),
         "reads realign": validated(
             "2026-11-25",
@@ -829,9 +822,9 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Index removal checked on fixture alignments.",
         ),
         "reads merge": tested(
-            "2026-11-25",
+            "2026-11-29",
             "test_bam_merge_runs.py",
-            "Merge and publication checked on fixture alignments.",
+            "BAM/CRAM merge and per-lane/per-run FASTQ merge checked on fixtures.",
         ),
         "reads split": tested(
             "2026-11-29",
@@ -864,13 +857,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Archive integrity and byte-exact FASTQ restoration on fixtures.",
         ),
     },
-    "pet-align": {
-        "pet-align": tested(
-            "2026-11-25",
-            "test_pet_align.py",
-            "Paired-end processing checked on fixture FASTQs.",
-        ),
-    },
     "vep": {
         "vep download": experimental(
             "2026-11-25",
@@ -888,13 +874,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Local cache deletion checked on fixtures.",
         ),
     },
-    "analyze": {
-        "analyze comprehensive": tested(
+    "workflow": {
+        "workflow run": tested(
             "2026-11-25",
             "test_analyze_comprehensive.py",
             "Fixture workflow checks; external backends are not all qualified.",
         ),
-        "analyze batch-gen": tested(
+        "workflow batch": tested(
             "2026-11-25",
             "test_analyze_batch.py",
             "Local batch generation with fixture inputs.",
@@ -977,24 +963,27 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "report": {
-        "report": tested(
+        "report make": tested(
             "2026-11-25",
             "test_personal_report.py",
             "Report findings and limitations checked on fixture VCFs; not clinical validation.",
         ),
+        "report diff": tested(
+            "2026-11-25",
+            "test_release_recheck_delta.py",
+            "Differences checked on paired fixture reports.",
+        ),
     },
     "lookup": {
-        "lookup": tested(
+        "lookup variant": tested(
             "2026-11-25",
             "test_lookup.py",
             "Site evidence states checked on fixtures, including real bcftools gVCF output.",
         ),
-    },
-    "report-delta": {
-        "report-delta": tested(
+        "lookup gene": tested(
             "2026-11-25",
-            "test_release_recheck_delta.py",
-            "Differences checked on paired fixture reports.",
+            "test_exon_callability.py",
+            "Exon coverage and callability checked on fixture alignments.",
         ),
     },
     "report-issue": {
@@ -1034,15 +1023,22 @@ def certification_paths() -> Iterator[str]:
         yield from group
 
 
-def record_certification(result: CommandResult, path: str) -> None:
+def record_certification(
+    result: CommandResult, path: str, *, species: str | None = None
+) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.settings_schema import SETTINGS
 
     # Internal/non-command result producers do not have registration metadata.
     if (certification := find_certification(path)) is None:
         return
-    result.certification = certification.level.value
-    if certification.level in {
+    level = (
+        CertificationLevel.TESTED
+        if path == "reads align" and species in ("dog", "cat")
+        else certification.level
+    )
+    result.certification = level.value
+    if level in {
         CertificationLevel.TESTED,
         CertificationLevel.EXPERIMENTAL,
     } and settings.get(
@@ -1051,6 +1047,6 @@ def record_certification(result: CommandResult, path: str) -> None:
         logging.info(
             "%s: %s certification. %s",
             path,
-            certification.level.value,
-            LEVEL_CRITERIA[certification.level],
+            level.value,
+            LEVEL_CRITERIA[level],
         )

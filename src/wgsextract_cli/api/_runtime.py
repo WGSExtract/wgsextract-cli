@@ -53,6 +53,9 @@ from ._command_kinds import (
 from ._command_kinds import (
     READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
 )
+from ._command_kinds import (
+    is_cli_read_only as is_cli_read_only,
+)
 from ._params import Params, param_fields, with_config_defaults
 
 P = TypeVar("P", bound=Params)
@@ -76,8 +79,9 @@ _LOCK = threading.RLock()
 
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,
+    "tools",
     "ref",
-    "benchmark",
+    "dev",
     "sign",
     "report",
     "fastq",
@@ -85,7 +89,6 @@ _NO_ALIGNMENT_PREFLIGHT = {
 
 _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
     {
-        ("qc", "fake-data"),
         ("reads", "archive"),
         ("reads", "restore"),
         ("reads", "split"),
@@ -148,7 +151,7 @@ def card_wanted(command: str, requested: bool | None) -> bool:
     (--card/--no-card), else as config.toml's result_card. Help and settings
     commands never do, so a config that asks for cards doesn't litter the
     output folder with one per `config` run."""
-    if command.split()[:1] and command.split()[0] in CLI_READ_ONLY_COMMANDS:
+    if is_cli_read_only(command):
         return False
     if requested is None:
         from wgsextract_cli.core.config import settings
@@ -160,8 +163,7 @@ def card_wanted(command: str, requested: bool | None) -> bool:
 def record_in_library(result: CommandResult) -> None:
     """Catalogue the run's outputs, and what it measured, in the My Genomes
     entry its input belongs to."""
-    first = result.command.split()[:1]
-    if result.status != "ok" or not first or first[0] in CLI_READ_ONLY_COMMANDS:
+    if result.status != "ok" or not result.command or is_cli_read_only(result.command):
         return
     from wgsextract_cli.core.mygenomes.outputs import record_result
 
@@ -184,8 +186,7 @@ def workspace_scope(
         and not (isinstance(value, str) and is_url(value))
     )
     folder = getattr(target, "genome_dir", None)
-    first = command.split()[0] if command.split() else ""
-    if folder is None and files and first not in CLI_READ_ONLY_COMMANDS:
+    if folder is None and files and not is_cli_read_only(command):
         from wgsextract_cli.core.mygenomes.catalog import library_root
         from wgsextract_cli.core.mygenomes.outputs import owning_entry
         from wgsextract_cli.core.output_location import primary_input
@@ -338,12 +339,12 @@ def _allows_downloads(params: Params) -> bool:
             "ref gerp",
             "ref acmg-data",
             "ref bootstrap",
-            "deps install",
+            "tools install",
             "vep download",
             "example-genome download",
         }
         or (
-            params.COMMAND == "benchmark"
+            params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}
         )
         or bool(getattr(params, "download", False))
@@ -506,7 +507,11 @@ def _run(
         local_reference_lookup(),
         network_options(params.network, params.allow_large_download),
     ):
-        record_certification(result, params.certification_path())
+        record_certification(
+            result,
+            params.certification_path(),
+            species=getattr(params, "species", None),
+        )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
         )

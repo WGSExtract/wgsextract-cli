@@ -8,18 +8,20 @@
 
   let {
     operation,
+    slug,
     roles,
     file,
     revision,
     hardware,
   }: {
     operation: Description;
+    slug?: string;
     roles?: readonly string[];
     file?: GenomeFile;
     revision: string;
     hardware?: Capabilities;
   } = $props();
-  const compatibility = $derived(recipeCompatibility(operation.op, operation.params, roles));
+  const compatibility = $derived(recipeCompatibility(operation.op, operation.params, roles, slug));
   const build = $derived(file?.build);
   const machine = $derived(hardware?.architecture);
   const gpu = $derived(hardware?.gpu);

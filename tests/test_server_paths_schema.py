@@ -200,7 +200,7 @@ def test_fixed_track_checks_configured_unc_ref_before_library_lookup(monkeypatch
     "value", ["D:evil.fq", r"D:\evil.fq", r"\\host\share\evil.fq", "evil.fq"]
 )
 def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
-    # #346: pet-align and analyze became server operations; each file they
+    # #346: analyze became server operations; each file they
     # read or write must be inside an allowed folder, drive-relative included.
     guard = _WINDOWS_GUARD
     allowed = {**_PET_ANALYZE_REQUESTS[op], "outdir": r"C:\data"}
@@ -216,11 +216,10 @@ def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
 
 def test_pet_and_analyze_paths_cover_every_file():
     assert {(op, item.name) for op, item in _PET_ANALYZE_PATHS} == {
-        ("pet-align", "r1"), ("pet-align", "r2"), ("pet-align", "ref"),
-        ("pet-align", "outdir"), ("analyze/comprehensive", "vcf_inputs"),
-        ("analyze/comprehensive", "input"), ("analyze/comprehensive", "ref"),
-        ("analyze/comprehensive", "outdir"), ("analyze/batch-gen", "directory"),
-        ("analyze/batch-gen", "output"),
+        ("workflow/run", "vcf_inputs"),
+        ("workflow/run", "input"), ("workflow/run", "ref"),
+        ("workflow/run", "outdir"), ("workflow/batch", "directory"),
+        ("workflow/batch", "output"),
     }  # fmt: skip
 
 
@@ -376,9 +375,9 @@ def test_path_guard_covers_the_deps_check_tool(tool):
     # PR #495 review: shutil.which() probes a path-shaped tool name, which
     # could reach outside the allowed folders or a network share.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
-    guard.check(params_from_json(find("deps/check"), {"tool": "samtools"}))
+    guard.check(params_from_json(find("tools/check"), {"tool": "samtools"}))
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find("deps/check"), {"tool": tool}))
+        guard.check(params_from_json(find("tools/check"), {"tool": tool}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 

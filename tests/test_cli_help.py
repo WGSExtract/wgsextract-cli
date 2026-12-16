@@ -234,6 +234,10 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     assert (
         "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
     )
+    setup = out.split("Setup:", 1)[1].split("\n\n", 1)[0]
+    assert "tools" in setup
+    advanced_line = out.split("Advanced:", 1)[1].split("More:", 1)[0]
+    assert "dev" not in re.findall(r"\b[a-z-]+\b", advanced_line)
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
 

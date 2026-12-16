@@ -1,4 +1,4 @@
-"""Parameter declarations for the benchmark API and command runners."""
+"""Parameter declarations for the developer-only dev API and command runners."""
 
 from __future__ import annotations
 
@@ -14,17 +14,17 @@ from wgsextract_cli.core.benchmark_models import (
 from wgsextract_cli.core.builds import BUILD_CHOICES
 
 from .._params import Params, param
-from .._shared import memory_param, threads_param
+from .._shared import memory_param, outdir_param, ref_param, threads_param
 
 
 @dataclass(frozen=True, kw_only=True)
-class BenchmarkParams(Params):
+class DevBenchmarkParams(Params):
     """Benchmark the operations on generated or real data (see the module
     docstring). ``coverage``, ``full_size``, ``region`` and ``target_count``
     default to the profile's; ``threads`` overrides the machine's tuned count
     for every step."""
 
-    COMMAND = "benchmark"
+    COMMAND = "dev benchmark"
     LOCAL_ONLY = True
     SAVES_IN_WORKING_FOLDER = True
 
@@ -113,3 +113,41 @@ class BenchmarkParams(Params):
         "download cache when enabled, else <outdir>/datasets).",
         path="directory",
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class DevFakeDataParams(Params):
+    """Generate a small fake genome for tests: reference, reads and calls
+    named ``fake*``, reproducible from ``seed``. Uses the build's installed
+    reference when there is one."""
+
+    COMMAND = "dev fake-data"
+
+    coverage: float = param(1.0, help="Coverage depth (e.g. 30.0)")
+    build: str = param(
+        "hg38",
+        help="Human genome build naming convention.",
+        choices=tuple(BUILD_CHOICES),
+    )
+    types: str = param(
+        "cram",
+        help="Comma-separated list of types to generate (vcf, cram, bam, fastq, "
+        "all). Default: cram",
+        flags=("--type",),
+        dest="type",
+    )
+    full_size: bool = param(
+        False,
+        help="Use real human chromosome lengths. The default scaled mode uses "
+        "shorter chromosomes.",
+        action="store_true",
+    )
+    legacy_bam: bool = param(
+        False,
+        help="Use the older scaled fake BAM generator. Slower and unavailable "
+        "with --full-size, but includes randomized placement and indel CIGARs.",
+        action="store_true",
+    )
+    seed: int = param(42, help="Random seed for reproducibility")
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("the current folder")

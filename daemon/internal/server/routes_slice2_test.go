@@ -610,7 +610,7 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 		case "/v1/jobs/job-report":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": "job-report", "op": "report", "status": "succeeded",
+				"id": "job-report", "op": "report/make", "status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
 						"path": reportFile, "canonical_path": reportFile, "role": "report_json",

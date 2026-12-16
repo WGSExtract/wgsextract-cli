@@ -463,7 +463,7 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry)
     # The personal report shows both views, worded as reference proportions.
     import jsonschema
 
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     section = report.details["sections"]["ancestry"]
     jsonschema.validate(report.details, personal_report.load_schema())
     shown = {(c["k"], c["name"]): c["proportion"] for c in section["components"]}

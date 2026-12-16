@@ -9,7 +9,7 @@ CLI_HELP = {
     "cmd_to-bam": "Convert a CRAM file back to the traditional BAM format. Useful if you need to use an older tool that doesn't support CRAM.",
     "cmd_unalign": "Extract raw reads from a BAM/CRAM back into FASTQ format. Use this if you want to re-align your data to a different reference genome.",
     "cmd_bam-identify": "Analyze your BAM header to determine exactly which reference genome was used for the original alignment. It reads only the header; 'info' shows the same MD5 signature along with its other checks.",
-    "cmd_bam-merge": "Merge several coordinate-sorted BAM/CRAM files (e.g. per-lane files) aligned to the same reference into one indexed file.",
+    "cmd_bam-merge": "Merge coordinate-sorted BAM/CRAM files of one sample, or merge a sample's FASTQs across lanes, runs and mates.",
     "cmd_bam-to-ubam": "Convert an aligned BAM/CRAM or FASTQ reads into a queryname-sorted unaligned BAM (uBAM) for GATK pipelines.",
     "cmd_bam_mgmt": "BAM/CRAM management commands.",
 }

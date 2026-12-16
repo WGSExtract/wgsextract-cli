@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.builds import BUILD_CHOICES
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
 
@@ -230,41 +229,3 @@ class QcContaminationParams(Params):
         if self.svd_prefix:
             for suffix in SVD_PANEL_SUFFIXES:
                 yield "svd_prefix", Path(self.svd_prefix + suffix)
-
-
-@dataclass(frozen=True, kw_only=True)
-class FakeDataParams(Params):
-    """Generate a small fake genome for tests: reference, reads and calls
-    named ``fake*``, reproducible from ``seed``. Uses the build's installed
-    reference when there is one."""
-
-    COMMAND = "qc fake-data"
-
-    coverage: float = param(1.0, help="Coverage depth (e.g. 30.0)")
-    build: str = param(
-        "hg38",
-        help="Human genome build naming convention.",
-        choices=tuple(BUILD_CHOICES),
-    )
-    types: str = param(
-        "cram",
-        help="Comma-separated list of types to generate (vcf, cram, bam, fastq, "
-        "all). Default: cram",
-        flags=("--type",),
-        dest="type",
-    )
-    full_size: bool = param(
-        False,
-        help="Use real human chromosome lengths. The default scaled mode uses "
-        "shorter chromosomes.",
-        action="store_true",
-    )
-    legacy_bam: bool = param(
-        False,
-        help="Use the older scaled fake BAM generator. Slower and unavailable "
-        "with --full-size, but includes randomized placement and indel CIGARs.",
-        action="store_true",
-    )
-    seed: int = param(42, help="Random seed for reproducibility")
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param("the current folder")

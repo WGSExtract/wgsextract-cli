@@ -196,7 +196,7 @@ def _clinvar_config(
 
 
 def _analyze(config: Path, vcf: Path, outdir: Path) -> list[str]:
-    return ["--config", str(config), "analyze", "comprehensive", "--threads", "1",
+    return ["--config", str(config), "workflow", "run", "--threads", "1",
             "--vcf-inputs", str(vcf), "--outdir", str(outdir)]  # fmt: skip
 
 
@@ -242,7 +242,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     assert children and all(c["status"] == "ok" for c in children)
     annotate = next(c for c in children if c["command"] == "annotate chain")
     # A step done in this process names this run.
-    assert {c["run"] for c in children if c["command"] == "analyze comprehensive"} == {
+    assert {c["run"] for c in children if c["command"] == "workflow run"} == {
         parent["run"]["id"]
     }
     child = next(
@@ -463,7 +463,7 @@ def test_1182_analyze_refuses_another_persons_calls_before_any_step(
     other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     analysis = tmp_path / "analysis"
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(analysis),
     ])  # fmt: skip
     assert code == 1
@@ -481,7 +481,7 @@ def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> Non
     )
     shutil.copyfile(f"{other}.tbi", calls / "s_snp.vcf.gz.tbi")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive",
+        "--json", "workflow", "run",
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -533,7 +533,7 @@ def test_1182_bcf_index_refusal_names_the_bcftools_fix(tmp_path: Path) -> None:
     calls, other = bcf("calls", "chr1"), bcf("other", "chr1", "chrX")
     shutil.copyfile(f"{other}.csi", f"{calls}.csi")  # another BCF's index
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--vcf-inputs", str(calls),
+        "--json", "workflow", "run", "--vcf-inputs", str(calls),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 1
@@ -556,7 +556,7 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
         "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n",
     )
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", vcf,
+        "--json", "workflow", "run", "--dry-run", "--vcf-inputs", vcf,
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -571,7 +571,7 @@ def test_1182_a_damaged_index_is_refused_not_a_crash(tmp_path: Path) -> None:
     data[20:40] = b"\xff" * 20  # a partial download's garbage
     index.write_bytes(bytes(data))
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive",
+        "--json", "workflow", "run",
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -624,7 +624,7 @@ def test_1182_every_index_a_reader_may_pick_is_checked(
         index = f"{vcf}.tbi"
         Path(index).write_bytes(gzip.compress(b"not an index"))
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--vcf-inputs", str(vcf),
+        "--json", "workflow", "run", "--vcf-inputs", str(vcf),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -652,7 +652,7 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
     assert not (calls / "manifests" / "s_indel.vcf.manifest.json").exists()
     other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(calls / "s_indel.vcf.gz"),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -682,7 +682,7 @@ def test_2061_unnamed_read_group_does_not_hide_a_known_sample_mismatch(
         "chr1\t5\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\t0/1\n",
     )
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", bam,
+        "--json", "workflow", "run", "--dry-run", "--input", bam,
         "--vcf-inputs", vcf, "--sample", "Bob", "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 1, stdout
@@ -705,7 +705,7 @@ def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), str(plain)])
     run_command(["bcftools", "index", str(bcf)])
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", str(bcf),
+        "--json", "workflow", "run", "--dry-run", "--vcf-inputs", str(bcf),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -771,7 +771,7 @@ def test_1182_merged_calls_of_another_person_are_refused(
     out = _copy_merged_calls(_base_merged_calls, tmp_path)
     other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(out / "s_snp.indel.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1

@@ -156,7 +156,7 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
     monkeypatch.setattr(socket, "socket", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket, "getaddrinfo", no_network)
-    code, out = _cli("report", "--workspace", str(sample))
+    code, out = _cli("report", "make", "--workspace", str(sample))
     assert code == 0, out
     assert "Technical result, not diagnosis." in out
 
@@ -198,10 +198,10 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
 
 def test_api_report_to_another_folder_links_back(sample, tmp_path):
     outdir = tmp_path / "reports"
-    result = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))
+    result = api.report.make(api.ReportMakeParams(workspace=sample, outdir=outdir))
     assert result.details["schema"] == "wgsextract.report/1"
     html = (outdir / "HG002_personal_report.html").read_text(encoding="utf-8")
     assert 'href="../HG002/clinvar_pathogenic.vcf.gz"' in html
     # A second report does not read the first one as a source.
-    again = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))
+    again = api.report.make(api.ReportMakeParams(workspace=sample, outdir=outdir))
     assert len(pr.findings(again.details)) == len(pr.findings(result.details))

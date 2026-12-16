@@ -602,7 +602,7 @@ def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
         },
     )
     with pytest.raises(api.CommandFailed, match="samtools") as failed:
-        api.deps.check(api.DepsCheckParams())
+        api.tools.check(api.ToolsCheckParams())
     assert failed.value.exit_code == 3
 
 

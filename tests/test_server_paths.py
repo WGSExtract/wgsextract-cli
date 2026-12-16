@@ -193,20 +193,20 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ),
         # PR #442 review: with no input or outdir it saved into the server's
         # working folder.
-        ("qc/fake-data", {}, 400, "usage"),
+        ("dev/fake-data", {}, 400, "usage"),
         # #346: without a primary input or chosen outdir, refuse the working folder.
-        ("analyze/comprehensive", {}, 400, "usage"),
+        ("workflow/run", {}, 400, "usage"),
         (
-            "analyze/comprehensive",
+            "workflow/run",
             {"batch": "{work}/b.csv", "outdir": "{work}"},
             400,
             "usage",
         ),
-        ("analyze/batch-gen", {"directory": "{work}"}, 400, "usage"),
+        ("workflow/batch", {"directory": "{work}"}, 400, "usage"),
         # PR #463 review: "" became None, which the path guard skips.
-        ("analyze/batch-gen", {"directory": "{work}", "output": ""}, 400, "usage"),
+        ("workflow/batch", {"directory": "{work}", "output": ""}, 400, "usage"),
         (
-            "pet-align",
+            "reads/align",
             {"r1": "{outside}/r1.fq", "species": "dog", "outdir": "{work}"},
             403,
             "path_not_allowed",
@@ -324,8 +324,8 @@ def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
 
 
 def test_server_does_not_offer_benchmark():
-    # #478: benchmark downloads any --dataset-url, so it stays local only.
-    assert "benchmark" not in operations()
+    # #478: dev benchmark downloads any --dataset-url, so it stays local only.
+    assert "dev/benchmark" not in operations()
 
 
 @pytest.mark.parametrize("depth", [-1, float("nan")])

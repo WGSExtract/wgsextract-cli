@@ -60,7 +60,7 @@ wgsextract ref library --list
 wgsextract ref library --install hs38
 
 # Verify the environment (exits 1 if a mandatory tool is missing)
-wgsextract deps check
+wgsextract tools check
 
 # Uninstall the app if needed. Interactive runs ask whether to remove Pixi too.
 ./wgsextract-cli/uninstall.sh
@@ -85,7 +85,7 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 
 ::: card
 ### What it does
-`install_windows.bat` installs Pixi if needed, then the default and GATK environments: Python, the CLI, and native Windows tools, including samtools, bcftools, BWA, bwa-mem2, minimap2, fastp, samblaster and GKL acceleration for GATK. It finishes with `wgsextract deps check`.
+`install_windows.bat` installs Pixi if needed, then the default and GATK environments: Python, the CLI, and native Windows tools, including samtools, bcftools, BWA, bwa-mem2, minimap2, fastp, samblaster and GKL acceleration for GATK. It finishes with `wgsextract tools check`.
 :::
 :::
 :::
@@ -102,7 +102,7 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 
 # If Pixi was just installed, reopen PowerShell first.
 # Verify the tools.
-pixi run wgsextract deps check
+pixi run wgsextract tools check
 
 # Uninstall the app-local environment and config defaults.
 .\uninstall_windows.bat
@@ -330,7 +330,7 @@ Start with environment checks and tiny regions. It is much cheaper to catch miss
 
 ::: code-panel title=verification-recipes.sh subtitle="safe first commands"
 ```
-wgsextract deps check
+wgsextract tools check
 wgsextract --input /data/sample.cram info --detailed
 wgsextract --input /data/sample.cram call mt
 wgsextract --input /data/sample.cram call small --region chrM

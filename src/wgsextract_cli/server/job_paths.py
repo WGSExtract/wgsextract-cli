@@ -565,7 +565,7 @@ def require_output_folder(
 ) -> None:
     names = {f.name for f in op.fields()}
     # With no input to save beside, outputs would go to the working folder.
-    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "analyze/comprehensive":
+    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "workflow/run":
         in_working_folder = not (params.get("outdir") or default_outdir)
     else:
         in_working_folder = (

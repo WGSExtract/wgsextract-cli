@@ -482,7 +482,7 @@ import json, sys
 from wgsextract_cli.server.worker import _private_pipes, _run
 control, out = _private_pipes()
 request = json.loads(control.readline())
-if request["op"] == "qc/fake-data":
+if request["op"] == "dev/fake-data":
     control.readline()
 else:
     sys.exit(_run(request, control, out))
@@ -492,7 +492,7 @@ else:
     with _serve(tmp_path, [lab], worker_command=worker) as client:
         _, holder = client.request(
             "POST",
-            "/ops/qc/fake-data",
+            "/ops/dev/fake-data",
             {"outdir": str(lab / "hold")},
         )
         status, job = client.request(
@@ -522,7 +522,7 @@ def test_comprehensive_estimate_accepts_a_primary_lab_vcf_without_outdir(
         status, check = _default_server.client.request(
             "POST",
             "/estimate",
-            {"op": "analyze/comprehensive", "params": {"vcf_inputs": [str(source)]}},
+            {"op": "workflow/run", "params": {"vcf_inputs": [str(source)]}},
         )
         assert (
             status == 200 and Path(check["params"]["outdir"]) == case_dir / "WGSEv6"
@@ -600,7 +600,7 @@ import json, sys
 from wgsextract_cli.server.worker import _private_pipes, _run
 control, out = _private_pipes()
 request = json.loads(control.readline())
-if request["op"] == "qc/fake-data":
+if request["op"] == "dev/fake-data":
     control.readline()
 else:
     sys.exit(_run(request, control, out))
@@ -617,7 +617,7 @@ else:
         _serve(tmp_path, [lab], worker_command=worker) as client,
     ):
         _, holder = client.request(
-            "POST", "/ops/qc/fake-data", {"outdir": str(lab / "hold")}
+            "POST", "/ops/dev/fake-data", {"outdir": str(lab / "hold")}
         )
         status, job = client.request(
             "POST", "/ops/bam/unalign", admit_params, headers=queued_headers

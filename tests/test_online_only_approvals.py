@@ -2111,8 +2111,8 @@ def test_2629_gene_operation_discloses_gene_maps_when_input_is_online_only(
 def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2629 Class B: info/gene discloses online-only transcripts_<build>.bed.gz
-    and .tbi at /v1/estimate and /v1/ops/info/gene, refuses in the worker without
+    """#2629 Class B: lookup/gene discloses online-only transcripts_<build>.bed.gz
+    and .tbi at /v1/estimate and /v1/ops/lookup/gene, refuses in the worker without
     approval (including before invoking tabix), and succeeds once approved."""
     reflib = tmp_path / "reflib"
     bed, tbi = _write_brca1_transcripts(reflib, "hg38")
@@ -2155,11 +2155,11 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
     ):
         with record_consent_access() as admission_access:
             est_status, est = client.request(
-                "POST", "/estimate", {"op": "info/gene", "params": params}
+                "POST", "/estimate", {"op": "lookup/gene", "params": params}
             )
-            op_status, refusal = client.request("POST", "/ops/info/gene", params)
+            op_status, refusal = client.request("POST", "/ops/lookup/gene", params)
         admission_access.assert_disclosed(
-            urls=[client.url + "/estimate", client.url + "/ops/info/gene"]
+            urls=[client.url + "/estimate", client.url + "/ops/lookup/gene"]
         )
         assert est_status == 200, est
         online_paths = {
@@ -2178,7 +2178,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/lookup/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 
@@ -2195,7 +2195,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 ) -> None:
     """#2629 Class B: when only transcripts_<build>.bed.gz.tbi is online-only,
     admission discloses the .tbi, read_transcripts refuses before calling tabix,
-    and approving the .tbi lets info/gene succeed."""
+    and approving the .tbi lets lookup/gene succeed."""
     reflib = tmp_path / "reflib"
     bed, tbi = _write_brca1_transcripts(reflib, "hg38")
     _use_library(tmp_path, monkeypatch, reflib)
@@ -2221,14 +2221,14 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
-        op_status, refusal = client.request("POST", "/ops/info/gene", params)
+        op_status, refusal = client.request("POST", "/ops/lookup/gene", params)
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
         assert refusal["online_only"]["files"] == ["transcripts_hg38.bed.gz.tbi"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/lookup/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 
@@ -2243,7 +2243,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2629 Class B: when info/gene's BAM input is online-only, admission does
+    """#2629 Class B: when lookup/gene's BAM input is online-only, admission does
     not open the BAM header and discloses candidate build transcripts."""
     reflib = tmp_path / "reflib"
     bed38, tbi38 = _write_brca1_transcripts(reflib, "hg38")
@@ -2259,10 +2259,10 @@ def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
     ):
         status, refusal = client.request(
             "POST",
-            "/ops/info/gene",
+            "/ops/lookup/gene",
             {"gene": "BRCA1", "input": str(bam), "outdir": str(tmp_path / "out")},
         )
-    admission_access.assert_disclosed(urls=[client.url + "/ops/info/gene"])
+    admission_access.assert_disclosed(urls=[client.url + "/ops/lookup/gene"])
     assert status == 409 and refusal["error"]["code"] == "file_online_only"
     assert set(refusal["online_only"]["files"]) >= {
         "sample.bam",

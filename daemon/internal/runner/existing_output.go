@@ -23,8 +23,8 @@ const (
 
 var (
 	excludedTopCommands = map[string]struct{}{
-		"help": {}, "config": {}, "deps": {}, "report-issue": {}, "sample": {},
-		"serve": {}, "ref": {}, "example-genome": {}, "benchmark": {},
+		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "sample": {},
+		"serve": {}, "ref": {}, "example-genome": {}, "dev": {},
 	}
 	excludedFullCommands = map[string]struct{}{
 		"reads index": {}, "reads unindex": {}, "reads unsort": {}, "sign verify": {},
@@ -40,7 +40,7 @@ var (
 		"qc multiqc": {}, "annotate vep": {},
 	}
 	commandsSupportingRestart = map[string]struct{}{
-		"reads realign": {}, "analyze comprehensive": {}, "annotate chain": {},
+		"reads realign": {}, "workflow run": {}, "annotate chain": {},
 	}
 	ignoredOptionFlags = map[string]struct{}{
 		"config": {}, "result_file": {}, "card": {}, "no_card": {}, "json": {},
@@ -73,7 +73,7 @@ var (
 		"input": {}, "vcf_input": {}, "proband": {}, "fastq_r1": {}, "fastq_r2": {},
 	}
 	aggregatingCommands = map[string]struct{}{
-		"report": {}, "qc multiqc": {},
+		"report make": {}, "qc multiqc": {},
 	}
 	differentiatingServerParams = []string{
 		"detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region",

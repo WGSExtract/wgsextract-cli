@@ -90,10 +90,13 @@ case "${1:-}" in
             test -f "${2:-}" || { printf 'missing manifest: %s\n' "${2:-}" >&2; exit 3; }
             shift 2
         fi
+        if [ "${1:-}" = "deps-check" ]; then
+            exit 0
+        fi
         if [ "${1:-}" = "wgsextract" ]; then
             shift
             case "${1:-}" in
-                ""|--help|help|deps)
+                ""|--help|help|tools)
                     exit 0
                     ;;
             esac

@@ -1,4 +1,4 @@
-"""`deps ready` for the caller families (#1183, offline readiness): Clair3's
+"""`tools ready` for the caller families (#1183, offline readiness): Clair3's
 and DeepVariant's backends, images, GPUs and model weights, with Docker,
 nvidia-smi and the callers' releases faked at their boundaries. Readiness
 inspects local images and never pulls one."""
@@ -567,7 +567,7 @@ def test_1183_a_remote_clair3_input_is_not_probed_and_leaks_no_credentials(
             [
                 "--json",
                 "--debug",
-                "deps",
+                "tools",
                 "ready",
                 "--",
                 "call",

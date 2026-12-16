@@ -31,7 +31,7 @@ parser still treats external/compact documents as unvalidated input.
   sample chosen from a multi-sample VCF). `vcf trio` always writes
   `manifests/trio.manifest.json`, whichever modes ran.
   Report-only commands (`info`, `info chip`, `ref status`, `ref library --list`,
-  `report-delta`, and `ref recheck` without `--save-answers`) and deletions (`ref library --delete`, `vep delete`, `--delete` options)
+  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref library --delete`, `vep delete`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
   (`manifests/<input>_chromosomes.parquet.manifest.json`).
   A failed run that registered outputs still writes its manifest, with
@@ -207,7 +207,7 @@ size goes unnoticed. Use `wgsextract sign` for full-file digests.
 
 The pilot of [#1182](https://github.com/WGSExtract/wgsextract-cli/issues/1182)
 links the manifests of a BAM/VCF workflow, such as `call small` followed by
-`analyze comprehensive --vcf-inputs`, without a separate lineage file.
+`workflow run --vcf-inputs`, without a separate lineage file.
 
 - **`run`.** Every document has a run record. `id` is a random 32-character
   identifier of this run. `root` is the first run of its workflow (this
@@ -261,11 +261,11 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 
   | Code | Raised by | Problem |
   | --- | --- | --- |
-  | `assembly_mismatch` | BAM/CRAM variant callers (`call small`, `call small --variants indel`, `call all`, ...), `analyze comprehensive` | The input is on another genome build than the reference or the other inputs. |
+  | `assembly_mismatch` | BAM/CRAM variant callers (`call small`, `call small --variants indel`, `call all`, ...), `workflow run` | The input is on another genome build than the reference or the other inputs. |
   | `reference_mismatch` | the same | Same build, but the contig names, lengths or MD5s differ from the reference. |
   | `index_stale`, `index_mismatch` | the same | The BAM/CRAM index is `stale` or `mismatched`. A `mismatched` VCF index is refused too. A missing or older VCF index is rebuilt, as before. |
   | `index_missing` | BAM/CRAM variant callers with `--region` | The region is read through the index. Calling the whole file still streams an unindexed BAM. |
-  | `sample_mismatch` | `analyze comprehensive --input BAM --vcf-inputs VCF` | A VCF that wgsextract called from a BAM or CRAM, or filtered or annotated from such calls (`recorded`, with a `called_from`), names none of the reads' samples. For any other VCF, whose sample may only be named differently (an `external` VCF, or one filtered or annotated from it), this is a warning with the same code, and the run continues. Recorded producers are read only from manifests a server job may read. |
+  | `sample_mismatch` | `workflow run --input BAM --vcf-inputs VCF` | A VCF that wgsextract called from a BAM or CRAM, or filtered or annotated from such calls (`recorded`, with a `called_from`), names none of the reads' samples. For any other VCF, whose sample may only be named differently (an `external` VCF, or one filtered or annotated from it), this is a warning with the same code, and the run continues. Recorded producers are read only from manifests a server job may read. |
 
   Nothing in this pilot reaches the network or installs anything. Other
   commands record artifacts but don't check them yet.
@@ -315,8 +315,8 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `no_indel_scores` | `annotate cadd` | The CADD indel file is missing, so indels are not scored. |
 | `contigs_skipped` | `consensus apply` | VCF contigs absent from the reference were left out (`count`). |
 | `mt_reference_unconfirmed` | `lineage mt` | Nothing confirms the chrM is the rCRS whose positions Haplogrep classifies: no rCRS header MD5, a reference chrM that isn't a recognisable rCRS, or VCF REF alleles that CHM13's rotated chrM fits too. CHM13's own chrM is mapped onto the rCRS instead (`details.mt_reference`). |
-| `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
-| `y_haplogroup_failed` | `analyze comprehensive` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
+| `mt_haplogroup_skipped` | `workflow run` | `lineage mt` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
+| `y_haplogroup_failed` | `workflow run` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `annotate chain`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
 | `stale_gtex_sidecar` | `annotate chain` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
 | `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `reads merge` | Read groups differ in a way that loses or merges information. |
@@ -337,7 +337,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `step_failed` | `benchmark` | A benchmark step failed (`step`, `log`). |
 | `cache_path_too_long` | `microarray` on Windows | The reference library path (`path`, `length`) is too deep for its derived caches to fit the 260-character `MAX_PATH`, so the run is uncached; keep the library path at most `limit` characters. |
 | `unsigned` | `sign verify` | The checksum manifest has no signature; only hashes were checked. |
-| `sample_mismatch` | `analyze comprehensive` | A VCF without a `called_from` names none of the reads' samples (`path`); see [Run lineage and artifacts](#run-lineage-and-artifacts-pilot). |
+| `sample_mismatch` | `workflow run` | A VCF without a `called_from` names none of the reads' samples (`path`); see [Run lineage and artifacts](#run-lineage-and-artifacts-pilot). |
 | `ystr_unverified_convention` | `lineage y-str` | Markers use a repeat-count convention the panel has not verified. |
 | `known_markers_partial` | `lineage y-private` on T2T | Only the YFull YTree positions are known markers there (the YBrowse snapshot is GRCh38-only), so SNPs YBrowse names but YFull's tree doesn't place can be candidates (`build`). |
 | `y_private_excess` | `lineage y-private` | More candidate private Y SNVs (`count`) than expected (`threshold`): suspect contamination, a mismatched reference, poor data or a marker set that misses the lineage. |
@@ -370,7 +370,7 @@ How refusals are classified:
   contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
-  --coverage` or `--target-count`, `qc fake-data --legacy-bam --full-size`,
+  --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
   `example-genome download --method aspera` without a key, a resource file
   option of a `vcf` annotator (`--clinvar-file`, `--gnomad-file`,
   `--cadd-indel-file`, `--gnomad-sv-file` and the rest, or its config.toml setting)
@@ -383,8 +383,8 @@ How refusals are classified:
   `call sv` on Windows), or an input that needs one (Ultima reads needing
   GATK, or `call small --caller deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
-- **A required tool is missing → 3.** This includes `deps check` when a
-  mandatory tool is missing, `deps check --tool NAME` when `NAME` is not
+- **A required tool is missing → 3.** This includes `tools check` when a
+  mandatory tool is missing, `tools check --tool NAME` when `NAME` is not
   found, and a missing container setup (Docker or its daemon, an image, or for
   `--gpu` the NVIDIA driver or container runtime, or `curl`/`ascp` for
   `example-genome download`). Missing optional tools are reported but keep exit 0.
@@ -424,7 +424,7 @@ These commands record full manifests: `info` (including `--detailed`),
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
 `microarray`, every `bam`, `qc`, `ref`, `vep` and `health` subcommand,
-`analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
+`analyze`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
 
 `reads align` and `reads realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2

@@ -226,7 +226,7 @@ def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
     target = registration / ("ci_move_relocated" + ".py")
     # Keep the real registry intact: removing a registered handler without
     # updating its lazy target correctly falls back for a different reason.
-    shutil.copyfile(registration / ("pet" + ".py"), probe)
+    shutil.copyfile(registration / ("fastq" + ".py"), probe)
     git(root, "add", "--", str(probe))
     git(
         root,

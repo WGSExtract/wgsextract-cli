@@ -54,7 +54,7 @@ def _run_core_benchmark_setup_steps(
                 name="Generate deterministic BAM foundation",
                 slug="00-generate-bam",
                 command_args=[
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     str(dataset_dir),

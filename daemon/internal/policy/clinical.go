@@ -50,13 +50,13 @@ var (
 // healthOpTaskMap maps canonical API operation names to their GUI task ID so
 // IsHealthGatedOp stays aligned with clinical.health_gate.gated_tasks.
 var healthOpTaskMap = map[string]string{
-	"report":                 "personal-report",
-	"report-delta":           "report-changes",
+	"report/make":            "personal-report",
+	"report/diff":            "report-changes",
 	"health/pgx":             "medicines",
 	"annotate/pharmgkb":      "medicines",
 	"health/pgs":             "pgs",
-	"info/gene":              "gene",
-	"lookup":                 "gene",
+	"lookup/gene":            "gene",
+	"lookup/variant":         "gene",
 	"annotate/clinvar":       "annotate",
 	"annotate/vep":           "annotate",
 	"annotate/gnomad":        "annotate",

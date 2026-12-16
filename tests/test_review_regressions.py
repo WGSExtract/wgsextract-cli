@@ -59,7 +59,7 @@ def test_tabix_annotation_rebuilds_an_index_older_than_its_resource(tmp_path):
 
 @pytest.mark.parametrize("build", ["hg19", "grch37", "hs38dh", "grch38", "chm13v2.0"])
 def test_lowercase_build_names_are_accepted(build):
-    args, _ = parse_wgsextract("qc", "fake-data", "--build", build)
+    args, _ = parse_wgsextract("dev", "fake-data", "--build", build)
     assert args.build == build
 
 

@@ -519,7 +519,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     },
     {
       id: "user-query-with-surface",
-      op: "lookup",
+      op: "lookup/variant",
       kind: "query",
       status: "succeeded",
       created,
@@ -527,8 +527,8 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     },
     { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
     { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
-    { id: "probe-deps-list", op: "deps/list", status: "running", created },
-    { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+    { id: "probe-deps-list", op: "tools/list", status: "running", created },
+    { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {
       id: "probe-automatic",
       op: "mygenomes/scan",
@@ -537,7 +537,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
       created,
       origin: { surface: "automatic" },
     },
-    { id: "probe-unattached-query", op: "report-delta", kind: "query", status: "succeeded", created },
+    { id: "probe-unattached-query", op: "report/diff", kind: "query", status: "succeeded", created },
   ];
   assert.deepEqual(
     userJobs(all).map((j) => j.id),
@@ -556,11 +556,11 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
   assert.equal(isBackgroundProbe(surfaceQuery), false);
   assert.equal(isBackgroundProbe(probeRef), true);
 
-  // Explicit user origin (e.g. Tools-initiated deps/check) wins over the operation-name fallback,
+  // Explicit user origin (e.g. Tools-initiated tools/check) wins over the operation-name fallback,
   // while automatic origin or missing origin stays classified as background.
   const userDepsCheck: Job = {
     id: "user-deps-check",
-    op: "deps/check",
+    op: "tools/check",
     kind: "query",
     status: "running",
     created,
@@ -568,7 +568,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
   };
   const autoDepsCheck: Job = {
     id: "auto-deps-check",
-    op: "deps/check",
+    op: "tools/check",
     kind: "query",
     status: "running",
     created,

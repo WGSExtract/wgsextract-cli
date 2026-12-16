@@ -454,7 +454,7 @@ def test_1325_analyze_reports_the_clinvar_ref_warning_once(tmp_path):
     )
     manifest = tmp_path / "analyze-result.json"
     args = [
-        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs", sample,
+        "--config", str(config), "workflow", "run", "--vcf-inputs", sample,
         "--ref", str(ref), "--outdir", str(tmp_path / "out"), "--threads", "1",
         "--result-file", str(manifest),
     ]  # fmt: skip

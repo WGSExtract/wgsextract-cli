@@ -142,6 +142,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   Female: "next.data.choice.female",
   F: "next.data.choice.female",
   U: "next.data.choice.unknown",
+  human: "next.data.choice.human",
   dog: "next.data.choice.dog",
   cat: "next.data.choice.cat",
   keep: "next.data.choice.keep",

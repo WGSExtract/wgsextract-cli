@@ -92,7 +92,7 @@ _REFUSALS = [
         "--gpu is not supported",
         _BOTH,
     ),
-    (["deps", "check", "--tool", "gatk"], 1, "GATK is not supported", _BOTH),
+    (["tools", "check", "--tool", "gatk"], 1, "GATK is not supported", _BOTH),
     (["reads", "align", "--platform", "ultima", *_ALIGN], 1, "GATK is not", _BOTH),
     # The commands look for these inputs first; the CLI refuses before that.
     (["reads", "align", "--gpu", *_ALIGN], 2, "Parabricks --gpu is not", ("cli",)),

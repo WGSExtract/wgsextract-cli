@@ -145,18 +145,18 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 				t.Fatalf("invalid mcp discovery file %q: %v", string(discRaw), err)
 			}
 
-			// 1. Real worker.py query via native HTTP POST /v1/ops/deps/list?wait=30 -> MUST reach succeeded!
-			httpReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/ops/deps/list?wait=30", strings.NewReader(`{}`))
+			// 1. Real worker.py query via native HTTP POST /v1/ops/tools/list?wait=30 -> MUST reach succeeded!
+			httpReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/ops/tools/list?wait=30", strings.NewReader(`{}`))
 			httpReq.Header.Set("Content-Type", "application/json")
 			httpReq.Header.Set(auth.APITokenHeader, token)
 			httpResp, err := client.Do(httpReq)
 			if err != nil {
-				t.Fatalf("POST /v1/ops/deps/list: %v", err)
+				t.Fatalf("POST /v1/ops/tools/list: %v", err)
 			}
 			httpBody, _ := io.ReadAll(httpResp.Body)
 			httpResp.Body.Close()
 			if httpResp.StatusCode != http.StatusOK {
-				t.Fatalf("POST /v1/ops/deps/list status=%d body=%s", httpResp.StatusCode, string(httpBody))
+				t.Fatalf("POST /v1/ops/tools/list status=%d body=%s", httpResp.StatusCode, string(httpBody))
 			}
 			var httpJob struct {
 				ID     string         `json:"id"`
@@ -170,7 +170,7 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 				t.Fatalf("expected real worker.py HTTP job to reach succeeded/ok, got status=%q body=%s", httpJob.Status, string(httpBody))
 			}
 
-			// 2. Real worker.py query via /mcp tools/call (deps_list) with progressToken -> MUST stream progress and reach succeeded!
+			// 2. Real worker.py query via /mcp tools/call (tools_list) with progressToken -> MUST stream progress and reach succeeded!
 			doMCP := func(sid, accept, payload string) (*http.Response, string) {
 				req, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(payload))
 				req.Header.Set("Content-Type", "application/json")
@@ -199,11 +199,11 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 				t.Fatalf("SECURITY REGRESSION: MCP list_jobs exposed desktop HTTP job %s: %s", httpJob.ID, listBody)
 			}
 
-			// Run real deps_list query over MCP with progressToken.
+			// Run real tools_list query over MCP with progressToken.
 			qResp, qBody := doMCP(sid, "application/json, text/event-stream",
-				`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"deps_list","arguments":{},"_meta":{"progressToken":"e2e-tok"}}}`)
+				`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tools_list","arguments":{},"_meta":{"progressToken":"e2e-tok"}}}`)
 			if qResp.StatusCode != http.StatusOK {
-				t.Fatalf("MCP deps_list status=%d body=%s", qResp.StatusCode, qBody)
+				t.Fatalf("MCP tools_list status=%d body=%s", qResp.StatusCode, qBody)
 			}
 			if !strings.HasPrefix(qResp.Header.Get("Content-Type"), "text/event-stream") {
 				t.Fatalf("expected text/event-stream for MCP progressToken query, got %q (body=%s)", qResp.Header.Get("Content-Type"), qBody)

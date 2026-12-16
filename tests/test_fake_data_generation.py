@@ -1,4 +1,4 @@
-"""`qc fake-data` output checked with samtools/bcftools: the e2e suites and the
+"""`dev fake-data` output checked with samtools/bcftools: the e2e suites and the
 benchmark build on these files, so they must be valid, consistent and
 reproducible."""
 
@@ -484,11 +484,11 @@ def test_cram_only_removes_intermediate_bam_and_uses_hg37_names(tmp_path, monkey
 
 @needs_htslib
 def test_cli_writes_reference_to_requested_missing_ref_path(tmp_path):
-    """The benchmark runs `qc fake-data --ref <dataset>/benchmark_ref.fa` and
+    """The benchmark runs `dev fake-data --ref <dataset>/benchmark_ref.fa` and
     expects that file to be created there."""
     ref = tmp_path / "benchmark_ref.fa"
     fast_run_wgsextract(
-        "qc",
+        "dev",
         "fake-data",
         "--outdir",
         str(tmp_path),

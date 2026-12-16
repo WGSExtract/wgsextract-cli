@@ -1,4 +1,4 @@
-"""``wgsextract report``: a sample's results as one local report.
+"""``wgsextract report make``: a sample's results as one local report.
 
 Sections follow which runs exist (missing ones say how to run them), findings
 keep their confidence labels and always carry evidence and the "technical
@@ -629,7 +629,7 @@ def _phased_mutyh_report(
             for entry in document["details"]["confidence"]:
                 entry["findings_truncated"] = True
         manifest.write_text(json.dumps(document), encoding="utf-8")
-    code, log = _cli("report", "--input", vcf, "--results", str(results),
+    code, log = _cli("report", "make", "--input", vcf, "--results", str(results),
                      "--outdir", str(out))  # fmt: skip
     assert code == 0, log
     (document,) = out.glob("*_personal_report.json")
@@ -695,7 +695,7 @@ def _hostile(value: Any) -> Any:
 
 def test_report_needs_a_sample():
     with pytest.raises(api.UsageError):
-        api.ReportParams()
+        api.ReportMakeParams()
 
 
 def _two_people(folder: Path) -> Path:

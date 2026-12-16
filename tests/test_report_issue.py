@@ -121,7 +121,7 @@ def test_2009_report_redacts_the_last_failed_scheduled_job(
     )
     query = str(uuid4())
     (jobs / f"{query}.json").write_text(
-        json.dumps({**receipt, "id": query, "kind": "query", "op": "deps/list"}),
+        json.dumps({**receipt, "id": query, "kind": "query", "op": "tools/list"}),
         encoding="utf-8",
     )
     last_run_path(failed=True).write_text(
@@ -168,12 +168,12 @@ def test_last_failed_reports_the_failure_after_a_later_success(
     capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     _fail_info(capfd, tmp_path)
-    assert _cli(capfd, "deps", "check", "--tool", "tar")[0] == 0
+    assert _cli(capfd, "tools", "check", "--tool", "tar")[0] == 0
 
     report = api.support.build_issue_report(api.ReportIssueParams())
     failed = api.support.build_issue_report(api.ReportIssueParams(last_failed=True))
 
-    assert report.title == "Problem with 'deps check'"
+    assert report.title == "Problem with 'tools check'"
     assert any("--last-failed" in note for note in report.notes)
     assert failed.source == "last failed run"
     assert "Invalid alignment input" in failed.diagnostics
@@ -437,8 +437,8 @@ def test_batch_sample_names_stay_out_of_the_report(
     )
     code, _, err = _cli(
         capfd,
-        "analyze",
-        "comprehensive",
+        "workflow",
+        "run",
         "--batch",
         str(batch),
         "--outdir",
@@ -448,7 +448,7 @@ def test_batch_sample_names_stay_out_of_the_report(
 
     report = api.support.build_issue_report(api.ReportIssueParams())
 
-    assert report.title.startswith("analyze comprehensive failed (exit code")
+    assert report.title.startswith("workflow run failed (exit code")
     assert "Batch analysis failed for sample(s): <sample>" in report.diagnostics
     for leak in ("Robin_Roe", "Robin", "Kim Lee"):
         assert leak not in _report_text(report), leak
