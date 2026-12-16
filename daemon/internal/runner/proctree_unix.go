@@ -71,10 +71,6 @@ func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, err
 	return nil, nil
 }
 
-// AttachProcessTree returns nil on Unix; process-group ownership is configured
-// before start via ConfigureProcessGroup / StartProcessInTree.
-func AttachProcessTree(_ int) *ProcessTreeHandle { return nil }
-
 // Terminate is a no-op on Unix.
 func (h *ProcessTreeHandle) Terminate(_ context.Context) error { return nil }
 
@@ -88,6 +84,16 @@ func ProbeDirectChildLiveness(pid int) ChildLiveness {
 		return ChildLivenessExited
 	}
 	return probeDirectChildLiveness(pid)
+}
+
+// WaitDirectChildWithoutReap blocks until direct child pid exits WITHOUT reaping
+// it (using waitid(P_PID, pid, WEXITED|WNOWAIT) on Linux/Darwin), keeping pid
+// pinned as a zombie against OS PID recycling until cmd.Wait() reaps it.
+func WaitDirectChildWithoutReap(pid int) error {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return nil
+	}
+	return waitDirectChildWithoutReap(pid)
 }
 
 // IsDirectChildRunning reports whether pid is confirmed running (neither exited

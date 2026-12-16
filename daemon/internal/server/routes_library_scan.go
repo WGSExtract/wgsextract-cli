@@ -1008,12 +1008,13 @@ func runDeepScanSubprocessWithRuntime(
 			if parentCtx.Err() != nil {
 				return nil, finalProgress, true, nil
 			}
-			if writeFailed && !gotTerminal {
+			if writeFailed {
+				if errPayload != nil {
+					return nil, finalProgress, false, errPayload
+				}
 				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
 			}
-			if scanErr != nil || !gotTerminal {
-				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
-			}
+			return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
 		}
 	}
 	return finalPlan, finalProgress, wasCancelled, errPayload

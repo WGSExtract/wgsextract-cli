@@ -350,14 +350,19 @@ time.sleep(30)
 
 func TestDeepScanSubprocessStdinWriteErrorCancelsHelperHoldingStdout(t *testing.T) {
 	pyExec, _ := isolatedPythonExecutable(t)
-	infoPath := filepath.Join(t.TempDir(), "stdin-close-tree.json")
-	t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+	oversizedReq := jobs.LibraryScanRequest{
+		Path: strings.Repeat("b", 256*1024),
+	}
 
-	// Helper closes stdin (fd 0) immediately while keeping stdout open and
-	// spawning a grandchild holding stdout open for 30s. Because the scan request
-	// exceeds the OS pipe buffer, stdin.Write gets EPIPE and MUST cancel the
-	// subprocess immediately instead of hanging on scanner.Scan().
-	planHelperScript := `import json, os, subprocess, sys, time
+	t.Run("held_stdout", func(t *testing.T) {
+		infoPath := filepath.Join(t.TempDir(), "stdin-close-tree.json")
+		t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+		// Helper closes stdin (fd 0) immediately while keeping stdout open and
+		// spawning a grandchild holding stdout open for 30s. Because the scan request
+		// exceeds the OS pipe buffer, stdin.Write gets EPIPE and MUST cancel the
+		// subprocess immediately instead of hanging on scanner.Scan().
+		planHelperScript := `import json, os, subprocess, sys, time
 gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL)
 info = {
     "child_pid": os.getpid(),
@@ -371,45 +376,73 @@ os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
 os.close(0)
 time.sleep(30)
 `
-	modRoot := setupMockScanModules(t, "", planHelperScript)
-	t.Setenv("PYTHONPATH", modRoot)
+		modRoot := setupMockScanModules(t, "", planHelperScript)
+		t.Setenv("PYTHONPATH", modRoot)
 
-	oversizedReq := jobs.LibraryScanRequest{
-		Path: strings.Repeat("b", 256*1024),
-	}
+		type scanRes struct {
+			plan      map[string]any
+			cancelled bool
+			err       map[string]string
+		}
+		doneCh := make(chan scanRes, 1)
+		go func() {
+			plan, _, cancelled, errPayload := runDeepScanSubprocess(
+				context.Background(), pyExec, oversizedReq, make(chan struct{}), nil,
+			)
+			doneCh <- scanRes{plan: plan, cancelled: cancelled, err: errPayload}
+		}()
 
-	type scanRes struct {
-		cancelled bool
-		err       map[string]string
-	}
-	doneCh := make(chan scanRes, 1)
-	go func() {
-		_, _, cancelled, errPayload := runDeepScanSubprocess(
+		info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+
+		select {
+		case res := <-doneCh:
+			if res.cancelled || res.plan != nil {
+				t.Fatalf("expected error (cancelled=false, plan=nil) on stdin write failure, got cancelled=%v plan=%v", res.cancelled, res.plan)
+			}
+			if res.err == nil || res.err["code"] != "internal" {
+				t.Fatalf("expected internal error payload on stdin write failure, got %+v", res.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("runDeepScanSubprocess hung after helper closed stdin while holding stdout open")
+		}
+
+		if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+			t.Fatalf("child pid %d still alive after stdin write failure cancellation", info.ChildPID)
+		}
+		if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+			t.Fatalf("grandchild pid %d still alive after stdin write failure cancellation", info.GrandchildPID)
+		}
+	})
+
+	t.Run("done_without_reading_full_request", func(t *testing.T) {
+		// Helper closes stdin without reading the >256 KiB request, emits a
+		// terminal "done" event with a plan, and exits 0. runDeepScanSubprocess
+		// MUST reject the plan because stdinWriteErr != nil.
+		planHelperScript := `import json, os, sys
+os.close(0)
+sys.stdout.write(json.dumps({
+    "event": "done",
+    "plan": {"schema": "wgsextract.mygenomes-plan/1", "entries": [], "singlets": []},
+    "progress": {"folders": 1, "entries": 0, "files": 0},
+}) + "\n")
+sys.stdout.flush()
+`
+		modRoot := setupMockScanModules(t, "", planHelperScript)
+		t.Setenv("PYTHONPATH", modRoot)
+
+		plan, _, cancelled, errPayload := runDeepScanSubprocess(
 			context.Background(), pyExec, oversizedReq, make(chan struct{}), nil,
 		)
-		doneCh <- scanRes{cancelled: cancelled, err: errPayload}
-	}()
-
-	info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
-
-	select {
-	case res := <-doneCh:
-		if res.cancelled {
-			t.Fatalf("expected error (cancelled=false) on stdin write failure, got cancelled=true")
+		if cancelled {
+			t.Fatalf("expected error (cancelled=false) when stdin write failed before done, got cancelled=true")
 		}
-		if res.err == nil || res.err["code"] != "internal" {
-			t.Fatalf("expected internal error payload on stdin write failure, got %+v", res.err)
+		if plan != nil {
+			t.Fatalf("expected plan rejected when stdin write failed before done, got plan=%+v", plan)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("runDeepScanSubprocess hung after helper closed stdin while holding stdout open")
-	}
-
-	if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
-		t.Fatalf("child pid %d still alive after stdin write failure cancellation", info.ChildPID)
-	}
-	if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
-		t.Fatalf("grandchild pid %d still alive after stdin write failure cancellation", info.GrandchildPID)
-	}
+		if errPayload == nil || errPayload["code"] != "internal" {
+			t.Fatalf("expected internal error payload when stdin write failed before done, got %+v", errPayload)
+		}
+	})
 }
 
 func TestProbePythonImportsTimedOutSigtermExitZeroNotCachedPositive(t *testing.T) {

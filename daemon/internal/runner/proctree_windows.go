@@ -102,15 +102,18 @@ type ProcessTreeHandle struct {
 	closed bool
 }
 
-func createKillOnCloseJobObject() syscall.Handle {
-	r1, _, _ := procCreateJobObjectW.Call(0, 0)
+func createKillOnCloseJobObject() (syscall.Handle, error) {
+	r1, _, e1 := procCreateJobObjectW.Call(0, 0)
 	if r1 == 0 {
-		return 0
+		if e1 != nil && e1 != syscall.Errno(0) {
+			return 0, fmt.Errorf("CreateJobObjectW failed: %w", e1)
+		}
+		return 0, errors.New("CreateJobObjectW failed")
 	}
 	job := syscall.Handle(r1)
 	var info winJobObjectExtendedLimitInfo
 	info.BasicLimitInformation.LimitFlags = winJobObjectLimitKillOnJobClose
-	okSet, _, _ := procSetInformationJobObject.Call(
+	okSet, _, e2 := procSetInformationJobObject.Call(
 		uintptr(job),
 		uintptr(winJobObjectExtendedLimitInfoClass),
 		uintptr(unsafe.Pointer(&info)),
@@ -118,22 +121,34 @@ func createKillOnCloseJobObject() syscall.Handle {
 	)
 	if okSet == 0 {
 		_ = syscall.CloseHandle(job)
-		return 0
+		if e2 != nil && e2 != syscall.Errno(0) {
+			return 0, fmt.Errorf("SetInformationJobObject(KILL_ON_JOB_CLOSE) failed: %w", e2)
+		}
+		return 0, errors.New("SetInformationJobObject(KILL_ON_JOB_CLOSE) failed")
 	}
-	return job
+	return job, nil
 }
 
-func assignPIDToJobObject(job syscall.Handle, pid int) bool {
-	if job == 0 || pid <= 1 || pid > math.MaxInt32 {
-		return false
+func assignPIDToJobObject(job syscall.Handle, pid int) error {
+	if job == 0 {
+		return errors.New("cannot assign process to nil Job Object")
+	}
+	if pid <= 1 || pid > math.MaxInt32 {
+		return fmt.Errorf("refusing to assign invalid pid %d to Job Object: %w", pid, syscall.EINVAL)
 	}
 	procHandle, err := syscall.OpenProcess(winProcessSetQuota|winProcessTerminate, false, uint32(pid))
 	if err != nil {
-		return false
+		return fmt.Errorf("OpenProcess(%d) for Job Object assignment failed: %w", pid, err)
 	}
-	okAssign, _, _ := procAssignProcessToJobObj.Call(uintptr(job), uintptr(procHandle))
+	okAssign, _, e1 := procAssignProcessToJobObj.Call(uintptr(job), uintptr(procHandle))
 	_ = syscall.CloseHandle(procHandle)
-	return okAssign != 0
+	if okAssign == 0 {
+		if e1 != nil && e1 != syscall.Errno(0) {
+			return fmt.Errorf("AssignProcessToJobObject(%d) failed: %w", pid, e1)
+		}
+		return fmt.Errorf("AssignProcessToJobObject(%d) failed", pid)
+	}
+	return nil
 }
 
 func resumeProcessPrimaryThreads(pid uint32) error {
@@ -166,7 +181,9 @@ func resumeProcessPrimaryThreads(pid uint32) error {
 				th := syscall.Handle(thRaw)
 				prev, _, re := procResumeThread.Call(uintptr(th))
 				_ = syscall.CloseHandle(th)
-				if prev == ^uintptr(0) {
+				// ResumeThread returns DWORD ((DWORD)-1 == 0xFFFFFFFF on failure).
+				// Compare as uint32 so 64-bit Windows never misses 0x00000000FFFFFFFF.
+				if uint32(prev) == ^uint32(0) {
 					if re != nil && re != syscall.Errno(0) {
 						lastErr = fmt.Errorf("ResumeThread(%d) failed: %w", te.ThreadID, re)
 					} else {
@@ -194,40 +211,30 @@ func resumeProcessPrimaryThreads(pid uint32) error {
 	return fmt.Errorf("no suspended thread found for pid %d", pid)
 }
 
-// StartProcessInTree starts cmd suspended (CREATE_SUSPENDED), assigns it to a
-// KILL_ON_JOB_CLOSE Windows Job Object before any instruction runs (zero race
-// window before assignment), and then resumes the primary thread.
+// StartProcessInTree fails closed if Windows Job Object ownership cannot be
+// established: it creates a KILL_ON_JOB_CLOSE Job Object before cmd.Start(),
+// starts cmd suspended (CREATE_SUSPENDED), assigns it to the Job Object before
+// any instruction runs, and only then resumes the primary thread. On any failure
+// after cmd.Start(), the still-suspended child is killed and reaped without
+// calling ResumeThread.
 func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, error) {
-	job := createKillOnCloseJobObject()
-	configureProcessGroup(cmd, showWindow)
-	if job != 0 {
-		cmd.SysProcAttr.CreationFlags |= winCreateSuspended
-	}
-	if err := cmd.Start(); err != nil {
-		if job != 0 {
-			_ = syscall.CloseHandle(job)
-		}
+	job, err := createKillOnCloseJobObject()
+	if err != nil {
 		return nil, err
 	}
-	if job == 0 {
-		return nil, nil
+	configureProcessGroup(cmd, showWindow)
+	cmd.SysProcAttr.CreationFlags |= winCreateSuspended
+	if err := cmd.Start(); err != nil {
+		_ = syscall.CloseHandle(job)
+		return nil, err
 	}
 
 	pid := 0
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
-	assigned := assignPIDToJobObject(job, pid)
-	if !assigned {
+	if err := assignPIDToJobObject(job, pid); err != nil {
 		_ = syscall.CloseHandle(job)
-		job = 0
-	}
-
-	if err := resumeProcessPrimaryThreads(uint32(pid)); err != nil {
-		if job != 0 {
-			_, _, _ = procTerminateJobObject.Call(uintptr(job), 1)
-			_ = syscall.CloseHandle(job)
-		}
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
@@ -235,27 +242,17 @@ func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, err
 		return nil, err
 	}
 
-	if job == 0 {
-		return nil, nil
-	}
-	return &ProcessTreeHandle{job: job}, nil
-}
-
-// AttachProcessTree creates a Windows Job Object with KILL_ON_JOB_CLOSE and
-// assigns pid to it. Prefer StartProcessInTree to avoid any startup race window.
-func AttachProcessTree(pid int) *ProcessTreeHandle {
-	if pid <= 1 || pid > math.MaxInt32 {
-		return nil
-	}
-	job := createKillOnCloseJobObject()
-	if job == 0 {
-		return nil
-	}
-	if !assignPIDToJobObject(job, pid) {
+	if err := resumeProcessPrimaryThreads(uint32(pid)); err != nil {
+		_, _, _ = procTerminateJobObject.Call(uintptr(job), 1)
 		_ = syscall.CloseHandle(job)
-		return nil
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		return nil, err
 	}
-	return &ProcessTreeHandle{job: job}
+
+	return &ProcessTreeHandle{job: job}, nil
 }
 
 // Terminate terminates all processes in the Windows Job Object and closes it.
@@ -324,6 +321,24 @@ func ProbeDirectChildLiveness(pid int) ChildLiveness {
 	default:
 		return ChildLivenessUnknown
 	}
+}
+
+// WaitDirectChildWithoutReap blocks until pid exits without closing Go's owned
+// process handle (so the PID stays pinned until cmd.Wait reaps it).
+func WaitDirectChildWithoutReap(pid int) error {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return nil
+	}
+	h, err := syscall.OpenProcess(winSynchronize, false, uint32(pid))
+	if err != nil {
+		if errors.Is(err, winErrorInvalidParameter) {
+			return nil
+		}
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	_, err = syscall.WaitForSingleObject(h, syscall.INFINITE)
+	return err
 }
 
 // IsDirectChildRunning reports whether pid is still actively running on Windows.

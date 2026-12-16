@@ -370,3 +370,89 @@ time.sleep(30)
 		}
 	})
 }
+
+func TestHardenedPythonTerminateNeverSignalsAfterWaitUnderUnknownLiveness(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	origProbe := probeDirectChildLiveness
+	probeDirectChildLiveness = func(int) runner.ChildLiveness {
+		return runner.ChildLivenessUnknown
+	}
+	t.Cleanup(func() {
+		probeDirectChildLiveness = origProbe
+	})
+
+	// Race ctx cancellation / Terminate() against Wait() under ChildLivenessUnknown
+	// and verify waitid(WNOWAIT) keeps the numeric PID pinned as a zombie so
+	// TerminateTree NEVER overlaps reaping or runs after Wait() reaps the child.
+	for i := 0; i < 15; i++ {
+		var (
+			reaped         atomic.Bool
+			signaledAfter  atomic.Bool
+			pidGoneInTerm  atomic.Bool
+			termActiveMu   sync.Mutex
+			termInProgress bool
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		proc, err := StartHardenedPython(ctx, PythonLaunchOptions{
+			Executable:    realPy,
+			Args:          []string{"-c", "import sys; sys.stdout.write('ok\\n'); sys.stdout.flush()"},
+			CaptureStdout: true,
+			TerminateTree: func(termCtx context.Context, pid int, grace time.Duration) error {
+				if reaped.Load() {
+					signaledAfter.Store(true)
+				}
+				// Because cmd.Wait() must NOT reap until Terminate finishes, pid
+				// must still exist in the kernel process table (running or zombie)
+				// at entry to TerminateTree (kill(pid, 0) != ESRCH).
+				if kerr := runner.SafeKillPID(pid, 0); errors.Is(kerr, syscall.ESRCH) {
+					pidGoneInTerm.Store(true)
+				}
+				termActiveMu.Lock()
+				termInProgress = true
+				termActiveMu.Unlock()
+				defer func() {
+					termActiveMu.Lock()
+					termInProgress = false
+					termActiveMu.Unlock()
+				}()
+				return runner.TerminateProcessTree(termCtx, pid, grace)
+			},
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("iter %d StartHardenedPython: %v", i, err)
+		}
+
+		buf := make([]byte, 32)
+		_, _ = proc.Stdout().Read(buf)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cancel()
+			_ = proc.Terminate()
+		}()
+		_ = proc.Wait()
+		reaped.Store(true)
+		termActiveMu.Lock()
+		stillTerminating := termInProgress
+		termActiveMu.Unlock()
+		if stillTerminating {
+			t.Fatalf("iter %d: Wait() returned while TerminateTree was still active under ChildLivenessUnknown", i)
+		}
+		wg.Wait()
+		_ = proc.Terminate()
+		if signaledAfter.Load() {
+			t.Fatalf("iter %d: TerminateTree was invoked after Wait() reaped the process under ChildLivenessUnknown", i)
+		}
+		if pidGoneInTerm.Load() {
+			t.Fatalf("iter %d: direct child PID was already reaped (ESRCH) when TerminateTree ran under ChildLivenessUnknown", i)
+		}
+	}
+}

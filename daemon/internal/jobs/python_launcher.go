@@ -24,7 +24,10 @@ const (
 	maxSafeKillPID                  = math.MaxInt32 // 0x7fffffff
 )
 
-var probeDirectChildLiveness = runner.ProbeDirectChildLiveness
+var (
+	probeDirectChildLiveness   = runner.ProbeDirectChildLiveness
+	waitDirectChildWithoutReap = runner.WaitDirectChildWithoutReap
+)
 
 // IsSafeKillPID reports whether pid is strictly within [2, 0x7fffffff].
 // Rejecting pid <= 1 prevents kill(0, sig), kill(-1, sig), and signalling PID 1;
@@ -249,58 +252,33 @@ func (p *HardenedPythonProcess) Wait() error {
 			}
 		}
 
-		// If the child closed its pipes early and is still running without termination,
-		// wait for it to exit (or for ctx cancellation to trigger Terminate()) BEFORE
-		// entering procReaping so Terminate() can still kill it with p.pid pinned.
-		// If liveness is ChildLivenessUnknown (e.g. ps missing from PATH or /proc
-		// unreadable), NEVER disable cancellation or enter procReaping prematurely:
-		// keep the watcher armed while reaping in a helper goroutine.
-		if p.waitForExitWhilePinned() == runner.ChildLivenessUnknown {
-			reapCh := make(chan error, 1)
-			go func() {
-				reapCh <- p.cmd.Wait()
-			}()
-			select {
-			case p.waitErr = <-reapCh:
-			case <-p.ctxDone:
-				_ = p.Terminate()
-				p.waitErr = <-reapCh
-			}
-			p.mu.Lock()
-			for p.state == procTerminating {
-				ch := p.termDoneCh
-				p.mu.Unlock()
-				<-ch
-				p.mu.Lock()
-			}
-			p.state = procReaping
+		// Wait for the direct child to exit WITHOUT reaping it (keeping p.pid
+		// strictly pinned as a zombie against OS PID recycling while <-ctxDone
+		// remains armed — including under ChildLivenessUnknown via waitid(WNOWAIT)
+		// / WaitForSingleObject).
+		p.waitForExitWhilePinned()
+
+		// Synchronize with any in-flight Terminate() so cmd.Wait() NEVER reaps p.pid
+		// while Terminate() is still signalling the process tree.
+		p.mu.Lock()
+		for p.state == procTerminating {
+			ch := p.termDoneCh
 			p.mu.Unlock()
-
-			p.watchStopOnce.Do(func() {
-				close(p.watchStopCh)
-			})
-			<-p.watchDoneCh
-		} else {
-			// Synchronize with any in-flight Terminate() so cmd.Wait() NEVER reaps p.pid
-			// while Terminate() is still signalling the process tree.
+			<-ch
 			p.mu.Lock()
-			for p.state == procTerminating {
-				ch := p.termDoneCh
-				p.mu.Unlock()
-				<-ch
-				p.mu.Lock()
-			}
-			p.state = procReaping
-			p.mu.Unlock()
-
-			// Stop the context watcher goroutine and wait for it to exit before reaping.
-			p.watchStopOnce.Do(func() {
-				close(p.watchStopCh)
-			})
-			<-p.watchDoneCh
-
-			p.waitErr = p.cmd.Wait()
 		}
+		p.state = procReaping
+		p.mu.Unlock()
+
+		// Stop the context watcher goroutine and wait for it to exit BEFORE reaping.
+		// Because p.state == procReaping, any concurrent or subsequent Terminate()
+		// is strictly forbidden from signalling the numeric PID.
+		p.watchStopOnce.Do(func() {
+			close(p.watchStopCh)
+		})
+		<-p.watchDoneCh
+
+		p.waitErr = p.cmd.Wait()
 		if p.stdinDone != nil {
 			interruptAndCloseWritePipe(p.internalStdin)
 			<-p.stdinDone
@@ -312,29 +290,44 @@ func (p *HardenedPythonProcess) Wait() error {
 	return p.waitErr
 }
 
-func (p *HardenedPythonProcess) waitForExitWhilePinned() runner.ChildLiveness {
+func (p *HardenedPythonProcess) waitForExitWhilePinned() {
 	if !IsSafeKillPID(p.pid) {
-		return runner.ChildLivenessExited
+		return
 	}
 	for {
 		p.mu.Lock()
 		st := p.state
 		p.mu.Unlock()
 		if st != procRunning {
-			return runner.ChildLivenessExited
+			return
 		}
 		switch probeDirectChildLiveness(p.pid) {
 		case runner.ChildLivenessExited:
-			return runner.ChildLivenessExited
+			return
 		case runner.ChildLivenessUnknown:
-			return runner.ChildLivenessUnknown
+			// Liveness probe is indeterminate (e.g. ps missing or /proc unreadable).
+			// Block on a non-reaping kernel wait (waitid(P_PID, pid, WEXITED|WNOWAIT)
+			// on Linux/macOS, WaitForSingleObject on Windows) so p.pid stays strictly
+			// pinned (zombie, never reaped) while <-p.ctxDone remains armed.
+			waitCh := make(chan error, 1)
+			go func() {
+				waitCh <- waitDirectChildWithoutReap(p.pid)
+			}()
+			select {
+			case <-waitCh:
+				return
+			case <-p.ctxDone:
+				_ = p.Terminate()
+				<-waitCh
+				return
+			}
 		}
 		timer := time.NewTimer(directChildPollInterval)
 		select {
 		case <-p.ctxDone:
 			timer.Stop()
 			_ = p.Terminate()
-			return runner.ChildLivenessExited
+			return
 		case <-timer.C:
 		}
 	}

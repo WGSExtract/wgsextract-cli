@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
+	"unsafe"
 )
 
 func listProcesses() ([]procEntry, bool) {
@@ -78,4 +80,31 @@ func probeDirectChildLiveness(pid int) ChildLiveness {
 		return ChildLivenessExited
 	}
 	return ChildLivenessRunning
+}
+
+func waitDirectChildWithoutReap(pid int) error {
+	const (
+		pPID    = 1
+		wExited = 0x00000004
+		wNoWait = 0x01000000
+	)
+	var siginfo [128]byte
+	for {
+		_, _, errno := syscall.Syscall6(
+			syscall.SYS_WAITID,
+			pPID,
+			uintptr(pid),
+			uintptr(unsafe.Pointer(&siginfo[0])),
+			wExited|wNoWait,
+			0,
+			0,
+		)
+		if errno == 0 || errno == syscall.ECHILD {
+			return nil
+		}
+		if errno == syscall.EINTR {
+			continue
+		}
+		return errno
+	}
 }
