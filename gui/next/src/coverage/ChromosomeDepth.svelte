@@ -146,13 +146,14 @@
 
     const minTop = margin;
     const maxTop = Math.max(margin, visibleBottom - offsetHeight - margin);
+    const graphBottom = plotRect ? Math.max(rect.bottom, plotRect.bottom) : rect.bottom;
+    const belowTop = graphBottom + gap;
     const aboveTop = rect.top - offsetHeight - gap;
-    const belowTop = rect.bottom + gap;
     let top: number;
-    if (aboveTop >= minTop) {
-      top = Math.min(aboveTop, maxTop);
-    } else if (belowTop <= maxTop) {
+    if (belowTop <= maxTop) {
       top = Math.max(minTop, belowTop);
+    } else if (aboveTop >= minTop) {
+      top = Math.min(aboveTop, maxTop);
     } else {
       const sideTop = Math.max(minTop, Math.min(rect.top + rect.height / 2 - offsetHeight / 2, maxTop));
       const leftSide = rect.left - offsetWidth - gap;
