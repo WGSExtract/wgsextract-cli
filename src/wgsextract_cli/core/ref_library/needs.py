@@ -9,7 +9,7 @@ A command needs the reference genome its BAM/CRAM ``--input`` was aligned to
 when it decodes a CRAM's reads, or when it calls variants or otherwise reads
 the reference sequence (``GENOME_COMMANDS``). The genome is named from the
 input header's sequence-dictionary signature and the reference catalog, which
-also gives the code ``ref library --install`` takes. VCF annotation commands
+also gives the code ``ref get`` takes. VCF annotation commands
 need their annotation data file (``ANNOTATION_COMMANDS``).
 """
 
@@ -63,12 +63,12 @@ ALIGNMENT_AND_VCF_COMMANDS = frozenset({"lookup gene"})
 # or not at all, so a CRAM's reference isn't needed.
 HEADER_ONLY_COMMANDS = frozenset(
     {
-        "bam identify",
+        "inspect build",
         "reads index",
         "reads unindex",
-        "sample show",
-        "sample set",
-        "sample unset",
+        "library facts",
+        "library facts set",
+        "library facts unset",
         "report make",
     }
 )
@@ -341,8 +341,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
             reason=reason,
             install_arguments=[
                 "ref",
-                "library",
-                "--install",
+                "get",
                 str(genome["code"]),
                 *_library_option(library),
             ],
@@ -521,8 +520,7 @@ def _vcf_genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | Non
             reason=command,
             install_arguments=[
                 "ref",
-                "library",
-                "--install",
+                "get",
                 str(genome["code"]),
                 *_library_option(library),
             ],

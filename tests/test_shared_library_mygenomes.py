@@ -24,9 +24,7 @@ def _cli(*argv: str) -> tuple[int, dict[str, Any]]:
 
 
 def _mg(library: Path, *argv: str) -> dict[str, Any]:
-    code, result = _cli(
-        "--json", "mygenomes", *argv, "--mygenomes-library", str(library)
-    )
+    code, result = _cli("--json", "library", *argv, "--mygenomes-library", str(library))
     assert code == 0, result
     details = result["details"]
     assert isinstance(details, dict)
@@ -93,7 +91,7 @@ def test_classic_mygenomes_entries_appear_in_new_library_and_sync_edits(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(bam), "outdir": str(mygenomes / "Joe Bloggs")},
             },
         )
@@ -102,7 +100,7 @@ def test_classic_mygenomes_entries_appear_in_new_library_and_sync_edits(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {
                     "input": str(sibling_secret),
                     "outdir": str(mygenomes / "Joe Bloggs"),
@@ -390,7 +388,7 @@ def test_external_subfolder_generated_files_skip_fixes_and_top_level_allows_inde
         assert "isn't allowed for writes" not in blocker
         # Missing reference genome must never be offered as a repair fix.
         assert not any(
-            repair.get("op") == "ref/library" for repair in top.get("repairs", [])
+            repair.get("op") == "ref/get" for repair in top.get("repairs", [])
         )
 
 
@@ -581,7 +579,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(secret_file), "outdir": str(mygenomes)},
             },
         )
@@ -658,7 +656,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(plain_txt), "outdir": str(mygenomes)},
             },
         )

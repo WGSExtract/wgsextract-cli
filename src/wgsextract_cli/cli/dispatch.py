@@ -143,7 +143,10 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
                 local_reference_lookup(),
             ):
                 record_certification(
-                    result, result.command, species=getattr(args, "species", None)
+                    result,
+                    result.command,
+                    species=getattr(args, "species", None),
+                    dense_sa=bool(getattr(args, "dense_sa", False)),
                 )
                 _run(args, explicit_dests, result)
         finally:
@@ -258,6 +261,7 @@ def _run(
         )
         if cls is not None:
             cls.prepare_cli_args(args, explicit_dests)
+        _clear_ignored_config_defaults(args, explicit_dests, result.command)
         with workspace_scope(args, private=private, command=result.command):
             _run_command(args, explicit_dests, result)
         if getattr(args, "command", None) != "serve" and stop.requested():
@@ -287,6 +291,27 @@ def command_reads_urls(args: argparse.Namespace) -> bool:
         getattr(args, "command", None) == "reads"
         and getattr(args, "reads_cmd", None) == "realign"
     )
+
+
+def _clear_ignored_config_defaults(
+    args: argparse.Namespace, explicit_dests: set[str], command_name: str
+) -> None:
+    """Drop inherited config.toml defaults that do not apply to the selected mode."""
+    from wgsextract_cli.api._cli import command_params
+    from wgsextract_cli.api._params import Params, from_namespace, param_fields
+    from wgsextract_cli.core.utils import UsageError
+
+    command = str(getattr(args, "_command", None) or command_name or "")
+    cls = command_params(command)
+    if cls is None or cls.ignored_config_defaults is Params.ignored_config_defaults:
+        return
+    try:
+        ignored = set(from_namespace(cls, args).ignored_config_defaults())
+    except UsageError:
+        return
+    for item in param_fields(cls):
+        if item.name in ignored and item.dest not in explicit_dests:
+            setattr(args, item.dest, None)
 
 
 def _run_command(

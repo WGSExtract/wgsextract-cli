@@ -7,7 +7,7 @@ import type { ToolJob } from "../../tools/api.ts";
 import type { Params } from "../../tools/schema.ts";
 import { isAlignment, isDfasta, isGeneratedFile, isVariant } from "./model.ts";
 
-export const SAMPLE_DETECT_SEX_OP = "sample/detect-sex";
+export const SAMPLE_DETECT_SEX_OP = "library/facts/detect-sex";
 
 const STORAGE_KEY = "wgse.next.autoSexDetectAttempts";
 const MAX_STORED_ATTEMPTS = 256;
@@ -166,7 +166,7 @@ export function activeSexDetectJob(jobs: Iterable<Job>, inputPath: string): Job 
   return undefined;
 }
 
-/** Extract the observed sex value from a terminal sample/detect-sex job result. */
+/** Extract the observed sex value from a terminal library/facts/detect-sex job result. */
 export function observedSexFromJobResult(result: ToolJob["result"]): string | undefined {
   if (!result) return undefined;
   const obs = result.details?.observed;

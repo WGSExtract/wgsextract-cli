@@ -422,7 +422,7 @@ class Settings:
     dense_suffix_array: bool = setting(
         False,
         "`align`/`realign`: wgse-bwa reads the reference's dense suffix-array "
-        "file from `ref dense-sa` (opt-in; used only when wgse-bwa aligns; "
+        "file from `ref index --dense-sa` (opt-in; used only when wgse-bwa aligns; "
         "holds it in RAM, 0.8 GB for hs38)",
     )
     dorado_models_directory: str | None = setting(

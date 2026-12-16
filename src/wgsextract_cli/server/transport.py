@@ -74,8 +74,8 @@ ReadinessRepair = Literal[
     "vcf/compress",
     "vcf/sort",
     "ref/index",
-    "ref/library-list",
-    "ref/library",
+    "ref/list",
+    "ref/get",
 ]
 
 
@@ -680,6 +680,7 @@ class JobDetail(JobDetailRequired, total=False):
     review_download: Literal[True]
     destructive: Literal[True]
     analysis_key: str
+    recipe_selector: str
 
 
 class DetailedJobs(TypedDict):

@@ -153,7 +153,7 @@ export const fileRecipes = {
     summary: "next.data.recipe.keep-the-variant-calls-in-a",
     lesson: "next.data.recipe.keep-the-original-gvcf-if-you",
   },
-  "ref/count-ns": {
+  "ref/check": {
     rows: [
       field("ref", "next.data.recipe.reference-fasta", "next.data.recipe.choose-a-local-fasta-file-or"),
       field("outdir", "next.data.recipe.report-folder", "next.data.recipe.leave-blank-to-write-the-count"),

@@ -197,7 +197,7 @@ prediction for whole-genome jobs.
 The [30x qualification script](../scripts/qualify_30x.ps1) runs public GIAB
 HG002 data through chr22 extraction, BWA realignment and SNP/indel calling,
 then repeats processing on the whole genome. Before calling variants it declares
-HG002's known Male sex with `sample set --input <aligned.bam> --sex Male` in
+HG002's known Male sex with `library facts set --input <aligned.bam> --sex Male` in
 both phases and uses GRCh38 ploidy; the chr22 slice cannot infer sex from
 coverage. Use native x64 Windows and
 PowerShell 7.2 or newer (`pwsh`). Install the CLI as above first; the script
@@ -562,7 +562,7 @@ user with no tools preinstalled.
   | step | time |
   | --- | --- |
   | download the 30x BAM (curl) | 5 min |
-  | `ref library --install hs38` | 44 s |
+  | `ref get hs38` | 44 s |
   | `reads realign` (builds the BWA index first: none ships for hs38) | 8 h 31 min |
   | `info` on the realigned BAM | 2 s |
   | `call small` | 2 h 48 min |

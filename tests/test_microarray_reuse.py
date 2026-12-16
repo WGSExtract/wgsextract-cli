@@ -503,7 +503,7 @@ def test_issue_1043_changed_template_regenerates_affected_outputs(
 
 def test_issue_1043_changed_declared_sex_invalidates_reuse(run: Any) -> None:
     outdir = run.seed()
-    run.cli("sample", "set", "--input", run.bam, "--sex", "Male")
+    run.cli("library", "facts", "set", "--input", run.bam, "--sex", "Male")
     run()
     assert not _reused(outdir)[KIT]
     assert not _reused(outdir)[V3]

@@ -67,7 +67,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-coverage.html`             | `qc/coverage`                                                                                                                           | On server |
 | `tool-deepvariant.html`          | `call/small`                                                                                                                            | On server |
 | `tool-diploid-consensus.html`    | `consensus/dfasta`, `consensus/to-gvcf`                                                                                                 | On server |
-| `tool-file-info.html`            | `info`, `bam/identify`                                                                                                                  | On server |
+| `tool-file-info.html`            | `inspect`, `inspect/build`                                                                                                              | On server |
 | `tool-filter-vcf.html`           | `vcf/filter`                                                                                                                            | On server |
 | `tool-freebayes.html`            | `call/small`                                                                                                                            | On server |
 | `tool-gatk.html`                 | `call/small`                                                                                                                            | On server |
@@ -79,7 +79,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-microarray.html`           | `microarray`                                                                                                                            | On server |
 | `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                                                            | On server |
 | `tool-mtdna.html`                | `consensus/mt`, `call/mt`, `reads/extract`                                                                                              | On server |
-| `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                                                      | On server |
+| `tool-multiqc.html`              | `qc/multiqc`                                                                                                                            | On server |
 | `tool-panel-audit.html`          | `health/panel/audit`                                                                                                                    | On server |
 | `tool-panel-bed.html`            | `health/panel/bed`                                                                                                                      | On server |
 | `tool-pet-align.html`            | `reads/align`                                                                                                                           | On server |
@@ -94,7 +94,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-repair-ftdna.html`         | `reads/repair`, `vcf/repair`                                                                                                            | On server |
 | `tool-report.html`               | `report/make`                                                                                                                           | On server |
 | `tool-research-acmg.html`        | `health/acmg`                                                                                                                           | On server |
-| `tool-sample-facts.html`         | `sample/show`, `sample/set`, `sample/unset`                                                                                             | On server |
+| `tool-sample-facts.html`         | `library/facts`, `library/facts/set`, `library/facts/unset`, `library/facts/detect-sex`                                                 | On server |
 | `tool-scores.html`               | `annotate/gnomad`, `annotate/revel`, `annotate/alphamissense`, `annotate/cadd`, `annotate/spliceai`, `annotate/gerp`, `annotate/phylop` | On server |
 | `tool-sign-verify.html`          | `sign/create`, `sign/verify`                                                                                                            | On server |
 | `tool-sort-index.html`           | `reads/sort`, `reads/unsort`, `reads/index`, `reads/unindex`                                                                            | On server |

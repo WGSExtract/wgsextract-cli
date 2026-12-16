@@ -39,7 +39,7 @@ func TestHelperWorkerProcess(t *testing.T) {
 	switch mode {
 	case "roundtrip":
 		fmt.Fprintln(os.Stderr, "helper worker stderr diagnostic line")
-		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","info","coverage"],"shell":"posix","command":"wgsextract info coverage"}}`)
+		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","qc","coverage"],"shell":"posix","command":"wgsextract qc coverage"}}`)
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"qc/coverage","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
 		fmt.Fprintln(os.Stdout, "plain non-json tool output routed to job log")
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"scan","step":"depth","step_status":"running","message":"scanning","fraction":0.5,"fraction_scope":"step","working_copy":{"bytes":4096,"idle_hours":24}}`)
@@ -352,6 +352,51 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	})
 	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
 		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
+	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": true}); got != "metrics" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=true) = %q, want metrics", got)
+	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": false}); got != "" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=false) = %q, want empty", got)
+	}
+	for _, tc := range []struct {
+		op     string
+		params map[string]any
+		want   string
+	}{
+		{op: "ref/index", params: map[string]any{"aligner": "bwa"}, want: ""},
+		{op: "ref/index", params: map[string]any{"dense_sa": true}, want: "dense-sa"},
+		{op: "ref/check", params: map[string]any{}, want: ""},
+		{op: "ref/check", params: map[string]any{"count_ns": true}, want: "count-ns"},
+	} {
+		if got := recipeSelector(tc.op, tc.params); got != tc.want {
+			t.Fatalf("recipeSelector(%q, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
+		}
+		rec := &JobRecord{
+			ID:      "sel-job",
+			Op:      tc.op,
+			Kind:    KindJob,
+			Params:  tc.params,
+			Status:  StatusSucceeded,
+			Created: "2026-12-16T00:00:00Z",
+		}
+		for label, detail := range map[string]JobDetail{
+			"Detail":       rec.Detail(nil, false),
+			"RemoteDetail": rec.RemoteDetail(nil),
+		} {
+			raw, merr := json.Marshal(detail)
+			if merr != nil {
+				t.Fatalf("%s marshal: %v", label, merr)
+			}
+			var decoded map[string]any
+			if uerr := json.Unmarshal(raw, &decoded); uerr != nil {
+				t.Fatalf("%s unmarshal: %v", label, uerr)
+			}
+			gotSel, _ := decoded["recipe_selector"].(string)
+			if gotSel != tc.want {
+				t.Fatalf("%s(%q, %v) recipe_selector = %q, want %q", label, tc.op, tc.params, gotSel, tc.want)
+			}
+		}
 	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
@@ -693,7 +738,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("status = %s (err=%+v), want succeeded", finalSnap.Status(), finalSnap.Error())
 	}
 	view := finalSnap.View(ViewOptions{Full: true, IncludeInvocation: true})
-	if view.Invocation == nil || view.Invocation.Command != "wgsextract info coverage" {
+	if view.Invocation == nil || view.Invocation.Command != "wgsextract qc coverage" {
 		t.Fatalf("missing invocation from subprocess: %+v", view.Invocation)
 	}
 	if view.WorkingCopy == nil || view.WorkingCopy.Bytes != 4096 {
@@ -1225,5 +1270,59 @@ func waitForEvent(t *testing.T, sub *JobSubscription, match func(JobEvent) bool)
 		case <-timer.C:
 			t.Fatal("timed out waiting for matching event")
 		}
+	}
+}
+
+func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{"list", map[string]any{}, ""},
+		{"download", map[string]any{"download": true}, "download"},
+		{"test-genome-status", map[string]any{"test_genome": true}, "test-genome-status"},
+		{"test-genome-install", map[string]any{"test_genome": true, "install": true}, "test-genome-install"},
+		{"test-genome-delete", map[string]any{"test_genome": true, "delete": true}, "test-genome-delete"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recipeSelector("library/examples", tc.params); got != tc.want {
+				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
+			}
+			rec := &JobRecord{
+				ID:      "job-" + tc.name,
+				Op:      "library/examples",
+				Kind:    KindJob,
+				Status:  StatusSucceeded,
+				Created: "2026-12-16T00:00:00+00:00",
+				Params:  tc.params,
+			}
+			for _, pair := range []struct {
+				label  string
+				detail JobDetail
+			}{
+				{"desktop", rec.Detail(nil, true)},
+				{"remote", rec.RemoteDetail(nil)},
+			} {
+				raw, err := json.Marshal(pair.detail)
+				if err != nil {
+					t.Fatalf("marshal %s JobDetail: %v", pair.label, err)
+				}
+				var obj map[string]any
+				if err := json.Unmarshal(raw, &obj); err != nil {
+					t.Fatalf("unmarshal %s JobDetail: %v", pair.label, err)
+				}
+				got, exists := obj["recipe_selector"]
+				if tc.want == "" {
+					if exists {
+						t.Fatalf("%s JobDetail unexpectedly included recipe_selector=%v", pair.label, got)
+					}
+				} else if got != tc.want {
+					t.Fatalf("%s JobDetail recipe_selector = %v, want %q", pair.label, got, tc.want)
+				}
+			}
+		})
 	}
 }

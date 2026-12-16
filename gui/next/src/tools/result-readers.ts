@@ -75,11 +75,8 @@ const recipes: Readonly<Record<string, Reader>> = {
   "annotate/gerp": variants,
   "annotate/phylop": variants,
   microarray: { metrics: [["vcf_sample", "text"]] },
-  info: { inspection: true },
-  "bam/identify": { inspection: true },
-  "fastq/info": { inspection: true },
-  "vcf/info": { inspection: true },
-  "raw/info": { inspection: true },
+  inspect: { inspection: true },
+  "inspect/build": { inspection: true },
   "info/chip": { inspection: true },
   "qc/fastqc": {
     metrics: [
@@ -119,11 +116,11 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["indels", "count"],
     ],
   },
-  "qc/multiqc": { metrics: [["manifests", "count"]] },
-  "qc/multiqc-metrics": {
+  "qc/multiqc": {
     metrics: [
       ["manifests", "count"],
       ["samples", "count"],
+      ["files", "count"],
     ],
   },
   "reads/convert": alignment,
@@ -140,10 +137,10 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["changed_files", "count"],
     ],
   },
-  "sample/show": { inspection: true },
-  "sample/set": { inspection: true },
-  "sample/unset": { inspection: true },
-  "sample/detect-sex": {
+  "library/facts": { inspection: true },
+  "library/facts/set": { inspection: true },
+  "library/facts/unset": { inspection: true },
+  "library/facts/detect-sex": {
     inspection: true,
     metrics: [
       ["sex", "text"],

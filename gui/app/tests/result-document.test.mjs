@@ -134,9 +134,9 @@ test("failed runs map to a usage or missing-tool notice, from the document or th
   );
   assert.equal(resultNotice(document({ kind: "failure", message: "Input file not found" }), 1, ""), undefined);
   // Argument parsing and wrapper scripts fail before a document is written.
-  assert.deepEqual(resultNotice(null, 2, "usage: wgsextract info\nwgsextract info: error: --input is required\n"), {
+  assert.deepEqual(resultNotice(null, 2, "usage: wgsextract inspect\nwgsextract inspect: error: --input is required\n"), {
     kind: "usage",
-    message: "wgsextract info: error: --input is required",
+    message: "wgsextract inspect: error: --input is required",
   });
   assert.deepEqual(resultNotice(null, 127, "Error: Pixi was not found. Run the WGS Extract setup action again.\n"), {
     kind: "missing_dependency",
@@ -346,7 +346,7 @@ test("an analysis action's report is the first role in its openOutput the run wr
   assert.equal(preferredOutput(document, undefined), undefined);
 
   const spec = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--result-file", "{{resultDocumentPath}}"], cardArguments: ["--card"] };
-  const command = { executable: "tool", arguments: ["info"] };
+  const command = { executable: "tool", arguments: ["inspect"] };
   assert.deepEqual(commandWithResultArguments(command, spec, "/tmp/r.json").optionalArguments, [["--result-file", "/tmp/r.json"]]);
   assert.deepEqual(commandWithResultArguments(command, spec, "/tmp/r.json", true).optionalArguments, [["--result-file", "/tmp/r.json", "--card"]]);
 });

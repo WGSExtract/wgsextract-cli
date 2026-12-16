@@ -3,14 +3,14 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-__all__ = ["run", "run_info"]
+__all__ = ["run_coverage", "run_info"]
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
-    "run": (".runner", "run"),
+    "run_coverage": (".runner", "run_coverage"),
     "run_info": (".runner", "run_info"),
 }
 
 if TYPE_CHECKING:
-    from .runner import run as run
+    from .runner import run_coverage as run_coverage
     from .runner import run_info as run_info
 else:
 

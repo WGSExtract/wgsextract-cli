@@ -170,7 +170,7 @@ def _bam(
                 f"{''.join(read)}\t{'I' * 100}\tRG:Z:s"
             )
     bam = sam_to_bam(lines, path)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", sex)
     return bam
 
 
@@ -1160,7 +1160,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
                     f"{''.join(read)}\t{'I' * 100}\tRG:Z:s"
                 )
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     library = tmp_path / "configured-library"
     monkeypatch.setitem(settings, "reference_library", str(library))
 
@@ -1197,7 +1197,7 @@ def _deep_bam(path: Path, seqs: dict[str, str]) -> str:
                 f"{''.join(read)}\t{quals}\tRG:Z:s"
             )
     bam = sam_to_bam(lines, path)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     return bam
 
 

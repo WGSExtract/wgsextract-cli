@@ -311,7 +311,7 @@ def check_override(name: str, file: PathInput | None, detected: object) -> None:
         f"{name}_override_differs",
         f"The reads disagree with a {name} override. See the warning details "
         f"in the result. If the override is wrong, remove it with "
-        f"'wgsextract sample unset --{name}'.",
+        f"'wgsextract library facts unset --{name}'.",
         file=workspace.key(file),
         detected=str(detected),
         override=override,

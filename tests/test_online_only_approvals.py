@@ -254,8 +254,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
     fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     sa = Path(f"{fasta}.sa")
     sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
-    route = "/ops/ref/dense-sa"
-    params = {"ref": str(fasta), "list_files": True, "network": "off"}
+    route = "/ops/ref/index"
+    params = {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"}
     with _serve(
         tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(sa)
     ) as client:
@@ -298,8 +298,8 @@ def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
     ) as client:
         status, job = client.request(
             "POST",
-            "/ops/ref/dense-sa",
-            {"ref": str(fasta), "list_files": True, "network": "off"},
+            "/ops/ref/index",
+            {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"},
         )
         assert status == 202, job
         status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
@@ -2365,7 +2365,7 @@ def test_2293_health_pgs_discloses_and_guards_cached_catalog_files(
 def test_2293_ref_test_genome_discloses_and_guards_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2293: ref/test-genome discloses an online-only manifest.json at
+    """#2293: library/examples (--test-genome) discloses an online-only manifest.json at
     admission, refuses unapproved worker reads, and succeeds once approved."""
     datasets = tmp_path / "mygenomes"
     folder = datasets / mini_genome.DATASET_ID
@@ -2379,7 +2379,7 @@ def test_2293_ref_test_genome_discloses_and_guards_manifest(
         with pytest.raises(OnlineOnlyError, match=r"manifest\.json"):
             mini_genome.missing_files(folder)
 
-    params = {"mygenomes_library": str(datasets)}
+    params = {"test_genome": True, "mygenomes_library": str(datasets)}
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[manifest])
     with (
@@ -2387,15 +2387,15 @@ def test_2293_ref_test_genome_discloses_and_guards_manifest(
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
-            op_status, refusal = client.request("POST", "/ops/ref/test-genome", params)
-        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/test-genome"])
+            op_status, refusal = client.request("POST", "/ops/library/examples", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/library/examples"])
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
         assert refusal["online_only"]["files"] == ["manifest.json"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/ref/test-genome?wait=30&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/library/examples?wait=30&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 

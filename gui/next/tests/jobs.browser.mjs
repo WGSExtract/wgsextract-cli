@@ -224,7 +224,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
 });
 
 test(
-  "#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes",
+  "#2180: public-data fallback routes non-genome jobs to Reference data and ref/get to Reference genomes",
   { timeout: 45_000 },
   async (t) => {
     const { page, url } = await openBrowser(t);
@@ -243,7 +243,7 @@ test(
     };
     const genomeJob = {
       id: "genome-download-cancelled",
-      op: "ref/library",
+      op: "ref/get",
       status: "cancelled",
       kind: "job",
       created: "2026-12-06",
@@ -516,7 +516,7 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
           ...jobs,
           {
             id: "fixture-download",
-            op: "ref/library",
+            op: "ref/get",
             lane: "download",
             kind: "job",
             status: "running",
@@ -745,7 +745,7 @@ test(
             { id: "queued", op: "reads/sort", status: "queued", created },
             {
               id: "transfer",
-              op: "ref/library",
+              op: "ref/get",
               lane: "download",
               status: "queued",
               created,
@@ -771,7 +771,7 @@ test(
               status: "succeeded",
               created,
             })),
-            { id: "inventory", op: "ref/library-list", status: "succeeded", created },
+            { id: "inventory", op: "ref/list", status: "succeeded", created },
           ],
         },
       })
@@ -1730,7 +1730,7 @@ test(
           jobs: [
             {
               id: "cloud-failed",
-              op: "info",
+              op: "inspect",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
@@ -1785,7 +1785,7 @@ test(
           jobs: [
             {
               id: "cloud-failed",
-              op: "info",
+              op: "inspect",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
@@ -2391,7 +2391,7 @@ test(
       { id: "remote-queued", op: "reads/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
       {
         id: "remote-queued-dl",
-        op: "ref/library",
+        op: "ref/get",
         lane: "download",
         status: "queued",
         created: "2026-12-06T06:02:00Z",
@@ -2467,7 +2467,7 @@ test(
     };
     const finishedUnset = {
       id: "done-unset",
-      op: "sample/unset",
+      op: "library/facts/unset",
       kind: "job",
       status: "succeeded",
       destructive: true,
@@ -2633,13 +2633,13 @@ test(
         origin: { surface: "person", people: ["Byron"] },
       },
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
-      { id: "probe-ref-lib", op: "ref/library-list", kind: "query", status: "succeeded", created },
-      { id: "probe-examples", op: "example-genome/list", kind: "query", status: "succeeded", created },
+      { id: "probe-ref-lib", op: "ref/list", kind: "query", status: "succeeded", created },
+      { id: "probe-examples", op: "library/examples", kind: "query", status: "succeeded", created },
       { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {
         id: "probe-auto-query",
-        op: "mygenomes/scan",
+        op: "library/scan",
         kind: "query",
         status: "succeeded",
         created,

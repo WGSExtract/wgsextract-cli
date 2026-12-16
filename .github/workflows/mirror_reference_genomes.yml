@@ -1,7 +1,7 @@
 name: Mirror reference genomes
 
 # Copies the reference genomes in the catalog (seed_genomes.csv) to a release
-# of this repository, which `ref library --install` then downloads first (#701):
+# of this repository, which `ref get` then downloads first (#701):
 # Actions > Mirror reference genomes > Run workflow. Each genome is installed
 # from its original source exactly as a user's install does (BGZF, signature
 # check) by scripts/mirror_reference_genomes.py and uploaded under its catalog

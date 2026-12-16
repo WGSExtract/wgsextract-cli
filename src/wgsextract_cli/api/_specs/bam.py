@@ -41,8 +41,7 @@ _GENE_HELP = "Filter by Gene Name (e.g. BRCA1, KCNQ2)"
 
 
 _GENE_DOC = (
-    "A gene name (e.g. BRCA1) to limit the output to, looked up in the reference "
-    "library's gene map (hg19/hg38 only); the region wins when both are set."
+    "Gene name (e.g. BRCA1; hg19/hg38 library gene map; region wins if both set)."
 )
 
 
@@ -81,20 +80,3 @@ class _ConvertParams(_InputParams):
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamIdentifyParams(_InputParams):
-    """Identify the reference the input was aligned to: the ``reference_md5_signature``
-    metric is the MD5 of its sequence names and lengths. With ``header`` the
-    full header is also printed."""
-
-    COMMAND = "bam identify"
-
-    ref: Path | None = ref_param()
-    header: bool = param(
-        False,
-        help="Also print the full header (samtools view -H): its @HD, @SQ, @RG, "
-        "@PG and @CO lines.",
-        action="store_true",
-    )

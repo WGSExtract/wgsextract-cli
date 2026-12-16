@@ -1,5 +1,5 @@
 """Deleting what the ``ref`` and ``vep`` installers put in a reference library,
-and the test genome ``ref test-genome`` puts in the dataset library.
+and the test genome ``library examples --test-genome`` puts in the dataset library.
 
 Each ``*_paths`` function lists what one installer leaves: its files, their
 indexes and an interrupted download's leftovers. ``remove`` deletes them, and

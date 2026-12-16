@@ -292,7 +292,7 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
   const { isActionVisible } = await import("../dist/shared/rendering-conditions.js");
   const datasets = wgsExtractManifest().pages.find((page) => page.id === "datasets");
   const actions = datasets.sections.find((section) => section.id === "example-datasets").actions
-    .filter((action) => action.command?.arguments?.includes("download"));
+    .filter((action) => action.command?.arguments?.includes("--download"));
   const shown = (example_all, example_tag) => actions.filter((action) => isActionVisible(action, {
     fieldValues: { example_tag }, checkedOptions: { example_all },
   }));

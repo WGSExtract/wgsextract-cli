@@ -107,11 +107,11 @@ func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 	t.Parallel()
 	const fp = "wgse-fp1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 
-	// 1. Signed sample/detect-sex with observed Female (even when manual declaration was Male).
+	// 1. Signed library/facts/detect-sex with observed Female (even when manual declaration was Male).
 	detectRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-1111-4222-8333-444444444444",
-		"op": "sample/detect-sex",
+		"op": "library/facts/detect-sex",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -143,11 +143,11 @@ func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 		t.Fatalf("unexpected evidence: %+v", r.Evidence)
 	}
 
-	// 2. Unsigned/legacy sample/detect-sex receipt MUST NOT be promoted.
+	// 2. Unsigned/legacy library/facts/detect-sex receipt MUST NOT be promoted.
 	unsignedRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-2222-4222-8333-444444444444",
-		"op": "sample/detect-sex",
+		"op": "library/facts/detect-sex",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -174,7 +174,7 @@ func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 	badSig := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "eeeeeeee-1111-4222-8333-444444444444",
-		"op": "sample/detect-sex",
+		"op": "library/facts/detect-sex",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -241,7 +241,7 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "dddddddd-1111-4222-8333-444444444444",
-		"op": "sample/detect-sex",
+		"op": "library/facts/detect-sex",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -297,7 +297,7 @@ func TestReadRecordInRootRejectsTrailingJSON(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	jobID := "eeeeeeee-2222-4333-8444-555555555555"
-	valid := `{"schema":"wgsextract.job/1","id":"` + jobID + `","op":"sample/detect-sex","kind":"job","status":"succeeded","created":"2026-04-12T00:00:00+00:00"}`
+	valid := `{"schema":"wgsextract.job/1","id":"` + jobID + `","op":"library/facts/detect-sex","kind":"job","status":"succeeded","created":"2026-04-12T00:00:00+00:00"}`
 	if err := os.WriteFile(filepath.Join(dir, jobID+".json"), []byte(valid+` {"trailing": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

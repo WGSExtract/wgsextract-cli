@@ -11,9 +11,7 @@ export function needsPublicData(job: Job) {
 }
 
 export function publicDataHref(job: Pick<Job, "op" | "reference_download">) {
-  return job.op === "ref/library" || Boolean(job.reference_download)
-    ? "/next/references/genomes"
-    : "/next/references/data";
+  return job.op === "ref/get" || Boolean(job.reference_download) ? "/next/references/genomes" : "/next/references/data";
 }
 
 export function canReviewDownload(job: Job) {
@@ -49,10 +47,10 @@ const nonRerunnableOps = new Set([
   "bam/remove-source",
   "reads/unindex",
   "vcf/unindex",
-  "sample/unset",
-  "ref/library-delete",
+  "library/facts/unset",
+  "ref/remove",
   "vep/delete",
-  "mygenomes/remove",
+  "library/remove",
 ]);
 
 export function canRerun(job: Pick<Job, "op" | "destructive">) {

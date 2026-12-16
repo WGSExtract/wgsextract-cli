@@ -269,7 +269,7 @@ func (s *Server) handleNativeV1Downloads(
 	)
 	if kind == "analysis" {
 		var oerr error
-		origin, oerr = parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, identifier)
+		origin, oerr = parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, identifier, nil)
 		if oerr != nil {
 			writeJobsError(w, oerr, true)
 			return

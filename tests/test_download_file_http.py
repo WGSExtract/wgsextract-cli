@@ -203,7 +203,7 @@ def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
     from wgsextract_cli import api
 
     dest = tmp_path / "reference.fa"
-    result = api.ref.download(api.RefDownloadParams(url=server.url, out=dest))
+    result = api.ref.get(api.RefGetParams(url=server.url, out=dest))
     assert dest.read_bytes() == DATA
     assert any(w.code == "download_trust_on_first_use" for w in result.warnings)
     manifest = dest.with_name("reference.fa.download.json")
@@ -374,11 +374,12 @@ def test_forced_example_download_bypasses_cache_read_and_publication(
     monkeypatch.setattr(examples.shutil, "which", lambda _name: "/path/to/curl")
     from wgsextract_cli import api
 
-    api.examples.download(
-        api.ExampleGenomeDownloadParams(
+    api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=tmp_path,
+            mygenomes_library=tmp_path,
             force=True,
         )
     )
@@ -408,10 +409,11 @@ def test_1087_example_download_marks_a_symlinked_default_workspace(
     monkeypatch.setattr(examples, "HTTPS_ROOT", server.base)
     workspace = linked_home / "wgs-extract"
 
-    result = api.examples.download(
-        api.ExampleGenomeDownloadParams(
+    result = api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
-            target_root=workspace / "mygenomes",
+            mygenomes_library=workspace / "mygenomes",
         )
     )
 

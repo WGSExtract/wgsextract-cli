@@ -624,6 +624,10 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
 
 
+def _qc_multiqc_tools(args: argparse.Namespace) -> list[str]:
+    return [] if getattr(args, "metrics_only", False) is True else ["multiqc"]
+
+
 def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
     if getattr(args, "engine", None) == "variantqc":
         return ["java17", "discvrseq", "bcftools", "tabix", "bgzip"]
@@ -664,6 +668,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
@@ -695,6 +700,18 @@ def executable_override(tool: str, args: argparse.Namespace) -> str | None:
     return str(named) if named else None
 
 
+def _inspect_tools(args: argparse.Namespace) -> list[str]:
+    from wgsextract_cli.core.input_kinds import detect_input_kind
+
+    source = getattr(args, "input", None)
+    kind = detect_input_kind(source) if source else None
+    if kind in ("fastq", "dfasta"):
+        return []
+    if kind == "vcf":
+        return ["bcftools"]
+    return ["samtools"]
+
+
 def command_tools(
     command: str,
     args: argparse.Namespace,
@@ -708,6 +725,8 @@ def command_tools(
     run``'s engine)."""
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
+    if command == "inspect":
+        return _inspect_tools(args)
     wanted = [*tools, *_chosen(args, optional)]
     if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
@@ -715,6 +734,12 @@ def command_tools(
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)
+    if command == "ref get" and getattr(args, "url", None):
+        return []
+    if command == "ref check" and getattr(args, "count_ns", False) is True:
+        return []
+    if command == "ref index" and getattr(args, "dense_sa", False) is True:
+        return []
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

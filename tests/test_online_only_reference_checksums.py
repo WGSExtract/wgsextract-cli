@@ -34,9 +34,9 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     RefGeneMapParams,
+    RefGetParams,
     RefGnomadParams,
     RefGtexParams,
-    RefLibraryParams,
     RefStatusParams,
     VepDownloadParams,
     VepVerifyParams,
@@ -734,7 +734,7 @@ def _write_gtex_track(table: Path) -> tuple[Path, str]:
 def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    library = tmp_path / "ref library"
+    library = tmp_path / "reference library"
     table = gtex_data.path(str(library))
     receipt, digest = _write_gtex_track(table)
     _offline(monkeypatch, table, receipt)
@@ -1429,8 +1429,8 @@ def _review_case(
             cloud = Path(
                 f"{dbsnp.dbsnp_vcf_path(tmp_path, 'hg38')}.tbi.partial.segments"
             )
-        elif op == "ref/library":
-            params["install"] = "hs38"
+        elif op == "ref/get":
+            params["genome"] = "hs38"
             cloud = tmp_path / "genomes" / "hs38.fa.gz.partial.segments"
         elif op == "ref/gene-map":
             cloud = folder / "refGene_hg19.txt.gz.partial.source"
@@ -1553,7 +1553,7 @@ def _assert_estimate_approval(
         "vep/download",
         "vep/verify",
         "ref/bootstrap",
-        "ref/library",
+        "ref/get",
         "ref/gene-map",
         "ref/status",
         "ref/cadd",
@@ -1583,7 +1583,7 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     )
 
 
-@pytest.mark.parametrize("op", ["ref/library", "ref/gene-map", "ref/status"])
+@pytest.mark.parametrize("op", ["ref/get", "ref/gene-map", "ref/status"])
 def test_cli_checksum_disclosure_names_retained_reference_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> None:
@@ -1774,14 +1774,14 @@ def test_ref_library_approves_installation_checksums(
         elif state == "live":
             partial.write_bytes(data[:8])
             write_source(url, partial, Revision())
-        request = RefLibraryParams(ref=tmp_path, install="tiny", network="full")
+        request = RefGetParams(ref=tmp_path, genome="tiny", network="full")
         _assert_reference_operation_approval(
             tmp_path,
             monkeypatch,
-            "ref/library",
-            {"ref": str(tmp_path), "install": "tiny", "network": "full"},
+            "ref/get",
+            {"ref": str(tmp_path), "genome": "tiny", "network": "full"},
             required,
-            lambda: api.ref.library(request),
+            lambda: api.ref.get(request),
             clouds=clouds,
         )
     assert read_fai_lengths(live) == {"chr1": 8}

@@ -21,10 +21,24 @@ import (
 )
 
 var automaticOriginOps = map[string]struct{}{
-	"ref/status":          {},
-	"ref/library-list":    {},
-	"example-genome/list": {},
-	"tools/list":          {},
+	"ref/status": {},
+	"ref/list":   {},
+	"tools/list": {},
+}
+
+func isAutomaticOriginOp(op string, params map[string]any) bool {
+	if _, auto := automaticOriginOps[op]; auto {
+		return true
+	}
+	if op != "library/examples" {
+		return false
+	}
+	for _, key := range []string{"download", "install", "delete"} {
+		if v, ok := params[key].(bool); ok && v {
+			return false
+		}
+	}
+	return true
 }
 
 var allowedOriginSurfaces = map[string]struct{}{
@@ -541,7 +555,7 @@ func (s *Server) handleNativeV1Estimate(
 		}
 		estJobID = vals[0]
 	}
-	estOrigin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName)
+	estOrigin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName, offlineParams)
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
@@ -624,7 +638,7 @@ func (s *Server) handleNativeV1RunOp(
 		card = &v
 	}
 
-	origin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName)
+	origin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName, params)
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
@@ -1340,11 +1354,11 @@ func (s *Server) readBoundedJSONBody(r *http.Request) ([]byte, *auth.HTTPError) 
 }
 
 // parseSubmittedOrigin ports submitted_origin() from src/wgsextract_cli/server/job_origin.py.
-func parseSubmittedOrigin(header string, local bool, op string) (*jobs.JobOrigin, error) {
+func parseSubmittedOrigin(header string, local bool, op string, params map[string]any) (*jobs.JobOrigin, error) {
 	if !local {
 		return nil, nil
 	}
-	if _, auto := automaticOriginOps[op]; auto {
+	if isAutomaticOriginOp(op, params) {
 		return &jobs.JobOrigin{Surface: "automatic"}, nil
 	}
 	if header == "" {

@@ -53,7 +53,7 @@ GLOBAL_OPTIONS_TITLE = "global options"
 
 class WgsArgumentParser(argparse.ArgumentParser):
     """An ArgumentParser that rejects a global option given with different
-    values before and after a command (``--input a info --input b``),
+    values before and after a command (``--input a inspect --input b``),
     suggests close matches for a mistyped command, option or choice, leaves
     advanced options out of --help (--help-all shows them), and ends a
     command's help with its examples and outputs."""
@@ -124,7 +124,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
 
         Python 3.10 and 3.11 call ``self.error`` inside ``_parse_optional``
         while scanning tokens ahead of a subcommand, rejecting subcommand
-        options like ``example-genome download --all`` against parent
+        options like ``library examples --download --all`` against parent
         ``--allow-*`` globals. Returning an action that raises only if
         consumed gives the same behaviour on Python 3.10 through 3.13+.
         """
@@ -583,7 +583,7 @@ def add_shared_arguments(
     """
     group = base_parser.add_argument_group(
         GLOBAL_OPTIONS_TITLE,
-        "Accepted before or after the command, e.g. 'wgsextract info --input "
+        "Accepted before or after the command, e.g. 'wgsextract inspect --input "
         "x.bam'. Different values before and after the command are an error.",
     )
     actions = {
@@ -822,7 +822,7 @@ def parse_args(
 
     # Parsed again with every default suppressed, the namespace holds only what
     # the user typed, in any spelling argparse accepts. Global options are
-    # accepted at every level (`wgsextract --input X info ...`, `wgsextract qc
+    # accepted at every level (`wgsextract --input X inspect ...`, `wgsextract qc
     # --input X coverage --quick`), so a subparser's default must not hide a
     # value given above it; occurrences that disagree are a usage error.
     with _defaults_suppressed(parser) as subcommand_dests:

@@ -80,7 +80,9 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
         sex = "Male" if case == "refseq-male" else None
     sample = _sample(sex_par.root / "aliases", ("chr20", x, y, mt), sex_par.ref.stem)
     if sex:
-        run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
+        run_wgsextract(
+            "library", "facts", "set", "--input", str(sample.bam), "--sex", sex
+        )
     out = sex_par.root / "calls with spaces, and commas"
     common = {"input": sample.bam, "ref": sample.ref, "outdir": out, "threads": 1}
     if caller == "gatk":
@@ -137,7 +139,9 @@ def test_custom_open_bound_is_split_at_its_finite_end(sex_par, request):
     (sex_par.root / f"ploidy_{sex_par.ref.stem}.txt").write_text(
         f"chrX * {sex_par.boundary} M 1\n* * * * 2\n", encoding="utf-8"
     )
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     out = sex_par.root / "open-bound"
     api.call.small(
         api.CallSmallParams(
@@ -242,7 +246,7 @@ def test_whole_reference_clair3_ploidy_does_not_add_alt_or_decoy_calls(
                 f"\t{mutated[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
             )
     bam = Path(sam_to_bam(rows, sex_par.root / "with-decoys.bam"))
-    run_wgsextract("sample", "set", "--input", str(bam), "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", str(bam), "--sex", "Male")
     model = make_model(sex_par.root, "custom")
     out = sex_par.root / "no-decoys"
     api.call.small(
@@ -274,7 +278,7 @@ def test_whole_genome_cram30_ploidy_preserves_direct_gatk_input(sex_par, request
         ]
     )
     run_command(["samtools", "index", str(cram)])
-    run_wgsextract("sample", "set", "--input", str(cram), "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", str(cram), "--sex", "Male")
     out = sex_par.root / "direct-cram"
     result = api.call.small(
         api.CallSmallParams(

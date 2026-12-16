@@ -1144,11 +1144,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 
 	// Reference library download inside Allowed vs outside Allowed.
 	dlAllowed, err := mgr.Submit(SubmitRequest{
-		Op:   "ref/library",
+		Op:   "ref/get",
 		Kind: KindJob,
 		Params: map[string]any{
-			"install": "hs38",
-			"ref":     refLibDir,
+			"genome": "hs38",
+			"ref":    refLibDir,
 		},
 	})
 	if err != nil {
@@ -1157,11 +1157,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 	_, _ = mgr.Wait(context.Background(), dlAllowed.ID(), 5*time.Second)
 
 	dlOutside, err := mgr.Submit(SubmitRequest{
-		Op:   "ref/library",
+		Op:   "ref/get",
 		Kind: KindJob,
 		Params: map[string]any{
-			"install": "hs38",
-			"ref":     outsideDir,
+			"genome": "hs38",
+			"ref":    outsideDir,
 		},
 	})
 	if err != nil {

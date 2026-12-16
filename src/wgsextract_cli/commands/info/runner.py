@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.info import InfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.api._specs.qc import QcCoverageParams
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -233,7 +233,7 @@ def _warn_depth_needs_index(input_file: str) -> None:
     )
 
 
-InfoLikeParams = InfoParams | QcCoverageParams
+InfoLikeParams = InspectParams | QcCoverageParams
 
 
 # Up to this many records, the mapped percentage is counted exactly: a
@@ -423,11 +423,11 @@ def _unaligned_info(
 
 
 _KIND_COMMANDS = {
-    "fastq": "fastq info",
-    "vcf": "vcf info",
+    "fastq": "inspect",
+    "vcf": "inspect",
     "microarray": "info chip",
-    "fasta": "ref verify",
-    "dfasta": "raw info",
+    "fasta": "ref check",
+    "dfasta": "inspect",
 }
 
 
@@ -438,7 +438,7 @@ def _fasta(reference: str | None) -> str | None:
 
 
 def _require_alignment(params: InfoLikeParams) -> None:
-    """CLI `info` delegates other kinds (cli/info_routing.py); the API names the command."""
+    """Ensure alignment-only commands receive a BAM/CRAM."""
     from wgsextract_cli.core.input_kinds import input_kind
 
     if params.input is None or not Path(params.input).is_file():
@@ -452,8 +452,8 @@ def _require_alignment(params: InfoLikeParams) -> None:
 
 
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
-    """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
-    table as CSV (CLI only)."""
+    """``inspect`` (BAM/CRAM) and ``info`` coverage subcommands; ``as_csv``
+    prints the detailed table as CSV (CLI only)."""
     from wgsextract_cli.core.variant_files import resolve_reference
     from wgsextract_cli.core.warnings import print_warning
 
@@ -475,16 +475,21 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     check_format(table_format)
     coverage_mode = (
         None
-        if isinstance(params, InfoParams)
+        if isinstance(params, InspectParams)
         else ("quick" if params.quick else "exact")
     )
-    region = None if isinstance(params, InfoParams) else params.region
+    region = None if isinstance(params, InspectParams) else params.region
     detailed = (
-        not isinstance(params, InfoParams) or params.detailed or bool(table_format)
+        not isinstance(params, InspectParams) or params.detailed or bool(table_format)
     )
     bins = isinstance(params, QcCoverageParams) and params.bins
-    # Only `info` can be told not to save its cache (as a read-only server does).
-    cache = not isinstance(params, InfoParams) or params.cache
+    from wgsextract_cli.core import execution_context
+
+    # Only `inspect` can be told not to save its cache, and read-only server
+    # executions suppress cache writes at runtime regardless of file extension.
+    cache = not execution_context.current().read_only and (
+        not isinstance(params, InspectParams) or params.cache is not False
+    )
 
     # If it's a CRAM and we have a ref, resolve it early so samtools can read the header
     initial_ref = None
@@ -805,7 +810,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     with_bins = isinstance(params, QcCoverageParams) and params.with_bins
     # With bins, their table is the report; the chromosome table, breadth and
-    # all, is cached for `info --detailed`.
+    # all, is cached for `inspect --detailed`.
     _print_detailed(data, as_csv, (input_file, header), show=not with_bins)
     if table_format:
         _export_tables(data, table_stem, table_format, metadata)
@@ -830,11 +835,6 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if cache and not region and _save_cache(json_cache, data):
         logging.info(LOG_MESSAGES["info_metrics_cached"].format(path=json_cache))
     logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
-
-
-def run(args: argparse.Namespace) -> None:
-    """CLI handler of `info`."""
-    cli_handler(InfoParams, run_info, as_csv="csv")(args)
 
 
 def run_coverage(args: argparse.Namespace) -> None:

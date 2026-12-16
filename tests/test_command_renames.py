@@ -91,13 +91,22 @@ _ALLOWED_EXACT = frozenset(
         "src/wgsextract_cli/core/command_migration.py",
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
+        "docs/improvement-audit-2026-12.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
-        "docs/improvement-audit-2026-12.md",
+        "docs/release-notes/unreleased/2181-library-group.md",
+        "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
+        "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
+        "docs/release-notes/unreleased/2720-offline-download-sizes.md",
+        "docs/release-notes/unreleased/2721-download-network-speed.md",
+        "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
+        "docs/release-notes/unreleased/2181-inspect-group.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
+        "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
@@ -106,7 +115,7 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
-_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
+_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit", "sample set", "mygenomes import"})
 _SINGLE_WORD_COMMANDS = frozenset(
     {"align", "realign", "basecall", "benchmark", "pet-align"}
 )
@@ -115,6 +124,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff"),
     "lookup": ("variant", "gene"),
+    "info": ("calculate-coverage", "coverage-sample", "chip"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -200,6 +210,13 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["align", "--help"],
         ["realign", "--help"],
         ["basecall", "--help"],
+        ["ref", "dense-sa", "--help"],
+        ["ref", "verify", "--help"],
+        ["ref", "count-ns", "--help"],
+        ["ref", "download", "--help"],
+        ["ref", "library", "--help"],
+        ["ref", "library-list", "--help"],
+        ["ref", "library-delete", "--help"],
         ["bam", "sort", "--help"],
         ["bam", "unsort", "--help"],
         ["bam", "index", "--help"],
@@ -235,6 +252,27 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["bam", "to-bam", "--help"],
         ["bam", "unalign", "--help"],
         ["bam", "to-ubam", "--help"],
+        ["qc", "multiqc-metrics", "--help"],
+        ["mygenomes", "list", "--help"],
+        ["mygenomes", "show", "--help"],
+        ["mygenomes", "scan", "--help"],
+        ["mygenomes", "import", "--help"],
+        ["mygenomes", "add", "--help"],
+        ["mygenomes", "remove", "--help"],
+        ["mygenomes", "set", "--help"],
+        ["mygenomes", "migrate", "--help"],
+        ["sample", "show", "--help"],
+        ["sample", "set", "--help"],
+        ["sample", "unset", "--help"],
+        ["sample", "detect-sex", "--help"],
+        ["example-genome", "list", "--help"],
+        ["example-genome", "download", "--help"],
+        ["ref", "test-genome", "--help"],
+        ["info", "--input", "/tmp/sample.bam"],
+        ["vcf", "info", "--help"],
+        ["fastq", "info", "--help"],
+        ["raw", "info", "--help"],
+        ["bam", "identify", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -693,8 +731,8 @@ def test_mygenomes_migrate_command_rewrites_explicit_paths(
         lambda: tmp_path / "workspace",
     )
 
-    result = api.mygenomes.migrate(
-        api.mygenomes.MyGenomesMigrateParams(mygenomes_library=lib, paths=(extra,))
+    result = api.library.migrate(
+        api.library.LibraryMigrateParams(mygenomes_library=lib, paths=(extra,))
     )
     assert result.status == "ok"
     assert result.details is not None
@@ -1500,6 +1538,45 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 continue
             for m in ops_rx.finditer(decoded):
                 hits.add(m.group(1))
+        if _BARE_GROUP_COMMANDS and any(
+            bare.encode("utf-8") in raw for bare in _BARE_GROUP_COMMANDS
+        ):
+            decoded = _ensure_text()
+            if decoded is not None:
+                for bare, kept in _BARE_GROUP_COMMANDS.items():
+                    if bare not in decoded:
+                        continue
+                    # Catch bare group invocations in Python/JS callers and help text:
+                    # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
+                    # `("info", {"input": ...})`, `"op": "info"`, `find("info")`,
+                    # `"info --detailed"` (unless followed by a retained subcommand).
+                    kept_alt = "|".join(re.escape(sub) for sub in kept)
+                    bare_rx = re.compile(
+                        rf"""(?:(?:\[|\()\s*(?:["']wgsextract(?:-cli)?["']\s*,\s*)?["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
+                        rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
+                        rf"""|(?:["']?op["']?\s*:\s*["']{re.escape(bare)}["'])"""
+                        rf"""|(?:\b(?:find|inspect_submission)\(\s*["']{re.escape(bare)}["']\s*[\),])"""
+                    )
+                    for m in bare_rx.finditer(decoded):
+                        line_start = decoded.rfind("\n", 0, m.start()) + 1
+                        line_end = decoded.find("\n", m.end())
+                        line = decoded[
+                            line_start : line_end if line_end != -1 else len(decoded)
+                        ]
+                        before = decoded[line_start : m.start()]
+                        if bare == "info" and (
+                            before.endswith("pixi ")
+                            or "pixi" in line.lower()
+                            or "cmd[1:3]" in before
+                            or "command[1:3]" in before
+                        ):
+                            continue
+                        rest = decoded[
+                            m.end() : line_end if line_end != -1 else len(decoded)
+                        ]
+                        if not re.search(rf"""["'](?:{kept_alt})["']""", rest):
+                            hits.add(f"bare:{bare}")
+                            break
         for tok_b, tok, guard in english_entries:
             if tok_b in raw:
                 decoded = _ensure_text()
@@ -1866,6 +1943,7 @@ _MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], 
     ("calculate-coverage", "info", {}, None),
     ("coverage-sample", "info", {}, "quick"),
     ("gvcf-to-vcf", "vcf", {}, None),
+    ("multiqc-metrics", "qc", {}, "metrics"),
 )
 
 
@@ -2141,6 +2219,7 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         ),
         ("qc fake-data", "dev fake-data", "qc/fake-data", "dev/fake-data"),
         ("benchmark", "dev benchmark", "benchmark", "dev/benchmark"),
+        ("qc multiqc-metrics", "qc multiqc", "qc/multiqc-metrics", "qc/multiqc"),
     ]
     library = tmp_path / "mygenomes"
     state_dir = tmp_path / "state"
@@ -2189,3 +2268,693 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
         assert job["op"] == new_op
         assert job["result"]["command"] == new_cmd
+
+
+def test_qc_multiqc_metrics_migration_sets_bool_param_and_flag(tmp_path: Path) -> None:
+    """`qc multiqc-metrics` migrates to `qc multiqc --metrics-only` with bool param."""
+    job_path = tmp_path / "job-mqc.json"
+    doc = _job_doc("job-mqc", "qc/multiqc-metrics", "qc multiqc-metrics")
+    doc["params"] = {"input": "/tmp/runs"}
+    job_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    report_path = tmp_path / "sample_personal_report.json"
+    report_doc = {
+        "schema": REPORT_SCHEMA,
+        "sections": {
+            "qc": {
+                "sources": [{"command": "qc multiqc-metrics"}],
+                "missing": [
+                    {
+                        "what": "MultiQC metrics",
+                        "command": "wgsextract qc multiqc-metrics --input runs/",
+                    }
+                ],
+            }
+        },
+    }
+    report_path.write_text(json.dumps(report_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    saved_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert saved_job["op"] == "qc/multiqc"
+    assert saved_job["params"] == {"input": "/tmp/runs", "metrics_only": True}
+    assert saved_job["result"]["command"] == "qc multiqc"
+
+    saved_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert saved_report["sections"]["qc"]["sources"][0]["command"] == "qc multiqc"
+    assert (
+        saved_report["sections"]["qc"]["missing"][0]["command"]
+        == "wgsextract qc multiqc --metrics-only --input runs/"
+    )
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_library_group_commands_and_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 5 migration rewrites retired mygenomes, sample, example-genome and
+    ref test-genome manifests and jobs, preserving selector flags."""
+    cases: list[tuple[str, str, str, str, dict[str, object], dict[str, object]]] = [
+        ("mygenomes list", "library list", "mygenomes/list", "library/list", {}, {}),
+        ("mygenomes show", "library show", "mygenomes/show", "library/show", {}, {}),
+        ("mygenomes scan", "library scan", "mygenomes/scan", "library/scan", {}, {}),
+        (
+            "mygenomes import",
+            "library import",
+            "mygenomes/import",
+            "library/import",
+            {},
+            {},
+        ),
+        ("mygenomes add", "library add", "mygenomes/add", "library/add", {}, {}),
+        (
+            "mygenomes remove",
+            "library remove",
+            "mygenomes/remove",
+            "library/remove",
+            {},
+            {},
+        ),
+        ("mygenomes set", "library set", "mygenomes/set", "library/set", {}, {}),
+        (
+            "mygenomes migrate",
+            "library migrate",
+            "mygenomes/migrate",
+            "library/migrate",
+            {},
+            {},
+        ),
+        ("sample show", "library facts", "sample/show", "library/facts", {}, {}),
+        (
+            "sample set",
+            "library facts set",
+            "sample/set",
+            "library/facts/set",
+            {},
+            {},
+        ),
+        (
+            "sample unset",
+            "library facts unset",
+            "sample/unset",
+            "library/facts/unset",
+            {},
+            {},
+        ),
+        (
+            "sample detect-sex",
+            "library facts detect-sex",
+            "sample/detect-sex",
+            "library/facts/detect-sex",
+            {},
+            {},
+        ),
+        (
+            "example-genome list",
+            "library examples",
+            "example-genome/list",
+            "library/examples",
+            {},
+            {},
+        ),
+        (
+            "example-genome download",
+            "library examples",
+            "example-genome/download",
+            "library/examples",
+            {"example_ids": ["phase3-chrmt-vcf"]},
+            {"example_ids": ["phase3-chrmt-vcf"], "download": True},
+        ),
+        (
+            "ref test-genome",
+            "library examples",
+            "ref/test-genome",
+            "library/examples",
+            {"install": True},
+            {"install": True, "test_genome": True},
+        ),
+    ]
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    for idx, (
+        old_cmd,
+        _new_cmd,
+        old_op,
+        _new_op,
+        params,
+        _expected_params,
+    ) in enumerate(cases):
+        (library / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)), encoding="utf-8"
+        )
+        doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        if params:
+            doc["params"] = dict(params)
+        (jobs_dir / f"job-{idx}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": MIGRATION_VERSION - 1,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == len(cases) * 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+
+    for idx, (
+        _old_cmd,
+        new_cmd,
+        _old_op,
+        new_op,
+        _params,
+        expected_params,
+    ) in enumerate(cases):
+        manifest = json.loads(
+            (library / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        for key, value in expected_params.items():
+            assert job["params"][key] == value
+
+    # Second pass must be idempotent.
+    assert migrate_paths([library, jobs_dir]).rewritten == 0
+
+
+def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
+    root, base = _cli_parser_pair
+    for bad_argv in (
+        ["library", "examples", "--target-root", str(tmp_path)],
+        ["library", "list", "--dataset-library", str(tmp_path)],
+        ["library", "list", "--genome-library", str(tmp_path)],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli_parser.parse_args(root, base, bad_argv)
+        assert exc.value.code == 2
+        assert capsys.readouterr().err
+
+    op_spec = operation_specs.find_spec("library/examples")
+    for bad_field in ("target_root", "dataset_library"):
+        with pytest.raises(path_guard.RequestError) as refused:
+            path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
+        assert refused.value.status == 400
+
+    # On-disk migration rewrites legacy target_root / dataset_library params
+    # and --target-root argv flags to mygenomes_library / --mygenomes-library.
+    job_file = tmp_path / "legacy-example-job.json"
+    doc = _job_doc(
+        "legacy-ex",
+        "example-genome/download",
+        "example-genome download",
+    )
+    doc["params"] = {"example_ids": ["phase3-chrmt-vcf"], "target_root": str(tmp_path)}
+    job_file.write_text(json.dumps(doc), encoding="utf-8")
+
+    tg_job_file = tmp_path / "legacy-tg-job.json"
+    tg_doc = _job_doc("legacy-tg", "ref/test-genome", "ref test-genome")
+    tg_doc["params"] = {"install": True, "dataset_library": str(tmp_path)}
+    tg_job_file.write_text(json.dumps(tg_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    migrated_ex = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated_ex["op"] == "library/examples"
+    assert migrated_ex["params"]["download"] is True
+    assert migrated_ex["params"]["mygenomes_library"] == str(tmp_path)
+    assert "target_root" not in migrated_ex["params"]
+
+    migrated_tg = json.loads(tg_job_file.read_text(encoding="utf-8"))
+    assert migrated_tg["op"] == "library/examples"
+    assert migrated_tg["params"]["test_genome"] is True
+    assert migrated_tg["params"]["install"] is True
+    assert migrated_tg["params"]["mygenomes_library"] == str(tmp_path)
+    assert "dataset_library" not in migrated_tg["params"]
+
+    # Python compact view recipe_selector differentiates every library/examples mode.
+    assert job_record._recipe_selector("library/examples", {}) is None
+    assert (
+        job_record._recipe_selector("library/examples", {"download": True})
+        == "download"
+    )
+    assert (
+        job_record._recipe_selector("library/examples", {"test_genome": True})
+        == "test-genome-status"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "install": True}
+        )
+        == "test-genome-install"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "delete": True}
+        )
+        == "test-genome-delete"
+    )
+
+
+def test_v11_migrates_ref_genome_verbs_and_selectors(tmp_path: Path) -> None:
+    """Phase 4 migration rewrites retired ref genome verbs, params, and selectors."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    dense_job = _job_doc("job-dense", "ref/dense-sa", "ref dense-sa")
+    dense_job["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense.json").write_text(json.dumps(dense_job), encoding="utf-8")
+
+    count_job = _job_doc("job-count", "ref/count-ns", "ref count-ns")
+    count_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-count.json").write_text(json.dumps(count_job), encoding="utf-8")
+
+    verify_job = _job_doc("job-verify", "ref/verify", "ref verify")
+    verify_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-verify.json").write_text(json.dumps(verify_job), encoding="utf-8")
+
+    lib_job = _job_doc("job-lib", "ref/library", "ref library")
+    lib_job["params"] = {"install": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-lib.json").write_text(json.dumps(lib_job), encoding="utf-8")
+
+    list_job = _job_doc("job-list", "ref/library-list", "ref library-list")
+    list_job["params"] = {"ref": "/tmp/lib"}
+    (jobs_dir / "job-list.json").write_text(json.dumps(list_job), encoding="utf-8")
+
+    del_job = _job_doc("job-del", "ref/library-delete", "ref library-delete")
+    del_job["params"] = {"genome": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-del.json").write_text(json.dumps(del_job), encoding="utf-8")
+
+    dl_manifest = _manifest("ref download")
+    (tmp_path / "dl.manifest.json").write_text(
+        json.dumps(dl_manifest), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 7
+
+    dense = json.loads((jobs_dir / "job-dense.json").read_text(encoding="utf-8"))
+    assert dense["op"] == "ref/index"
+    assert dense["params"] == {"ref": "/tmp/hs38.fa", "interval": 8, "dense_sa": True}
+    assert dense["result"]["command"] == "ref index"
+
+    count = json.loads((jobs_dir / "job-count.json").read_text(encoding="utf-8"))
+    assert count["op"] == "ref/check"
+    assert count["params"] == {"ref": "/tmp/hs38.fa", "count_ns": True}
+    assert count["result"]["command"] == "ref check"
+
+    verify = json.loads((jobs_dir / "job-verify.json").read_text(encoding="utf-8"))
+    assert verify["op"] == "ref/check"
+    assert verify["params"] == {"ref": "/tmp/hs38.fa"}
+    assert verify["result"]["command"] == "ref check"
+
+    lib = json.loads((jobs_dir / "job-lib.json").read_text(encoding="utf-8"))
+    assert lib["op"] == "ref/get"
+    assert lib["params"] == {"genome": "hs38", "ref": "/tmp/lib"}
+    assert lib["result"]["command"] == "ref get"
+
+    listed = json.loads((jobs_dir / "job-list.json").read_text(encoding="utf-8"))
+    assert listed["op"] == "ref/list"
+    assert listed["result"]["command"] == "ref list"
+
+    deleted = json.loads((jobs_dir / "job-del.json").read_text(encoding="utf-8"))
+    assert deleted["op"] == "ref/remove"
+    assert deleted["result"]["command"] == "ref remove"
+
+    dl = json.loads((tmp_path / "dl.manifest.json").read_text(encoding="utf-8"))
+    assert dl["command"] == "ref get"
+
+    # Second pass is idempotent.
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
+    tmp_path: Path,
+) -> None:
+    """CLI manifests/last-runs for ref library --list/--delete/--install and
+    ref dense-sa list/delete jobs with default interval migrate cleanly."""
+    from wgsextract_cli.core._command_migration_rewrite import _rewrite_step_argv
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    # 1. Real CLI-shaped manifests and last-run records for `ref library` modes.
+    list_manifest = _manifest(
+        "ref library",
+        details={"library": "/tmp/lib", "genomes": []},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--list", "--ref", "/tmp/lib"],
+            "params": {"list": True, "ref": "/tmp/lib", "remote_sizes": False},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    del_manifest = _manifest(
+        "ref library",
+        details={"deleted": ["/tmp/lib/genomes/hs38.fa.gz"], "bytes_freed": 100},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--delete", "hs38", "--ref", "/tmp/lib"],
+            "params": {"genome": None, "delete": "hs38", "ref": "/tmp/lib"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    install_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--install", "hs38", "--ref", "/tmp/lib"],
+                "params": {"genome": None, "install": "hs38", "ref": "/tmp/lib"},
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    list_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--list"],
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    api_install_manifest = _manifest(
+        "ref library",
+        provenance={
+            "version": "0.15.0",
+            "argv": [],
+            "params": {"install": "hs38"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    (tmp_path / "list.manifest.json").write_text(
+        json.dumps(list_manifest), encoding="utf-8"
+    )
+    (tmp_path / "del.manifest.json").write_text(
+        json.dumps(del_manifest), encoding="utf-8"
+    )
+    (tmp_path / "install.last-run.json").write_text(
+        json.dumps(install_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "list.last-run.json").write_text(
+        json.dumps(list_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "api-install.manifest.json").write_text(
+        json.dumps(api_install_manifest), encoding="utf-8"
+    )
+
+    # 2. ref/dense-sa jobs with formerly-default interval=16 in list/delete modes.
+    dense_list = _job_doc("job-dense-list", "ref/dense-sa", "ref dense-sa")
+    dense_list["params"] = {"ref": "/tmp/hs38.fa", "list_files": True, "interval": 16}
+    dense_del = _job_doc("job-dense-del", "ref/dense-sa", "ref dense-sa")
+    dense_del["params"] = {"ref": "/tmp/hs38.fa", "delete": True, "interval": 16}
+    dense_build = _job_doc("job-dense-build", "ref/dense-sa", "ref dense-sa")
+    dense_build["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense-list.json").write_text(
+        json.dumps(dense_list), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-del.json").write_text(
+        json.dumps(dense_del), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-build.json").write_text(
+        json.dumps(dense_build), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 8
+
+    got_list = json.loads((tmp_path / "list.manifest.json").read_text(encoding="utf-8"))
+    assert got_list["command"] == "ref list"
+    assert "list" not in got_list["provenance"]["params"]
+
+    got_del = json.loads((tmp_path / "del.manifest.json").read_text(encoding="utf-8"))
+    assert got_del["command"] == "ref remove"
+    assert got_del["provenance"]["params"]["genome"] is None
+    assert got_del["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "delete" not in got_del["provenance"]["params"]
+
+    got_install_lr = json.loads(
+        (tmp_path / "install.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_install_lr["result"]["command"] == "ref get"
+    assert got_install_lr["result"]["provenance"]["params"]["genome"] is None
+    assert got_install_lr["result"]["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "install" not in got_install_lr["result"]["provenance"]["params"]
+
+    got_list_lr = json.loads(
+        (tmp_path / "list.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_list_lr["result"]["command"] == "ref list"
+
+    got_api_install = json.loads(
+        (tmp_path / "api-install.manifest.json").read_text(encoding="utf-8")
+    )
+    assert got_api_install["command"] == "ref get"
+    assert got_api_install["provenance"]["params"] == {"genome": "hs38"}
+
+    # Every migrated ref/index job must validate cleanly against RefIndexParams.
+    ref_index_op = operation_specs.find_spec("ref/index")
+    for name, expect_interval in (
+        ("job-dense-list.json", None),
+        ("job-dense-del.json", None),
+        ("job-dense-build.json", 8),
+    ):
+        job = json.loads((jobs_dir / name).read_text(encoding="utf-8"))
+        assert job["op"] == "ref/index"
+        parsed = path_guard.params_from_json(ref_index_op, job["params"])
+        assert isinstance(parsed, api.RefIndexParams)
+        assert parsed.dense_sa is True
+        assert parsed.interval == expect_interval
+
+    assert _rewrite_step_argv(
+        ["ref", "dense-sa", "--ref", "/tmp/hs38.fa", "--interval", "16", "--list"],
+        RENAMED_COMMANDS,
+    ) == ["ref", "index", "--dense-sa", "--ref", "/tmp/hs38.fa", "--list"]
+
+    # Idempotent second pass.
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
+    tmp_path: Path,
+) -> None:
+    """Phase 5 migration rewrites info/vcf info/fastq info/raw info/bam identify
+    (including vcf_input -> input) while leaving info chip untouched and migrating
+    info calculate-coverage/coverage-sample to qc coverage."""
+    cases = [
+        ("info", "inspect", "info", "inspect", {"input": "/tmp/s.bam"}),
+        ("vcf info", "inspect", "vcf/info", "inspect", {"vcf_input": "/tmp/s.vcf.gz"}),
+        (
+            "fastq info",
+            "inspect",
+            "fastq/info",
+            "inspect",
+            {"input": "/tmp/s_R1.fq.gz"},
+        ),
+        ("raw info", "inspect", "raw/info", "inspect", {"input": "/tmp/s.dfna.gz"}),
+        (
+            "bam identify",
+            "inspect build",
+            "bam/identify",
+            "inspect/build",
+            {"input": "/tmp/s.bam"},
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    # Retained `info chip` in report recommendations (including after flags)
+    # must NOT be rewritten, and `vcf info` with both `--input` and `--vcf-input`
+    # must keep only the VCF override in either argument order.
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {"command": "wgsextract info --input /tmp/s.bam"},
+                            {
+                                "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz --outdir /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam -o /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/s.vcf.gz --outdir=/tmp/out"
+                            },
+                            {"command": "wgsextract info chip --input /tmp/raw.txt"},
+                            {"command": "wgsextract info --input /tmp/raw.txt chip"},
+                            {
+                                "command": "wgsextract info --allow-online-only /data/ref.fa chip"
+                            },
+                            {
+                                "command": "wgsextract info calculate-coverage --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info coverage-sample --input /tmp/s.bam"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Saved `vcf/info` job with both vcf_input and outdir strips obsolete outdir on
+    # the runnable job params while keeping historical provenance outdir intact.
+    vcf_job_path = tmp_path / "job-vcf-outdir.json"
+    vcf_job = _job_doc("job-vcf-outdir", "vcf/info", "vcf info")
+    vcf_job["params"] = {
+        "input": "/tmp/old.bam",
+        "vcf_input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    vcf_job["result"] = _manifest(
+        "vcf info",
+        provenance={
+            "params": {
+                "input": "/tmp/old.bam",
+                "vcf_input": "/tmp/s.vcf.gz",
+                "outdir": "/tmp/legacy_out",
+            }
+        },
+    )
+    vcf_job_path.write_text(json.dumps(vcf_job), encoding="utf-8")
+
+    # Step journal with retained `info --input ... chip` vs `vcf info`
+    # with both --input and --vcf-input.
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_chip": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "info",
+                                "--input",
+                                "/tmp/raw.txt",
+                                "chip",
+                            ]
+                        },
+                    },
+                    "s_vcf": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "info",
+                                "--input",
+                                "/tmp/old.bam",
+                                "--vcf-input",
+                                "/tmp/s.vcf.gz",
+                                "--outdir",
+                                "/tmp/out",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 3
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        if idx == 1:
+            assert job["params"] == {"input": "/tmp/s.vcf.gz"}
+            assert manifest["provenance"]["params"] == {"input": "/tmp/s.vcf.gz"}
+
+    migrated_vcf_job = json.loads(vcf_job_path.read_text(encoding="utf-8"))
+    assert migrated_vcf_job["op"] == "inspect"
+    assert migrated_vcf_job["params"] == {"input": "/tmp/s.vcf.gz"}
+    assert migrated_vcf_job["result"]["provenance"]["params"] == {
+        "input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    from wgsextract_cli.server.operations import find as find_op
+
+    path_guard.params_from_json(
+        find_op("inspect"), migrated_vcf_job["params"]
+    ).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_chip"]["params"]["command"] == [
+        "info",
+        "--input",
+        "/tmp/raw.txt",
+        "chip",
+    ]
+    assert migrated_journal["steps"]["s_vcf"]["params"]["command"] == [
+        "inspect",
+        "--input",
+        "/tmp/s.vcf.gz",
+    ]
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract inspect --input /tmp/s.bam",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input=/tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract info chip --input /tmp/raw.txt",
+        "wgsextract info --input /tmp/raw.txt chip",
+        "wgsextract info --allow-online-only /data/ref.fa chip",
+        "wgsextract qc coverage --input /tmp/s.bam",
+        "wgsextract qc coverage --quick --input /tmp/s.bam",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0

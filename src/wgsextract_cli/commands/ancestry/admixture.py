@@ -60,7 +60,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.builds import canonical_build, resolve_build
 from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -251,9 +251,17 @@ def _alignment_genotypes(
     """The reads at the sites of ``reference``, as likelihoods at
     ``read_error``; without one it is fitted, which needs the K=7 view."""
     aln = open_alignment(params, purpose="ancestry admixture", any_build=True)
+    _require_one_sample(aln.path, aln.reference)
+    build = resolve_build(
+        params.build,
+        aln.lengths,
+        header=aln.header or None,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(aln.path).name,
+        require=True,
+    )
+    assert build is not None
     fasta = aln.require_reference()
-    _require_one_sample(aln.path, fasta)
-    build = _given_build(params) or aln.build
     sites = reference.sites(build)
     verify_dependencies(["bcftools"])
     by_contig: dict[str, list[int]] = {}
@@ -404,7 +412,7 @@ def _vcf_genotypes(
         reference,
         work,
         sample=sample,
-        build=_given_build(params),
+        build=params.build,
         evidence=read,
         reference_fasta=(
             ReferenceLibrary(params.ref, None, input_path=vcf).fasta
@@ -440,12 +448,15 @@ def vcf_genotypes(
         verify_dependencies(["samtools"])
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
     lengths = header_contig_lengths(header)
-    build = build or build_from_chr1_length(lengths) or ""
-    if not build:
-        raise WGSExtractError(
-            f"{Path(vcf).name}'s header doesn't give chr1's length, so its build "
-            "is unknown; pass --build."
-        )
+    build = resolve_build(
+        build,
+        lengths,
+        header=header,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(vcf).name,
+        require=True,
+    )
+    assert build is not None
     if evidence is None and is_gvcf(vcf, header):
         raise WGSExtractError(
             f"{Path(vcf).name} is a gVCF; its no-call blocks can't be told from "
@@ -770,7 +781,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
                 return _vcf_genotypes(params, sites, work)
             if kind == "dfasta":
                 order, dosages, rb, avail = extract_dfasta_admixture_dosages(
-                    dfasta, sites, build_override=_given_build(params)
+                    dfasta, sites, build_override=params.build
                 )
                 lks = ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64))
                 method = f"diploid consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"

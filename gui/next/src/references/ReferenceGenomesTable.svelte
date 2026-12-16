@@ -402,7 +402,7 @@
                     <a
                       class="ui-button"
                       data-size="small"
-                      href={toolTaskHref("file-info", { person: personRef, file: alignmentFile, op: "bam/identify" })}
+                      href={toolTaskHref("file-info", { person: personRef, file: alignmentFile, op: "inspect/build" })}
                     >
                       {t.identifyReference}
                     </a>
@@ -417,7 +417,7 @@
                     <a
                       class="ui-button"
                       data-size="small"
-                      href={toolTaskHref("file-info", { person: personRef, file, op: "vcf/info" })}
+                      href={toolTaskHref("file-info", { person: personRef, file, op: "inspect" })}
                     >
                       {t.inspectFile}
                     </a>

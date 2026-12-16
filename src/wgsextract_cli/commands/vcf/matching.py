@@ -35,6 +35,7 @@ from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 from .matching_tables import select_snv_rows, write_table
 from .resource_ref_check import (
+    check_annotation_build_concordance,
     check_contig_lengths,
     check_table_build,
     record_count,
@@ -726,15 +727,28 @@ def normalized_inputs(
     resource_source: str | None = None,
     *,
     prepare_table: bool = False,
+    build_checked: bool = False,
 ) -> tuple[str, str, str]:
+    is_vcf = is_vcf_path(resource, bcf=False)
+    col_fields = [c for c in columns.split(",") if c]
+    if not is_vcf and ("REF" not in col_fields or "ALT" not in col_fields):
+        if not build_checked:
+            check_annotation_build_concordance(
+                query,
+                resource,
+                columns,
+                "Annotation",
+                reference=reference,
+                resource_source=resource_source,
+            )
+        # Coordinate-only tables (e.g. PhyloP TSV without REF/ALT) look up by
+        # position: do not left-align/shift query indel positions before lookup.
+        if "CHROM" in col_fields and "POS" in col_fields:
+            return query, resource, columns
+        return _normalize_query(query, reference, work), resource, columns
     normalized_query = _normalize_query(query, reference, work)
     from .resource_cache import normalized_resource
 
-    is_vcf = is_vcf_path(resource, bcf=False)
-    if not is_vcf and (
-        "REF" not in columns.split(",") or "ALT" not in columns.split(",")
-    ):
-        return normalized_query, resource, columns
     source = resource
     converted_columns = (
         columns

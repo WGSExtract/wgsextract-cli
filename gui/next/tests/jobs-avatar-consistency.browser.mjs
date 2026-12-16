@@ -104,7 +104,7 @@ test(
       },
       {
         id: "job-byron-history-lineage",
-        op: "info",
+        op: "inspect",
         status: "succeeded",
         rerun_of: "job-byron-history-resolved",
         created: "2026-12-08T11:00:00Z",
@@ -114,7 +114,7 @@ test(
       },
       {
         id: "job-unlinked-same-name",
-        op: "info",
+        op: "inspect",
         status: "succeeded",
         created: "2026-12-07T08:15:00Z",
         finished: "2026-12-07T08:16:00Z",
@@ -123,7 +123,7 @@ test(
       },
       {
         id: "job-grace-history",
-        op: "info",
+        op: "inspect",
         status: "succeeded",
         created: "2026-12-06T12:00:00Z",
         finished: "2026-12-06T12:04:00Z",

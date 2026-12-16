@@ -204,17 +204,17 @@ def test_info_on_a_cram_whose_reference_is_missing_names_its_install(
 ):
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    missing = _needs(capsys, library, "info", "--input", cram)
+    missing = _needs(capsys, library, "inspect", "--input", cram)
 
     assert [(m["kind"], m["name"]) for m in missing] == [("genome", "hs37d5")]
-    assert missing[0]["installArguments"] == ["ref", "library", "--install", "hs37d5"]
+    assert missing[0]["installArguments"] == ["ref", "get", "hs37d5"]
 
 
 def test_the_installed_reference_satisfies_a_cram(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, like=cram)
 
-    assert _needs(capsys, library, "info", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "--input", cram) == []
 
 
 def test_same_names_and_lengths_with_other_sequences_cannot_decode_a_cram(
@@ -223,7 +223,7 @@ def test_same_names_and_lengths_with_other_sequences_cannot_decode_a_cram(
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, m5="f" * 32)
 
-    assert [m["id"] for m in _needs(capsys, library, "info", "--input", cram)] == [
+    assert [m["id"] for m in _needs(capsys, library, "inspect", "--input", cram)] == [
         "hs37d5"
     ]
 
@@ -261,12 +261,11 @@ def test_a_new_library_folder_is_where_the_install_goes(tmp_path, library, capsy
     cram = _cram(tmp_path, HS37D5_LIKE)
     new = tmp_path / "new-library"
 
-    missing = _needs(capsys, library, "info", "--input", cram, "--ref", str(new))
+    missing = _needs(capsys, library, "inspect", "--input", cram, "--ref", str(new))
 
     assert missing[0]["installArguments"] == [
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
         "--ref",
         str(new),
@@ -284,19 +283,18 @@ def test_the_commands_own_config_chooses_the_library(tmp_path, library, capsys):
     )
 
     missing = _needs(
-        capsys, library, "info", "--config", str(other_config), "--input", cram
+        capsys, library, "inspect", "--config", str(other_config), "--input", cram
     )
 
     assert missing[0]["installArguments"] == [
         "--config",
         str(other_config.resolve()),
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
     ]
     # The outer settings are back once the check is done.
-    assert _needs(capsys, library, "info", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "--input", cram) == []
 
 
 def test_another_genome_of_the_same_build_cannot_decode_a_cram(
@@ -305,7 +303,7 @@ def test_another_genome_of_the_same_build_cannot_decode_a_cram(
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hg19.fa.gz", [("chr1", 249250621), ("chrM", 16571)])
 
-    missing = _needs(capsys, library, "info", "--input", cram)
+    missing = _needs(capsys, library, "inspect", "--input", cram)
 
     assert [m["id"] for m in missing] == ["hs37d5"]
 
@@ -315,7 +313,7 @@ def test_a_bam_needs_no_reference_to_read_but_one_to_call_variants(
 ):
     bam = _hs37d5_bam(tmp_path)
 
-    assert _needs(capsys, library, "info", "--input", bam) == []
+    assert _needs(capsys, library, "inspect", "--input", bam) == []
     calls = _needs(capsys, library, "call", "small", "--input", bam)
     assert [m["id"] for m in calls] == ["hs37d5"]
     # The GUI's Default calling button runs call all (PR 1060 review).
@@ -328,17 +326,19 @@ def test_an_explicit_fasta_is_trusted(tmp_path, library, capsys):
     fasta = tmp_path / "mine.fa"
     fasta.write_text(">1\nA\n", encoding="utf-8")
 
-    assert _needs(capsys, library, "info", "--input", cram, "--ref", str(fasta)) == []
+    assert (
+        _needs(capsys, library, "inspect", "--input", cram, "--ref", str(fasta)) == []
+    )
 
 
 def test_a_header_only_command_needs_nothing(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    assert _needs(capsys, library, "bam", "identify", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "build", "--input", cram) == []
 
 
 def test_a_command_line_that_does_not_parse_needs_nothing(library, capsys):
-    assert _needs(capsys, library, "info", "--no-such-option") == []
+    assert _needs(capsys, library, "inspect", "--no-such-option") == []
 
 
 def test_missing_annotation_data_names_its_download(tmp_path, library, capsys):
@@ -413,7 +413,9 @@ def test_the_check_is_not_recorded_as_the_last_run(tmp_path, library, capsys):
         f"log_dir = {json.dumps(str(logs))}\n",
         encoding="utf-8",
     )
-    main(["--config", str(config), "tools", "needs", "--", "info", "--input", "x.bam"])
+    main(
+        ["--config", str(config), "tools", "needs", "--", "inspect", "--input", "x.bam"]
+    )
 
     assert not last_run_path().exists()
     assert not logs.exists() or not any(logs.iterdir())
@@ -435,7 +437,7 @@ def test_report_json_prints_only_the_missing_list(tmp_path, library, capsys):
             "needs",
             "--report-json",
             "--",
-            "info",
+            "inspect",
             "--input",
             cram,
         ]

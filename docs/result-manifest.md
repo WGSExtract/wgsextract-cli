@@ -30,8 +30,8 @@ parser still treats external/compact documents as unvalidated input.
   `manifests/<vcf>_<sample>_microarray.manifest.json`, with a `sample` metric, for a
   sample chosen from a multi-sample VCF). `vcf trio` always writes
   `manifests/trio.manifest.json`, whichever modes ran.
-  Report-only commands (`info`, `info chip`, `ref status`, `ref library --list`,
-  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref library --delete`, `vep delete`, `--delete` options)
+  Report-only commands (`info`, `info chip`, `ref status`, `ref list`,
+  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref remove`, `vep delete`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
   (`manifests/<input>_chromosomes.parquet.manifest.json`).
   A failed run that registered outputs still writes its manifest, with
@@ -274,21 +274,21 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 
 | Code | Raised by | Meaning |
 | --- | --- | --- |
-| `low_coverage` | `info --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
+| `low_coverage` | `inspect --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
 | `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
 | `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
 | `uneven_coverage`, `status_uncertain` | `health smn` | Coverage MAD above 0.11 (`coverage_mad`); the caller couldn't settle carrier/affected status. |
-| `sex_unknown` | `info --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
-| `long_reads` | `info --detailed` | Long-read data; the short-read tools give poor results. |
+| `sex_unknown` | `inspect --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
+| `long_reads` | `inspect --detailed` | Long-read data; the short-read tools give poor results. |
 | `short_read_n50` | `info` | Long reads' N50 is under 3 kb, which suggests degraded DNA or a failed library (`read_n50`, `exact`, `threshold`). |
-| `low_mapped_read_fraction` | `info --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
-| `mapped_read_fraction_unavailable` | `info --detailed` | Long reads' mapped percentage could not be estimated: no read starts in the sampled windows (a small targeted file). |
+| `low_mapped_read_fraction` | `inspect --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
+| `mapped_read_fraction_unavailable` | `inspect --detailed` | Long reads' mapped percentage could not be estimated: no read starts in the sampled windows (a small targeted file). |
 | `alt_unaware`, `duplicates_unmarked` | `info`, `call small`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
 | `high_homozygosity`, `low_homozygosity`, `high_no_call_rate` | `microarray` | Genotype statistics outside the expected range. |
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
 | `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
 | `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
-| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
+| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref index --dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
 | `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
 | `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `call phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
@@ -305,7 +305,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |
 | `sample_female` | Y extraction | Female sample; Y outputs will be empty or noise. |
 | `ybrowse_reference_n_sites_excluded` | `call y --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
-| `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `sample set --sex`, or pass `--ref` if a CRAM reference is missing. |
+| `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `library facts set --sex`, or pass `--ref` if a CRAM reference is missing. |
 | `build_unknown`, `build_unsupported` | personal report, Y haplogroup | The reference build is unknown or unsupported by the tool. |
 | `chip_ambiguous` | `info chip` | Two catalogued revisions match equally well. |
 | `gaps_not_excluded` | `vcf filter --exclude-near-gaps` | The reference or its gap table was not found, so variants near gaps were kept. |
@@ -333,7 +333,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
 | `output_exists`, `input_failed` | `vep` | An input was skipped because its output exists (`path`), or failed while the batch went on. |
 | `vep_info_missing`, `chromosomes_missing` | `vep verify` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
-| `dict_missing` | `ref verify` | The reference has no sequence dictionary. |
+| `dict_missing` | `ref check` | The reference has no sequence dictionary. |
 | `step_failed` | `benchmark` | A benchmark step failed (`step`, `log`). |
 | `cache_path_too_long` | `microarray` on Windows | The reference library path (`path`, `length`) is too deep for its derived caches to fit the 260-character `MAX_PATH`, so the run is uncached; keep the library path at most `limit` characters. |
 | `unsigned` | `sign verify` | The checksum manifest has no signature; only hashes were checked. |
@@ -371,7 +371,7 @@ How refusals are classified:
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
   --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
-  `example-genome download --method aspera` without a key, a resource file
+  `library examples --download --method aspera` without a key, a resource file
   option of a `vcf` annotator (`--clinvar-file`, `--gnomad-file`,
   `--cadd-indel-file`, `--gnomad-sv-file` and the rest, or its config.toml setting)
   that names no file, and options
@@ -387,7 +387,7 @@ How refusals are classified:
   mandatory tool is missing, `tools check --tool NAME` when `NAME` is not
   found, and a missing container setup (Docker or its daemon, an image, or for
   `--gpu` the NVIDIA driver or container runtime, or `curl`/`ascp` for
-  `example-genome download`). Missing optional tools are reported but keep exit 0.
+  `library examples --download`). Missing optional tools are reported but keep exit 0.
 
 ## Versioning
 
@@ -484,7 +484,7 @@ Other commands' metrics:
   tables and results) and includes the step's manifest (role
   `step_manifest`), its outputs with their metrics and its warnings with their
   details (tagged with `step`), even for steps that write no manifest such as
-  `info --detailed`; plus `sex` and `significant_variants`.
+  `inspect --detailed`; plus `sex` and `significant_variants`.
 - `methylation` records sites, median coverage and weighted percent modified
   per modification (and, with `--format parquet`, the `rows` of the
   `bedmethyl_table`); `health` subcommands record called genotypes (`cyp2d6_genotype` with
@@ -506,9 +506,9 @@ Other commands' metrics:
   them reports them too.
 - `vep` records `inputs`, `succeeded`, `skipped` and `failed`, and `variants`
   per annotated VCF; a directory of inputs writes `vep.manifest.json`.
-- Reference installers (`ref library --install`, `ref bootstrap`, the
+- Reference installers (`ref get`, `ref bootstrap`, the
   annotation downloads, `ref gene-map`) record every file they add or change in
-  the library; `ref index` its new index files; `ref count-ns` the N totals.
+  the library; `ref index` its new index files; `ref check --count-ns` the N totals.
 - `benchmark` records its report files and step counts in
   `benchmark.manifest.json` in the run directory.
 - `report` records its documents, the source manifests it read (role
@@ -520,8 +520,8 @@ Other commands' metrics:
   ([personal-report.md](personal-report.md)).
 
 `repair` in pipe mode (no `--input`) streams to stdout, so `--json` is a usage
-error there. Commands that only print (`deps`, `info` listings, `ref library
---list`, `config`) record no outputs.
+error there. Commands that only print (`tools`, `info` listings, `ref list`,
+`config`) record no outputs.
 
 ## Alignment implementation
 
@@ -531,6 +531,6 @@ staging are shared in `commands/alignment/output.py`. Existing
 
 ## MultiQC
 
-`qc multiqc-metrics` turns a directory of manifests (and saved `--json`
+`qc multiqc --metrics-only` turns a directory of manifests (and saved `--json`
 output) into MultiQC custom-content tables, and `qc multiqc` includes them in
 its report. See [Working with professional pipelines](interop.md#multiqc).

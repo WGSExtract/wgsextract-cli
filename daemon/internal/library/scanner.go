@@ -70,7 +70,7 @@ type CoverageLookupFunc func(
 	fingerprint func(path string, stamp FileStamp) string,
 ) map[string]*CoverageSummary
 
-// SexLookupFunc resolves saved verified observed-sex evidence (from sample/detect-sex
+// SexLookupFunc resolves saved verified observed-sex evidence (from library/facts/detect-sex
 // or detailed info/chip jobs) for visible local files lacking observed sex.
 type SexLookupFunc func(
 	ctx context.Context,

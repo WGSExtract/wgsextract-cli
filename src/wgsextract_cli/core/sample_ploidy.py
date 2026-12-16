@@ -255,7 +255,7 @@ def sex_samples_args(
     if sex not in {"Male", "Female"}:
         raise UsageError(
             f"Unknown sex for {alignment}: refusing sex-dependent ploidy. "
-            "Declare sex with `sample set --input FILE --sex Male|Female`, "
+            "Declare sex with `library facts set --input FILE --sex Male|Female`, "
             "or explicitly choose numeric --ploidy or a sex-independent ploidy file."
         )
     if sex == "Female":

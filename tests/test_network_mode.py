@@ -42,7 +42,7 @@ def test_1591_help_exposes_network_options_to_cli_callers() -> None:
     assert options["network"]["choices"] == ["full", "low", "off"]
     assert "--allow-large-download" in options["allow_large_download"]["flags"]
 
-    rc, stdout, stderr = run_cli_in_process(["help", "ref", "download", "--json"])
+    rc, stdout, stderr = run_cli_in_process(["help", "ref", "get", "--json"])
     assert rc == 0, stderr
     props = json.loads(stdout)["commands"][0]["input_schema"]["properties"]
     assert props["network"]["x-cli-flag"] == "--network"
@@ -71,7 +71,7 @@ def test_1591_cli_limits_reference_transfers(
     dest = tmp_path / "ref.fa"
     with serving(data=b">chr1\nACGT\n") as http:
         args = [
-            "--config", str(config), "--json", "ref", "download",
+            "--config", str(config), "--json", "ref", "get",
             "--url", http.url_for("ref.fa"), "--out", str(dest), *flags,
         ]  # fmt: skip
         rc, stdout, _ = run_cli_in_process(args)
@@ -92,7 +92,7 @@ def test_1591_server_params_allow_small_probes_in_low_but_not_off(
 ) -> None:
     from wgsextract_cli.commands.ref import core_commands
 
-    op = find("ref/library-list")
+    op = find("ref/list")
     with serving(data=b">chr1\nACGT\n") as http:
         monkeypatch.setattr(
             core_commands,
@@ -106,8 +106,8 @@ def test_1591_server_params_allow_small_probes_in_low_but_not_off(
             op, {"ref": str(tmp_path), "remote_sizes": True, "network": "off",
                  "allow_large_download": True},
         )  # fmt: skip
-        assert isinstance(off, api.RefLibraryListParams)
-        blocked = api.ref.library_list(off, check=False)
+        assert isinstance(off, api.RefListParams)
+        blocked = api.ref.list(off, check=False)
         assert blocked.exit_code == 2
         assert blocked.error and "--network off" in blocked.error.message
         assert not http.requests
@@ -115,8 +115,8 @@ def test_1591_server_params_allow_small_probes_in_low_but_not_off(
         low = params_from_json(
             op, {"ref": str(tmp_path), "remote_sizes": True, "network": "low"}
         )
-        assert isinstance(low, api.RefLibraryListParams)
-        allowed = api.ref.library_list(low)
+        assert isinstance(low, api.RefListParams)
+        allowed = api.ref.list(low)
         assert allowed.details["genomes"][0]["remote_bytes"] == 11
         assert ("HEAD", None) in http.requests
         assert not http.get_paths
@@ -177,7 +177,7 @@ def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
         prepared = plan_helper.handle_request(
             {
                 "action": "prepare",
-                "op": "ref/library-list",
+                "op": "ref/list",
                 "params": {
                     "ref": str(tmp_path),
                     "remote_sizes": True,
@@ -190,7 +190,7 @@ def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
         assert prepared["data"]["params"]["network"] == "off"
         worker_req = json.dumps(
             {
-                "op": "ref/library-list",
+                "op": "ref/list",
                 "params": prepared["data"]["params"],
                 "config": None,
                 "allowed": [str(tmp_path)],

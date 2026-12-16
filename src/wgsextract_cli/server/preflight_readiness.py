@@ -914,7 +914,7 @@ def _reference_diagnostics(
                     field,
                     message,
                     path=path,
-                    repair=repair or repair_hint("ref/library-list", path),
+                    repair=repair or repair_hint("ref/list", path),
                     severity="error"
                     if (required or unconfirmed is not None)
                     else "warning",
@@ -1048,7 +1048,7 @@ def _reference_diagnostics(
                 "The input or requested assembly does not match the FASTA build.",
                 path=path,
                 severity="error",
-                repair=repair_hint("ref/library-list", path),
+                repair=repair_hint("ref/list", path),
             )
         )
     elif lengths and reference_incompatible(
@@ -1065,7 +1065,7 @@ def _reference_diagnostics(
                 "The selected FASTA does not match the input's contig names, lengths or reported checksums.",
                 path=path,
                 severity="error",
-                repair=repair_hint("ref/library-list", path),
+                repair=repair_hint("ref/list", path),
             )
         )
     return rows

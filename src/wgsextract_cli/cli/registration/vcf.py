@@ -10,7 +10,6 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfExportParams,
     VcfFilterParams,
     VcfIndexParams,
-    VcfInfoParams,
     VcfMergeParams,
     VcfRepairParams,
     VcfSortParams,
@@ -26,7 +25,6 @@ cmd_clair3_onnx = command_handler(
 )
 cmd_filter = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_filter")
 cmd_compare = command_handler("wgsextract_cli.commands.vcf.compare", "cmd_compare")
-cmd_info = command_handler("wgsextract_cli.commands.vcf.info", "cmd_vcf_info")
 cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_index")
 cmd_unindex = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_unindex"
@@ -87,11 +85,6 @@ def register(
         cmd_clair3_onnx,
     )
     for help_text, cls, func in (
-        (
-            "Summarize a VCF, gVCF or BCF: build, samples, format and record counts.",
-            VcfInfoParams,
-            cmd_info,
-        ),
         (
             "Index a bgzipped VCF (.tbi) or a BCF (.csi) in place.",
             VcfIndexParams,

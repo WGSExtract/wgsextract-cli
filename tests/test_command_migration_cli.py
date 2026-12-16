@@ -103,7 +103,7 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
         assert str(readonly) in marker_doc["skipped_files"]
         assert str(missing_out) in marker_doc["missing_roots"]
         warnings = "\n".join(r.message for r in caplog.records)
-        assert "wgsextract mygenomes migrate" in warnings
+        assert "wgsextract library migrate" in warnings
         assert str(missing_out) in warnings
 
         # Once the previously missing drive is mounted, automatic migration picks it up.
@@ -352,7 +352,7 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
         )
 
         # Explicit migrate reports the skipped jobs folder in both details and human output.
-        explicit = api.mygenomes.migrate(api.mygenomes.MyGenomesMigrateParams())
+        explicit = api.library.migrate(api.library.LibraryMigrateParams())
         assert explicit.status == "ok"
         assert explicit.details is not None
         assert explicit.details["skipped_roots"] == [str(jobs_dir.resolve())]
@@ -456,3 +456,47 @@ def test_cli_startup_migration_writes_only_in_the_configured_state_directory(
     assert (configured / "state" / MARKER_FILENAME).is_file()
     # The suite's stand-in for the default state folder, the per-test home.
     assert not (Path.home() / "state").exists()
+
+
+def test_library_migrate_skips_startup_auto_migration_of_configured_library(
+    tmp_path: Path,
+) -> None:
+    """#2181: `library migrate --mygenomes-library B` must NOT trigger startup
+    auto-migration against configured library A."""
+    lib_a = tmp_path / "lib_a"
+    lib_b = tmp_path / "lib_b"
+    state_dir = tmp_path / "state_root"
+    lib_a.mkdir()
+    lib_b.mkdir()
+
+    from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
+
+    legacy_cmd = next(k for k, v in RENAMED_COMMANDS.items() if v == "library facts")
+    manifest_a = lib_a / "a.manifest.json"
+    manifest_b = lib_b / "b.manifest.json"
+    manifest_a.write_text(json.dumps(_manifest(legacy_cmd)), encoding="utf-8")
+    manifest_b.write_text(json.dumps(_manifest(legacy_cmd)), encoding="utf-8")
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f'mygenomes_library = "{lib_a.as_posix()}"\n'
+        + state_directory_setting(state_dir),
+        encoding="utf-8",
+    )
+
+    code, out, err = run_cli_in_process(
+        [
+            "--config",
+            str(cfg),
+            "--json",
+            "library",
+            "migrate",
+            "--mygenomes-library",
+            str(lib_b),
+        ]
+    )
+    assert code == 0, err
+    assert json.loads(manifest_b.read_text(encoding="utf-8"))["command"] == (
+        "library facts"
+    )
+    assert json.loads(manifest_a.read_text(encoding="utf-8"))["command"] == legacy_cmd

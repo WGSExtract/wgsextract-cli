@@ -54,6 +54,32 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(ubamFromFastq ? ["ref"] : []),
     ];
   }
+  if (op === "ref/check") {
+    const countNs = slug === "reference-n-counts" || drafts.count_ns === true;
+    return countNs ? [] : ["outdir"];
+  }
+  if (op === "ref/index") {
+    if (drafts.dense_sa === true) {
+      return ["aligner", "download", ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : [])];
+    }
+    return ["interval", "list_files", "delete", "threads"];
+  }
+  if (op === "inspect") {
+    const raw = typeof drafts.input === "string" ? drafts.input.trim().toLowerCase() : "";
+    if (/\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "ref", "outdir"];
+    }
+    if (/\.(?:vcf(?:\.(?:gz|bgz))?|gvcf(?:\.gz)?|bcf)$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "outdir"];
+    }
+    if (/\.dfna(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["table_format", "cache"];
+    }
+    if (/\.(?:bam|cram|sam)$/.test(raw)) {
+      return ["verify_md5", "html"];
+    }
+    return [];
+  }
   if (op === "reads/merge") {
     const fastqMode =
       slug === "merge-fastq" ||
@@ -128,6 +154,9 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(drafts.engine === "granite" ? [] : ["samples", "trio_errors"]),
       ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
     ];
+  }
+  if (op === "qc/multiqc") {
+    return drafts.metrics_only === true ? ["force"] : [];
   }
   if (op === "vcf/compare") {
     const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";

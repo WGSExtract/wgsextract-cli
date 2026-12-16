@@ -11,7 +11,6 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import (
     FastpParams,
     FastqcParams,
-    MultiqcMetricsParams,
     MultiqcParams,
     QcVcfParams,
 )
@@ -340,7 +339,7 @@ def _fastqc_summary(report_zip: Path) -> dict[str, int]:
     return metrics
 
 
-def run_multiqc_metrics(params: MultiqcMetricsParams) -> None:
+def _multiqc_metrics(params: MultiqcParams) -> None:
     """Write MultiQC custom-content files from result manifests (no MultiQC
     needed)."""
     from wgsextract_cli.core import multiqc
@@ -392,6 +391,10 @@ def run_multiqc_metrics(params: MultiqcMetricsParams) -> None:
 
 
 def run_multiqc(params: MultiqcParams) -> None:
+    if params.metrics_only:
+        # --metrics-only always refreshes wgsextract_*_mqc.json; --force is a no-op.
+        _multiqc_metrics(params)
+        return
     current_result().add_metrics(manifests=_multiqc_report(params))
 
 
@@ -578,5 +581,4 @@ def bcftools_stats_summary(path: str) -> dict[str, int | float]:
 cmd_fastp = cli_handler(FastpParams, run_fastp)
 cmd_fastqc = cli_handler(FastqcParams, run_fastqc)
 cmd_multiqc = cli_handler(MultiqcParams, run_multiqc)
-cmd_multiqc_metrics = cli_handler(MultiqcMetricsParams, run_multiqc_metrics)
 cmd_vcf_qc = vcf_input_handler(QcVcfParams, run_vcf_qc)

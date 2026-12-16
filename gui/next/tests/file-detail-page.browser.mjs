@@ -227,7 +227,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
       let jobs = [
         {
           id: cramInfoJobId,
-          op: "info",
+          op: "inspect",
           status: "succeeded",
           created: "2026-12-14T08:00:00Z",
           finished: "2026-12-14T08:00:02Z",
@@ -260,7 +260,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
         // Stale path-only succeeded job NOT verified by /v1/jobs?source= (simulates replaced file).
         {
           id: staleUnverifiedPathJobId,
-          op: "report",
+          op: "report/make",
           status: "succeeded",
           created: "2026-12-01T08:00:00Z",
           finished: "2026-12-01T08:05:00Z",
@@ -280,7 +280,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
       let saved = [
         {
           source: cramPath,
-          summary: { id: cramInfoJobId, op: "info", status: "succeeded", finished: "2026-12-14T08:00:02Z" },
+          summary: { id: cramInfoJobId, op: "inspect", status: "succeeded", finished: "2026-12-14T08:00:02Z" },
           result: {
             details: {
               file_origin: {
@@ -500,7 +500,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               ];
               return { status: 202, json: { id, op, status: "running" } };
             }
-            if (op === "raw/info") {
+            if (op === "inspect") {
               const res = {
                 metrics: {
                   contig_count: 25,
@@ -648,16 +648,16 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           await vcfCard.getByText("0.00", { exact: true }).waitFor(); // locator-guard: dynamic — fixture ts_tv=0
           await vcfCard.getByRole("link", { name: "View saved result", exact: true }).waitFor();
 
-          // 6. Click dFASTA filename -> shows Diploid FASTA details (raw/info) action!
+          // 6. Click dFASTA filename -> shows Diploid FASTA details (inspect) action!
           await page.locator("a.top-back").click();
           await page.locator("a.file-title-link", { hasText: "mina.dfna.gz" }).click();
           await page.getByRole("heading", { level: 1, name: "mina.dfna.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture dFASTA filename
           const dfastaCard = page.locator("#file-dfasta-info");
-          await waitForPostResponse(page, url, "/v1/ops/raw/info", () =>
+          await waitForPostResponse(page, url, "/v1/ops/inspect", () =>
             dfastaCard.getByRole("button", { name: "Inspect file", exact: true }).click()
           );
-          const dfastaStart = started.find((entry) => entry.op === "raw/info");
-          assert.ok(dfastaStart, "Expected raw/info POST");
+          const dfastaStart = started.find((entry) => entry.op === "inspect");
+          assert.ok(dfastaStart, "Expected inspect POST");
           assert.deepEqual(dfastaStart.body, { input: dfastaPath, detailed: false });
           await dfastaCard.getByText("25", { exact: true }).waitFor(); // locator-guard: dynamic — fixture contig count
           await dfastaCard.getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture sex

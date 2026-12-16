@@ -11,9 +11,8 @@ from tests.network_helpers import blocked_network as blocked_network
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_genomes import (
-    RefLibraryListParams,
-    RefLibraryParams,
-    RefTestGenomeParams,
+    RefGetParams,
+    RefListParams,
 )
 from wgsextract_cli.api._ref_resources import (
     RefAlphamissenseParams,
@@ -34,8 +33,8 @@ from wgsextract_cli.api._specs._examples_catalog import (
     EXAMPLES,
     PINNED_EXAMPLE_FILE_SIZES,
 )
-from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
+from wgsextract_cli.api._specs.library import LibraryExamplesParams
 from wgsextract_cli.api._specs.ref import (
     RefAadrParams,
     RefAncestryParams,
@@ -121,7 +120,7 @@ def test_ref_library_download_plan_reports_exact_pinned_size_offline(
     """Multi-mirror catalog genomes disclose the pinned GitHub mirror byte size
     offline without probing upstream alternative mirrors."""
     guard = PathGuard([tmp_path])
-    params = RefLibraryParams(install=code, ref=tmp_path)
+    params = RefGetParams(genome=code, ref=tmp_path)
 
     plan = public_download_plan(params, guard)
     assert plan["download_bytes"] == expected_bytes
@@ -133,7 +132,7 @@ def test_unpinned_external_only_genome_stays_unknown_offline(
     tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
     guard = PathGuard([tmp_path])
-    plan = public_download_plan(RefLibraryParams(install="hg37", ref=tmp_path), guard)
+    plan = public_download_plan(RefGetParams(genome="hg37", ref=tmp_path), guard)
     assert plan["download_bytes"] is None
     assert not blocked_network
 
@@ -197,7 +196,9 @@ def test_pinned_reference_resources_report_offline_download_sizes(
             aadr_resources.AADR_2M_SIZE,
         ),
         (
-            RefTestGenomeParams(install=True, mygenomes_library=tmp_path),
+            LibraryExamplesParams(
+                test_genome=True, install=True, mygenomes_library=tmp_path
+            ),
             mini_genome.SIZE,
         ),
     ]
@@ -303,8 +304,10 @@ def test_all_example_genomes_report_offline_download_sizes(
     per_example_total = 0
     for example in EXAMPLES:
         plan = public_download_plan(
-            ExampleGenomeDownloadParams(
-                example_ids=(example.example_id,), target_root=tmp_path
+            LibraryExamplesParams(
+                download=True,
+                example_ids=(example.example_id,),
+                mygenomes_library=tmp_path,
             ),
             guard,
         )
@@ -313,7 +316,8 @@ def test_all_example_genomes_report_offline_download_sizes(
         per_example_total += size
 
     all_plan = public_download_plan(
-        ExampleGenomeDownloadParams(all=True, target_root=tmp_path), guard
+        LibraryExamplesParams(download=True, all=True, mygenomes_library=tmp_path),
+        guard,
     )
     assert all_plan["download_bytes"] == per_example_total
     assert len(PINNED_EXAMPLE_FILE_SIZES) == 24  # 12 Phase 3 files x (HTTPS + FASP)
@@ -326,8 +330,8 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     """/estimate and /downloads agree for an empty library, an existing VCF with
     a missing .tbi index, and repeated example IDs."""
     guard = PathGuard([tmp_path])
-    single = ExampleGenomeDownloadParams(
-        example_ids=("phase3-chrmt-vcf",), target_root=tmp_path
+    single = LibraryExamplesParams(
+        download=True, example_ids=("phase3-chrmt-vcf",), mygenomes_library=tmp_path
     )
 
     # 1. Empty library: both sum VCF (206,142) + .tbi (119).
@@ -336,8 +340,10 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     assert empty_plan == empty_est == 206_142 + 119
 
     # 2. Repeated example ID: deduplicated in both /downloads and /estimate.
-    repeated = ExampleGenomeDownloadParams(
-        example_ids=("phase3-chrmt-vcf", "phase3-chrmt-vcf"), target_root=tmp_path
+    repeated = LibraryExamplesParams(
+        download=True,
+        example_ids=("phase3-chrmt-vcf", "phase3-chrmt-vcf"),
+        mygenomes_library=tmp_path,
     )
     rep_plan = public_download_plan(repeated, guard)["download_bytes"]
     rep_est = estimate_downloads(repeated, guard, set(), installer=True)
@@ -354,8 +360,11 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     assert partial_plan == partial_est == 119
 
     # With force=True, both count both files again.
-    forced = ExampleGenomeDownloadParams(
-        example_ids=("phase3-chrmt-vcf",), target_root=tmp_path, force=True
+    forced = LibraryExamplesParams(
+        download=True,
+        example_ids=("phase3-chrmt-vcf",),
+        mygenomes_library=tmp_path,
+        force=True,
     )
     assert (
         public_download_plan(forced, guard)["download_bytes"]
@@ -440,7 +449,7 @@ def test_analysis_transfer_size_rejects_sum_above_max_safe_int(
 def test_library_list_reports_pinned_remote_bytes_offline(
     tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    result = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
+    result = api.ref.list(RefListParams(ref=tmp_path))
     assert result.details is not None
     genomes = result.details["genomes"]
     assert isinstance(genomes, list)
@@ -454,7 +463,7 @@ def test_library_list_reports_pinned_remote_bytes_offline(
         json.dumps({hg38_url: {"bytes": 111_222, "fetched_at": 1}}),
         encoding="utf-8",
     )
-    cached = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
+    cached = api.ref.list(RefListParams(ref=tmp_path))
     assert cached.details is not None
     cached_genomes = cached.details["genomes"]
     assert isinstance(cached_genomes, list)

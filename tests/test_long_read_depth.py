@@ -1,6 +1,6 @@
 """Long reads' depth comes from their aligned bases, not records x read length.
 
-#427: on ONT HG002, `info --detailed` reported chrY at 177x where samtools
+#427: on ONT HG002, `inspect --detailed` reported chrY at 177x where samtools
 coverage measured 28x. Each supplementary record carries the whole read,
 soft-clipped, but aligns only part of it, and repetitive contigs hold many.
 """
@@ -195,7 +195,7 @@ def _info_table(alignment: str, ref: str, outdir) -> dict[str, dict[str, str]]:
     with redirect_stdout(out):
         main(
             [
-                "info",
+                "inspect",
                 "--detailed",
                 "--csv",
                 "--input",
@@ -214,7 +214,7 @@ def _info_table(alignment: str, ref: str, outdir) -> dict[str, dict[str, str]]:
 def _long_reads_info_cache(
     tmp_path_factory: pytest.TempPathFactory, long_reads: dict[str, object]
 ) -> tuple[dict[str, dict[str, str]], dict[str, object]]:
-    """Run ``info --detailed --csv`` once on the read-only ``long_reads`` BAM."""
+    """Run ``inspect --detailed --csv`` once on the read-only ``long_reads`` BAM."""
 
     def build(root: Path) -> None:
         table = _info_table(str(long_reads["bam"]), str(long_reads["ref"]), root)
@@ -269,7 +269,7 @@ def test_depth_unsampled_without_an_index_is_measured_once_indexed(
 
 
 def _cache_reused(alignment: str, ref: str, outdir) -> bool:
-    """Whether `info --detailed` reused the cache an earlier run saved,
+    """Whether `inspect --detailed` reused the cache an earlier run saved,
     rather than reading the alignment again."""
     cache = outdir / "manifests" / f"{os.path.basename(alignment)}.wgse_info.json"
     # In 2001, and a whole second, which every filesystem's clock can hold.
@@ -282,7 +282,7 @@ def _cache_reused(alignment: str, ref: str, outdir) -> bool:
 @needs_htslib
 def test_unaligned_long_reads_detailed_info_is_reused(tmp_path):
     # #440 review: a basecaller's unaligned BAM has no contigs to sample, so
-    # its depth was never cached and every `info --detailed` reread the file.
+    # its depth was never cached and every `inspect --detailed` reread the file.
     rng = random.Random(1)
     qual = "5" * READ
     bam = str(tmp_path / "unaligned.bam")
@@ -324,7 +324,7 @@ def test_unindexed_long_reads_detailed_info_is_reused_until_indexed(
     long_reads, tmp_path
 ):
     # #440 review: without an index the depth can't be sampled, so it was never
-    # cached and every `info --detailed` reread the whole file for idxstats.
+    # cached and every `inspect --detailed` reread the whole file for idxstats.
     bam = tmp_path / "noindex.bam"
     shutil.copyfile(long_reads["bam"], bam)
     _info_table(str(bam), long_reads["ref"], tmp_path)

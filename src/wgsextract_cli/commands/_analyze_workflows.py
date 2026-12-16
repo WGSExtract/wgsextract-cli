@@ -555,8 +555,8 @@ def run_bam_chain(
                     params=_step_params(job, command) | (params or {}),
                     **extra)  # fmt: skip
 
-    # 1. Info (detailed: shows the table and detects the sex)
-    info = ["info", "--detailed", "--input", input_file, "--outdir", outdir]
+    # 1. Inspect (detailed: shows the table and detects the sex)
+    info = ["inspect", "--detailed", "--input", input_file, "--outdir", outdir]
 
     def run_info(handle: StepRun) -> None:
         # 2. The detected sex drives the lineage steps.

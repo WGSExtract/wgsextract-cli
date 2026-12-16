@@ -1365,7 +1365,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "ref",
-              "download",
+              "get",
               "--url",
               "{{ref_url}}",
               "--out",

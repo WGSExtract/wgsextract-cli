@@ -18,11 +18,11 @@ export function downloadTarget(diagnostic?: Partial<Diagnostic>): PublicDownload
   }
   if (
     referenceCodes.has(diagnostic.code) &&
-    diagnostic.repair?.op === "ref/library" &&
+    diagnostic.repair?.op === "ref/get" &&
     diagnostic.repair.requires_consent === true &&
-    typeof diagnostic.repair.params?.install === "string"
+    typeof diagnostic.repair.params?.genome === "string"
   ) {
-    const id = diagnostic.repair.params.install.trim();
+    const id = diagnostic.repair.params.genome.trim();
     if (id) return { kind: "reference", id, label: id };
   }
 }

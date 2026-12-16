@@ -173,7 +173,7 @@ func TestSniffRealRepoFixtures(t *testing.T) {
 		t.Fatalf("SniffFile truth_small.vcf: %v", err)
 	}
 	if vcfInfo.Format != FormatVCF || vcfInfo.Compressed || vcfInfo.Contigs["chr20"] != 12000 {
-		t.Fatalf("unexpected truth_small.vcf info: %+v", vcfInfo)
+		t.Fatalf("unexpected truth_small.vcf metadata: %+v", vcfInfo)
 	}
 	if len(vcfInfo.Samples) != 1 || vcfInfo.Samples[0] != "HG002" {
 		t.Fatalf("unexpected truth_small.vcf samples: %+v", vcfInfo.Samples)
@@ -340,7 +340,7 @@ func TestSniffFileRefusesOnlineOnlyWithoutOpeningBody(t *testing.T) {
 			t.Fatalf("expected 1 open call for local file, got %d", openCalls)
 		}
 		if info.Format != FormatVCF || info.Contigs["chr1"] != 1000 {
-			t.Fatalf("unexpected local vcf info: %+v", info)
+			t.Fatalf("unexpected local vcf metadata: %+v", info)
 		}
 	})
 }

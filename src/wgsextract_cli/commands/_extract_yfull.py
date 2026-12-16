@@ -48,7 +48,7 @@ def t2t_reference(ref: PathInput | None) -> str:
         return str(fasta)
     raise UsageError(
         f"--t2t realigns to T2T CHM13 v2.0 ({T2T_FASTA}), which is not installed. "
-        f"Install it from Reference Data (wgsextract ref library --install "
+        f"Install it from Reference Data (wgsextract ref get "
         f"{T2T_CODE})."
     )
 

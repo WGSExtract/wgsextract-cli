@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Collection, Iterable, Mapping
@@ -254,6 +255,7 @@ def prepare_submission(
     rerun: bool,
     default_outdir: str | None,
     allow_online_only: bool = False,
+    read_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
     isolated_job_id: str | None = None,
@@ -265,14 +267,39 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
-    if default_outdir and "outdir" in values and not values["outdir"]:
-        values["outdir"] = default_outdir
-    inferred_lab_default = (
-        "outdir" in values
-        and not values["outdir"]
-        and not settings.get("output_directory")
-    )
-    filled = with_config_defaults(params_from_json(op, values))
+
+    def _scope(
+        active_guard: PathGuard | None,
+    ) -> contextlib.AbstractContextManager[Any]:
+        return (
+            read_scope.limited_to(active_guard.allows)
+            if active_guard is not None
+            else contextlib.nullcontext()
+        )
+
+    with _scope(guard):
+        if read_only:
+            ro_overrides = op.read_only_values(original, allow_io=True)
+            if ro_overrides:
+                values.update(ro_overrides)
+                original = params_from_json(op, values)
+        ignored_defaults = set(original.ignored_config_defaults())
+        if (
+            default_outdir
+            and "outdir" in values
+            and not values["outdir"]
+            and not op.params.WRITES_BESIDE
+            and "outdir" not in ignored_defaults
+        ):
+            values["outdir"] = default_outdir
+        inferred_lab_default = (
+            "outdir" in values
+            and not values["outdir"]
+            and not op.params.WRITES_BESIDE
+            and "outdir" not in ignored_defaults
+            and not settings.get("output_directory")
+        )
+        filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
     job_id = batch_job_id or guided_job_id or isolated_job_id
@@ -351,8 +378,13 @@ def prepare_submission(
             }
     # Binding installers needs host defaults that request_values intentionally
     # left out of the transport, such as a configured FASTA's library.
-    filled = with_config_defaults(request_params)
-    bound = bind_destination(filled) if op.kind != "query" else {}
+    with _scope(guard):
+        filled = with_config_defaults(request_params)
+    bound = (
+        bind_destination(filled)
+        if op.kind != "query" or is_download(op.name, values) or filled.deletes_data()
+        else {}
+    )
     values.update(bound)
     ceiling = network or network_mode()
     values["network"] = max(
@@ -379,7 +411,8 @@ def prepare_submission(
     )
     if location_guard is not None:
         location_guard.check_explicit_locations(checked_for_guard)
-    effective = with_config_defaults(checked)
+    with _scope(location_guard):
+        effective = with_config_defaults(checked)
     pinned_outputs = []
     if location_guard is not None and not unallowed_outdir:
         output_targets: list[tuple[Path, bool]] = [
@@ -416,7 +449,7 @@ def prepare_submission(
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
-        if op.name in {"raw/info", "consensus/to-gvcf"}:
+        if op.name in {"inspect", "consensus/to-gvcf"}:
             with read_scope.limited_to(location_guard.allows):
                 location_guard.check_implied_locations(checked_for_guard)
         else:
@@ -437,6 +470,7 @@ def prepare_submission(
         issue is None
         and guard is not None
         and isinstance(effective, RefIndexParams)
+        and not effective.dense_sa
         and effective.ref is not None
         and effective.ref.is_file()
         and not is_cloud_offline_path(effective.ref)
@@ -449,10 +483,12 @@ def prepare_submission(
             "severity": "error",
             "path": str(effective.ref),
         }
+    with _scope(location_guard):
+        out_dir = output_folder(op, values, default_outdir, read_only=read_only)
     return Submission(
         values,
         effective,
-        output_folder(op, values, default_outdir),
+        out_dir,
         issue,
         pinned_outputs=tuple(pinned_outputs),
         online_only=tuple(path for _, path in online_only_entries),
@@ -546,10 +582,41 @@ def first_input(params: Mapping[str, Any]) -> str:
     return ""
 
 
+def _inspect_writes_nothing(
+    op: Operation, params: Mapping[str, Any], *, read_only: bool = False
+) -> bool:
+    """Whether an ``inspect`` submission writes no files and needs no output/write folder."""
+    if op.name != "inspect":
+        return False
+    if read_only:
+        return True
+    raw_input = params.get("input")
+    kind = None
+    if isinstance(raw_input, str) and raw_input:
+        from wgsextract_cli.core.input_kinds import detect_input_kind
+
+        kind = detect_input_kind(raw_input)
+    if kind in ("fastq", "vcf"):
+        return True
+    if kind == "dfasta":
+        return (
+            not params.get("detailed") and not params.get("verify_md5")
+        ) or params.get("html") is False
+    if params.get("detailed") or params.get("table_format") or params.get("verify_md5"):
+        return False
+    return params.get("cache") is False
+
+
 def output_folder(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> str:
     """Where the operation writes with or without an explicit outdir."""
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return ""
     folder = params.get("outdir")
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
@@ -583,10 +650,17 @@ def require_output_folder(
 
 
 def write_folders(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> frozenset[str]:
     """All folders the operation may write to, including beside its inputs."""
-    folders = {os.path.normcase(output_folder(op, params, default_outdir))}
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return frozenset()
+    out = output_folder(op, params, default_outdir, read_only=read_only)
+    folders = {os.path.normcase(out)} if out else set()
     try:
         typed_params = params_from_json(op, params)
     except RequestError:

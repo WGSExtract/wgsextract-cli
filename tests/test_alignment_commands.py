@@ -258,7 +258,9 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
         )
         (extracted,) = (out / "extract").glob("*.bam")
         assert int(_samtools("view", "-c", str(extracted))) == len(records[-1])
-        info = api.info.info(api.InfoParams(input=output, ref=reads.ref, cache=False))
+        info = api.inspect.inspect(
+            api.InspectParams(input=output, ref=reads.ref, cache=False)
+        )
         assert info.status == "ok"
     assert all(decoded == records[0] for decoded in records[1:])
     assert all(called == calls[0] for called in calls[1:])

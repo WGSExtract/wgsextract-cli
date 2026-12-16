@@ -905,7 +905,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
             ops: [
               yOp,
               { op: "lineage/mt", kind: "job", summary: "Find mtDNA haplogroup" },
-              { op: "sample/set", kind: "query", summary: "Save sample facts" },
+              { op: "library/facts/set", kind: "query", summary: "Save sample facts" },
             ],
           },
         })
@@ -988,7 +988,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         const correction = page.getByRole("link", { name: "Correct sample sex" });
         await correction.click();
         await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();
-        assert.equal(new URL(page.url()).searchParams.get("op"), "sample/set");
+        assert.equal(new URL(page.url()).searchParams.get("op"), "library/facts/set");
 
         await gotoWithSavedResults(page, `${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}`, {
           ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Alice" }).waitFor(),

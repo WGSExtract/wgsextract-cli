@@ -26,9 +26,7 @@ _GENE_DOC = (
 def _y_scope_param() -> Any:
     return param(
         "primary",
-        help="Y contigs to read: primary (chrY only) or associated (also the "
-        "reference's qualified Y-associated contigs, as WGS Extract v4 did; GRCh38 "
-        "chrY_KI270740v1_random). Written as <input>_..._associated.",
+        help="Y contigs: primary (chrY only) or associated (also Y-associated contigs).",
         choices=Y_SCOPES,
         metavar="SCOPE",
     )

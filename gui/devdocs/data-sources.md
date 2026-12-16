@@ -39,4 +39,4 @@ export function options(output) {
 - An edited module is loaded again on the next run.
 - Bundle test plans' `dataSource` steps run the transform too, and their output checks (`requiredOutput`, `forbiddenOutput`) see the payload it returned as indented JSON rather than the command's output.
 
-WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref library --list` through `transforms/reference-genomes.mjs`.
+WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref list` through `transforms/reference-genomes.mjs`.

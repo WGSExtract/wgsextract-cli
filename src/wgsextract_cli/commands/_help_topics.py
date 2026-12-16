@@ -37,10 +37,10 @@ To let the cloud provider download it in one CLI run, pass --allow-online-only
 PATH for each exact file you approve. A FASTA and its indexes are separate.
 
 Set up the reference library once, then check a FASTA if a command complains:
-  wgsextract ref library --list
-  wgsextract ref library --install hs38
+  wgsextract ref list
+  wgsextract ref get hs38
   wgsextract ref bootstrap
-  wgsextract ref verify --ref hs38.fa
+  wgsextract ref check --ref hs38.fa
 """,
     ),
     "builds": HelpTopic(
@@ -53,9 +53,9 @@ any VCF or annotation used with it must all be the same build.
   Build 38  current standard (GRCh38 and hg38 differ in naming and decoys)
   T2T       CHM13, the first complete, gap-free human genome
 
-'info' reports a file's build. To move a BAM/CRAM to another build, re-map
+'inspect' reports a file's build. To move a BAM/CRAM to another build, re-map
 its reads with 'reads realign' (--ref names the build to move to):
-  wgsextract info --input sample.cram
+  wgsextract inspect --input sample.cram
   wgsextract reads realign --input sample_hg19.bam --ref hs38.fa
 """,
     ),
@@ -70,11 +70,11 @@ find their inputs in that folder and write their outputs there unless
 --outdir is given. If the folder holds several BAM/CRAM files, VCFs or
 FASTQ sets, the command stops rather than guessing: name the files to use
 in the genome-config.toml it creates in the folder.
-  wgsextract info --genome joe
+  wgsextract inspect --genome joe
   wgsextract microarray --genome joe --formats 23andme_v5
 
-'example-genome download' puts public example datasets in the library, and
-'ref test-genome --install' a small hg19 one to try commands on
+'library examples --download' puts public example datasets in the library, and
+'library examples --test-genome --install' a small hg19 one to try commands on
 (--genome wgsextract-benchmark-hg19-mini).
 Reference genomes never go there: they live in reference_genome_library
 (default: the genomes/ folder beside the reference/ library).
@@ -141,7 +141,7 @@ guessing file names.
 
 --json prints the same document on stdout instead of the human-readable
 result, for every command; logs stay on stderr.
-  wgsextract info --input sample.cram --json
+  wgsextract inspect --input sample.cram --json
 
 docs/result-manifest.md describes every field and warning code.
 """,

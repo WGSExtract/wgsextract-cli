@@ -7,7 +7,7 @@ where known. For an unspecified grant or version, `license_url` identifies
 the source checked and `reason` explains what it does not establish. These
 records are not publishing inputs and do not authorize reuse.
 
-`ref library --list --json` joins reference records to each genome entry by
+`ref list --json` joins reference records to each genome entry by
 code, including the fallback catalog. The download URL and the recorded
 upstream rights source are distinct. See `docs/data-source-rights.md` in the
 project repository for the packaged-data and runtime-download inventory.

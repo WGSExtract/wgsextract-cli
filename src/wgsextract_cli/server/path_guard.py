@@ -54,7 +54,7 @@ _DESTRUCTIVE_POLICY = destructive_policy()
 # makes new files, takes longer or changes what is recorded about a sample, so
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
-REFERENCE_REMOVAL = "ref/library-delete"
+REFERENCE_REMOVAL = "ref/remove"
 _BAM_UNALIGN_OUTPUT_FIELDS = ("r1", "r2", "se")
 
 
@@ -240,8 +240,15 @@ class Operation:
             if item.name not in params._config_default_fields or item.name == "outdir"
         }
 
-    def read_only_values(self) -> dict[str, Any]:
+    def read_only_values(
+        self, params: Params | None = None, *, allow_io: bool = False
+    ) -> dict[str, Any]:
         """What a read-only server sets, so the operation saves nothing."""
+        if (
+            params is not None
+            and (overrides := params.read_only_overrides(allow_io=allow_io)) is not None
+        ):
+            return overrides
         return {
             f.name: f.safe_value
             for f in param_fields(self.params)
@@ -316,6 +323,7 @@ def params_from_json(op: Operation, data: object, *, read_only: bool = False) ->
             and item.spec.writes
             and value is not None
             and value != item.safe_value
+            and not op.params.read_only_allows(key, data)
         ):
             raise RequestError(
                 403,

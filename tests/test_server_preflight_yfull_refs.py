@@ -257,7 +257,7 @@ def _setup_custom_t2t_sample(
             ]
     (tmp_path / "src").mkdir()
     sample = _sam_to_bam(lines, tmp_path / "src" / "old.bam")
-    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
     return custom_lib, source_fasta, t2t_gz, sample
 
 
@@ -317,9 +317,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         assert len(errors) == 1
         assert errors[0]["severity"] == "error"
         assert errors[0]["repair"] == {
-            "op": "ref/library",
+            "op": "ref/get",
             "path": str(grch38_bam),
-            "params": {"install": "T2Tv20"},
+            "params": {"genome": "T2Tv20"},
             "requires_consent": True,
         }
 
@@ -724,7 +724,9 @@ def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_exec
     work = tmp_path / "work"
     work.mkdir()
     subset_cram = _subset_y_mt_cram(work, seqs, hs38_gz)
-    run_wgsextract("sample", "set", "--input", str(subset_cram), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(subset_cram), "--sex", "Male"
+    )
 
     _bind_default_library(ref_lib, monkeypatch)
     monkeypatch.setitem(config.settings, "reference_library", str(ref_lib))

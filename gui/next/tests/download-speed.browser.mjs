@@ -23,7 +23,7 @@ test(
     const created = "2026-12-15T00:00:00Z";
     const fastDownload = {
       id: "dl-fast",
-      op: "ref/library",
+      op: "ref/get",
       lane: "download",
       kind: "job",
       status: "running",
@@ -44,7 +44,8 @@ test(
     };
     const zeroSpeedDownload = {
       id: "dl-zero",
-      op: "example-genome/download",
+      op: "library/examples",
+      params: { download: true },
       lane: "download",
       kind: "job",
       status: "running",

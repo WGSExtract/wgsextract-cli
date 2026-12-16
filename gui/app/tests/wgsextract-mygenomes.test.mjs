@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { disabledReason, hydrateRows, interpolate, isActionVisible, renderedCommand, rowContext } from "../dist/shared/rendering.js";
 
-// The WGSExtract bundle's My Genomes page: `wgsextract --json mygenomes list | show | scan` mapped to its tables.
+// The WGSExtract bundle's My Genomes page: `wgsextract --json library list | show | scan` mapped to its tables.
 const { entries, files, formatSize, majorBuild, proposals } = await import("../../examples/WGSExtract/transforms/mygenomes.mjs");
 
 const bundleRoot = path.resolve(fileURLToPath(new URL("../../examples/WGSExtract", import.meta.url)));
@@ -164,15 +164,15 @@ test("checked entry files are removed or marked together by the buttons below th
     };
     const two = ["/lab/AB12345.bam", "/lib/AB12345/AB12345_chrY.vcf"];
     assert.deepEqual(command("mygenomes-remove-files", two),
-        ["run-wgsextract.sh", "mygenomes", "remove", "AB12345", "--file", ...two, "--mygenomes-library", "/lib"]);
-    assert.deepEqual(command("mygenomes-mark-generated", two).slice(1, -2), ["mygenomes", "set", "AB12345", "--generated", ...two]);
-    assert.deepEqual(command("mygenomes-mark-lab", two).slice(1, -2), ["mygenomes", "set", "AB12345", "--lab", ...two]);
+        ["run-wgsextract.sh", "library", "remove", "AB12345", "--file", ...two, "--mygenomes-library", "/lib"]);
+    assert.deepEqual(command("mygenomes-mark-generated", two).slice(1, -2), ["library", "set", "AB12345", "--generated", ...two]);
+    assert.deepEqual(command("mygenomes-mark-lab", two).slice(1, -2), ["library", "set", "AB12345", "--lab", ...two]);
     // Nothing checked: the buttons are off, and a run anyway ends in a bare --file the CLI refuses,
-    // never `mygenomes remove AB12345`, which would remove the whole entry.
+    // never `library remove AB12345`, which would remove the whole entry.
     for (const action of section.actions.slice(0, 3)) {
         assert.ok(disabledReason(action, context([])), action.id);
     }
-    assert.deepEqual(command("mygenomes-remove-files", []).slice(1, 5), ["mygenomes", "remove", "AB12345", "--file"]);
+    assert.deepEqual(command("mygenomes-remove-files", []).slice(1, 5), ["library", "remove", "AB12345", "--file"]);
     // Opening another entry, or closing this one, unchecks the files.
     for (const action of [...control("mygenomes_entries").rowActions, ...section.actions]) {
         if (action.setFields && "mygenomes_view" in action.setFields) {
@@ -222,7 +222,7 @@ test("Proposed Entries continue Add Library Entry: checked proposals are added o
     });
     const [addSelected, remove, close] = section.actions;
     const { arguments: args } = renderedCommand(addSelected.command, context(["ab12345", "ann smith"]));
-    assert.deepEqual(args, ["mygenomes", "add", "/lab", "--only", "ab12345", "ann smith"]);
+    assert.deepEqual(args, ["library", "add", "/lab", "--only", "ab12345", "ann smith"]);
     // Remove from Proposed adds the checked keys to the removed list and unchecks them; files aren't touched.
     assert.equal(remove.command, undefined);
     assert.deepEqual(remove.setFields, {
@@ -260,7 +260,7 @@ test("a scan proposes genomes and singlets by key, and says which add to an entr
 
 test("a CLI error reaches the page instead of an empty table", () => {
     assert.throws(() => entries({ error: { message: "No library here." } }), /No library here\./);
-    assert.throws(() => proposals({}), /mygenomes scan printed no details/);
+    assert.throws(() => proposals({}), /library scan printed no details/);
 });
 
 test("online-only files show the Online only tag and keep unknown .txt/.zip kinds blank", () => {

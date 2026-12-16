@@ -60,7 +60,7 @@
     toolTaskHref("sample-facts", {
       person,
       file: choices.length === 1 ? choices[0] : undefined,
-      op: "sample/set",
+      op: "library/facts/set",
     })
   );
   const candidate = $derived(canDetect ? bestSexDetectionSource(person) : undefined);

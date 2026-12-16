@@ -139,7 +139,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import InfoParams, ReadsIndexParams
+    from wgsextract_cli.api import InspectParams, ReadsIndexParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -165,7 +165,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     ]
     assert (lab / "WGSEv6" / "manifests" / "sample.bam.bai.manifest.json").is_file()
 
-    api.info.info(InfoParams(input=bam))
+    api.inspect.inspect(InspectParams(input=bam))
     assert sorted(
         p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")
     ) == [
@@ -186,7 +186,7 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import InfoParams
+    from wgsextract_cli.api import InspectParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -194,7 +194,7 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     lab.mkdir()
     read = f"r1\t0\tchr1\t10\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}"
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:500", read], lab / "sample.bam")
-    api.info.info(InfoParams(input=bam))
+    api.inspect.inspect(InspectParams(input=bam))
     cache = lab / "WGSEv6" / "manifests" / "sample.bam.wgse_info.json"
     data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 77  # only the old cache says so
@@ -202,4 +202,4 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     (lab / folder).mkdir(exist_ok=True)
     (lab / folder / cache.name).write_text(json.dumps(data), encoding="utf-8")
 
-    assert api.info.info(InfoParams(input=bam)).metrics["avg_read_len"] == 77
+    assert api.inspect.inspect(InspectParams(input=bam)).metrics["avg_read_len"] == 77

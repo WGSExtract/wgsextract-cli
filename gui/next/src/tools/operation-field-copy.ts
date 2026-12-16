@@ -89,7 +89,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   force: {
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
-    "example-genome/download": ["next.data.field.redownload", "next.data.field.redownload-help"],
+    "library/examples": ["next.data.field.redownload", "next.data.field.redownload-help"],
     "qc/multiqc": ["next.data.recipe.replace-an-existing-report", "next.data.recipe.allow-the-new-multiqc-report-to"],
     "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
@@ -114,8 +114,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "methylation/regions": ["next.data.recipe.include-hydroxymethylation", "next.data.field.regions-5hmc-help"],
   },
   install: {
-    "ref/library": ["next.data.field.install"],
-    "ref/test-genome": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
+    "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
     ...forOps(["reads/align", "reads/realign"], ["next.data.field.long-read"]),
@@ -157,8 +156,8 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   platform: {
     ...forOps(["reads/align", "reads/realign"], readsPlatform),
     "reads/convert": ["next.data.recipe.sequencing-platform", "next.data.field.new-read-group-platform-help"],
-    "sample/set": ["next.data.recipe.sequencing-platform", "next.data.field.sample-platform-help"],
-    "sample/unset": [
+    "library/facts/set": ["next.data.recipe.sequencing-platform", "next.data.field.sample-platform-help"],
+    "library/facts/unset": [
       "next.data.recipe.clear-the-saved-sequencing-platform-override",
       "next.data.recipe.remove-the-saved-platform-without-changing",
     ],
@@ -230,9 +229,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sex: {
     "health/panel/audit": ["next.data.field.calibration-sex", "next.data.field.calibration-sex-help"],
     "health/repeats": ["next.data.recipe.sex-for-ploidy", "next.data.field.repeat-sex-help"],
-    "mygenomes/set": ["next.data.field.tester-sex"],
-    "sample/set": ["next.data.recipe.sample-sex", "next.data.recipe.set-this-fact-for-the-sample"],
-    "sample/unset": [
+    "library/set": ["next.data.field.tester-sex"],
+    "library/facts/set": ["next.data.recipe.sample-sex", "next.data.recipe.set-this-fact-for-the-sample"],
+    "library/facts/unset": [
       "next.data.recipe.clear-the-saved-sex-override",
       "next.data.recipe.remove-the-saved-sex-without-changing",
     ],
@@ -272,7 +271,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "annotate/gtex",
         "vcf/convert",
         "vcf/index",
-        "vcf/info",
         "vcf/merge",
         "annotate/pharmgkb",
         "annotate/phylop",
@@ -377,15 +375,11 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "qc/multiqc": {
     input: ["next.data.recipe.report-manifest-or-folder", "next.data.recipe.choose-a-report-or-result-manifest"],
   },
-  "qc/multiqc-metrics": {
-    input: ["next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"],
-  },
   "raw/compare": {
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
-  "raw/info": {
-    detailed: ["next.data.recipe.include-detailed-file-facts", "next.data.recipe.raw-info-detailed-help"],
+  inspect: {
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
   "raw/phase": {

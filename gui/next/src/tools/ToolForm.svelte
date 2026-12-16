@@ -156,9 +156,7 @@
     enabled: untrack(() => op === "microarray"),
     onResourceUpdate: handleResourceUpdate,
   });
-  const recipe = $derived(
-    recipeFor(op, slug, op === "reads/convert" && typeof drafts.to === "string" ? drafts.to : undefined)
-  );
+  const recipe = $derived(recipeFor(op, slug, drafts));
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
@@ -177,6 +175,7 @@
     new Set([
       ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
       ...(op === "qc/coverage" && (slug === "coverage-sample" || slug === "coverage") ? ["quick"] : []),
+      ...(op === "ref/check" && slug === "reference-n-counts" ? ["count_ns"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
@@ -221,7 +220,13 @@
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
-  const action = $derived(recipe?.action ?? formText.start);
+  const action = $derived(
+    op === "ref/index" && drafts.dense_sa === true
+      ? uiText("next.jobs.task.refDenseSa")
+      : op === "ref/check" && drafts.count_ns !== true && slug !== "reference-n-counts"
+        ? uiText("next.jobs.task.refVerify")
+        : (recipe?.action ?? formText.start)
+  );
   const region = $derived(toolRegionState(rows, recipe, drafts, selectedRegion, chromosomeDraft));
   const { regionChooser, regionGene, panelScope, allowWhole, regionMode, regionValue } = $derived(region);
   const sharedTrio = $derived(
@@ -266,6 +271,7 @@
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const isDestructive = $derived(needsDestructiveConfirmation(operation, false, validation?.params));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
   const retainsCombinedKit = $derived(
     op === "microarray" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
@@ -797,7 +803,7 @@
       onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
-    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun, checked)) {
       confirmPending = { params: { ...checked }, removalTargets: submission.plan?.removal_targets };
       return;
     }
@@ -1006,7 +1012,7 @@
     {#if op === "microarray" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
-    {#if operation.destructive}<p class="notice tool-caveat">
+    {#if isDestructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
     {#if readiness}
@@ -1152,7 +1158,7 @@
               class="ui-button"
               data-kind="primary"
               type="button"
-              aria-haspopup={operation.destructive ? "dialog" : undefined}
+              aria-haspopup={isDestructive ? "dialog" : undefined}
               disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >

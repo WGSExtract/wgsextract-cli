@@ -233,9 +233,7 @@ def test_1153_install_preserves_user_archive_and_public_permissions(
     sibling = archive.parent / "ordinary-public-file"
     sibling.write_bytes(b"public")
     server.files["user-archive"] = b"user archive"
-    api.ref.download(
-        api.RefDownloadParams(url=server.url_for("user-archive"), out=archive)
-    )
+    api.ref.get(api.RefGetParams(url=server.url_for("user-archive"), out=archive))
     source(monkeypatch, server, "hg38", _compressed_table("hg38"))
     result = api.ref.cytobands(RefCytobandsParams(ref=tmp_path, download=True))
     target = tmp_path / "downloads" / "cytobands_hg38.tsv"

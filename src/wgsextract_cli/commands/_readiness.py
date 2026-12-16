@@ -21,6 +21,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._specs.tools import ToolsReadyParams
 from wgsextract_cli.core.readiness.model import (
+    MISSING,
     RUNNABLE,
     UNSUPPORTED,
     UNVERIFIED,
@@ -36,7 +37,7 @@ from wgsextract_cli.core.utils import MissingDependencyError, UsageError
 # run, which isn't checked yet: their readiness stays unverified.
 DATA_CHECKED = frozenset(
     {
-        "bam identify",
+        "inspect build",
         "reads convert", "reads extract",
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",
@@ -127,6 +128,13 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     for tool in command_tools(args):
         if tool not in family:
             report.add(tool_item(tool, override=executable_override(tool, args)))
+    if (
+        command == "ref index"
+        and getattr(args, "dense_sa", False)
+        and not getattr(args, "list", False)
+        and not getattr(args, "delete", False)
+    ):
+        report.add(_dense_sa_build_item())
     data = data_items(command, args, _file_options(command, args))
     report.add(*data)
     data_checked = command in DATA_CHECKED or (
@@ -146,6 +154,23 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
         )
     if caller in _FAMILY_TOOLS:
         report.add(*_family_items(caller, args, data))
+
+
+def _dense_sa_build_item() -> Item:
+    from wgsextract_cli.core import dense_suffix_array
+    from wgsextract_cli.core.native_aligners import NativeAlignerUnusable
+
+    try:
+        native = dense_suffix_array.build()
+    except NativeAlignerUnusable as error:
+        return Item("tool", "wgse-bwa", MISSING, detail=str(error))
+    return Item(
+        "tool",
+        native.binary,
+        RUNNABLE,
+        path=native.path,
+        version=native.version,
+    )
 
 
 def _family_items(

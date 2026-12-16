@@ -22,6 +22,7 @@ from typing import Any, BinaryIO, TextIO, TypedDict, cast
 from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import use_config
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -174,7 +175,7 @@ class PreflightContext:
     variant_verdicts_path: str | None = None
 
 
-_SINGLE_BATCH_ANALYSES = frozenset({"ancestry/admixture", "qc/coverage", "info"})
+_SINGLE_BATCH_ANALYSES = frozenset({"ancestry/admixture", "qc/coverage", "inspect"})
 
 
 class _EstimateAdapter:
@@ -471,11 +472,32 @@ def _serialize_submission(
     *,
     approved_download_plan: str | None = None,
     isolated_outdir: bool | None = None,
+    read_only: bool = False,
+    guard: PathGuard | None = None,
 ) -> dict[str, Any]:
-    write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
+    with (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
+    ):
+        write_folders = sorted(
+            job_paths.write_folders(
+                op, sub.values, ctx.default_outdir, read_only=read_only
+            )
+        )
+    kind = (
+        "job"
+        if op.name == "library/examples"
+        and (
+            sub.values.get("download")
+            or sub.values.get("install")
+            or sub.values.get("delete")
+        )
+        else op.kind
+    )
     payload: dict[str, Any] = {
         "op": op.name,
-        "kind": op.kind,
+        "kind": kind,
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,
@@ -508,11 +530,8 @@ def _handle_prepare(
 ) -> dict[str, Any]:
     op = find(str(req.get("op") or ""))
     raw_params = _object_field(req, "params")
-    if req.get("read_only"):
-        typed = params_from_json(op, raw_params, read_only=True)
-        typed = replace(typed, **op.read_only_values())
-        raw_params = op.request_values(typed)
-    original = params_from_json(op, raw_params)
+    read_only = bool(req.get("read_only"))
+    original = params_from_json(op, raw_params, read_only=read_only)
     if guard is None:
         _check_destructive_independent(original, ctx)
     job_id = _optional_str(req, "job_id")
@@ -530,6 +549,7 @@ def _handle_prepare(
         rerun=bool(req.get("rerun")),
         default_outdir=ctx.default_outdir,
         allow_online_only=bool(req.get("allow_online_only")),
+        read_only=read_only,
         guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
         batch_job_id=(
             job_id
@@ -545,7 +565,9 @@ def _handle_prepare(
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
-    return _serialize_submission(op, original, sub, ctx)
+    return _serialize_submission(
+        op, original, sub, ctx, read_only=read_only, guard=guard
+    )
 
 
 def _stream_fingerprint(
@@ -1091,10 +1113,10 @@ def _handle_prepare_alternate_output(
 
 
 _PUBLIC_DOWNLOAD_SELECTORS = {
-    "reference": ("ref/library", "install"),
-    "example": ("example-genome/download", "example_ids"),
-    "example-tag": ("example-genome/download", "tag"),
-    "example-all": ("example-genome/download", "all"),
+    "reference": ("ref/get", "genome"),
+    "example": ("library/examples", "example_ids"),
+    "example-tag": ("library/examples", "tag"),
+    "example-all": ("library/examples", "all"),
 }
 _PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
 _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
@@ -1156,12 +1178,14 @@ def _public_download_selection(
         raise _public_download_usage()
     if "aspera_key" in opts and opts.get("method") != "aspera":
         raise _public_download_usage()
+    extra = {"download": True} if kind != "reference" else {}
     if kind == "example-all":
         if identifier != "all":
             raise _public_download_usage()
-        return op_name, {**opts, field: True}
+        return op_name, {**opts, **extra, field: True}
     return op_name, {
         **opts,
+        **extra,
         field: identifier if kind == "reference" else [identifier],
     }
 

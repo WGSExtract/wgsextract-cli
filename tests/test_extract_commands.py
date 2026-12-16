@@ -114,8 +114,10 @@ def genome(tmp_path_factory):
             header + [r for c in ("chr1", "chr7", "chrX", "chrM") for r in reads(c)],
             root / "female.bam",
         )
-        fast_run_wgsextract("sample", "set", "--input", male, "--sex", "Male")
-        fast_run_wgsextract("sample", "set", "--input", female, "--sex", "Female")
+        fast_run_wgsextract("library", "facts", "set", "--input", male, "--sex", "Male")
+        fast_run_wgsextract(
+            "library", "facts", "set", "--input", female, "--sex", "Female"
+        )
 
     cached = atomic_fixture_cache(
         cache_dir,
@@ -246,9 +248,7 @@ def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signa
         tmp_path / "hs38.bam",
         index=False,
     )
-    with pytest.raises(
-        WGSExtractError, match=f"wgsextract ref library --install {code}"
-    ):
+    with pytest.raises(WGSExtractError, match=f"wgsextract ref get {code}"):
         require_reference(None, "Y extraction", bam)
 
 

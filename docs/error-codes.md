@@ -68,7 +68,7 @@ See [calling reference](calling-reference.md).
 ### `reference_missing`
 
 Variant calling could not find a local reference FASTA. Select the FASTA
-that matches the input or check the installed references with `ref library --list`.
+that matches the input or check the installed references with `ref list`.
 
 ### `public_data_missing`
 
@@ -87,7 +87,7 @@ from this BAM or CRAM, or select the corresponding alignment.
 The sample is declared female or has enough sex-chromosome evidence for a
 female call. Use mtDNA for maternal lineage. If you have evidence of a Y
 chromosome, `--force` allows an exceptional run without changing the saved
-sample fact. Use `wgsextract sample set --input FILE --sex VALUE` to correct a
+sample fact. Use `wgsextract library facts set --input FILE --sex VALUE` to correct a
 sample declaration.
 
 ### `vep_cache_missing`

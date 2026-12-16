@@ -56,7 +56,7 @@
             "path": "scripts/run-wgsextract.sh",
             "arguments": [
               "--json",
-              "mygenomes",
+              "library",
               "list"
             ],
             "optionalArguments": [
@@ -161,7 +161,7 @@
               "command": {
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
-                  "mygenomes",
+                  "library",
                   "remove",
                   "{{row.id}}"
                 ],
@@ -201,7 +201,7 @@
               "command": {
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
-                  "mygenomes",
+                  "library",
                   "remove",
                   "{{row.id}}",
                   "--delete-outputs"
@@ -336,7 +336,7 @@
             "path": "scripts/run-wgsextract.sh",
             "arguments": [
               "--json",
-              "mygenomes",
+              "library",
               "show",
               "{{mygenomes_view}}"
             ],
@@ -423,7 +423,7 @@
               "command": {
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
-                  "mygenomes",
+                  "library",
                   "set",
                   "{{row.entry}}",
                   "--primary",
@@ -464,7 +464,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "set",
               "{{mygenomes_view}}"
             ],
@@ -503,7 +503,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "add",
               "{{mygenomes_add_file}}",
               "--entry",
@@ -532,7 +532,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "remove",
               "{{mygenomes_view}}",
               "--file",
@@ -561,7 +561,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "set",
               "{{mygenomes_view}}",
               "--generated",
@@ -590,7 +590,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "set",
               "{{mygenomes_view}}",
               "--lab",
@@ -697,7 +697,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "add",
               "--name",
               "{{mygenomes_new_name}}"
@@ -748,7 +748,7 @@
             "path": "scripts/run-wgsextract.sh",
             "arguments": [
               "--json",
-              "mygenomes",
+              "library",
               "scan",
               "{{mygenomes_scan_path}}"
             ],
@@ -810,7 +810,7 @@
               "command": {
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
-                  "mygenomes",
+                  "library",
                   "add",
                   "{{mygenomes_scan_path}}",
                   "--only",
@@ -849,7 +849,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "mygenomes",
+              "library",
               "add",
               "{{mygenomes_scan_path}}",
               "--only",
@@ -944,8 +944,9 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "ref",
-              "test-genome",
+              "library",
+              "examples",
+              "--test-genome",
               "--install"
             ],
             "optionalArguments": [
@@ -980,8 +981,9 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "ref",
-              "test-genome",
+              "library",
+              "examples",
+              "--test-genome",
               "--delete"
             ],
             "optionalArguments": [
@@ -1019,8 +1021,9 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "ref",
-              "test-genome"
+              "library",
+              "examples",
+              "--test-genome"
             ],
             "optionalArguments": [
               [
@@ -1121,12 +1124,12 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "example-genome",
-              "list"
+              "library",
+              "examples"
             ],
             "optionalArguments": [
               [
-                "--target-root",
+                "--mygenomes-library",
                 "{{mygenomes_library}}"
               ],
               [
@@ -1145,12 +1148,13 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "example-genome",
-              "download"
+              "library",
+              "examples",
+              "--download"
             ],
             "optionalArguments": [
               [
-                "--target-root",
+                "--mygenomes-library",
                 "{{mygenomes_library}}"
               ],
               [
@@ -1202,12 +1206,13 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "example-genome",
-              "download"
+              "library",
+              "examples",
+              "--download"
             ],
             "optionalArguments": [
               [
-                "--target-root",
+                "--mygenomes-library",
                 "{{mygenomes_library}}"
               ],
               [
@@ -1252,12 +1257,13 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "example-genome",
-              "download"
+              "library",
+              "examples",
+              "--download"
             ],
             "optionalArguments": [
               [
-                "--target-root",
+                "--mygenomes-library",
                 "{{mygenomes_library}}"
               ],
               [

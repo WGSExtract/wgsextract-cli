@@ -241,8 +241,8 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
 
   // Command certification & gene.iobio.
   assert.equal(
-    certificationEvidenceUrl("bam identify")?.href,
-    `${networkLinks.external_tools.certification_base_url}#command-bam-identify`,
+    certificationEvidenceUrl("inspect build")?.href,
+    `${networkLinks.external_tools.certification_base_url}#command-inspect-build`,
   );
   assert.equal(geneIobioConsentVersion, networkLinks.external_tools.gene_iobio_consent_version);
   assert.equal(geneIobioUrl, networkLinks.external_tools.gene_iobio_url);

@@ -670,14 +670,15 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
         assert status == 200 and plan["licences"] == ["licence: see source"]
 
 
-def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]]:
-    """lineage/y's /estimate for a VCF whose only ##contig is chrY (no build
-    in its header), with only hg38 installed."""
+def _buildless_y_vcf_estimate(
+    tmp_path: Path, contig: str, contig_length: int
+) -> list[dict[str, str]]:
+    """lineage/y's /estimate for a VCF with one ##contig and only hg38 installed."""
     library = tmp_path / "refs"
     library.mkdir()
     hg38 = library / REF_GENOME_FILENAMES["hg38"]
     hg38.write_text(">chr1\nACGT\n", encoding="utf-8")
-    lengths = {"chr1": 248956422, "chrY": 57227415}
+    lengths = {"chr1": 248956422, "chr22": 50818468, "chrY": 57227415}
     Path(f"{hg38}.fai").write_text(
         "".join(f"{name}\t{ln}\t6\t60\t61\n" for name, ln in lengths.items()),
         encoding="utf-8",
@@ -688,9 +689,9 @@ def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]
     )
     calls = tmp_path / "y.vcf"
     calls.write_text(
-        f"##fileformat=VCFv4.2\n##contig=<ID=chrY,length={chr_y}>\n"
+        f"##fileformat=VCFv4.2\n##contig=<ID={contig},length={contig_length}>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chrY\t2781480\t.\tG\tA\t.\tPASS\t.\n",
+        f"{contig}\t2781480\t.\tG\tA\t.\tPASS\t.\n",
         encoding="utf-8",
     )
     with get_config_path().open("a", encoding="utf-8") as settings_file:
@@ -714,8 +715,9 @@ def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]
 def test_2291_a_buildless_hg19_y_vcf_is_checked_against_the_guessed_hg38_fasta(
     tmp_path: Path,
 ) -> None:
-    # hg19's chrY: execution keeps hg38, as nothing it reads names hg19.
-    rows = _buildless_y_vcf_estimate(tmp_path, 59373566)
+    # A contig length that does not name a build keeps the guessed hg38 FASTA
+    # and reports both reference_unconfirmed and reference_mismatch.
+    rows = _buildless_y_vcf_estimate(tmp_path, "chr22", 51304566)
 
     assert {(row["code"], row["severity"]) for row in rows} == {
         ("reference_unconfirmed", "warning"),
@@ -727,7 +729,7 @@ def test_2291_a_buildless_hg19_y_vcf_is_checked_against_the_guessed_hg38_fasta(
 def test_2291_a_buildless_y_vcf_fitting_the_guessed_fasta_only_warns(
     tmp_path: Path,
 ) -> None:
-    rows = _buildless_y_vcf_estimate(tmp_path, 57227415)
+    rows = _buildless_y_vcf_estimate(tmp_path, "chr22", 50818468)
 
     assert [(row["code"], row["severity"]) for row in rows] == [
         ("reference_unconfirmed", "warning")

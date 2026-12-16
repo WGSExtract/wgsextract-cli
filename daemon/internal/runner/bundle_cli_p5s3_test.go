@@ -212,11 +212,11 @@ exit 2
 		},
 	}
 	action := ActionSpec{
-		ID:    "info",
-		Title: "Info",
+		ID:    "inspect",
+		Title: "Inspect",
 		Command: &CommandSpec{
 			Executable: "{{bundleRoot}}/scripts/fake-cli.sh",
-			Arguments:  []string{"info", "--input", "{{bam_path}}"},
+			Arguments:  []string{"inspect", "--input", "{{bam_path}}"},
 		},
 	}
 	cmdCtx := CommandContext{FieldValues: map[string]any{"bam_path": "/data/sample.cram"}}

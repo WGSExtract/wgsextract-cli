@@ -258,17 +258,17 @@
     if (isMicroarray(file)) claimCard("info/chip", file);
     if (isAlignment(file)) {
       if (file.status !== "being_made" && file.status !== "online_only") claimCard("qc/coverage", file);
-      if (isInspectableFile(file)) claimCard("info", file);
+      if (isInspectableFile(file)) claimCard("inspect", file);
     }
     if (file.tag === "FASTQ") {
-      if (isInspectableFile(file)) claimCard("fastq/info", file);
+      if (isInspectableFile(file)) claimCard("inspect", file);
       claimCard("qc/fastqc", primaryPairFile);
     }
     if (isVariant(file)) {
-      if (isInspectableFile(file)) claimCard("vcf/info", file);
+      if (isInspectableFile(file)) claimCard("inspect", file);
       claimCard("qc/vcf", file);
     }
-    if (isDfasta(file)) claimCard("raw/info", file);
+    if (isDfasta(file)) claimCard("inspect", file);
     return ids;
   });
 

@@ -42,7 +42,7 @@ def test_run_cli_in_process_isolates_config_and_returns_exit_codes(
     assert rc_ok == 0 and stdout_ok.strip()
 
     rc_err, stdout_err, _stderr_err = run_cli_in_process(
-        ["--config", str(custom), "info", "--json"], stdin_str=""
+        ["--config", str(custom), "inspect", "--json"], stdin_str=""
     )
     assert rc_err == 2
     assert json.loads(stdout_err)["error"]["kind"] == "usage"
@@ -53,7 +53,7 @@ def test_run_cli_in_process_isolates_config_and_returns_exit_codes(
         assert get_config_path() == outer.resolve()
         assert settings["network_mode"] == "low"
         rc_nested, stdout_nested, _ = run_cli_in_process(
-            ["--config", str(custom), "info", "--json"], stdin_str=""
+            ["--config", str(custom), "inspect", "--json"], stdin_str=""
         )
         assert rc_nested == 2
         assert json.loads(stdout_nested)["error"]["kind"] == "usage"
@@ -98,7 +98,7 @@ def test_run_cli_in_process_restores_logging_and_real_handler_receives_messages(
     try:
         for flag in ("--debug", "--quiet"):
             rc, stdout, _stderr = run_cli_in_process(
-                [flag, "info", "--json"], stdin_str=""
+                [flag, "inspect", "--json"], stdin_str=""
             )
             assert rc == 2
             assert json.loads(stdout)["error"]["kind"] == "usage"

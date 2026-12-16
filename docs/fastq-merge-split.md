@@ -12,7 +12,7 @@ FASTQ** under **FASTQ Management** on **FASTQ: Extract & Transform**, working fr
 
 ## Describe
 
-`fastq info --input <any one file>` (or `info --input <any one file>`) finds
+`inspect --input <any one file>` finds
 the sample's FASTQs the same way merge does and prints, without writing
 anything, each file's compression, mate, lane, run and read count, and the
 sample's layout (paired, interleaved or single-end), total reads and bases,

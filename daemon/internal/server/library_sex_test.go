@@ -133,12 +133,12 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 		},
 	})
 
-	// 2. Toni-Li: saved sample/detect-sex job receipt
+	// 2. Toni-Li: saved library/facts/detect-sex job receipt
 	detectJobID := "bbbbbbbb-1111-4222-8333-222222222222"
 	writeRawJob(detectJobID, map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       detectJobID,
-		"op":       "sample/detect-sex",
+		"op":       "library/facts/detect-sex",
 		"kind":     "job",
 		"params":   map[string]any{"input": toniPath, "raw": true},
 		"status":   "succeeded",
@@ -369,7 +369,7 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 	jobDoc := map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       jobID,
-		"op":       "sample/detect-sex",
+		"op":       "library/facts/detect-sex",
 		"kind":     "job",
 		"params":   map[string]any{"input": targetPath},
 		"status":   "succeeded",
@@ -560,13 +560,13 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 import json, sys
 from pathlib import Path
 from wgsextract_cli import api
-res = api.sample.detect_sex(api.SampleDetectSexParams(input=Path(sys.argv[1]), raw=True))
+res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=Path(sys.argv[1]), raw=True))
 print(json.dumps(res.to_dict()))
 `, rawPath)
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(repoRoot, "src"))
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("python sample.detect_sex failed: %v\n%s", err, string(out))
+		t.Fatalf("python library.facts_detect_sex failed: %v\n%s", err, string(out))
 	}
 
 	var resultMap map[string]any
@@ -580,7 +580,7 @@ print(json.dumps(res.to_dict()))
 	jobDoc := map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       jobID,
-		"op":       "sample/detect-sex",
+		"op":       "library/facts/detect-sex",
 		"kind":     "job",
 		"params":   map[string]any{"input": rawPath, "raw": true},
 		"status":   "succeeded",

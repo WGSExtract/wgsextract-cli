@@ -1,6 +1,6 @@
 """Shared My Genomes catalog reads for the local HTTP server library.
 
-Classic My Genomes (`wgsextract mygenomes`) and New UI Library (`/v1/library`)
+Classic My Genomes (`wgsextract library`) and New UI Library (`/v1/library`)
 share `<mygenomes_library>/<Entry>/genome-config.toml` as their single source
 of truth so entries, renames, file assignments, removals, and visibility edits
 carry over immediately when switching between views. Writes to those

@@ -219,8 +219,8 @@ def test_microarray_format_names_formats(capsys):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info"], None),
-        (["info", "--format", "parquet"], "parquet"),
+        (["inspect"], None),
+        (["inspect", "--format", "parquet"], "parquet"),
         (["qc", "coverage", "--format", "tsv"], "tsv"),
         (["qc", "coverage", "--quick"], None),
     ],

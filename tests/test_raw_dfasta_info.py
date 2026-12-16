@@ -1,4 +1,4 @@
-"""Tests for Stage 2 of #2324: ``wgsextract raw info`` and ``info`` routing for ``.dfna``."""
+"""Tests for Stage 2 of #2324: ``wgsextract inspect`` for ``.dfna``."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, RawInfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
@@ -71,7 +72,7 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
     dfna = dfna_dir / "sample.dfna.gz"
 
     # Fast mode: header + index only, no HTML written.
-    fast = api.raw.info(RawInfoParams(input=dfna, outdir=tmp_path / "fast_out"))
+    fast = api.inspect.inspect(InspectParams(input=dfna, outdir=tmp_path / "fast_out"))
     assert fast.exit_code == 0
     assert fast.details["detailed"] is False
     assert fast.details["sample"] == "SampleA"
@@ -86,8 +87,8 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
 
     # Detailed mode + M5 verification + HTML report.
     det_out = tmp_path / "det_out"
-    det = api.raw.info(
-        RawInfoParams(
+    det = api.inspect.inspect(
+        InspectParams(
             input=dfna, ref=ref, verify_md5=True, detailed=True, outdir=det_out
         )
     )
@@ -110,10 +111,12 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
     assert html_file.is_file()
     assert "SampleA" in html_file.read_text(encoding="utf-8")
 
-    # End-to-end CLI routing via `wgsextract info --input sample.dfna.gz --detailed`.
+    # End-to-end CLI via `wgsextract inspect --input sample.dfna.gz --detailed`.
     cli_out = tmp_path / "cli_out"
     capsys.readouterr()
-    run_wgsextract("info", "--input", str(dfna), "--detailed", "--outdir", str(cli_out))
+    run_wgsextract(
+        "inspect", "--input", str(dfna), "--detailed", "--outdir", str(cli_out)
+    )
     out = capsys.readouterr().out
     assert "DIPLOID CONSENSUS FASTA (.dfna) SUMMARY" in out
     assert "Integrity:   OK" in out
@@ -129,7 +132,7 @@ def test_raw_info_reads_local_index_under_parent_directory(
     work.mkdir()
     monkeypatch.chdir(work)
 
-    main(["raw", "info", "--input", "../sample.dfna", "--json"])
+    main(["inspect", "--input", "../sample.dfna", "--json"])
 
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
@@ -149,7 +152,9 @@ def test_raw_info_sex_inference_female_and_male(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    f_res = api.raw.info(RawInfoParams(input=female_dfna, detailed=True, html=False))
+    f_res = api.inspect.inspect(
+        InspectParams(input=female_dfna, detailed=True, html=False)
+    )
     assert f_res.exit_code == 0
     assert f_res.details["inferred_sex"] == "Female (XX)"
     by_name = {c["name"]: c for c in f_res.details["contigs"]}
@@ -168,7 +173,9 @@ def test_raw_info_sex_inference_female_and_male(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    m_res = api.raw.info(RawInfoParams(input=male_dfna, detailed=True, html=False))
+    m_res = api.inspect.inspect(
+        InspectParams(input=male_dfna, detailed=True, html=False)
+    )
     assert m_res.exit_code == 0
     assert m_res.details["inferred_sex"] == "Male (XY)"
     by_name_m = {c["name"]: c for c in m_res.details["contigs"]}
@@ -194,8 +201,8 @@ def test_raw_info_detects_integrity_and_md5_issues(tmp_path: Path) -> None:
         )
     )
     assert ref_md5 != bad_md5
-    res = api.raw.info(
-        RawInfoParams(input=broken, ref=ref, verify_md5=True, detailed=True, html=False)
+    res = api.inspect.inspect(
+        InspectParams(input=broken, ref=ref, verify_md5=True, detailed=True, html=False)
     )
     assert res.exit_code == 0
     issues = res.details["integrity_issues"]
@@ -215,12 +222,12 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
     empty = tmp_path / "empty.dfna"
     empty.write_text("", encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="No reference sequences"):
-        api.raw.info(RawInfoParams(input=empty, html=False))
+        api.inspect.inspect(InspectParams(input=empty, html=False))
 
     corrupt = tmp_path / "corrupt.dfna.gz"
     corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff")
     with pytest.raises(api.CommandFailed):
-        api.raw.info(RawInfoParams(input=corrupt, detailed=True, html=False))
+        api.inspect.inspect(InspectParams(input=corrupt, detailed=True, html=False))
 
     # 2. Lowercase 'n' is invalid, orphan insertion contig & insertion LN mismatch flagged.
     orphan_dfna = tmp_path / "orphan.dfna"
@@ -232,7 +239,9 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    res = api.raw.info(RawInfoParams(input=orphan_dfna, detailed=True, html=False))
+    res = api.inspect.inspect(
+        InspectParams(input=orphan_dfna, detailed=True, html=False)
+    )
     assert res.details["totals"]["invalid_chars"] == 2
     assert res.details["totals"]["unread"] == 1
     assert res.details["totals"]["called"] == 3
@@ -250,8 +259,8 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
 
     no_m5 = tmp_path / "nom5.dfna"
     no_m5.write_text(">chr1 [LN=10]\nACGTACGTAC\n", encoding="utf-8", newline="\n")
-    res_nom5 = api.raw.info(
-        RawInfoParams(input=no_m5, ref=ref, verify_md5=True, html=False)
+    res_nom5 = api.inspect.inspect(
+        InspectParams(input=no_m5, ref=ref, verify_md5=True, html=False)
     )
     assert res_nom5.details["md5_verified"] is False
     assert any("No contigs declared" in m for m in res_nom5.details["integrity_issues"])
@@ -260,8 +269,8 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
     missing_contig.write_text(
         f">chr2 [LN=10] [M5={slice_md5}]\nACGTACGTAC\n", encoding="utf-8", newline="\n"
     )
-    res_wrong = api.raw.info(
-        RawInfoParams(input=missing_contig, ref=ref, verify_md5=True, html=False)
+    res_wrong = api.inspect.inspect(
+        InspectParams(input=missing_contig, ref=ref, verify_md5=True, html=False)
     )
     assert res_wrong.details["md5_verified"] is False
     assert res_wrong.details["totals"]["md5_ok"] is False
@@ -275,8 +284,8 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    res_slice = api.raw.info(
-        RawInfoParams(input=sliced, ref=ref, verify_md5=True, html=False)
+    res_slice = api.inspect.inspect(
+        InspectParams(input=sliced, ref=ref, verify_md5=True, html=False)
     )
     assert res_slice.details["md5_verified"] is True
     assert res_slice.details["totals"]["md5_ok"] is True
@@ -291,13 +300,13 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    res_x = api.raw.info(RawInfoParams(input=t2t_x, detailed=True, html=False))
+    res_x = api.inspect.inspect(InspectParams(input=t2t_x, detailed=True, html=False))
     assert res_x.details["inferred_sex"] == "Female (XX)"
 
     # 5. Default detailed HTML output writes into WGSEv6/ beside --input and declares implied_paths.
-    default_params = RawInfoParams(input=t2t_x, detailed=True, html=True)
+    default_params = InspectParams(input=t2t_x, detailed=True, html=True)
     implied = dict(default_params.implied_paths())
     assert implied.get("outdir") == tmp_path / "WGSEv6"
-    res_html = api.raw.info(default_params)
+    res_html = api.inspect.inspect(default_params)
     assert res_html.exit_code == 0
     assert (tmp_path / "WGSEv6" / "t2t_x_dfasta_info.html").is_file()

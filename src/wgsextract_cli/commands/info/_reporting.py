@@ -231,7 +231,7 @@ def _record_unread_reads(data: dict[str, Any]) -> None:
         known = bool(model) and model != "Unknown"
         needed = f"the {model} reference" if known else "its reference genome"
         code = _catalog_code(data.get("md5_signature"), data.get("suggested_ref_file"))
-        install = f"ref library --install {code}" if code else "ref library"
+        install = f"ref get {code}" if code else "ref get"
         warn(
             "cram_reference_missing",
             f"Could not read the reads in {name}: {needed} is not installed. "

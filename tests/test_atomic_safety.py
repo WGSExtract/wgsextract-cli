@@ -98,7 +98,7 @@ for argv in (
 ):
     run_step(argv)
 fasta.unlink()
-run_step(["ref", "verify", "--ref", str(reference)])
+run_step(["ref", "check", "--ref", str(reference)])
 """
 
 
@@ -804,7 +804,7 @@ def test_interrupted_bwa_build_is_not_trusted_and_next_run_rebuilds(
     assert not list(tmp_path.glob(".tiny.fa.bwa-index-*"))
 
 
-@pytest.mark.parametrize("command", [["info"], ["call", "small"], ["microarray"]])
+@pytest.mark.parametrize("command", [["inspect"], ["call", "small"], ["microarray"]])
 def test_bad_alignment_fails_cleanly_before_inference(tmp_path, command, capsys):
     bad = tmp_path / "bad.bam"
     bad.write_bytes(b"not a BAM")

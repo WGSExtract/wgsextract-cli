@@ -79,6 +79,7 @@ _LOCK = threading.RLock()
 
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,
+    "library",
     "tools",
     "ref",
     "dev",
@@ -328,9 +329,7 @@ def _allows_downloads(params: Params) -> bool:
             "ref haplogrep",
             "ref gnomad-sv",
             "ref ybrowse",
-            "ref download",
-            "ref library",
-            "ref test-genome",
+            "ref get",
             "ref gene-map",
             "ref clinvar",
             "ref dbsnp",
@@ -346,8 +345,11 @@ def _allows_downloads(params: Params) -> bool:
             "ref bootstrap",
             "tools install",
             "vep download",
-            "example-genome download",
         }
+        or (
+            params.COMMAND == "library examples"
+            and bool(getattr(params, "install", False))
+        )
         or (
             params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}
@@ -516,6 +518,7 @@ def _run(
             result,
             params.certification_path(),
             species=getattr(params, "species", None),
+            dense_sa=bool(getattr(params, "dense_sa", False)),
         )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
@@ -646,7 +649,11 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
         dry_run=bool(getattr(params, "dry_run", False)),
     )
     outdir = getattr(params, "outdir", None)
-    if not params.PRIVATE_PROVENANCE and isinstance(outdir, Path):
+    if (
+        not params.PRIVATE_PROVENANCE
+        and not execution_context.current().read_only
+        and isinstance(outdir, Path)
+    ):
         from wgsextract_cli.core.output_location import make_output_folder
 
         return make_output_folder(outdir)

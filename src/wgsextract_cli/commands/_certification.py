@@ -70,12 +70,19 @@ BUILTIN_CERTIFICATIONS: Mapping[str, Certification] = {
 }
 
 GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
-    "info": {
-        "info": tested(
+    "inspect": {
+        "inspect": tested(
             "2026-11-25",
             "test_info.py",
-            "Alignment statistics checked against fixture records.",
+            "BAM/CRAM, FASTQ, VCF/gVCF/BCF and dFASTA inspection checked on fixtures.",
         ),
+        "inspect build": tested(
+            "2026-11-25",
+            "test_bam_commands.py",
+            "Build identification checked on fixture alignments.",
+        ),
+    },
+    "info": {
         "info chip": tested(
             "2026-11-25",
             "test_microarray_revisions.py",
@@ -113,32 +120,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-12-01",
             "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
             f"{REPO}/issues/1120",
-        ),
-    },
-    "example-genome": {
-        "example-genome list": tested(
-            "2026-11-25",
-            "test_logic.py",
-            "Local example catalog entries and tag selection checked.",
-        ),
-        "example-genome download": experimental(
-            "2026-11-25",
-            "Resume and publication are exercised against a local HTTP server, but public sources and all transports are not qualified.",
-            f"{REPO}/blob/main/tests/test_download_file_http.py",
-        ),
-    },
-    "bam": {
-        "bam identify": tested(
-            "2026-11-25",
-            "test_bam_commands.py",
-            "Build identification checked on fixture alignments.",
-        ),
-    },
-    "fastq": {
-        "fastq info": tested(
-            "2026-12-01",
-            "test_fastq_info.py",
-            "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
         ),
     },
     "dev": {
@@ -191,11 +172,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "raw": {
-        "raw info": tested(
-            "2026-12-07",
-            "test_raw_dfasta_info.py",
-            "Fast header/index summary and detailed per-contig composition, sex inference, integrity checks, and M5 verification checked on synthetic .dfna and .dfna.gz files.",
-        ),
         "raw compare": tested(
             "2026-12-07",
             "test_raw_dfasta_compare.py",
@@ -489,11 +465,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             f"{REPO}/issues/1295#issuecomment-7160979567",
             f"{REPO}/blob/main/tests/test_vcf_compare.py",
         ),
-        "vcf info": tested(
-            "2026-11-25",
-            "test_vcf_info.py",
-            "VCF statistics and build checks on fixtures.",
-        ),
         "vcf index": tested(
             "2026-11-25", "test_vcf_info.py", "Tabix and CSI indexes of fixture VCFs."
         ),
@@ -560,12 +531,8 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "qc multiqc": tested(
             "2026-11-25",
             "test_qc_commands.py",
-            "MultiQC reports checked on fixtures when installed.",
-        ),
-        "qc multiqc-metrics": tested(
-            "2026-11-25",
-            "test_multiqc_metrics.py",
-            "Custom content checked against fixture manifests.",
+            "MultiQC reports checked on fixtures when installed; --metrics-only custom content checked against fixture manifests.",
+            f"{REPO}/blob/main/tests/test_multiqc_metrics.py",
         ),
         "qc vcf": tested(
             "2026-11-25",
@@ -619,37 +586,32 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_imputation.py",
             "Panel installation and reuse checked with fixture GLIMPSE2 resources.",
         ),
-        "ref download": tested(
-            "2026-11-25",
-            "test_download_file_http.py",
-            "The shared downloader's checksum verification and local publication are tested against a local HTTP server.",
-        ),
         "ref index": validated(
             "2026-11-25",
-            "Canonical hs38 BWA index used in the HG002 30× Windows qualification; other indexes were not part of that run.",
+            "Canonical hs38 BWA index used in the HG002 30× Windows qualification; other indexes and --dense-sa were not part of that run.",
             ("Windows",),
             f"{REPO}/issues/1024#issuecomment-7046241211",
             f"{REPO}/blob/main/tests/test_ref_commands.py",
         ),
-        "ref dense-sa": tested(
-            "2026-11-25",
-            "test_dense_suffix_array.py",
-            "Dense suffix array artifacts checked on fixture FASTAs.",
-        ),
-        "ref count-ns": tested(
+        "ref check": tested(
             "2026-11-25",
             "test_ref_commands.py",
-            "Known N runs counted in fixture FASTAs.",
+            "Reference checks and N-run counts exercised with real faidx and fixture FASTAs.",
         ),
-        "ref verify": tested(
-            "2026-11-25",
-            "test_ref_commands.py",
-            "Reference checks exercised with real faidx and fixture FASTAs.",
-        ),
-        "ref library": tested(
+        "ref list": tested(
             "2026-11-25",
             "test_ref_commands.py",
             "Local reference inventory and resource state checked.",
+        ),
+        "ref get": tested(
+            "2026-11-25",
+            "test_download_file_http.py",
+            "Catalog genome downloads and direct URL downloads checked against a local HTTP server.",
+        ),
+        "ref remove": tested(
+            "2026-11-25",
+            "test_ref_commands.py",
+            "Catalog reference genome removal checked in fixture libraries.",
         ),
         "ref status": tested(
             "2026-11-25",
@@ -660,11 +622,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "Release comparison fixtures do not establish real-data correctness.",
             f"{REPO}/blob/main/tests/test_release_recheck_delta.py",
-        ),
-        "ref test-genome": tested(
-            "2026-11-25",
-            "test_ref_test_genome.py",
-            "Build identification checked on fixture references and alignments.",
         ),
         "ref gene-map": tested(
             "2026-11-25",
@@ -866,54 +823,57 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Local batch generation with fixture inputs.",
         ),
     },
-    "sample": {
-        "sample show": tested(
+    "library": {
+        "library list": tested(
+            "2026-12-03", "test_mygenomes.py", "Library listing checked."
+        ),
+        "library show": tested(
+            "2026-12-03", "test_mygenomes.py", "Entry file listing checked."
+        ),
+        "library scan": tested(
+            "2026-12-03", "test_mygenomes.py", "Grouping of lab folders checked."
+        ),
+        "library import": tested(
+            "2026-12-03", "test_mygenomes.py", "Applying edited plans checked."
+        ),
+        "library add": tested(
+            "2026-12-03", "test_mygenomes.py", "Adding files and entries checked."
+        ),
+        "library remove": tested(
+            "2026-12-03", "test_mygenomes.py", "Removing files and entries checked."
+        ),
+        "library set": tested(
+            "2026-12-03", "test_mygenomes.py", "Entry changes checked."
+        ),
+        "library migrate": tested(
+            "2026-12-03",
+            "test_mygenomes.py",
+            "One-time manifest and job-record migration checked.",
+        ),
+        "library facts": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata lookup checked.",
         ),
-        "sample set": tested(
+        "library facts set": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata updates checked.",
         ),
-        "sample unset": tested(
+        "library facts unset": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata removal checked.",
         ),
-        "sample detect-sex": tested(
+        "library facts detect-sex": tested(
             "2026-12-16",
             "test_sample_detect_sex.py",
             "Fast local sex detection across BAM/CRAM, VCF, microarray raw and dFASTA checked.",
         ),
-    },
-    "mygenomes": {
-        "mygenomes list": tested(
-            "2026-12-03", "test_mygenomes.py", "Library listing checked."
-        ),
-        "mygenomes show": tested(
-            "2026-12-03", "test_mygenomes.py", "Entry file listing checked."
-        ),
-        "mygenomes scan": tested(
-            "2026-12-03", "test_mygenomes.py", "Grouping of lab folders checked."
-        ),
-        "mygenomes import": tested(
-            "2026-12-03", "test_mygenomes.py", "Applying edited plans checked."
-        ),
-        "mygenomes add": tested(
-            "2026-12-03", "test_mygenomes.py", "Adding files and entries checked."
-        ),
-        "mygenomes remove": tested(
-            "2026-12-03", "test_mygenomes.py", "Removing files and entries checked."
-        ),
-        "mygenomes set": tested(
-            "2026-12-03", "test_mygenomes.py", "Entry changes checked."
-        ),
-        "mygenomes migrate": tested(
-            "2026-12-03",
-            "test_mygenomes.py",
-            "One-time manifest and job-record migration checked.",
+        "library examples": experimental(
+            "2026-11-25",
+            "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
+            f"{REPO}/blob/main/tests/test_download_file_http.py",
         ),
     },
     "sign": {
@@ -1004,7 +964,11 @@ def certification_paths() -> Iterator[str]:
 
 
 def record_certification(
-    result: CommandResult, path: str, *, species: str | None = None
+    result: CommandResult,
+    path: str,
+    *,
+    species: str | None = None,
+    dense_sa: bool = False,
 ) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.settings_schema import SETTINGS
@@ -1014,7 +978,8 @@ def record_certification(
         return
     level = (
         CertificationLevel.TESTED
-        if path == "reads align" and species in ("dog", "cat")
+        if (path == "reads align" and species in ("dog", "cat"))
+        or (path == "ref index" and dense_sa)
         else certification.level
     )
     result.certification = level.value

@@ -75,7 +75,7 @@ def _mg(library: Path, *argv: str) -> dict[str, Any]:
     from tests.fakes.in_process_cli import run_cli_in_process
 
     code, text, _ = run_cli_in_process(
-        ("--json", "mygenomes", *argv, "--mygenomes-library", str(library))
+        ("--json", "library", *argv, "--mygenomes-library", str(library))
     )
     result = json.loads(text) if text.strip().startswith("{") else {}
     assert code == 0, result
@@ -249,7 +249,7 @@ def test_mygenomes_scan_and_add_leave_macos_placeholders_unselected(
 def test_mygenomes_import_lists_selected_macos_placeholders_before_saving_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
+    from wgsextract_cli.api._specs.library import LibraryImportParams
     from wgsextract_cli.commands.mygenomes import run_import
     from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 
@@ -277,7 +277,7 @@ def test_mygenomes_import_lists_selected_macos_placeholders_before_saving_entrie
     attempts = _forbid_reads(monkeypatch, placeholders)
 
     with pytest.raises(UsageError, match="Nothing imported") as caught:
-        run_import(MyGenomesImportParams(plan=plan, mygenomes_library=managed))
+        run_import(LibraryImportParams(plan=plan, mygenomes_library=managed))
 
     assert str(offline) in str(caught.value)
     assert str(also_offline) in str(caught.value)
@@ -290,7 +290,7 @@ def test_mygenomes_import_lists_selected_macos_placeholders_before_saving_entrie
 def test_mygenomes_import_refuses_macos_placeholder_before_opening(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline_file: str
 ) -> None:
-    from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
+    from wgsextract_cli.api._specs.library import LibraryImportParams
     from wgsextract_cli.commands.mygenomes import run_import
     from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 
@@ -308,7 +308,7 @@ def test_mygenomes_import_refuses_macos_placeholder_before_opening(
     attempts = _forbid_reads(monkeypatch, {placeholder})
 
     with pytest.raises(UsageError, match=r"available on this device"):
-        run_import(MyGenomesImportParams(plan=plan, mygenomes_library=managed))
+        run_import(LibraryImportParams(plan=plan, mygenomes_library=managed))
 
     assert not managed.exists()
     assert attempts == []
@@ -699,7 +699,7 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     mac_thread_io_policy: Any,
     metadata: str,
 ) -> None:
-    from wgsextract_cli.api import ExtractRegionParams
+    from wgsextract_cli.api import ConsensusToGvcfParams, ExtractRegionParams
     from wgsextract_cli.server.job_paths import online_only_input_entries
     from wgsextract_cli.server.path_guard import PathGuard
 
@@ -724,15 +724,20 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     attempts = _refuse_open_after_stat(
         monkeypatch, evicted, mac_thread_io_policy, include_string_opens=True
     )
-    params = ExtractRegionParams(
-        input=source, ref=library, target="autox", formats="vcf"
-    )
+    if metadata == "manifest.json":
+        op_name = "extract/region"
+        params: Any = ExtractRegionParams(
+            input=source, ref=library, target="autox", formats="vcf"
+        )
+    else:
+        op_name = "consensus/to-gvcf"
+        params = ConsensusToGvcfParams(input=source, ref=library)
     with execution_context.bound(
         server_job=True,
         approved_online_only=frozenset({execution_context.online_only_key(evicted)}),
     ):
         planned = online_only_input_entries(
-            "extract/region", params, params.to_dict(), PathGuard([str(tmp_path)])
+            op_name, params, params.to_dict(), PathGuard([str(tmp_path)])
         )
     assert planned.unconfirmed_references == (evicted,)
     assert evicted in attempts
@@ -779,7 +784,7 @@ def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
 def test_mygenomes_import_refuses_a_plan_evicted_after_stat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
 ) -> None:
-    from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
+    from wgsextract_cli.api._specs.library import LibraryImportParams
     from wgsextract_cli.commands.mygenomes import run_import
 
     plan = tmp_path / "plan.json"
@@ -788,7 +793,7 @@ def test_mygenomes_import_refuses_a_plan_evicted_after_stat(
 
     with pytest.raises(UsageError, match=r"Make plan\.json available on this device"):
         run_import(
-            MyGenomesImportParams(plan=plan, mygenomes_library=tmp_path / "managed")
+            LibraryImportParams(plan=plan, mygenomes_library=tmp_path / "managed")
         )
     assert attempts == [plan]
     assert mac_thread_io_policy.current() == 2

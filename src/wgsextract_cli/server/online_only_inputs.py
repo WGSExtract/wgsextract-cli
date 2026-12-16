@@ -47,7 +47,9 @@ from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
 
-_OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+_OUTPUT_PATH_FIELDS = frozenset(
+    {"out", "outdir", "output", "output_r2", "save_answers"}
+)
 # Operations whose worker reads no reference FASTA for a VCF input. (annotate vep
 # passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
@@ -78,9 +80,9 @@ _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 
 # Inputs that can use dFASTA indexes even without a dFASTA suffix.
 _DFASTA_INPUT_FIELDS = {
+    "inspect": ("input",),
     "microarray": ("input",),
     "raw/compare": ("input", "input2"),
-    "raw/info": ("input",),
     "raw/phase": ("input", "mother", "father"),
 }
 
@@ -288,6 +290,7 @@ def skips_reference_input(
         (op_name == "annotate/custom" and bool(values.get("ann_vcf")))
         or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
         or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
+        or (op_name == "ref/get" and bool(getattr(params, "url", None)))
     )
 
 
@@ -374,7 +377,7 @@ def online_only_input_entries(
         unconfirmed_annotations.setdefault(path)
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
-    verify_dfasta_md5 = op_name == "raw/info" and getattr(params, "verify_md5", False)
+    verify_dfasta_md5 = op_name == "inspect" and getattr(params, "verify_md5", False)
 
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
@@ -421,7 +424,11 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
-                if field.name == "ref" and params.COMMAND == "ref dense-sa":
+                if (
+                    field.name == "ref"
+                    and params.COMMAND == "ref index"
+                    and getattr(params, "dense_sa", False)
+                ):
                     from wgsextract_cli.core.dense_suffix_array import (
                         dense_sa_read_paths,
                     )
@@ -430,13 +437,25 @@ def online_only_input_entries(
                         path,
                         delete=bool(getattr(params, "delete", False)),
                         list_files=bool(getattr(params, "list_files", False)),
-                        interval=int(getattr(params, "interval", 16)),
+                        interval=int(getattr(params, "interval", None) or 16),
                     ):
                         record(field.name, candidate)
                     continue
                 reference_argument = field.name in {"ref", "input_ref"}
                 if not references_only or reference_argument:
                     record(field.name, path)
+                if (
+                    not references_only
+                    and op_name == "inspect"
+                    and field.name == "input"
+                ):
+                    from wgsextract_cli.core.fastq_reads import sibling_paths
+                    from wgsextract_cli.core.input_kinds import detect_input_kind
+
+                    if detect_input_kind(path) == "fastq":
+                        for sibling in sibling_paths(path.expanduser()):
+                            record(field.name, sibling)
+                        continue
                 if (
                     references_only
                     and reference_argument
@@ -462,8 +481,26 @@ def online_only_input_entries(
                 from_dfasta = op_name == "consensus/to-gvcf" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
                 # checking for a dFASTA header.
+                non_dfasta_suffix = (
+                    is_vcf_path(path)
+                    or path.suffix.casefold() in {".bam", ".cram", ".sam", ".bcf"}
+                    or path.name.casefold().endswith(
+                        (
+                            ".gvcf",
+                            ".gvcf.gz",
+                            ".gvcf.bgz",
+                            ".fastq",
+                            ".fq",
+                            ".fastq.gz",
+                            ".fq.gz",
+                            ".fastq.bgz",
+                            ".fq.bgz",
+                        )
+                    )
+                )
                 check_dfasta = field.name in dfasta_fields and not (
-                    op_name == "microarray" and is_vcf_path(path)
+                    (op_name == "microarray" and is_vcf_path(path))
+                    or (op_name == "inspect" and non_dfasta_suffix)
                 )
                 dfasta = from_dfasta or (
                     (check_dfasta or is_dfasta_path(path))
@@ -519,7 +556,7 @@ def online_only_input_entries(
                             record("ref", candidate)
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
-                if dfasta or (check_dfasta and op_name in {"raw/info", "raw/compare"}):
+                if dfasta or (check_dfasta and op_name in {"inspect", "raw/compare"}):
                     continue
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:
@@ -564,9 +601,14 @@ def online_only_input_entries(
         ):
             record(*region_bed)
 
-        ref_verify_path = getattr(params, "ref", None)
-        if references_only and params.COMMAND == "ref verify" and ref_verify_path:
-            folder = Path(expand_path(ref_verify_path))
+        ref_check_path = getattr(params, "ref", None)
+        if (
+            references_only
+            and params.COMMAND == "ref check"
+            and not getattr(params, "count_ns", False)
+            and ref_check_path
+        ):
+            folder = Path(expand_path(ref_check_path))
             if read_scope.may_follow(folder) and folder.is_dir():
                 selection = _disclosed_reference(folder, "", "", None)
                 if selection.fasta is not None:
@@ -575,9 +617,9 @@ def online_only_input_entries(
                 if selection.unconfirmed is not None:
                     unconfirmed_references.setdefault(selection.unconfirmed)
 
-        # Plain info still checks its FASTA below, but it does not read
+        # Plain inspect still checks its FASTA below, but it does not read
         # analysis resources or the assets handled by checksum discovery.
-        if op_name != "info":
+        if op_name != "inspect":
             from .analysis_downloads import analysis_reference_files
             from .reference_checksum_paths import reference_checksum_paths
 
@@ -621,7 +663,7 @@ def online_only_input_entries(
                             and getattr(params, "to", None) == "bam"
                         )
                         or (
-                            op_name in {"reads/realign", "sample/detect-sex"}
+                            op_name in {"reads/realign", "library/facts/detect-sex"}
                             and kind != "cram"
                         )
                         or (not alignment and op_name in _NO_VCF_REFERENCE_OPERATIONS)
