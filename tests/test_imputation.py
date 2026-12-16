@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
 from contextlib import suppress
 from functools import cache
@@ -28,13 +29,10 @@ from typing import Any
 
 import pytest
 
-from tests import fast_htslib_queries
-from tests.fakes._subprocess_shim import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_bgzip_index as bgzip_index
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.call import imputation as imputation_cmd
 from wgsextract_cli.commands.call.imputation import beagle_command
@@ -43,6 +41,7 @@ from wgsextract_cli.core import (
     dependencies,
     imputation_panel,
     process_registry,
+    runtime,
     utils,
 )
 from wgsextract_cli.core.config import settings
@@ -50,6 +49,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
+from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.tool_catalog import (
     imputation_host_supported,
     platform_unavailable_tools,
@@ -60,20 +60,57 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
 )
 
-try:
-    import pysam as _pysam
-except ImportError:
-    _pysam = None
-
 pytestmark = [pytest.mark.usefixtures("reuse_tool_versions")]
 
+_PYSAM_LOCK = threading.Lock()
 _REAL_GLIMPSE_VERSION = imputation_panel.glimpse_version
 _REAL_PIXI_ENV_PREFIX = pixi_env_prefix
 _GLIMPSE_VERSION_CACHE: dict[str, str] = {}
 
 
+def _get_pysam() -> Any:
+    try:
+        import pysam
+    except ImportError:  # pragma: no cover - Windows/minimal fallback
+        return None
+    return pysam
+
+
+def _shared_cache(tmp_path_factory: pytest.TempPathFactory, namespace: str) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    return shared_basetemp_cache(tmp_path_factory, namespace)
+
+
+def bgzip_index(plain: str | Path, dest: str | Path | None = None) -> str:
+    from tests.vcf_pipeline_helpers import fast_bgzip_index
+
+    return fast_bgzip_index(plain, dest)
+
+
+def _write_ready_atomic(ready: Path) -> None:
+    tmp = ready.with_name(f"{ready.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(b"ok\n")
+    tmp.replace(ready)
+
+
+def _remove_path(path: Path) -> None:
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+
+
 @cache
 def _imputation_env_prefix() -> Path | None:
+    checkout = runtime.source_checkout_root()
+    if checkout is not None:
+        candidate = checkout / ".pixi" / "envs" / "imputation"
+        if (candidate / "conda-meta" / "pixi").is_file():
+            return candidate
     return _REAL_PIXI_ENV_PREFIX("imputation")
 
 
@@ -152,18 +189,24 @@ def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests import fast_htslib_queries
+
     # Pre-resolve tool paths before hooking ProcessRegistry.spawn so spawn
     # never calls get_tool_path() (or triggers pixi info) under locks.
     pre_resolved: dict[str, str] = {}
     allowed_paths: set[Path] = set()
+    samtools_exe: Path | None = None
     for tool_name in ("bcftools", "samtools", "tabix"):
         configured = get_tool_path(tool_name)
         if configured and cacheable_tool(configured):
             pre_resolved[tool_name] = configured
-            if tool_name in ("bcftools", "tabix"):
-                with suppress(OSError):
-                    allowed_paths.add(Path(configured).resolve())
-    if not allowed_paths:
+            with suppress(OSError):
+                resolved = Path(configured).resolve()
+                if tool_name in ("bcftools", "tabix"):
+                    allowed_paths.add(resolved)
+                elif tool_name == "samtools":
+                    samtools_exe = resolved
+    if not allowed_paths and samtools_exe is None:
         return
     monkeypatch.setattr(fast_htslib_queries, "get_tool_path", pre_resolved.get)
     prev_spawn = process_registry.ProcessRegistry.spawn
@@ -179,7 +222,11 @@ def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Non
         **kwargs: Any,
     ) -> Any:
         cmd_list = [os.fspath(part) for part in cmd]
-        if len(cmd_list) >= 2 and cmd_list[1:] != ["--version"]:
+        if (
+            len(cmd_list) >= 2
+            and not kwargs.get("shell")
+            and cmd_list[1:] != ["--version"]
+        ):
             exe = cmd_list[0]
             env = kwargs.get("env")
             if env is not None and not Path(exe).is_absolute():
@@ -189,11 +236,95 @@ def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Non
             )
             if candidate:
                 with suppress(OSError):
-                    if Path(candidate).resolve() in allowed_paths:
+                    resolved = Path(candidate).resolve()
+                    if resolved in allowed_paths:
                         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+                    pysam_mod = _get_pysam()
+                    if (
+                        resolved == samtools_exe
+                        and pysam_mod is not None
+                        and len(cmd_list) == 5
+                        and cmd_list[1] == "view"
+                        and set(cmd_list[2:4]) == {"-H", "--no-PG"}
+                    ):
+                        cwd = kwargs.get("cwd")
+                        stdin = kwargs.get("stdin")
+                        same_cwd = (
+                            cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+                        )
+                        target = cmd_list[4]
+                        if (
+                            same_cwd
+                            and stdin in (None, subprocess.DEVNULL)
+                            and target != "-"
+                            and Path(target).is_file()
+                        ):
+                            with _PYSAM_LOCK:
+                                prev = pysam_mod.set_verbosity(0)
+                                try:
+                                    with pysam_mod.AlignmentFile(target, "rb") as af:
+                                        header_text = str(af.header)
+                                except (OSError, ValueError):
+                                    header_text = None
+                                finally:
+                                    pysam_mod.set_verbosity(prev)
+                            if header_text is not None:
+                                text = bool(
+                                    kwargs.get("text") or kwargs.get("encoding")
+                                )
+                                out_stream, out_data = _deliver_stream(
+                                    kwargs.get("stdout"),
+                                    header_text,
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                err_target = (
+                                    None
+                                    if kwargs.get("stderr") == subprocess.STDOUT
+                                    else kwargs.get("stderr")
+                                )
+                                err_stream, err_data = _deliver_stream(
+                                    err_target,
+                                    "",
+                                    text=text,
+                                    fallback_stream=None,
+                                )
+                                return _CompletedProcess(
+                                    cmd_list,
+                                    0,
+                                    out_stream,
+                                    err_stream,
+                                    stdout_data=out_data,
+                                    stderr_data=err_data,
+                                )
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", guarded_spawn)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _direct_imputation_path() -> Any:
+    """Expose direct GLIMPSE2 binaries on PATH and refresh tool caches."""
+    bindir = _direct_imputation_bin()
+    changed_path = False
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            if bindir is not None:
+                current_path = os.environ.get("PATH", "")
+                parts = current_path.split(os.pathsep) if current_path else []
+                if str(bindir) not in parts:
+                    mp.setenv(
+                        "PATH",
+                        f"{bindir}{os.pathsep}{current_path}"
+                        if current_path
+                        else str(bindir),
+                    )
+                    dependencies.clear_tool_caches()
+                    changed_path = True
+            yield
+    finally:
+        if changed_path:
+            dependencies.clear_tool_caches()
 
 
 @pytest.fixture(autouse=True)
@@ -202,15 +333,6 @@ def _fast_imputation_env(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_guarded_fast_htslib_queries(monkeypatch)
     monkeypatch.setattr(imputation_panel, "glimpse_version", _cached_glimpse_version)
     monkeypatch.setattr(imputation_cmd, "pixi_env_prefix", _cached_pixi_env_prefix)
-    bindir = _direct_imputation_bin()
-    if bindir is not None:
-        current_path = os.environ.get("PATH", "")
-        parts = current_path.split(os.pathsep) if current_path else []
-        if str(bindir) not in parts:
-            monkeypatch.setenv(
-                "PATH",
-                f"{current_path}{os.pathsep}{bindir}" if current_path else str(bindir),
-            )
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "imputation_hg002"
@@ -237,6 +359,54 @@ X86_GLIMPSE_RECORDS = {
 
 
 def _query(vcf: Path, fmt: str, *args: str) -> list[list[str]]:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None and not args:
+        if fmt == "%INFO/IMP\t%FILTER\n":
+            with _PYSAM_LOCK, pysam_mod.VariantFile(str(vcf)) as vf:
+                if "IMP" in vf.header.info:
+                    return [
+                        [
+                            "1" if rec.info.get("IMP") else ".",
+                            ";".join(rec.filter) if list(rec.filter) else ".",
+                        ]
+                        for rec in vf
+                    ]
+        if fmt == "%POS\t%INFO/IMP\n":
+            with _PYSAM_LOCK, pysam_mod.VariantFile(str(vcf)) as vf:
+                if "IMP" in vf.header.info:
+                    return [
+                        [str(rec.pos), "1" if rec.info.get("IMP") else "."]
+                        for rec in vf
+                    ]
+        if fmt == "%CHROM\t%POS\t%REF\t%ALT\t%FILTER[\t%GT\t%DS\t%GP]\n":
+            with _PYSAM_LOCK, pysam_mod.VariantFile(str(vcf)) as vf:
+                if {"GT", "DS", "GP"}.issubset(vf.header.formats):
+                    rows: list[list[str]] = []
+                    for rec in vf:
+                        filt = list(rec.filter)
+                        row = [
+                            rec.chrom,
+                            str(rec.pos),
+                            rec.ref,
+                            ",".join(rec.alts or ()),
+                            ";".join(filt) if filt else ".",
+                        ]
+                        for sample in rec.samples.values():
+                            ds = sample.get("DS")
+                            if isinstance(ds, tuple):
+                                ds_str = ",".join(str(v) for v in ds)
+                            else:
+                                ds_str = "." if ds is None else str(ds)
+                            gp = sample.get("GP")
+                            if isinstance(gp, tuple):
+                                gp_str = ",".join(str(v) for v in gp)
+                            else:
+                                gp_str = "." if gp is None else str(gp)
+                            row.extend(
+                                [_gt_str(sample["GT"], sample.phased), ds_str, gp_str]
+                            )
+                        rows.append(row)
+                    return rows
     out = subprocess.run(
         [get_tool_path("bcftools"), "query", *args, "-f", fmt, str(vcf)],
         capture_output=True,
@@ -248,8 +418,9 @@ def _query(vcf: Path, fmt: str, *args: str) -> list[list[str]]:
 
 
 def _header(vcf: Path) -> str:
-    if _pysam is not None:
-        with _pysam.VariantFile(str(vcf)) as vf:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(vcf)) as vf:
             return str(vf.header)
     return subprocess.run(
         [get_tool_path("bcftools"), "view", "-h", str(vcf)],
@@ -278,9 +449,10 @@ def _truth() -> dict[int, int]:
         tuple(map(int, line.split()[1:3]))
         for line in (FIXTURE / "truth.bed").read_text(encoding="utf-8").splitlines()
     ]
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         calls: dict[int, tuple[str, str, int]] = {}
-        with _pysam.VariantFile(str(FIXTURE / "truth.vcf.gz")) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(FIXTURE / "truth.vcf.gz")) as vf:
             for rec in vf:
                 sample = rec.samples[0]
                 gt = sample["GT"]
@@ -290,7 +462,7 @@ def _truth() -> dict[int, int]:
                     sum(allele == 1 for allele in (gt or ())),
                 )
         truth: dict[int, int] = {}
-        with _pysam.VariantFile(str(FIXTURE / "panel.vcf.gz")) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(FIXTURE / "panel.vcf.gz")) as vf:
             for rec in vf:
                 p = rec.pos
                 if not any(start < p <= end for start, end in bed):
@@ -319,10 +491,11 @@ def _truth() -> dict[int, int]:
 
 @cache
 def _chip_probes() -> tuple[frozenset[int], frozenset[int]]:
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         chip: set[int] = set()
         missing: set[int] = set()
-        with _pysam.VariantFile(str(FIXTURE / "chip.vcf.gz")) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(FIXTURE / "chip.vcf.gz")) as vf:
             for rec in vf:
                 gt = rec.samples[0]["GT"]
                 if not gt or any(allele is None for allele in gt):
@@ -345,9 +518,10 @@ def _panel_counts(panel: Path) -> dict[tuple[str, str, str], tuple[str, str]]:
     cached = _PANEL_COUNTS_CACHE.get(key)
     if cached is not None:
         return cached
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         counts: dict[tuple[str, str, str], tuple[str, str]] = {}
-        with _pysam.VariantFile(str(panel)) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(panel)) as vf:
             for rec in vf:
                 ac = rec.info.get("AC")
                 ac_str = (
@@ -375,9 +549,10 @@ def _concordance(vcf: Path) -> tuple[float, int]:
     """Genotype concordance of the confident (PASS) imputed calls with GIAB at
     its confident panel sites, and how many such sites there are."""
     truth = _truth()
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         calls: dict[int, int] = {}
-        with _pysam.VariantFile(str(vcf)) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(vcf)) as vf:
             for rec in vf:
                 if rec.pos not in truth:
                     continue
@@ -399,7 +574,7 @@ def _concordance(vcf: Path) -> tuple[float, int]:
 
 @pytest.fixture(scope="module")
 def _imputation_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return shared_basetemp_cache(tmp_path_factory, "imputation-reflib")
+    return _shared_cache(tmp_path_factory, "imputation-reflib")
 
 
 @cache
@@ -407,7 +582,7 @@ def _prepared_reflib(cache_dir: Path) -> Path:
     """Build the fixture chr20 imputation panel once across xdist workers."""
     repo_root = Path(__file__).resolve().parents[1]
     parts = [
-        b"imputation-reflib-v1",
+        b"imputation-reflib-v2",
         (FIXTURE / "panel.vcf.gz").read_bytes(),
         (FIXTURE / "chr20.b38.gmap.gz").read_bytes(),
         Path(imputation_panel.__file__).read_bytes(),
@@ -420,17 +595,18 @@ def _prepared_reflib(cache_dir: Path) -> Path:
         parts.append(resolved.encode())
     digest = hashlib.sha256(b"\0".join(parts)).hexdigest()
     root = cache_dir / f"imputation-reflib-{digest}"
+    ready = root / ".ready"
     marker_rel = (
         Path("imputation") / imputation_panel.PANEL_ID / "chr20" / ".installed.json"
     )
-    if (root / "complete").is_file() and (root / marker_rel).is_file():
+    if ready.is_file() and (root / marker_rel).is_file():
         return root
     cache_dir.mkdir(parents=True, exist_ok=True)
-    staging = cache_dir / f"imputation-reflib-{digest}.staging"
+    staging = cache_dir / f"imputation-reflib-{digest}.{os.getpid()}.staging"
     with build_lock(str(root) + ".lock"):
-        if not ((root / "complete").is_file() and (root / marker_rel).is_file()):
-            shutil.rmtree(root, ignore_errors=True)
-            shutil.rmtree(staging, ignore_errors=True)
+        if not (ready.is_file() and (root / marker_rel).is_file()):
+            _remove_path(root)
+            _remove_path(staging)
             staging.mkdir(parents=True)
             try:
 
@@ -455,10 +631,10 @@ def _prepared_reflib(cache_dir: Path) -> Path:
                             chromosomes="chr20", ref=staging, threads=2
                         )
                     )
-                (staging / "complete").touch()
-                staging.rename(root)
+                _write_ready_atomic(staging / ".ready")
+                staging.replace(root)
             except BaseException:
-                shutil.rmtree(staging, ignore_errors=True)
+                _remove_path(staging)
                 raise
     return root
 
@@ -488,7 +664,7 @@ def reflib(
     del panel_downloads
     template = _prepared_reflib(_imputation_cache_dir)
     library = tmp_path / "reference"
-    shutil.copytree(template, library, ignore=shutil.ignore_patterns("complete"))
+    shutil.copytree(template, library, ignore=shutil.ignore_patterns(".ready"))
     return library
 
 
@@ -527,7 +703,10 @@ def test_ref_imputation_installs_a_chromosome_once(tmp_path, panel_downloads):
 
 @needs_htslib
 @needs_glimpse
-def test_glimpse2_imputes_1x_reads_and_labels_them(reflib, tmp_path, caplog):
+def test_glimpse2_imputes_1x_reads_and_labels_them(
+    reflib, tmp_path, tmp_path_factory, monkeypatch, caplog
+):
+    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory, allow_read=False)
     caplog.set_level("INFO")
     result = api.call.impute(
         api.CallImputeParams(
@@ -590,10 +769,127 @@ def test_1118_chunks_side_by_side_impute_what_one_at_a_time_does(reflib, tmp_pat
     assert many == one
 
 
+_GLIMPSE_PHASE_REQUIRED_FLAGS = frozenset(
+    {"--bam-file", "--ind-name", "--reference", "--output", "--threads", "--log"}
+)
+_GLIMPSE_PHASE_ALLOWED_FLAGS = _GLIMPSE_PHASE_REQUIRED_FLAGS | frozenset({"--fasta"})
+
+
+def _parse_glimpse_phase_argv(parts: list[str]) -> dict[str, str] | None:
+    """Parse the exact supported GLIMPSE2_phase argv shape; return None for any
+    extra, duplicate, or unknown flags so they delegate to the real binary."""
+    if not parts or Path(parts[0]).name != "GLIMPSE2_phase":
+        return None
+    rest = parts[1:]
+    if len(rest) % 2 != 0:
+        return None
+    parsed: dict[str, str] = {}
+    for flag, value in zip(rest[0::2], rest[1::2], strict=True):
+        if flag not in _GLIMPSE_PHASE_ALLOWED_FLAGS or flag in parsed:
+            return None
+        parsed[flag] = value
+    if not _GLIMPSE_PHASE_REQUIRED_FLAGS.issubset(parsed):
+        return None
+    return parsed
+
+
+def _install_cached_glimpse_phase(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    *,
+    allow_read: bool = True,
+) -> None:
+    """Reuse real GLIMPSE2_phase chunk BCFs across orchestration tests on the
+    identical fixture BAM + binary reference chunks."""
+    cache_root = _shared_cache(tmp_path_factory, "imputation-glimpse-chunks")
+    real_glimpse_tool = imputation_cmd._glimpse_tool
+
+    def _cached_glimpse_tool(
+        cmd: list[object], log: Path, what: str, *, report_to_log: bool = False
+    ) -> None:
+        parts = [os.fspath(part) for part in cmd]
+        parsed = _parse_glimpse_phase_argv(parts)
+        if parsed is None or report_to_log:
+            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
+            return
+        bam_path = Path(parsed["--bam-file"])
+        ref_bin = Path(parsed["--reference"])
+        out_bcf = Path(parsed["--output"])
+        log_path = Path(parsed["--log"])
+        fasta_raw = parsed.get("--fasta")
+        fasta_path = Path(fasta_raw) if fasta_raw is not None else None
+        if (
+            log_path.resolve() != log.resolve()
+            or not bam_path.is_file()
+            or not ref_bin.is_file()
+            or (fasta_path is not None and not fasta_path.is_file())
+        ):
+            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
+            return
+        hasher = hashlib.sha256()
+        hasher.update(b"imputation-glimpse-chunk-v2")
+        hasher.update(_cached_glimpse_version().encode())
+        for flag in ("--ind-name", "--threads"):
+            hasher.update(flag.encode())
+            hasher.update(b"\0")
+            hasher.update(parsed[flag].encode())
+            hasher.update(b"\0")
+        hasher.update(bam_path.read_bytes())
+        hasher.update(b"\0")
+        hasher.update(ref_bin.read_bytes())
+        hasher.update(b"\0")
+        if fasta_path is not None:
+            hasher.update(b"fasta\0")
+            hasher.update(fasta_path.read_bytes())
+        entry = cache_root / hasher.hexdigest()[:16]
+        ready = entry / ".ready"
+        if not allow_read:
+            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
+            if not ready.is_file():
+                cache_root.mkdir(parents=True, exist_ok=True)
+                with build_lock(str(entry) + ".lock"):
+                    if not ready.is_file():
+                        entry.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(out_bcf, entry / "chunk.bcf")
+                        csi = Path(f"{out_bcf}.csi")
+                        if csi.is_file():
+                            shutil.copy2(csi, entry / "chunk.bcf.csi")
+                        if log.is_file():
+                            shutil.copy2(log, entry / "chunk.log")
+                        _write_ready_atomic(ready)
+            return
+        if not ready.is_file():
+            cache_root.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(entry) + ".lock"):
+                if not ready.is_file():
+                    real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
+                    entry.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(out_bcf, entry / "chunk.bcf")
+                    csi = Path(f"{out_bcf}.csi")
+                    if csi.is_file():
+                        shutil.copy2(csi, entry / "chunk.bcf.csi")
+                    if log.is_file():
+                        shutil.copy2(log, entry / "chunk.log")
+                    _write_ready_atomic(ready)
+                    return
+        shutil.copy2(entry / "chunk.bcf", out_bcf)
+        cached_csi = entry / "chunk.bcf.csi"
+        if cached_csi.is_file():
+            shutil.copy2(cached_csi, Path(f"{out_bcf}.csi"))
+        cached_log = entry / "chunk.log"
+        if cached_log.is_file():
+            shutil.copy2(cached_log, log)
+
+    monkeypatch.setattr(imputation_cmd, "_glimpse_tool", _cached_glimpse_tool)
+
+
 @needs_htslib
 @needs_glimpse
 @pytest.mark.parametrize("source", ["option", "config"])
-def test_1118_auto_memory_imputes_reads(reflib, tmp_path, monkeypatch, source):
+def test_1118_auto_memory_imputes_reads(
+    reflib, tmp_path, tmp_path_factory, monkeypatch, source
+):
+    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     if source == "config":
         monkeypatch.setitem(settings, "memory_limit", "auto")
 
@@ -628,8 +924,12 @@ def test_1118_a_failed_chunk_names_itself_and_writes_no_output(reflib, tmp_path)
 @needs_htslib
 @needs_glimpse
 def test_1125_imputation_retires_phased_chunks_before_gather(
-    reflib: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    reflib: Path,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     files: list[str] = []
@@ -663,8 +963,12 @@ def test_1125_imputation_retires_phased_chunks_before_gather(
 @needs_htslib
 @needs_glimpse
 def test_1125_empty_ligation_does_not_publish_an_imputed_vcf(
-    reflib: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    reflib: Path,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     real_popen = subprocess.Popen
 
     def launch(argv: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
@@ -705,8 +1009,55 @@ def _beagle_installed() -> bool:
     [(None, None, 0.95), (0.9, None, 0.9), (None, 0.8, 0.95)],
 )
 def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
-    reflib, tmp_path, min_gp, min_info, threshold
+    reflib, tmp_path, tmp_path_factory, monkeypatch, min_gp, min_info, threshold
 ):
+    # `_beagle` does not depend on min_gp/min_info (only `_label` does), so
+    # share the real Beagle per-chromosome VCF across the 3 threshold cases.
+    cache_root = _shared_cache(tmp_path_factory, "imputation-beagle-chip")
+    real_beagle = imputation_cmd._beagle
+
+    def _cached_beagle(
+        params: api.CallImputeParams,
+        sample: str,
+        panels: list[imputation_panel.ChromosomePanel],
+        threads: str,
+        memory: str,
+        work: Path,
+    ) -> tuple[list[Path], dict[str, Any]]:
+        vcf_path = Path(str(params.vcf_input))
+        hasher = hashlib.sha256()
+        hasher.update(b"imputation-beagle-chip-v1")
+        hasher.update(sample.encode())
+        hasher.update(vcf_path.read_bytes())
+        for panel in panels:
+            hasher.update(panel.chrom.encode())
+            hasher.update(panel.panel.read_bytes())
+            hasher.update(panel.plink_map.read_bytes())
+        hasher.update(imputation_cmd.BEAGLE_JAR_SHA256.encode())
+        entry = cache_root / hasher.hexdigest()[:16]
+        ready = entry / ".ready"
+        if not ready.is_file():
+            cache_root.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(entry) + ".lock"):
+                if not ready.is_file():
+                    parts, metrics = real_beagle(
+                        params, sample, panels, threads, memory, work
+                    )
+                    entry.mkdir(parents=True, exist_ok=True)
+                    for part in parts:
+                        shutil.copy2(part, entry / part.name)
+                    _write_ready_atomic(ready)
+                    return parts, metrics
+        current_result().add_input(str(vcf_path), "vcf_input")
+        restored: list[Path] = []
+        for panel in panels:
+            dst = work / f"{panel.chrom}.vcf.gz"
+            shutil.copy2(entry / f"{panel.chrom}.vcf.gz", dst)
+            restored.append(dst)
+        return restored, {"sample": sample}
+
+    monkeypatch.setattr(imputation_cmd, "_beagle", _cached_beagle)
+
     result = api.call.impute(
         api.CallImputeParams(
             vcf_input=FIXTURE / "chip.vcf.gz",
@@ -725,10 +1076,11 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
     panel_counts = _panel_counts(
         imputation_panel.require("chr20", str(reflib), None).panel
     )
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         rows: dict[int, str] = {}
         filters: list[tuple[str, str, str, str, str]] = []
-        with _pysam.VariantFile(str(output)) as vf:
+        with _PYSAM_LOCK, pysam_mod.VariantFile(str(output)) as vf:
             for rec in vf:
                 imp = "1" if rec.info.get("IMP") else "."
                 rows[rec.pos] = imp
@@ -977,7 +1329,7 @@ def test_732_imputation_never_overwrites_its_source(tmp_path, alias):
 def test_732_lengthless_chip_contig_explains_how_to_verify_build(reflib, tmp_path):
     chip = tmp_path / "lengthless.vcf"
     with gzip.open(FIXTURE / "chip.vcf.gz", "rt", encoding="utf-8") as source:
-        chip.write_text(re.sub(r",length=\d+", "", source.read()), encoding="utf-8")
+        chip.write_bytes(re.sub(r",length=\d+", "", source.read()).encode("utf-8"))
     with pytest.raises(api.CommandFailed, match="cannot verify GRCh38") as error:
         api.call.impute(
             api.CallImputeParams(vcf_input=chip, ref=reflib, outdir=tmp_path, threads=2)
@@ -1000,7 +1352,7 @@ def test_732_reimputed_source_calls_keep_the_imputed_label(reflib, tmp_path):
     lines.insert(
         1, '##INFO=<ID=IMP,Number=0,Type=Flag,Description="Previously imputed">'
     )
-    chip.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    chip.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     indexed = Path(bgzip_index(chip))
     result = api.call.impute(
         api.CallImputeParams(
@@ -1060,7 +1412,9 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
         in str(error.value)
     )
 
-    api.ref.imputation(api.RefImputationParams(ref=reflib, chromosomes="chr20"))
+    api.ref.imputation(
+        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    )
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
     assert len(panel_downloads) == fetched
