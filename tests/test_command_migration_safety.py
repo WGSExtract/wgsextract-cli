@@ -773,7 +773,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
     result_manifest.write_text(
         json.dumps(
             {
-                **_manifest("report"),
+                **_manifest("report make"),
                 "details": {
                     "schema": REPORT_SCHEMA,
                     "sections": {
@@ -794,23 +794,23 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
 
     saved_job = tmp_path / "job-report.json"
     job_invocation = {
-        "argv": ["wgsextract", "report", "--workspace", "/tmp/sample"],
+        "argv": ["wgsextract", "report", "make", "--workspace", "/tmp/sample"],
         "shell": "posix",
-        "command": "wgsextract report --workspace /tmp/sample",
+        "command": "wgsextract report make --workspace /tmp/sample",
     }
     saved_job.write_text(
         json.dumps(
             {
                 "schema": job_record.RECORD_SCHEMA,
                 "id": "job-report",
-                "op": "report",
+                "op": "report/make",
                 "kind": "job",
                 "params": {"workspace": "/tmp/sample"},
                 "status": "succeeded",
                 "created": "2026-12-01T00:00:00+00:00",
                 "invocation": job_invocation,
                 "result": {
-                    **_manifest("report"),
+                    **_manifest("report make"),
                     "details": {
                         "schema": REPORT_SCHEMA,
                         "sections": {
@@ -856,7 +856,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
 
     loaded_job = job_record.read_record(saved_job)
     assert loaded_job is not None
-    assert loaded_job.op == "report"
+    assert loaded_job.op == "report/make"
     assert loaded_job.invocation == job_invocation
     assert loaded_job.result is not None
     job_missing = loaded_job.result["details"]["sections"]["pharmacogenomics"][

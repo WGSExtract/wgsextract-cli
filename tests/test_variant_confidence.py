@@ -525,7 +525,7 @@ def test_1900_structural_discovery_excludes_other_participants_calls(tmp_path):
         encoding="utf-8",
     )
     out = tmp_path / "selected.vcf.gz"
-    with results.collecting(results.CommandResult(command="analyze comprehensive")):
+    with results.collecting(results.CommandResult(command="workflow run")):
         assert run_discovery_filter(str(source), "cnv", str(out), sample="CHILD") == 3
     records = run_command(
         ["bcftools", "query", "-f", "%POS[\\t%SAMPLE]\\n", out], capture_output=True

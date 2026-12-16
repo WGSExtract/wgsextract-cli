@@ -27,16 +27,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "info cache.",
         "wgsextract info coverage-sample --input sample.cram",
     ),
-    "info gene": _h(
-        "Prints the gene's span, transcripts, variant counts and exon coverage; "
-        "--json has the full wgsextract.gene/1 document in details. With "
-        "--export, <vcf stem>_<gene>_<filter>_variants.tsv.",
-        "wgsextract info gene --gene BRCA1 --input sample.cram "
-        "--vcf-input sample_annotated.vcf.gz",
-        "wgsextract info gene --gene BRCA2 --vcf-input sample_annotated.vcf.gz "
-        "--export clinvar-plp",
-        "wgsextract info gene --gene CFTR --input sample.bam --min-depth 20 --json",
-    ),
     "info chip": _h(
         "Prints the vendor, chip and matching --formats template; --detailed "
         "adds per-chromosome calls, zygosity, reference/variant rates, ploidy "

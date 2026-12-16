@@ -59,7 +59,7 @@ The genome viewer uses installed tables only and never requests UCSC data.
 LiftOver chains and microarray targets ship with the reference bootstrap;
 no microarray or liftover command downloads them.
 
-`analyze comprehensive` runs these same guarded subcommands. Provision missing
+`workflow run` runs these same guarded subcommands. Provision missing
 data first with the download command named in the error, or explicitly opt in
 through `config.toml` before running the comprehensive workflow.
 The desktop exposes the same default-off **Allow missing public-data
@@ -225,7 +225,7 @@ behavior. Classification describes the baseline, before this change.
 | Command/option | Network on baseline? | Classification / disposition |
 | --- | --- | --- |
 | `help`, version, `config`, `sample`, `report-issue`, `info`, coverage, chip inspection | No | Local; no install/update/size probe; support builds a redacted report but does not upload it |
-| `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `analyze batch-gen`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
+| `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `workflow batch`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
 | CRAM decoding by htslib/Java tools | No remote fallback intended | Local-only `REF_PATH` retained; no Java reference-download property; missing references fail |
 | Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | Resolved: chains ship with the reference bootstrap (v1) and are never downloaded at run time; pyliftover receives only local chain files |
 | VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `annotate vep` and names `vep download` |
@@ -239,7 +239,7 @@ behavior. Classification describes the baseline, before this change.
 | `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
 | `health pgx` without its reference FASTA or release files | Yes, in PharmCAT's pipeline | Require the complete extracted pipeline release and a local indexed reference. With `--download`, WGS Extract fetches the verified reference before starting PharmCAT, not through its downloader. |
 | `lineage mt`, `lineage y`, custom remote Y trees | Yes when data absent | **Default-violation**: require `--download`; cache reuse remains local |
-| `analyze comprehensive` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
+| `workflow run` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
 | `report` with clinical findings and absent selected gene list | Yes | **Default-violation**: require `--download`, not silent partial placement |
 | `report --pgx-context` with the pinned CPIC release absent | Yes | Requires `--download`; the medication list never leaves the computer |
 | Dorado `reads basecall` model names/modifications | Yes | **Default-violation**: require `--download` or a local model directory |

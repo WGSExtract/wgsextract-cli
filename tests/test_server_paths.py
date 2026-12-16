@@ -195,16 +195,16 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         # working folder.
         ("qc/fake-data", {}, 400, "usage"),
         # #346: without a primary input or chosen outdir, refuse the working folder.
-        ("analyze/comprehensive", {}, 400, "usage"),
+        ("workflow/run", {}, 400, "usage"),
         (
-            "analyze/comprehensive",
+            "workflow/run",
             {"batch": "{work}/b.csv", "outdir": "{work}"},
             400,
             "usage",
         ),
-        ("analyze/batch-gen", {"directory": "{work}"}, 400, "usage"),
+        ("workflow/batch", {"directory": "{work}"}, 400, "usage"),
         # PR #463 review: "" became None, which the path guard skips.
-        ("analyze/batch-gen", {"directory": "{work}", "output": ""}, 400, "usage"),
+        ("workflow/batch", {"directory": "{work}", "output": ""}, 400, "usage"),
         (
             "pet-align",
             {"r1": "{outside}/r1.fq", "species": "dog", "outdir": "{work}"},

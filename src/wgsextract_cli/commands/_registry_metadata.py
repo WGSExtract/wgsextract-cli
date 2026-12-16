@@ -58,7 +58,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "report",
         CORE,
-        "Summarise a sample's results in one local HTML report.",
+        "Build or compare a sample's local HTML report.",
     ),
     CommandTier(
         "ref", SETUP, "Download and check reference genomes and annotation data."
@@ -104,7 +104,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier(
-        "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
+        "workflow", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),
     CommandTier(
         "methylation",
@@ -118,12 +118,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "lookup",
         ADVANCED,
-        "Genotype and evidence at an rsID, locus or gene.",
-    ),
-    CommandTier(
-        "report-delta",
-        ADVANCED,
-        "What changed between two reports: findings, releases.",
+        "Genotype, evidence and local summary at a variant or gene.",
     ),
     CommandTier("benchmark", ADVANCED, "Time the main workflows on test data."),
     CommandTier(
@@ -163,6 +158,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "annotate spliceai",
         "annotate alphamissense",
         "annotate phylop",
+        "report diff",
     }
 )
 
@@ -198,7 +194,7 @@ class Journey:
 _THEN_VARIANTS = (
     ("call small", "call SNPs into a VCF"),
     ("annotate vep", "predict each variant's effect on genes"),
-    ("report", "summarise everything in one HTML report"),
+    ("report make", "summarise everything in one HTML report"),
 )
 
 # The documentation's "start from what you have" paths: generated into

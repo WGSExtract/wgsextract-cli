@@ -637,7 +637,7 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
         "MT-ND4 m.11778G>A",
     }
 
-    written = api.report.build(api.ReportParams(workspace=folder))
+    written = api.report.make(api.ReportMakeParams(workspace=folder))
     files = {o.role: Path(o.path) for o in written.outputs}
     page = files["report_html"].read_text(encoding="utf-8")
     assert "30.0%" in page and "not a prescribing instruction" in page

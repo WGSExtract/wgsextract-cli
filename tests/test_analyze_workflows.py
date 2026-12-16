@@ -1,4 +1,4 @@
-"""Tests for `analyze comprehensive` and `analyze batch-gen`.
+"""Tests for `workflow run` and `workflow batch`.
 
 The subcommands the pipeline runs as child `wgsextract` processes (info,
 lineage, bcftools SNP and indel calling, chain-annotate) need samtools, Haplogrep, Yleaf and
@@ -88,7 +88,7 @@ _ALL_STEPS = [
 ]  # fmt: skip
 
 
-# --- analyze comprehensive: orchestration ---------------------------------------
+# --- workflow run: orchestration ---------------------------------------
 
 
 @needs_bcftools
@@ -351,7 +351,7 @@ def test_chm13_chrm_runs_the_mt_haplogroup_on_its_reference_832(
     assert ("mt_haplogroup_skipped" in codes) is skipped
 
 
-# --- analyze comprehensive: resuming ---------------------------------------------
+# --- workflow run: resuming ---------------------------------------------
 
 
 def _significant(out: Path) -> dict[str, list[str]]:
@@ -484,7 +484,7 @@ def test_982_default_baq_resumes_pre_baq_caller_journal_without_rerunning(
     initial = fake.run("--input", bam, "--outdir", str(out))
     assert initial.code == 0
     with StepJournal(
-        out / "analyze.steps.json", "analyze comprehensive", ResumePolicy()
+        out / "analyze.steps.json", "workflow run", ResumePolicy()
     ) as journal:
         for name in ("snp", "indel"):
             old_command = [
@@ -598,7 +598,7 @@ def test_missing_inputs_are_reported_before_anything_runs(
     out = tmp_path / "out"
     missing = str(tmp_path / "nope.bam")
     with pytest.raises(WGSExtractError, match="nope.bam") as err:
-        run_wgsextract("analyze", "comprehensive", "--input", missing,
+        run_wgsextract("workflow", "run", "--input", missing,
                        "--vcf-inputs", str(tmp_path), "--outdir", str(out))  # fmt: skip
     assert "directory" in str(err.value)
     assert fake.calls == [] and not out.exists()
@@ -735,7 +735,7 @@ def test_subcommand_forwards_ref_threads_debug_and_config(
     own.write_text(f"keep_awake = {str(configured).lower()}\n", encoding="utf-8")
     sleep = {None: [], True: ["--keep-awake"], False: ["--no-keep-awake"]}[keep_awake]
     fake.prepare()
-    main(["--config", str(own), *sleep, "analyze", "comprehensive", "--input", bam,
+    main(["--config", str(own), *sleep, "workflow", "run", "--input", bam,
           "--outdir", str(tmp_path / "out"), "--ref", str(tmp_path), "--threads", "2",
           "--debug", "--force", "--skip-calling"])  # fmt: skip
     info = fake.calls[0]
@@ -805,7 +805,7 @@ def test_vcf_input_end_to_end_with_clinvar(
 
     reference_for_vcf(lib / "genomes" / "hg38.fa.gz", calls)
     out = tmp_path / "out"
-    main(["--config", str(cfg), "analyze", "comprehensive", "--vcf-inputs", calls,
+    main(["--config", str(cfg), "workflow", "run", "--vcf-inputs", calls,
           "--outdir", str(out), "--threads", "1"])  # fmt: skip
 
     sig = out / "significant_snp-indel_me.vcf.gz"
@@ -896,7 +896,7 @@ def test_batch_gen_output_drives_a_batch_run(
     batch = tmp_path / "batch.csv"
 
     run_wgsextract(
-        "analyze", "batch-gen", "--directory", str(scan), "--output", str(batch)
+        "workflow", "batch", "--directory", str(scan), "--output", str(batch)
     )
     rows = list(csv.DictReader(batch.open(encoding="utf-8")))
     assert [r["name"] for r in rows] == ["alice", "bob"]
@@ -924,7 +924,7 @@ def test_batch_gen_output_drives_a_batch_run(
 
 def test_batch_gen_requires_an_existing_directory(tmp_path: Path) -> None:
     with pytest.raises(WGSExtractError, match="Directory not found"):
-        run_wgsextract("analyze", "batch-gen", "--directory", str(tmp_path / "x"))
+        run_wgsextract("workflow", "batch", "--directory", str(tmp_path / "x"))
 
 
 def test_configured_batch_file_runs_each_sample_once(
@@ -973,8 +973,8 @@ def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -
     (tmp_path / "d1" / "significant_snp-indel_child.vcf.gz").write_text("x", encoding="utf-8")  # fmt: skip
     with pytest.raises(WGSExtractError, match="would both be sample child"):
         run_wgsextract(
-            "analyze",
-            "batch-gen",
+            "workflow",
+            "batch",
             "--directory",
             str(tmp_path),
             "--output",

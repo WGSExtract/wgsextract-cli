@@ -63,7 +63,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.prepare-a-sample-batch");
     },
-    ops: ["analyze/batch-gen"],
+    ops: ["workflow/batch"],
   },
   {
     slug: "call-variants",
@@ -125,7 +125,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.whole-sample-analysis");
     },
-    ops: ["analyze/comprehensive"],
+    ops: ["workflow/run"],
     keywords: "workflows workflow comprehensive pipeline significant haplogroups",
   },
   {
@@ -235,7 +235,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-page");
     },
-    ops: ["info/gene"],
+    ops: ["lookup/gene"],
   },
   {
     slug: "impute",
@@ -395,7 +395,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.personal-report");
     },
-    ops: ["report"],
+    ops: ["report/make"],
     keywords: "analyze & report summary findings acmg secondary",
   },
   {

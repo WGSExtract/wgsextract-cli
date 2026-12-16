@@ -244,8 +244,8 @@ def _context(folder: Path, *medications: str | dict[str, str]) -> Path:
 
 
 def _report(folder: Path, *medications: str | dict[str, str]) -> Any:
-    result = api.report.build(
-        api.ReportParams(
+    result = api.report.make(
+        api.ReportMakeParams(
             workspace=folder, pgx_context=_context(folder, *medications), download=True
         )
     )
@@ -591,8 +591,8 @@ def test_1176_contraindication_needs_a_confident_disease_gene_call(
     folder = _sample(tmp_path)
     _pharmcat(folder, {"G6PD": [("A-", "Deficient", "Deficient")]},
               {"G6PD": (label, "" if label == "high" else "low_gq")})  # fmt: skip
-    result = api.report.build(
-        api.ReportParams(
+    result = api.report.make(
+        api.ReportMakeParams(
             workspace=folder,
             pgx_context=_context(folder, "rasburicase", "abacavir"),
             download=True,
@@ -652,12 +652,14 @@ def test_1176_manifest_records_cpic_release_and_context_and_needs_download_conse
     _pharmcat(folder, {"G6PD": [("B", "Normal", "Normal")]}, {"G6PD": ("high", "")})
     context = _context(folder, "rasburicase")
 
-    code, _ = _cli("report", "--workspace", str(folder), "--pgx-context", str(context))
+    code, _ = _cli(
+        "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
+    )
     assert code == 2 and served_cpic.downloads == []
 
     def run() -> Any:
-        return api.report.build(
-            api.ReportParams(workspace=folder, pgx_context=context, download=True)
+        return api.report.make(
+            api.ReportMakeParams(workspace=folder, pgx_context=context, download=True)
         )
 
     first = run()
@@ -681,7 +683,9 @@ def test_1176_manifest_records_cpic_release_and_context_and_needs_download_conse
 
     # A new CPIC pin never reuses the cached release: it needs consent again.
     monkeypatch.setitem(cpic_data.PIN, "sha256", "0" * 64)
-    code, _ = _cli("report", "--workspace", str(folder), "--pgx-context", str(context))
+    code, _ = _cli(
+        "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
+    )
     assert code == 2
 
 
@@ -691,5 +695,7 @@ def test_1176_an_invalid_context_file_is_a_usage_error(tmp_path, served_cpic):
     context.write_text(
         'medications = [{ name = "codeine", dose = "30 mg" }]\n', encoding="utf-8"
     )
-    code, _ = _cli("report", "--workspace", str(folder), "--pgx-context", str(context))
+    code, _ = _cli(
+        "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
+    )
     assert code == 2

@@ -5,9 +5,9 @@ import type { Draft } from "./schema.ts";
 
 export type TaskRecipeOperation =
   | "extract/hirisplex-s"
-  | "report-delta"
+  | "report/diff"
   | "vcf/compare"
-  | "lookup"
+  | "lookup/variant"
   | "reads/archive"
   | "reads/restore"
   | "annotate/gtex"
@@ -67,12 +67,12 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
       ref,
     ],
   },
-  "report-delta": {
-    action: "next.data.run.report-delta.action",
-    output: "next.data.run.report-delta.output",
+  "report/diff": {
+    action: "next.data.run.report-diff.action",
+    output: "next.data.run.report-diff.output",
     topic: "health",
-    summary: "next.data.run.report-delta.summary",
-    lesson: "next.data.run.report-delta.lesson",
+    summary: "next.data.run.report-diff.summary",
+    lesson: "next.data.run.report-diff.lesson",
     rows: ["before", "after"],
   },
   "vcf/compare": {
@@ -93,7 +93,7 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
       tableFormat,
     ],
   },
-  lookup: {
+  "lookup/variant": {
     action: "next.data.run.lookup.action",
     output: "next.data.run.lookup.output",
     topic: "variants",
@@ -194,7 +194,7 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
 
 export function taskRecipeErrors(op: string, drafts: Record<string, Draft>): Record<string, string> {
   const errors: Record<string, string> = {};
-  if (op === "lookup") {
+  if (op === "lookup/variant") {
     const hasRsid = filled(drafts.rsid);
     const hasGene = filled(drafts.gene);
     const hasLocus = filled(drafts.locus);

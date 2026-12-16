@@ -2307,10 +2307,10 @@
 "next.data.run.repair-ftdna-vcf.action" = "Reparieren einer Kopie"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-vcf.lesson" = "Eine reparierte Kopie schreiben. FamilyTreeDNA auswählen, um alte FILTER-Werte zu korrigieren."  # i18n-source-hash:b97b21b9
 "next.data.run.repair-ftdna-vcf.output" = "Repariert VCF"  # i18n-source-hash:b84ef55b
-"next.data.run.report-delta.action" = "Berichte vergleichen"  # i18n-source-hash:f3e7590a
-"next.data.run.report-delta.lesson" = "Zeigt hinzugekommene, entfernte und neu eingestufte Befunde, Änderungen bei Genotyp oder Vertrauensstufe, fehlgeschlagene Abschnitte und neue Referenzversionen ohne Zeitstempel-Rauschen."  # i18n-source-hash:9b1e468b
-"next.data.run.report-delta.output" = "Zusammenfassung des Berichtsvergleichs"  # i18n-source-hash:29c51c50
-"next.data.run.report-delta.summary" = "Vergleicht zwei gespeicherte Ergebnismanifeste persönlicher Berichte, um Änderungen zwischen Läufen zu erkennen."  # i18n-source-hash:57fb8616
+"next.data.run.report-diff.action" = "Berichte vergleichen"  # i18n-source-hash:f3e7590a
+"next.data.run.report-diff.lesson" = "Zeigt hinzugekommene, entfernte und neu eingestufte Befunde, Änderungen bei Genotyp oder Vertrauensstufe, fehlgeschlagene Abschnitte und neue Referenzversionen ohne Zeitstempel-Rauschen."  # i18n-source-hash:9b1e468b
+"next.data.run.report-diff.output" = "Zusammenfassung des Berichtsvergleichs"  # i18n-source-hash:29c51c50
+"next.data.run.report-diff.summary" = "Vergleicht zwei gespeicherte Ergebnismanifeste persönlicher Berichte, um Änderungen zwischen Läufen zu erkennen."  # i18n-source-hash:57fb8616
 "next.data.run.sample-detect-sex.action" = "Probengeschlecht bestimmen"  # i18n-source-hash:66721fc4
 "next.data.run.sample-detect-sex.lesson" = "Liest begrenzte nicht-PAR-chrX- und chrY-Hinweise aus einem indizierten Alignment, einer indizierten Einzelproben-VCF, einer Microarray-Rohdatei oder einer diploiden FASTA, ohne Indizes zu erstellen oder manuelle Angaben zu überschreiben."  # i18n-source-hash:5409f02b
 "next.data.run.sample-detect-sex.output" = "Probengeschlecht aus lokalen Dateihinweisen"  # i18n-source-hash:1bcc1977

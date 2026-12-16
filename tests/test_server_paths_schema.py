@@ -217,10 +217,10 @@ def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
 def test_pet_and_analyze_paths_cover_every_file():
     assert {(op, item.name) for op, item in _PET_ANALYZE_PATHS} == {
         ("pet-align", "r1"), ("pet-align", "r2"), ("pet-align", "ref"),
-        ("pet-align", "outdir"), ("analyze/comprehensive", "vcf_inputs"),
-        ("analyze/comprehensive", "input"), ("analyze/comprehensive", "ref"),
-        ("analyze/comprehensive", "outdir"), ("analyze/batch-gen", "directory"),
-        ("analyze/batch-gen", "output"),
+        ("pet-align", "outdir"), ("workflow/run", "vcf_inputs"),
+        ("workflow/run", "input"), ("workflow/run", "ref"),
+        ("workflow/run", "outdir"), ("workflow/batch", "directory"),
+        ("workflow/batch", "output"),
     }  # fmt: skip
 
 

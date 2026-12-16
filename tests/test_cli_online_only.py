@@ -17,7 +17,6 @@ from tests.htslib_helpers import needs_tools, write_build_vcf
 from tests.online_only_helpers import _forbid_reads, _offline
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
-    AnalyzeComprehensiveParams,
     AncestryRelateParams,
     BamToCramParams,
     RawInfoParams,
@@ -25,6 +24,7 @@ from wgsextract_cli.api import (
     RefIndexParams,
     RefStatusParams,
     RefVerifyParams,
+    WorkflowRunParams,
 )
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import online_only as cli_online_only
@@ -533,6 +533,7 @@ def test_lookup_cli_guards_dfasta_reference_after_admission(
     Path(f"{fasta}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
     args = [
         "lookup",
+        "variant",
         "--input",
         str(source),
         "--ref",
@@ -586,7 +587,7 @@ def test_analyze_cli_discloses_inferred_cadd_indel_track_index_and_receipt(
         path.touch()
     _offline(monkeypatch, *placeholders)
     attempts = _forbid_reads(monkeypatch, placeholders)
-    params = AnalyzeComprehensiveParams(ref=library, vcf_inputs=(sample,))
+    params = WorkflowRunParams(ref=library, vcf_inputs=(sample,))
 
     with (
         execution_context.bound(cli_run=True),

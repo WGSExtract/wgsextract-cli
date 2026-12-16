@@ -50,7 +50,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["reference_build", "text"],
     ],
   },
-  report: { artifact: "report", metrics: [["findings", "count"]] },
+  "report/make": { artifact: "report", metrics: [["findings", "count"]] },
   "vcf/trio": {
     metrics: [
       ["denovo_variants", "count"],

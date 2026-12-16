@@ -2307,10 +2307,10 @@
 "next.data.run.repair-ftdna-vcf.action" = "Reparar uma cópia"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-vcf.lesson" = "Gravar uma cópia reparada. Selecione FamilyTreeDNA para corrigir valores FILTER antigos."  # i18n-source-hash:b97b21b9
 "next.data.run.repair-ftdna-vcf.output" = "VCF Reparado"  # i18n-source-hash:b84ef55b
-"next.data.run.report-delta.action" = "Comparar relatórios"  # i18n-source-hash:f3e7590a
-"next.data.run.report-delta.lesson" = "Destaca achados adicionados, removidos ou reclassificados, mudanças de genótipo ou confiança, seções com falha e versões atualizadas de referência, ignorando datas e ordem das linhas."  # i18n-source-hash:9b1e468b
-"next.data.run.report-delta.output" = "Resumo da comparação de relatórios"  # i18n-source-hash:29c51c50
-"next.data.run.report-delta.summary" = "Compara dois manifestos salvos de relatórios pessoais para ver o que mudou entre execuções."  # i18n-source-hash:57fb8616
+"next.data.run.report-diff.action" = "Comparar relatórios"  # i18n-source-hash:f3e7590a
+"next.data.run.report-diff.lesson" = "Destaca achados adicionados, removidos ou reclassificados, mudanças de genótipo ou confiança, seções com falha e versões atualizadas de referência, ignorando datas e ordem das linhas."  # i18n-source-hash:9b1e468b
+"next.data.run.report-diff.output" = "Resumo da comparação de relatórios"  # i18n-source-hash:29c51c50
+"next.data.run.report-diff.summary" = "Compara dois manifestos salvos de relatórios pessoais para ver o que mudou entre execuções."  # i18n-source-hash:57fb8616
 "next.data.run.sample-detect-sex.action" = "Determinar sexo da amostra"  # i18n-source-hash:66721fc4
 "next.data.run.sample-detect-sex.lesson" = "Lê evidências limitadas de chrX e chrY fora das regiões PAR em um alinhamento indexado, VCF indexado de amostra única, arquivo bruto de microarray ou FASTA diploide, sem criar índices nem sobrescrever uma declaração manual."  # i18n-source-hash:5409f02b
 "next.data.run.sample-detect-sex.output" = "Sexo da amostra obtido de evidências locais"  # i18n-source-hash:1bcc1977

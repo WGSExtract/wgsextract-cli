@@ -86,7 +86,9 @@ def apply_genome_selection(
     args.genome_dir = str(genome_dir)
 
     command = getattr(args, "command", None)
-    if command in ("sample", "report"):
+    if command == "sample" or (
+        command == "report" and getattr(args, "report_cmd", None) == "make"
+    ):
         # The genome folder is the workspace (and the folder reported on);
         # its alignment, if there is just one, is the file whose facts are shown.
         if "workspace" not in explicit_dests:

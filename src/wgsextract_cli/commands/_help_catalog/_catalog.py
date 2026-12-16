@@ -7,7 +7,6 @@ from . import CommandHelp
 
 def _build_catalog() -> dict[str, CommandHelp]:
     from . import (
-        analyze,
         ancestry,
         annotate,
         bam,
@@ -34,13 +33,13 @@ def _build_catalog() -> dict[str, CommandHelp]:
         reads,
         ref,
         report,
-        report_delta,
         report_issue,
         sample,
         serve,
         sign,
         vcf,
         vep,
+        workflow,
     )
 
     catalog: dict[str, CommandHelp] = {}
@@ -68,14 +67,13 @@ def _build_catalog() -> dict[str, CommandHelp]:
         deps,
         report,
         lookup,
-        report_delta,
         report_issue,
         serve,
         example_genome,
         bam,
         qc,
         fastq,
-        analyze,
+        workflow,
         methylation,
         pet_align,
         sign,

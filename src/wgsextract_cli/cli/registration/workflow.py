@@ -4,9 +4,9 @@ import argparse
 from functools import wraps
 
 from wgsextract_cli.api._cli_args import add_arguments
-from wgsextract_cli.api._specs.analyze import (
-    AnalyzeBatchGenParams,
-    AnalyzeComprehensiveParams,
+from wgsextract_cli.api._specs.workflow import (
+    WorkflowBatchParams,
+    WorkflowRunParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.analyze import CLI_HELP
@@ -16,16 +16,16 @@ def register(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     base_parser: argparse.ArgumentParser,
 ) -> None:
-    parser = subparsers.add_parser("analyze", help=CLI_HELP["cmd_analyze"])
-    analyze_subs = parser.add_subparsers(dest="analyze_cmd", required=True)
-    comp_parser = analyze_subs.add_parser(
-        "comprehensive", parents=[base_parser], help=CLI_HELP["cmd_comprehensive"]
+    parser = subparsers.add_parser("workflow", help=CLI_HELP["cmd_analyze"])
+    workflow_subs = parser.add_subparsers(dest="workflow_cmd", required=True)
+    run_parser = workflow_subs.add_parser(
+        "run", parents=[base_parser], help=CLI_HELP["cmd_comprehensive"]
     )
-    add_arguments(comp_parser, AnalyzeComprehensiveParams)
+    add_arguments(run_parser, WorkflowRunParams)
     handler = command_handler(
         "wgsextract_cli.commands.analyze",
         "run_comprehensive",
-        AnalyzeComprehensiveParams,
+        WorkflowRunParams,
         debug="debug",
         keep_awake="keep_awake",
         input_from_config="_analyze_input_from_config",
@@ -39,13 +39,13 @@ def register(
         )
         handler(args)
 
-    comp_parser.set_defaults(func=run)
-    gen_batch_parser = analyze_subs.add_parser(
-        "batch-gen", parents=[base_parser], help=CLI_HELP["cmd_batch_gen"]
+    run_parser.set_defaults(func=run)
+    batch_parser = workflow_subs.add_parser(
+        "batch", parents=[base_parser], help=CLI_HELP["cmd_batch_gen"]
     )
-    add_arguments(gen_batch_parser, AnalyzeBatchGenParams)
-    gen_batch_parser.set_defaults(
+    add_arguments(batch_parser, WorkflowBatchParams)
+    batch_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.analyze", "run_batch_gen", AnalyzeBatchGenParams
+            "wgsextract_cli.commands.analyze", "run_batch_gen", WorkflowBatchParams
         )
     )

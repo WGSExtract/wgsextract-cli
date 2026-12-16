@@ -1512,7 +1512,7 @@ test(
       });
     });
     for (const [slug, op, field, label] of [
-      ["batch-file", "analyze/batch-gen", "directory", "Sample folder"],
+      ["batch-file", "workflow/batch", "directory", "Sample folder"],
       ["callability", "health/callability", "ref", "Reference library"],
     ]) {
       await page.route(`**/v1/ops/${op}`, (route) =>

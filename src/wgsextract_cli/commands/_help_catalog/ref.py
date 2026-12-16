@@ -96,7 +96,7 @@ ENTRIES: dict[str, CommandHelp] = {
     "ref gene-map": _h(
         f"{_LIBRARY}: the hg19 and hg38 gene maps and their indexed RefSeq "
         "transcript and exon models, transcripts_<build>.bed.gz, for the genome "
-        "viewer and info gene (--delete removes them).",
+        "viewer and lookup gene (--delete removes them).",
         "wgsextract ref gene-map",
     ),
     "ref clinvar": _h(

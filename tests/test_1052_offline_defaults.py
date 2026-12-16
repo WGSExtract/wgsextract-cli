@@ -81,7 +81,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["ref", "microarray-targets", "--ref", str(library)], 2),
         (["microarray", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
-        (["report", "--input", bam, "--outdir", str(tmp_path)], 0),
+        (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
     ]  # fmt: skip
     # Start fresh and instrument Python sockets before importing the CLI.
     # The network-namespace extraction test below covers native subprocesses.

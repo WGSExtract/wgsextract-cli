@@ -85,12 +85,12 @@ Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
 
-Long workflows (`reads realign`, `call small --caller deepvariant`, `analyze comprehensive`) keep
+Long workflows (`reads realign`, `call small --caller deepvariant`, `workflow run`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or
 OOM skips completed steps. `--dry-run` explains the plan, `--force-step STEP`
 reruns that step and later ones, and `--force` reruns all. See [resuming](step-resume.md).
 
-`analyze comprehensive` uses `vcf_input_paths` from config only when you
+`workflow run` uses `vcf_input_paths` from config only when you
 don't select inputs. A configured `input_path` can be used alongside these
 VCFs. With a BAM/CRAM selected via `--input` or `--genome`, it calls variants
 from that alignment unless you supply matching `--vcf-inputs` or use
@@ -104,7 +104,7 @@ significant-variants output.
 If an output using the usual name would overwrite a selected input, use a
 different `--outdir`.
 
-`wgsextract report --genome ID` reads earlier manifests without running tools.
+`wgsextract report make --genome ID` reads earlier manifests without running tools.
 Its local HTML, Markdown, JSON and findings table cover overview/QC, Y/mtDNA,
 pharmacogenomics (including HLA-A/B), ClinVar pathogenic calls in ACMG SF v3.3
 or chosen genes (including recessive carrier/biallelic status), and microarrays.
@@ -140,11 +140,11 @@ workspace setting is given, or the sample workspace's folder name if neither
 setting is present. The chosen identity must match exactly one column,
 including case. If it doesn't, the command lists the available samples
 instead of assuming the first column.
-When `vcf merge` or `analyze comprehensive` takes a multi-sample input, its
+When `vcf merge` or `workflow run` takes a multi-sample input, its
 resolved sample name must match across inputs; it will not rename another
 person's calls to match.
 
-Site-only readers such as `info gene` and `vcf export` can still describe
+Site-only readers such as `lookup gene` and `vcf export` can still describe
 VCFs without genotypes. Cohort analyses, relationship analysis
 and VCF header inspection still read all samples by design. Site annotation
 keeps all samples unless the output is explicitly a single-person confidence

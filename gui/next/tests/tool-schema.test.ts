@@ -799,15 +799,23 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
     recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: " a=/a.vcf.gz\nb=/b.vcf.gz" }).callset
   );
 
-  // lookup requires one of rsid/gene/locus and rejects rsid + gene together
-  assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
-  assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);
-  assert.deepEqual(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358" }), {});
+  // lookup/variant requires one of rsid/gene/locus and rejects rsid + gene together
+  assert.ok(recipeErrors("lookup/variant", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
+  assert.ok(recipeErrors("lookup/variant", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);
+  assert.deepEqual(recipeErrors("lookup/variant", "lookup", { properties: {} }, { rsid: "rs429358" }), {});
   assert.deepEqual(
-    recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", locus: "GRCh38:chr19:44908684:T>C" }),
+    recipeErrors(
+      "lookup/variant",
+      "lookup",
+      { properties: {} },
+      { rsid: "rs429358", locus: "GRCh38:chr19:44908684:T>C" }
+    ),
     {}
   );
-  assert.deepEqual(recipeErrors("lookup", "lookup", { properties: {} }, { locus: "GRCh38:chr19:44908684:T>C" }), {});
+  assert.deepEqual(
+    recipeErrors("lookup/variant", "lookup", { properties: {} }, { locus: "GRCh38:chr19:44908684:T>C" }),
+    {}
+  );
 
   // methylation/regions mode-dependent fields, validation, and bedMethyl + alignment browsing formats
   assert.deepEqual(sourceFormats("methylation/regions", "input"), ["BAM", "CRAM", "BEDMETHYL"]);

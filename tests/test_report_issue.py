@@ -437,8 +437,8 @@ def test_batch_sample_names_stay_out_of_the_report(
     )
     code, _, err = _cli(
         capfd,
-        "analyze",
-        "comprehensive",
+        "workflow",
+        "run",
         "--batch",
         str(batch),
         "--outdir",
@@ -448,7 +448,7 @@ def test_batch_sample_names_stay_out_of_the_report(
 
     report = api.support.build_issue_report(api.ReportIssueParams())
 
-    assert report.title.startswith("analyze comprehensive failed (exit code")
+    assert report.title.startswith("workflow run failed (exit code")
     assert "Batch analysis failed for sample(s): <sample>" in report.diagnostics
     for leak in ("Robin_Roe", "Robin", "Kim Lee"):
         assert leak not in _report_text(report), leak

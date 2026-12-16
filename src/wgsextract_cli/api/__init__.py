@@ -12,8 +12,8 @@ Every operation takes a frozen ``*Params`` dataclass and returns a
 Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless
 called with ``check=False``. They accept a ``progress`` callback and a
 ``CancelToken``. Operations that write files or run long run one at a time
-per process; quick read-only ones (``info``, ``info chip``, ``lookup``, ``sample show``,
-``ref status``, ``ref recheck``, ``ref library-list``, ``report-delta``,
+per process; quick read-only ones (``info``, ``info chip``, ``lookup variant``, ``sample show``,
+``ref status``, ``ref recheck``, ``ref library-list``, ``report diff``,
 ``example-genome list``, ``deps check``)
 may run on several threads at once, each call with its own result, progress,
 cancellation and settings, unless asked to save files (``info`` with
@@ -40,7 +40,7 @@ Stability: the names exported here and the group modules (``api.extract``,
 ``api.vcf``, ``api.lineage``, ``api.methylation``,
 ``api.microarray``, ``api.raw``, ``api.ref``, ``api.report``,
 ``api.lookup``, ``api.sample``, ``api.mygenomes``, ``api.support``,
-``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,
+``api.pet``, ``api.workflow``, ``api.sign``, ``api.deps``, ``api.examples``,
 ``api.vep``, ``api.benchmark``, ``api.fastq``) follow
 semantic versioning from the 1.0 release; adding fields with defaults is not
 a breaking change.
@@ -54,8 +54,6 @@ if TYPE_CHECKING:
     from ._public import *  # noqa: F403 -- the public re-exports
 
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
-    "AnalyzeBatchGenParams": ("._specs.analyze", "AnalyzeBatchGenParams"),
-    "AnalyzeComprehensiveParams": ("._specs.analyze", "AnalyzeComprehensiveParams"),
     "AncestryAdmixtureParams": ("._specs.ancestry", "AncestryAdmixtureParams"),
     "AncestryRelateParams": ("._specs.ancestry", "AncestryRelateParams"),
     "AncestryRohParams": ("._specs.ancestry", "AncestryRohParams"),
@@ -131,12 +129,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "HealthSmnParams": ("._specs.health._typing_specs", "HealthSmnParams"),
     "HealthTargetCnvParams": ("._specs.health._typing_specs", "HealthTargetCnvParams"),
     "HirisPlexParams": ("._specs.extract", "HirisPlexParams"),
-    "InfoGeneParams": ("._specs.info", "InfoGeneParams"),
     "InfoParams": ("._specs.info", "InfoParams"),
     "IssueReport": ("wgsextract_cli.core.issue_report", "IssueReport"),
     "LineageMtParams": ("._specs.lineage", "LineageMtParams"),
     "LineageYParams": ("._specs.lineage", "LineageYParams"),
-    "LookupParams": ("._specs.lookup", "LookupParams"),
+    "LookupGeneParams": ("._specs.lookup", "LookupGeneParams"),
+    "LookupVariantParams": ("._specs.lookup", "LookupVariantParams"),
     "MethylationPileupParams": ("._specs.methylation", "MethylationPileupParams"),
     "MethylationRegionsParams": ("._specs.methylation", "MethylationRegionsParams"),
     "MicroarrayCompareParams": ("._specs.microarray", "MicroarrayCompareParams"),
@@ -214,9 +212,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "RefVerifyParams": ("._ref_genomes", "RefVerifyParams"),
     "RefYbrowseParams": ("._ref_ybrowse", "RefYbrowseParams"),
     "RefYleafParams": ("._specs.ref", "RefYleafParams"),
-    "ReportDeltaParams": ("._specs.report", "ReportDeltaParams"),
+    "ReportDiffParams": ("._specs.report", "ReportDiffParams"),
     "ReportIssueParams": ("._specs.support", "ReportIssueParams"),
-    "ReportParams": ("._specs.report", "ReportParams"),
+    "ReportMakeParams": ("._specs.report", "ReportMakeParams"),
     "Result": ("wgsextract_cli.core.results", "CommandResult"),
     "ResultWarning": ("wgsextract_cli.core.result_warnings", "ResultWarning"),
     "SampleDetectSexParams": ("._specs.sample", "SampleDetectSexParams"),
@@ -244,9 +242,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "VepDownloadParams": ("._specs.vep", "VepDownloadParams"),
     "VepVerifyParams": ("._specs.vep", "VepVerifyParams"),
     "WGSExtractError": ("wgsextract_cli.core.errors", "WGSExtractError"),
+    "WorkflowBatchParams": ("._specs.workflow", "WorkflowBatchParams"),
+    "WorkflowRunParams": ("._specs.workflow", "WorkflowRunParams"),
     "YPrivateParams": ("._specs.lineage", "YPrivateParams"),
     "YStrParams": ("._specs.lineage", "YStrParams"),
-    "analyze": (".analyze", None),
     "ancestry": (".ancestry", None),
     "annotate": (".annotate", None),
     "bam": (".bam", None),
@@ -279,6 +278,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "use_config": ("._runtime", "use_config"),
     "vcf": (".vcf", None),
     "vep": (".vep", None),
+    "workflow": (".workflow", None),
 }
 
 

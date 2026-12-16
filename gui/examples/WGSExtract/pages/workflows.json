@@ -159,8 +159,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "analyze",
-              "comprehensive",
+              "workflow",
+              "run",
               "--input",
               "{{bam_path}}"
             ],
@@ -244,8 +244,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "analyze",
-              "batch-gen",
+              "workflow",
+              "batch",
               "--directory",
               "{{batch_directory}}"
             ],
@@ -324,6 +324,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "report",
+              "make",
               "--input",
               "{{bam_path}}"
             ],

@@ -499,7 +499,7 @@ test(
         result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },
       },
       report: {
-        op: "report",
+        op: "report/make",
         result: { metrics: { findings: 0 }, outputs: [{ path: "/fixture/report.json", role: "report_json" }] },
       },
     };

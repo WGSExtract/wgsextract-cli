@@ -50,7 +50,6 @@ from .transport import Kind
 # Explicit API group ownership lets single-operation requests load only their
 # own group. The public catalog separately enumerates all API modules.
 _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
-    "analyze": lambda: import_module("wgsextract_cli.api.analyze"),
     "ancestry": lambda: import_module("wgsextract_cli.api.ancestry"),
     "annotate": lambda: import_module("wgsextract_cli.api.annotate"),
     "bam": lambda: import_module("wgsextract_cli.api.bam"),
@@ -77,9 +76,10 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "sign": lambda: import_module("wgsextract_cli.api.sign"),
     "vcf": lambda: import_module("wgsextract_cli.api.vcf"),
     "vep": lambda: import_module("wgsextract_cli.api.vep"),
+    "workflow": lambda: import_module("wgsextract_cli.api.workflow"),
     "_server_bam": lambda: import_module("wgsextract_cli.api._server_bam"),
 }
-_OPERATION_GROUP_ALIASES = {"report-delta": "report"}
+_OPERATION_GROUP_ALIASES: dict[str, str] = {}
 
 
 @functools.cache

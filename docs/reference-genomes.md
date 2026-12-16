@@ -94,7 +94,7 @@ The same download also keeps UCSC refGene's RefSeq transcripts (primary
 contigs only) as `downloads/transcripts_<build>.bed.gz`, a BGZF BED12 with a
 tabix index whose name column is `SYMBOL|ACCESSION` and whose thick part is the
 CDS. The genome viewer shows them as the **RefSeq transcripts** track, and
-[`info gene`](variants.md#one-gene) reads a gene's exons from them; a library
+[`lookup gene`](variants.md#one-gene) reads a gene's exons from them; a library
 whose gene maps came from an older version gets them by running `ref gene-map`
 again.
 

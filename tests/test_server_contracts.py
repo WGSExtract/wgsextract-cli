@@ -868,7 +868,7 @@ def test_2003_failed_analysis_repairs_the_variant_not_the_primary_alignment(
     with _serve(tmp_path, [tmp_path]) as client:
         status, job = client.request(
             "POST",
-            "/ops/analyze/comprehensive?wait=30",
+            "/ops/workflow/run?wait=30",
             {
                 "input": sample.bam,
                 "vcf_inputs": [variants],
@@ -976,7 +976,7 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
 def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
         for op, field, kind in (
-            ("analyze/batch-gen", "directory", "directory"),
+            ("workflow/batch", "directory", "directory"),
             ("health/callability", "ref", "directory"),
             ("reads/align", "r1", "file"),
         ):

@@ -1151,7 +1151,7 @@ test("#2062: report section disclaimers and advisories precede their findings", 
     },
   };
   await page.route(endpoint, (route) =>
-    route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } })
+    route.fulfill({ json: { id: "health-report", op: "report/make", status: "succeeded" } })
   );
   await page.route(`${endpoint}/report?*`, (route) => {
     const selected = new URL(route.request().url()).searchParams.get("section");
@@ -2643,7 +2643,7 @@ test(
         created,
         origin: { surface: "automatic" },
       },
-      { id: "probe-internal-query", op: "report-delta", kind: "query", status: "succeeded", created },
+      { id: "probe-internal-query", op: "report/diff", kind: "query", status: "succeeded", created },
     ];
     await page.route("**/api/next/settings", (route) =>
       route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })

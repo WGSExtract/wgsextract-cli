@@ -175,7 +175,7 @@ test("auto-selects build and sex across varied tool schemas and skips metadata-s
       build: { type: "string", enum: ["hg38", "hg19", "t2t"] },
     },
   };
-  assert.deepEqual(inferredToolProperties({ op: "info/gene", schema: geneSchema, library, path: byronVcf.path }), {
+  assert.deepEqual(inferredToolProperties({ op: "lookup/gene", schema: geneSchema, library, path: byronVcf.path }), {
     build: "hg38",
   });
 
@@ -248,7 +248,7 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
   // Explicit older draft build label returns no match for CHM13v2.0
   assert.deepEqual(
     inferredToolProperties({
-      op: "lookup",
+      op: "lookup/variant",
       schema: lookupSchema,
       file: {
         id: "draft-11",
@@ -267,7 +267,7 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
   for (const ref of ["chm13v1.1", "T2Tv09", "T2Tv10", "T2Tv11"]) {
     assert.deepEqual(
       inferredToolProperties({
-        op: "lookup",
+        op: "lookup/variant",
         schema: lookupSchema,
         file: {
           id: `draft-ref-${ref}`,
@@ -292,7 +292,7 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
   // Valid v2.0 labels and generic T2T without older ref still match CHM13v2.0 cleanly
   assert.deepEqual(
     inferredToolProperties({
-      op: "lookup",
+      op: "lookup/variant",
       schema: lookupSchema,
       file: {
         id: "v20",

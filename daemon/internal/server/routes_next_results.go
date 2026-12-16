@@ -733,7 +733,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request, jobID, kind string, local, jobServerErrorShape bool) {
 	isVariants := kind == "variants"
 	allowedParams := allowedReportQueryParams
-	expectedOp := "report"
+	expectedOp := "report/make"
 	if isVariants {
 		allowedParams = allowedVariantQueryParams
 		expectedOp = "vcf/export"

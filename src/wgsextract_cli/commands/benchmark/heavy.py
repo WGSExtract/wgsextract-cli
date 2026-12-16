@@ -378,7 +378,7 @@ def _run_heavy_vcf_analysis_and_repair_steps(
     batch_csv = steps_dir / "analyze-batch-gen" / "benchmark_batch.csv"
     record(
         _run_internal_step(
-            name="Prepare analyze batch-gen fixture",
+            name="Prepare workflow batch fixture",
             slug="17a-analyze-batch-fixture",
             output_dir=batch_fixture_dir,
             func=lambda: _prepare_analyze_batch_fixture(batch_fixture_dir),
@@ -391,11 +391,11 @@ def _run_heavy_vcf_analysis_and_repair_steps(
     record(
         _run_cli_step(
             job,
-            name="Analyze batch file generation",
+            name="Workflow batch file generation",
             slug="17b-analyze-batch-gen",
             command_args=[
-                "analyze",
-                "batch-gen",
+                "workflow",
+                "batch",
                 "--directory",
                 str(batch_fixture_dir),
                 "--output",

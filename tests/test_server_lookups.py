@@ -366,7 +366,7 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
 
     def over_http(http: Client) -> set[str]:
         body = {"workspace": str(sample)}
-        return genes(http.request("POST", "/ops/report?wait=120", body)[1])
+        return genes(http.request("POST", "/ops/report/make?wait=120", body)[1])
 
     http_ctx = (
         _serve(tmp_path, [allowed]) if through_link else contextlib.nullcontext(client)
@@ -379,7 +379,7 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
     mcp = Mcp("--allow", str(allowed), "--allow-jobs")
 
     def over_mcp() -> set[str]:
-        started = mcp.call("report", workspace=str(sample))["structuredContent"]
+        started = mcp.call("report_make", workspace=str(sample))["structuredContent"]
         job = mcp.call("job_status", job_id=started["id"], wait_seconds=120)
         return genes(job["structuredContent"])
 
@@ -430,7 +430,7 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
 
     monkeypatch.setattr(os, "stat", spy)
     with read_scope.limited_to(PathGuard([work]).allows):
-        run_wgsextract("report", "--workspace", str(sample))
+        run_wgsextract("report", "make", "--workspace", str(sample))
     assert probed == []
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
@@ -572,7 +572,7 @@ def test_report_lookup_reads_a_samples_newest_report(tmp_path, work, client):
     sample = work / "HG002"
     sample.mkdir()
     _pharmcat_run(sample, sample)
-    run_wgsextract("report", "--workspace", str(sample))
+    run_wgsextract("report", "make", "--workspace", str(sample))
     outside = tmp_path / "outside"
     outside.mkdir()
 

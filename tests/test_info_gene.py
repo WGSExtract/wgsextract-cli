@@ -1,4 +1,4 @@
-"""`info gene` (#1166, the desktop app's offline gene page): one gene's span,
+"""`lookup gene` (#1166, the desktop app's offline gene page): one gene's span,
 transcripts, variants and exon coverage, from local files only."""
 
 from __future__ import annotations
@@ -204,7 +204,7 @@ def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -
 
 def _gene(config: Path, *args: str) -> dict:
     code, stdout, stderr = run_cli_in_process(
-        ["info", "gene", "--config", str(config), "--json", *args]
+        ["lookup", "gene", "--config", str(config), "--json", *args]
     )
     assert code == 0, stderr
     return json.loads(stdout)
@@ -247,7 +247,7 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     if selection == "explicit":
         args += ["--sample", sample]
     if command == "gene":
-        argv = ["info", "gene", "--gene", "BRCA1", "--json"]
+        argv = ["lookup", "gene", "--gene", "BRCA1", "--json"]
     else:
         argv = ["vcf", "export", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
     code, stdout, stderr = run_cli_in_process([*argv, *args])
@@ -357,7 +357,7 @@ def test_1166_export_writes_one_filter_as_tsv(
 def test_1166_unknown_gene_is_a_usage_error(tmp_path: Path) -> None:
     code, _, stderr = run_cli_in_process(
         [
-            "info",
+            "lookup",
             "gene",
             "--config",
             str(_config(tmp_path, tmp_path)),

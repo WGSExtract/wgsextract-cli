@@ -12,9 +12,9 @@ const { createInitialState, state } = await import("../dist/web/src/client/state
 const { createGenePrerequisitesController } = await import("../dist/web/src/client/gene-page-prerequisites.js");
 const { renderNavigation } = await import("../dist/web/src/client/view/shell.js");
 
-/** What `wgsextract info gene --json` prints: a result document whose details are the gene page. */
+/** What `wgsextract lookup gene --json` prints: a result document whose details are the gene page. */
 function cliResult(details, outputs = []) {
-    return { schema: "wgsextract.result/1", command: "info gene", status: "ok", exit_code: 0, outputs, metrics: {}, warnings: [], details };
+    return { schema: "wgsextract.result/1", command: "lookup gene", status: "ok", exit_code: 0, outputs, metrics: {}, warnings: [], details };
 }
 
 const page = {

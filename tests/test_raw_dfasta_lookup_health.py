@@ -143,8 +143,8 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
     )
 
     # Hom-ref allele-qualified locus
-    r_ref = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:10:A>G", build="GRCh38")
+    r_ref = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:10:A>G", build="GRCh38")
     )
     assert r_ref.details["input"]["kind"] == "dfasta"
     assert r_ref.details["site"]["status"] == "confident_reference"
@@ -152,36 +152,38 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
     assert not any(w.code == "lookup_no_reference_evidence" for w in r_ref.warnings)
 
     # Het allele-qualified locus
-    r_het = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:20:A>G", build="GRCh38")
+    r_het = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:20:A>G", build="GRCh38")
     )
     assert r_het.details["site"]["status"] == "confident_call"
     assert r_het.details["site"]["genotype"] == "0/1"
     assert r_het.details["site"]["query_allele_copies"] == 1
 
     # Hom-alt
-    r_alt = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:30:A>G", build="GRCh38")
+    r_alt = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:30:A>G", build="GRCh38")
     )
     assert r_alt.details["site"]["genotype"] == "1/1"
     assert r_alt.details["site"]["query_allele_copies"] == 2
 
     # Unread N -> no_call
-    r_nc = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:40:A>G", build="GRCh38")
+    r_nc = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:40:A>G", build="GRCh38")
     )
     assert r_nc.details["site"]["status"] == "no_call"
     assert r_nc.details["site"]["query_allele_copies"] is None
 
     # Insertion anchor expanded
-    r_ins = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:50", build="GRCh38", ref=ref_fa)
+    r_ins = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna, locus="GRCh38:chr1:50", build="GRCh38", ref=ref_fa
+        )
     )
     assert r_ins.details["site"]["alleles"] == ["ATT", "ATT"]
 
     # Range lookup with --ref reports SNVs + het + insertion + exact base counts
-    r_reg = api.lookup.lookup(
-        api.LookupParams(
+    r_reg = api.lookup.variant(
+        api.LookupVariantParams(
             input=dfna, locus="GRCh38:chr1:1-60", build="GRCh38", ref=ref_fa
         )
     )
@@ -454,8 +456,8 @@ def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
             outdir=folder,
         )
     )
-    rep = api.report.build(
-        api.ReportParams(workspace=folder, input=dfna, outdir=folder)
+    rep = api.report.make(
+        api.ReportMakeParams(workspace=folder, input=dfna, outdir=folder)
     )
     assert rep.details["sample"]["name"] == "sample_folder"
     assert rep.details["sections"]["lineage"]["status"] == "ok"
@@ -544,8 +546,10 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
         sample="LU",
         reference="GRCh38",
     )
-    lu_homref = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:10:ATG>A", build="GRCh38")
+    lu_homref = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:10:ATG>A", build="GRCh38"
+        )
     )
     assert lu_homref.details["site"]["status"] == "confident_reference"
     assert lu_homref.details["site"]["genotype"] == "0/0"
@@ -553,26 +557,32 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
     doc0 = lu_homref.details["site"]["calls"][0]
     assert "zygosity" in doc0 and "variants" in doc0 and "types" not in doc0
 
-    lu_hetdel = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:20:ATG>A", build="GRCh38")
+    lu_hetdel = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:20:ATG>A", build="GRCh38"
+        )
     )
     assert lu_hetdel.details["site"]["genotype"] == "0/1"
     assert lu_hetdel.details["site"]["query_allele_copies"] == 1
 
-    lu_homdel = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:30:ATG>A", build="GRCh38")
+    lu_homdel = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:30:ATG>A", build="GRCh38"
+        )
     )
     assert lu_homdel.details["site"]["genotype"] == "1/1"
     assert lu_homdel.details["site"]["query_allele_copies"] == 2
 
-    lu_n = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:40:ATG>A", build="GRCh38")
+    lu_n = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:40:ATG>A", build="GRCh38"
+        )
     )
     assert lu_n.details["site"]["status"] == "no_call"
     assert lu_n.details["site"]["query_allele_copies"] is None
 
-    lu_span = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:50", build="GRCh38")
+    lu_span = api.lookup.variant(
+        api.LookupVariantParams(input=dfna_lu, locus="GRCh38:chr1:50", build="GRCh38")
     )
     span_doc = lu_span.details["site"]["calls"][0]
     assert span_doc["alts"] == ["*"]

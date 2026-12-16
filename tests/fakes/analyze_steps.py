@@ -1,4 +1,4 @@
-"""Fake child `wgsextract` step runner for `analyze comprehensive` tests."""
+"""Fake child `wgsextract` step runner for `workflow run` tests."""
 
 from __future__ import annotations
 
@@ -146,7 +146,7 @@ Path(opt["--result-file"]).write_text(json.dumps(document))
 
 @dataclass
 class Run:
-    """One `analyze comprehensive` run: its exit code, result document and the
+    """One `workflow run` run: its exit code, result document and the
     steps it ran (rather than skipped)."""
 
     code: int
@@ -211,7 +211,7 @@ def _step_name_and_options(argv: list[str]) -> tuple[str, dict[str, str]]:
 
 
 class FakeSteps:
-    """The child `wgsextract` processes of `analyze comprehensive`."""
+    """The child `wgsextract` processes of `workflow run`."""
 
     def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.home = home
@@ -367,7 +367,7 @@ class FakeSteps:
         document = self.home / f"result-{self.runs}.json"
         code = 0
         try:
-            main(["analyze", "comprehensive", *argv, "--result-file", str(document)])
+            main(["workflow", "run", *argv, "--result-file", str(document)])
         except SystemExit as error:
             code = int(error.code or 0)
         result = json.loads(document.read_text(encoding="utf-8")) if document.exists() else {}  # fmt: skip

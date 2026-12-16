@@ -46,7 +46,7 @@ const requiredCopy = {
     label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
-  "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
+  "lookup/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
   "lineage/mt.tree": { help: [/non-commercial/i] },
   "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
   "lineage/y.assume_reference": { help: [/bias/i, /unsafe/i] },

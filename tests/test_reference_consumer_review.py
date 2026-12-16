@@ -511,8 +511,8 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
             [
                 "--config",
                 str(config),
-                "analyze",
-                "comprehensive",
+                "workflow",
+                "run",
                 "--vcf-inputs",
                 calls,
                 "--ref",

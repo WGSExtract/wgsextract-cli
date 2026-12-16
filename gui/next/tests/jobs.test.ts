@@ -519,7 +519,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     },
     {
       id: "user-query-with-surface",
-      op: "lookup",
+      op: "lookup/variant",
       kind: "query",
       status: "succeeded",
       created,
@@ -537,7 +537,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
       created,
       origin: { surface: "automatic" },
     },
-    { id: "probe-unattached-query", op: "report-delta", kind: "query", status: "succeeded", created },
+    { id: "probe-unattached-query", op: "report/diff", kind: "query", status: "succeeded", created },
   ];
   assert.deepEqual(
     userJobs(all).map((j) => j.id),

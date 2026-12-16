@@ -69,7 +69,6 @@ COMMAND_MODULES = tuple(
             "examples": "example-genome",
             "pet": "pet-align",
             "report_issue": "report-issue",
-            "report_delta": "report-delta",
         }.get(name, name),
     )
     for name in (
@@ -95,14 +94,13 @@ COMMAND_MODULES = tuple(
         "reads",
         "pet",
         "vep",
-        "analyze",
+        "workflow",
         "sample",
         "mygenomes",
         "sign",
         "methylation",
         "report",
         "lookup",
-        "report_delta",
         "report_issue",
         "serve",
     )

@@ -1138,7 +1138,7 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
 
     step_dir = tmp_path / "qc"
     args = AnalyzeJob(ref=str(_manifest_sample.ref), threads=1)
-    result = results.CommandResult("analyze comprehensive")
+    result = results.CommandResult("workflow run")
     with results.collecting(result):
         run_cli_subcommand(
             ["qc", "vcf", "--vcf-input", str(_manifest_sample.vcf)]
@@ -1165,7 +1165,7 @@ def test_analyze_steps_show_their_output_and_keep_their_results(
     bam = _small_bams.a
     out = tmp_path / "out"
     args = AnalyzeJob(threads=1)
-    result = results.CommandResult("analyze comprehensive")
+    result = results.CommandResult("workflow run")
     with results.collecting(result):
         run_cli_subcommand(
             ["info", "--detailed", "--input", str(bam), "--outdir", str(out)], args

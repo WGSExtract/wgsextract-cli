@@ -93,6 +93,7 @@ _ALLOWED_EXACT = frozenset(
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -104,6 +105,12 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
 _SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
+# Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
+# ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
+_BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
+    "report": ("make", "diff"),
+    "lookup": ("variant", "gene"),
+}
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -199,6 +206,12 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
+        ["report", "--workspace", "/tmp/sample"],
+        ["report-delta", "--help"],
+        ["lookup", "--input", "/tmp/sample.vcf.gz", "--rsid", "rs429358"],
+        ["info", "gene", "--help"],
+        ["analyze", "comprehensive", "--help"],
+        ["analyze", "batch-gen", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -496,7 +509,7 @@ def test_migrate_paths_rewrites_analyze_journal_command_metadata(
 
     assert migrate_paths([tmp_path]).rewritten == 1
     updated_params = {"command": ["annotate", "chain", "--input", input_path]}
-    with StepJournal(path, workflow, ResumePolicy()) as journal:
+    with StepJournal(path, "workflow run", ResumePolicy()) as journal:
         decision = journal.check(Step("annotate:snp", params=updated_params))
         assert not decision.run
         assert decision.metrics["result_runs"] == [
@@ -919,19 +932,28 @@ def _retired_scanner_tables() -> tuple[
         (
             k
             for k in RENAMED_COMMANDS
-            if k not in _ENGLISH_PHRASE_COMMANDS and k not in _SINGLE_WORD_COMMANDS
+            if k not in _ENGLISH_PHRASE_COMMANDS
+            and k not in _SINGLE_WORD_COMMANDS
+            and k not in _BARE_GROUP_COMMANDS
         ),
         key=len,
         reverse=True,
     )
     unambiguous_ops = sorted(
-        (k for k in RENAMED_OPS if k not in _SINGLE_WORD_COMMANDS),
+        (
+            k
+            for k in RENAMED_OPS
+            if "/" in k
+            and k not in _SINGLE_WORD_COMMANDS
+            and k not in _BARE_GROUP_COMMANDS
+        ),
         key=len,
         reverse=True,
     )
     cmd_groups: dict[str, list[str]] = defaultdict(list)
     for k in unambiguous:
-        cmd_groups[k.split()[0] + " "].append(k)
+        parts = k.split()
+        cmd_groups[parts[0] + " " if len(parts) > 1 else k].append(k)
     op_groups: dict[str, list[str]] = defaultdict(list)
     for k in unambiguous_ops:
         group = k.split("/", 1)[0]
@@ -940,18 +962,24 @@ def _retired_scanner_tables() -> tuple[
 
     english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
     single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
-    wgse_rx = re.compile(
-        r"wgsextract ("
-        + "|".join(
-            re.escape(w)
+    bare_group_patterns = tuple(
+        rf"{re.escape(group)}(?![A-Za-z0-9_/-])"
+        rf"(?!\s+(?:{'|'.join(re.escape(sub) for sub in subs)}|--help|-h)(?![A-Za-z0-9_-]))"
+        for group, subs in sorted(_BARE_GROUP_COMMANDS.items())
+    )
+    wgse_alternatives = [
+        *(
+            rf"{re.escape(w)}(?![A-Za-z0-9_/-])"
             for w in sorted((*english_phrases, *single_words), key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+        ),
+        *bare_group_patterns,
+    ]
+    wgse_rx = re.compile(r"wgsextract (" + "|".join(wgse_alternatives) + r")")
+    ops_single = tuple(
+        sorted((*single_words, *_BARE_GROUP_COMMANDS), key=len, reverse=True)
     )
     ops_rx = re.compile(
-        r"/ops/("
-        + "|".join(re.escape(w) for w in single_words)
-        + r")(?![A-Za-z0-9_/-])"
+        r"/ops/(" + "|".join(re.escape(w) for w in ops_single) + r")(?![A-Za-z0-9_/-])"
     )
 
     pair_groups: dict[str, list[tuple[str, str, str, re.Pattern[str]]]] = defaultdict(
@@ -1037,7 +1065,7 @@ def _retired_word_tables() -> tuple[
         return bucket
 
     for pfx, toks in cmd_groups:
-        word = pfx[:-1]
+        word = pfx[:-1] if pfx.endswith(" ") else pfx
         # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
         guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
         _bucket(word)[0].append(
@@ -1165,6 +1193,10 @@ def _check_cli_argv(
             continue
         if tok in retired_top:
             hits.add(f"cli:{tok}")
+        elif tok in _BARE_GROUP_COMMANDS:
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+            if nxt not in (*_BARE_GROUP_COMMANDS[tok], "-h", "--help"):
+                hits.add(f"cli:{tok}")
         elif i + 1 < len(tokens) and f"{tok} {tokens[i + 1]}" in RENAMED_COMMANDS:
             hits.add(f"cli:{tok} {tokens[i + 1]}")
         break
@@ -1775,3 +1807,83 @@ def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
     assert status == 200
     assert saved.get("recipe_selector") == selector
     assert "params" not in saved
+
+
+@pytest.mark.parametrize(
+    ("old_cmd", "new_cmd"),
+    [
+        ("report", "report make"),
+        ("report-delta", "report diff"),
+        ("lookup", "lookup variant"),
+        ("info gene", "lookup gene"),
+        ("analyze comprehensive", "workflow run"),
+        ("analyze batch-gen", "workflow batch"),
+    ],
+)
+def test_report_lookup_workflow_renames_migrate_jobs_manifests_and_are_idempotent(
+    tmp_path: Path, old_cmd: str, new_cmd: str
+) -> None:
+    old_op = old_cmd.replace(" ", "/")
+    new_op = new_cmd.replace(" ", "/")
+    job_path = tmp_path / f"job-{old_op.replace('/', '_')}.json"
+    job_path.write_text(
+        json.dumps(_job_doc("job-rlw", old_op, old_cmd)), encoding="utf-8"
+    )
+    manifest_path = tmp_path / f"manifest-{old_op.replace('/', '_')}.manifest.json"
+    manifest_path.write_text(json.dumps(_manifest(old_cmd)), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    saved_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert saved_job["op"] == new_op
+    assert saved_job["result"]["command"] == new_cmd
+    saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert saved_manifest["command"] == new_cmd
+
+    # Second pass must be a no-op (bare-root commands must not double-rewrite).
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert json.loads(job_path.read_text(encoding="utf-8"))["op"] == new_op
+
+
+def test_bare_group_report_recommendations_migrate_once_and_stay_idempotent(
+    tmp_path: Path,
+) -> None:
+    report_path = tmp_path / "sample_personal_report.json"
+    report_doc = {
+        "schema": REPORT_SCHEMA,
+        "sections": {
+            "clinvar": {
+                "sources": [{"command": "report"}],
+                "missing": [
+                    {
+                        "what": "personal report",
+                        "command": "wgsextract report --input sample.cram",
+                    },
+                    {
+                        "what": "variant lookup",
+                        "command": "wgsextract lookup --input sample.vcf.gz --rsid rs429358",
+                    },
+                    {
+                        "what": "gene summary",
+                        "command": "wgsextract info gene --gene BRCA1",
+                    },
+                    {
+                        "what": "report diff",
+                        "command": "wgsextract report-delta --before a.json --after b.json",
+                    },
+                ],
+            }
+        },
+    }
+    report_path.write_text(json.dumps(report_doc), encoding="utf-8")
+
+    assert migrate_paths([report_path]).rewritten == 1
+    migrated = json.loads(report_path.read_text(encoding="utf-8"))
+    clinvar = migrated["sections"]["clinvar"]
+    assert clinvar["sources"][0]["command"] == "report make"
+    assert [item["command"] for item in clinvar["missing"]] == [
+        "wgsextract report make --input sample.cram",
+        "wgsextract lookup variant --input sample.vcf.gz --rsid rs429358",
+        "wgsextract lookup gene --gene BRCA1",
+        "wgsextract report diff --before a.json --after b.json",
+    ]
+    assert migrate_paths([report_path]).rewritten == 0

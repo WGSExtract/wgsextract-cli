@@ -35,7 +35,7 @@ GROUPS = (
     api.annotate,
     api.raw,
     api.cohort,
-    api.analyze,
+    api.workflow,
     api.lineage,
     api.methylation,
     api.microarray,

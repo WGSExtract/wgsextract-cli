@@ -56,7 +56,7 @@ _LIMITATIONS = (
 
 def _report(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
     details = document.get("details")
-    if str(document.get("command") or "") != "report":
+    if str(document.get("command") or "") != "report make":
         return None
     if not isinstance(details, Mapping) or details.get("schema") != REPORT_SCHEMA:
         raise CodedError(
@@ -768,5 +768,5 @@ def delta_schema() -> dict[str, object]:
         schema_id="urn:wgsextract:schema:delta:1",
         title=SCHEMA,
         description="The semantic difference between two runs' result manifests "
-        "(report-delta's details). See docs/recheck-and-delta.md.",
+        "(report diff's details). See docs/recheck-and-delta.md.",
     )
