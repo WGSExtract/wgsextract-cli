@@ -49,7 +49,6 @@ lookup	Tested
 methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
-pet-align	Tested
 qc contamination	Tested
 qc fake-data	Tested
 qc fastp	Tested

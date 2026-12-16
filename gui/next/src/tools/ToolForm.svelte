@@ -161,12 +161,16 @@
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(
-    (operation && (op !== "qc/vcf" || drafts.engine === "variantqc") && sourceRule(op, operation.params)) || undefined
+    (operation &&
+      (op !== "qc/vcf" || drafts.engine === "variantqc") &&
+      (op !== "reads/merge" || slug !== "merge-fastq") &&
+      sourceRule(op, operation.params)) ||
+      undefined
   );
   const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
-  const inactive = $derived(inactiveFields(op, drafts));
+  const inactive = $derived(inactiveFields(op, drafts, slug));
   const hiddenFields = $derived(
     new Set([
       ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
@@ -193,7 +197,7 @@
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
     operation
-      ? primaryInputs(op, operation.params).filter(
+      ? primaryInputs(op, operation.params, slug).filter(
           ({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")
         )
       : []
@@ -390,7 +394,7 @@
 
   $effect(() => {
     if (!taskNav || !operation) return;
-    const formats = primaryInputs(op, operation.params).flatMap((field) => sourceFormats(op, field.name));
+    const formats = primaryInputs(op, operation.params, slug).flatMap((field) => sourceFormats(op, field.name));
     taskNav.setPrimaryFormats(formats);
     return () => taskNav.setPrimaryFormats(undefined);
   });
@@ -1003,6 +1007,7 @@
     {/if}
     <CompatibilityStrip
       {operation}
+      {slug}
       roles={trio.map(({ name }) => name)}
       file={source?.file}
       revision={job}

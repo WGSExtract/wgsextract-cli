@@ -12,10 +12,30 @@ from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_CLI
 from wgsextract_cli.core.utils import UsageError
 
 from ..._params import Params, param
-from ..._shared import input_param, memory_param, outdir_param, ref_param, threads_param
+from ..._shared import (
+    input_param,
+    memory_param,
+    optional_input_param,
+    outdir_param,
+    ref_param,
+    threads_param,
+)
 from ..bam import _ConvertParams, _gene_param, _InputParams, _region_param
 
 SHARED_CLI_HELP = messages.CLI_HELP
+_ALIGNMENT_MERGE_SUFFIXES = (".bam", ".cram", ".sam")
+_BAM_MERGE_FLAGS = (
+    ("output", "--output"),
+    ("cram", "--cram"),
+    ("attach_rg", "--attach-rg"),
+    ("sample", "--sample"),
+    ("ref", "--ref"),
+)
+_FASTQ_MERGE_FLAGS = (
+    ("merge_lanes", "--merge-lanes"),
+    ("merge_runs", "--merge-runs"),
+    ("interleave", "--interleave"),
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -62,55 +82,172 @@ class ReadsUnsortParams(_InputParams):
 @dataclass(frozen=True, kw_only=True)
 class ReadsMergeParams(Params):
     """Merge coordinate-sorted BAM/CRAM files of one sample aligned to the
-    same reference (lanes, or several flow-cell runs) into one indexed file.
+    same reference (lanes, or several flow-cell runs) into one indexed file,
+    or merge a sample's FASTQs across lanes, runs and mates.
 
-    Each run keeps its own read group, all with one sample name (SM) and
-    platform (PL): an input without ``@RG`` lines gets one named after its
-    file. Identical ``@RG`` lines in several inputs are one read group;
-    conflicting ones get distinct IDs, with a warning. Inputs naming different
-    samples or platforms, or repeating each other's reads, are refused.
-    Methylation (MM/ML) and other tags are kept. Reports each input's and the
-    merged file's autosomal depth."""
+    For BAM/CRAM inputs (two or more files), each run keeps its own read group,
+    all with one sample name (SM) and platform (PL): an input without ``@RG``
+    lines gets one named after its file. Identical ``@RG`` lines in several
+    inputs are one read group; conflicting ones get distinct IDs, with a
+    warning. Inputs naming different samples or platforms, or repeating each
+    other's reads, are refused. Methylation (MM/ML) and other tags are kept.
+    Reports each input's and the merged file's autosomal depth.
+
+    For FASTQ inputs (given as ``input`` or a positional file), sibling FASTQs
+    whose names differ only in the read (``_R1``/``_1``), lane (``_L001``) and
+    chunk (``_001``) tokens are found beside it. Each file's run (flowcell) and
+    lane come from its first read, else its name. A lane's chunks are always
+    joined; R1 and R2 are joined in the same order, and their read counts must
+    match. Outputs are recompressed as BGZF (``<sample>_R1.fastq.gz`` and
+    ``_R2``, ``<sample>_interleaved.fastq.gz``, or ``<sample>.fastq.gz`` for
+    single-end reads; a run or lane kept apart adds ``_<flowcell>`` or
+    ``_L<lane>``). Inputs are never changed."""
 
     COMMAND = "reads merge"
+    UI_INPUT_ALTERNATIVES = (("inputs", "input"),)
 
     inputs: tuple[Path, ...] = param(
-        help="Coordinate-sorted BAM/CRAM files aligned to the same reference.",
+        (),
+        help="Coordinate-sorted BAM/CRAM files aligned to the same reference, "
+        "or any one of a sample's FASTQ files.",
         metavar="FILE",
         path="file",
         positional=True,
         required_message="reads merge needs at least two input files.",
         doc="Two or more coordinate-sorted BAM/CRAM files aligned to the same "
-        "reference.",
+        "reference, or a sample's FASTQ file.",
+    )
+    input: Path | None = optional_input_param(
+        "Any one of a sample's FASTQ files (alternative to a positional FILE)."
     )
     output: str | None = param(
         None,
-        help="Output file name or path (a bare name goes in --outdir; "
-        "default: merged.bam, or merged.cram with --cram).",
-        doc="Output file name or path; a bare name goes in outdir (default: "
-        "merged.bam, or merged.cram with cram).",
+        help="Output file name or path for BAM/CRAM merging (a bare name goes "
+        "in --outdir; default: merged.bam, or merged.cram with --cram).",
+        doc="Output file name or path for BAM/CRAM merging; a bare name goes in "
+        "outdir (default: merged.bam, or merged.cram with cram).",
         may_name_file=True,
     )
-    cram: bool = param(False, help="Write CRAM instead of BAM.", action="store_true")
+    cram: bool = param(
+        False,
+        help="Write CRAM instead of BAM (BAM/CRAM merge).",
+        action="store_true",
+    )
     attach_rg: bool = param(
         False,
-        help="Name every input's read group after its file, even when all "
-        "have @RG lines (inputs without them always get one).",
+        help="Name every BAM/CRAM input's read group after its file, even when "
+        "all have @RG lines (inputs without them always get one).",
         action="store_true",
     )
     sample: str | None = param(
         None,
-        help="Sample name (SM) for every read group; needed when the inputs "
-        "name different samples, e.g. one person's runs labelled differently "
-        "(default: the inputs' sample name, else the output file name).",
+        help="Sample name (SM) for every BAM/CRAM read group; needed when the "
+        "inputs name different samples, e.g. one person's runs labelled "
+        "differently (default: the inputs' sample name, else the output file name).",
         sample_role="output_label",
     )
     ref: Path | None = ref_param()
+    merge_lanes: bool = param(
+        False,
+        help="Join a FASTQ run's lanes into one file per mate.",
+        action="store_true",
+    )
+    merge_runs: bool = param(
+        False,
+        help="Join different FASTQ sequencing runs (flowcells) too; kept apart "
+        "otherwise.",
+        action="store_true",
+    )
+    interleave: bool = param(
+        False,
+        help="Write each FASTQ pair's R1 and R2 reads alternately into one file.",
+        action="store_true",
+    )
     outdir: Path | None = outdir_param("the first input's folder")
     threads: int | None = threads_param()
 
+    @property
+    def fastq_input(self) -> Path | None:
+        """The FASTQ seed path when merging FASTQs, else None."""
+        from wgsextract_cli.core.fastq_reads import is_fastq_path
+
+        all_paths = (self.input,) if self.input is not None else self.inputs
+        if not all_paths:
+            return None
+        if all(is_fastq_path(p) for p in all_paths):
+            return all_paths[0]
+        if any(p.name.lower().endswith(_ALIGNMENT_MERGE_SUFFIXES) for p in all_paths):
+            return None
+        fastq_flags = self.merge_lanes or self.merge_runs or self.interleave
+        bam_flags = any(
+            getattr(self, attr) not in (None, False) for attr, _ in _BAM_MERGE_FLAGS
+        )
+        if self.input is not None and fastq_flags and not bam_flags:
+            return self.input
+        return None
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        # FASTQ merge reads every sibling it finds, not just the one named: a
+        # server checks each (found by name, before any is opened).
+        yield from super().implied_paths()
+        seed = self.fastq_input
+        if seed is not None:
+            from wgsextract_cli.core.fastq_reads import sibling_paths
+
+            field = "input" if self.input is not None else "inputs"
+            for sibling in sibling_paths(seed.expanduser()):
+                yield field, sibling
+
     def __post_init__(self) -> None:
+        from wgsextract_cli.core.fastq_reads import fastq_family, is_fastq_path
+
         super().__post_init__()
+        if self.input is not None and self.inputs:
+            raise UsageError(
+                "Pass input files as positional arguments or with --input, not both."
+            )
+        all_paths = (self.input,) if self.input is not None else self.inputs
+        fastq_flags = [flag for attr, flag in _FASTQ_MERGE_FLAGS if getattr(self, attr)]
+        bam_flags = [
+            flag
+            for attr, flag in _BAM_MERGE_FLAGS
+            if getattr(self, attr) not in (None, False)
+        ]
+        if not all_paths:
+            if fastq_flags:
+                raise UsageError("FASTQ merge requires --input or a FASTQ file.")
+            raise UsageError("reads merge needs at least two input files.")
+        fastq_paths = [p for p in all_paths if is_fastq_path(p)]
+        if fastq_paths and len(fastq_paths) < len(all_paths):
+            raise UsageError("Cannot mix FASTQ and BAM/CRAM inputs in reads merge.")
+        if self.fastq_input is not None:
+            if bam_flags:
+                raise UsageError(
+                    f"{', '.join(bam_flags)} "
+                    f"{'applies' if len(bam_flags) == 1 else 'apply'} "
+                    "only to BAM/CRAM merging."
+                )
+            if not fastq_flags:
+                raise UsageError(
+                    "Choose what to merge: --merge-lanes, --merge-runs or --interleave."
+                )
+            if len(all_paths) > 1 and (
+                len({p.expanduser().parent for p in all_paths}) > 1
+                or len({fastq_family(p) for p in all_paths}) > 1
+            ):
+                raise UsageError(
+                    "FASTQ merge joins sibling files of one sample in one folder; "
+                    "pass any one of the sample's FASTQ files."
+                )
+            return
+        if fastq_flags:
+            raise UsageError(
+                f"{', '.join(fastq_flags)} "
+                f"{'applies' if len(fastq_flags) == 1 else 'apply'} "
+                "only to FASTQ merging."
+            )
+        if self.input is not None:
+            raise UsageError("reads merge needs at least two input files.")
         validate_read_group_value("--sample", self.sample)
         if self.sample is not None and not self.sample.strip():
             raise UsageError("--sample must not be blank.")

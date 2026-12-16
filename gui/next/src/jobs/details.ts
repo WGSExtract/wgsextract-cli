@@ -131,6 +131,8 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
   if (op === "reads/extract") return readExtractSlug(selector) ?? "region";
   if (op === "call/small" && selector && selector !== "indel") return selector;
   if (op === "vcf/repair") return selector === "ftdna" ? "repair-ftdna" : "vcf-prepare";
+  if (op === "reads/merge") return selector === "fastq" ? "merge-fastq" : "merge-reads";
+  if (op === "reads/align" && (selector === "dog" || selector === "cat")) return "pet-align";
 }
 
 export function savedRecipeSelector(job: Job) {

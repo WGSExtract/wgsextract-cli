@@ -165,11 +165,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_fastq_info.py",
             "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
         ),
-        "fastq merge": tested(
-            "2026-11-29",
-            "test_fastq_sets.py",
-            "Per-lane and per-run fixture FASTQs merged and interleaved; reads checked.",
-        ),
     },
     "benchmark": {
         "benchmark": tested(
@@ -829,9 +824,9 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Index removal checked on fixture alignments.",
         ),
         "reads merge": tested(
-            "2026-11-25",
+            "2026-11-29",
             "test_bam_merge_runs.py",
-            "Merge and publication checked on fixture alignments.",
+            "BAM/CRAM merge and per-lane/per-run FASTQ merge checked on fixtures.",
         ),
         "reads split": tested(
             "2026-11-29",
@@ -862,13 +857,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_fastq_archive.py",
             "Archive integrity and byte-exact FASTQ restoration on fixtures.",
-        ),
-    },
-    "pet-align": {
-        "pet-align": tested(
-            "2026-11-25",
-            "test_pet_align.py",
-            "Paired-end processing checked on fixture FASTQs.",
         ),
     },
     "vep": {

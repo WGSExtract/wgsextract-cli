@@ -42,7 +42,36 @@ export function recipeDefaults(op: string, schema: InputSchema, slug: string): R
   return {};
 }
 
-export function inactiveFields(op: string, drafts: Record<string, Draft>) {
+export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?: string) {
+  if (op === "reads/merge") {
+    const fastqMode =
+      slug === "merge-fastq" ||
+      (!slug && (drafts.merge_lanes === true || drafts.merge_runs === true || drafts.interleave === true));
+    return fastqMode
+      ? ["inputs", "output", "cram", "attach_rg", "sample", "ref"]
+      : ["input", "merge_lanes", "merge_runs", "interleave"];
+  }
+  if (op === "reads/align") {
+    if (slug === "pet-align" || drafts.species === "dog" || drafts.species === "cat") {
+      return [
+        "preset",
+        "platform",
+        "aligner",
+        "fast",
+        "native_aligners",
+        "prefer_native_gpu",
+        "dense_suffix_array",
+        "gpu",
+        "no_gpu_memory_check",
+        "sample",
+        "long_read",
+        "output_profile",
+        "input",
+        "input_ref",
+      ];
+    }
+    return slug === "align" ? ["species"] : [];
+  }
   if (op === "reads/extract") {
     return [
       ...(drafts.region === "unmapped" ? [] : ["fastq"]),

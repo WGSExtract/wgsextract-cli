@@ -148,14 +148,14 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
   const operation = {
-    op: "fastq/merge",
+    op: "reads/merge",
     kind: "job",
     params: {
       properties: { input: { type: "string", format: "path" }, merge_lanes: { type: "boolean", default: false } },
     },
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-  await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
+  await page.route("**/v1/ops/reads/merge", (route) => route.fulfill({ json: operation }));
   await page.goto(`${url}/next/task/combine-split?tool=merge-fastq`);
   await page
     .getByRole("navigation", { name: "Aktion auswählen" }) // locator-guard: dynamic — translation under test
@@ -302,7 +302,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const paths = { type: "array", items: path };
   const toggle = { type: "boolean", default: false };
   const cases = [
-    ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
+    ["merge-fastq", "reads/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
     ["split-fastq", "reads/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
     [
       "compare-raw",

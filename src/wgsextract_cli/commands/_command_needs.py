@@ -104,7 +104,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "bam to-ubam": _n(HOURS, *_SAM, optional="bcftools"),
         # fastq
         "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
-        "fastq merge": _n(HOURS, "bgzip"),
         # benchmark
         "benchmark": _n(
             HOURS,
@@ -335,21 +334,13 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads unindex": _n(INSTANT, *_SAM),
-        "reads merge": _n(HOURS, *_SAM, optional="bcftools"),
+        "reads merge": _n(HOURS, optional="bcftools bgzip samtools"),
         "reads split": _n(HOURS, "bgzip"),
         "reads subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
         "reads archive": _n(MINUTES),
         "reads restore": _n(MINUTES),
-        # pet-align
-        "pet-align": _n(
-            HOURS,
-            "bcftools",
-            "bwa",
-            "samtools",
-            optional="bwa-mem2 sambamba samblaster",
-        ),
         # vep
         # Minutes with vep-rs, the default; hours with Ensembl VEP.
         "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),

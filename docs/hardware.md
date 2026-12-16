@@ -65,7 +65,7 @@ batches. On references with ALT contigs (hs38DH/full GRCh38), BWA gets a
 (including HLA) get MAPQ 0 or land on ALT copies, losing variants.
 WGS Extract v4 aligned that way; callers, microarray and trios warn,
 and `reads realign` recovers the affected regions. See [input diagnostics](usage.md#inspecting-an-alignment).
-`pet-align` writes beside the R1 FASTQ unless `--outdir` is given.
+`reads align --species dog|cat` writes beside the R1 FASTQ unless `--outdir` is given.
 
 Short-read realign checks the first 10,000 primary reads and, when indexed,
 10,000 unplaced unmapped reads before extraction. It refuses single-end

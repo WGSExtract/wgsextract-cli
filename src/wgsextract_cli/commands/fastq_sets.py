@@ -1,4 +1,4 @@
-"""``fastq merge`` and ``reads split``: one sample's FASTQs by lane, run and mate.
+"""FASTQ mode of ``reads merge``, and ``reads split``: one sample's FASTQs by lane, run and mate.
 
 Vendors deliver a sample as many files (one pair per lane, as Nucleus does, or
 per sequencing run), as one interleaved file, or, at worst, as one file mixing
@@ -16,8 +16,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.fastq import FastqMergeParams
-from wgsextract_cli.api._specs.reads import ReadsSplitParams
+from wgsextract_cli.api._specs.reads import ReadsMergeParams, ReadsSplitParams
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.fastq_reads import (
     FastqFile,
@@ -102,8 +101,12 @@ class _Output:
     mate: int | None = None
 
 
-def _outdir(params: FastqMergeParams | ReadsSplitParams) -> Path:
-    folder = Path(params.outdir) if params.outdir else Path(params.input).parent
+def _outdir(params: ReadsMergeParams | ReadsSplitParams) -> Path:
+    source = (
+        params.fastq_input if isinstance(params, ReadsMergeParams) else params.input
+    )
+    assert source is not None
+    folder = Path(params.outdir) if params.outdir else source.parent
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -113,7 +116,7 @@ def _order(files: list[FastqFile]) -> list[FastqFile]:
 
 
 def _plan_merge(
-    params: FastqMergeParams, files: list[FastqFile]
+    params: ReadsMergeParams, files: list[FastqFile]
 ) -> list[list[_Output]]:
     """The outputs, grouped as written together (a pair, or one file)."""
     if not any(f.mate == 2 for f in files) and all(f.name_mate is None for f in files):
@@ -181,14 +184,17 @@ def _plan_merge(
     return plans
 
 
-def run_merge(params: FastqMergeParams) -> None:
+def run_merge(params: ReadsMergeParams) -> None:
     verify_dependencies(["bgzip"])
-    verify_paths_exist({"--input": str(params.input)})
-    files = sample_fastqs(params.input)
+    seed = params.fastq_input
+    if seed is None:
+        raise UsageError("FASTQ merge requires --input or a FASTQ file.")
+    verify_paths_exist({"--input": str(seed)})
+    files = sample_fastqs(seed)
     plans = _plan_merge(params, files)
     if not params.interleave and all(len(o.files) == 1 for plan in plans for o in plan):
         raise UsageError(
-            f"Nothing to merge: {fastq_family(params.input)} has one file per mate"
+            f"Nothing to merge: {fastq_family(seed)} has one file per mate"
             + (" and lane" if not params.merge_lanes else "")
             + (" and run" if not params.merge_runs else "")
             + "."
@@ -364,5 +370,4 @@ def _check_pairs(
             )
 
 
-cmd_merge = cli_handler(FastqMergeParams, run_merge)
 cmd_split = cli_handler(ReadsSplitParams, run_split)

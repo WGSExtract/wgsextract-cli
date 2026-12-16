@@ -70,6 +70,11 @@ def _split_header(header: str) -> tuple[str, str, str]:
     return header, "", ""
 
 
+def is_fastq_path(path: PathInput) -> bool:
+    """Whether ``path`` has a recognised FASTQ file suffix."""
+    return Path(path).name.lower().endswith(FASTQ_SUFFIXES)
+
+
 def fastq_stem(path: PathInput) -> str:
     """The file name without its FASTQ suffix (sample_R1.fastq.gz: sample_R1)."""
     name = Path(path).name

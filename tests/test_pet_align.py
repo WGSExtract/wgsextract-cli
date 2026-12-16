@@ -104,7 +104,7 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _align(r1, ref, **overrides):
     values = {"r1": r1, "ref": ref, "species": "dog", "threads": 2, "memory": "100M"}
-    return api.pet.align(api.PetAlignParams(**(values | overrides)))
+    return api.reads.align(api.ReadsAlignParams(**(values | overrides)))
 
 
 def _planted_snp_fixture(
@@ -131,7 +131,7 @@ def _planted_snp_fixture(
         write_read_pairs(sample, root / "reads_R1.fq", root / "reads_R2.fq", starts)
 
     cached = atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        shared_basetemp_cache(tmp_path_factory, "reads-align-species"),
         b"planted-snp-v1",
         source_files=(_THIS_FILE,),
         tools=("samtools", "bwa"),
@@ -273,7 +273,7 @@ def _dog_cached(
         run_command([aligner, "index", str(ref)])
 
     cached = atomic_fixture_cache(
-        shared_basetemp_cache(tmp_path_factory, "pet-align"),
+        shared_basetemp_cache(tmp_path_factory, "reads-align-species"),
         f"dog-{aligner}-{reads}-v1".encode(),
         source_files=(_THIS_FILE,),
         tools=("samtools", aligner),
@@ -351,7 +351,19 @@ def test_missing_reads_or_reference_are_reported(tmp_path):
     _, reads = _dog(tmp_path)
     before = sorted(tmp_path.iterdir())
     with pytest.raises(api.UsageError, match="--r1 is required"):
-        api.PetAlignParams(ref=tmp_path, species="dog")
+        api.ReadsAlignParams(ref=tmp_path, species="dog")
+    with pytest.raises(api.UsageError, match="--gpu does not apply to --species dog"):
+        api.ReadsAlignParams(r1=reads, ref=tmp_path, species="dog", gpu=True)
+    with pytest.raises(
+        api.UsageError, match="--aligner does not apply to --species cat"
+    ):
+        api.ReadsAlignParams(r1=reads, ref=tmp_path, species="cat", aligner="bwa-mem2")
+    with pytest.raises(
+        api.UsageError, match="--output-profile does not apply to --species dog"
+    ):
+        api.ReadsAlignParams(
+            r1=reads, ref=tmp_path, species="dog", output_profile="archive"
+        ).preflight()
     with pytest.raises(api.CommandFailed, match="--r2"):
         _align(reads, tmp_path, r2=tmp_path / "gone.fq")
     with pytest.raises(api.CommandFailed, match="--ref"):

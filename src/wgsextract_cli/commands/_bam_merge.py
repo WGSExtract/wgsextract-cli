@@ -17,6 +17,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._specs.reads import ReadsMergeParams
+from wgsextract_cli.commands.fastq_sets import run_merge as _run_fastq_merge
 from wgsextract_cli.core.alignment.metadata import (
     read_group_fields,
     read_group_records,
@@ -453,6 +454,9 @@ def _report_depths(inputs: Sequence[_Input], out_file: str, ref: str | None) -> 
 
 
 def run_merge(params: ReadsMergeParams) -> None:
+    if params.fastq_input is not None:
+        _run_fastq_merge(params)
+        return
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     from wgsextract_cli.core.dependencies import get_tool_path

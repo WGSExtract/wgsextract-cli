@@ -1,4 +1,4 @@
-"""fastq merge and reads split on vendor-style FASTQ sets: per-lane pairs (as
+"""FASTQ mode of reads merge, and reads split on vendor-style FASTQ sets: per-lane pairs (as
 Nucleus Genomics delivers), several runs, and interleaved or mixed files."""
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from tests.htslib_helpers import needs_tools
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api import FastqMergeParams, ReadsSplitParams
+from wgsextract_cli.api import ReadsMergeParams, ReadsSplitParams
 from wgsextract_cli.core import process_registry
 
 pytestmark = needs_tools("bgzip")
@@ -271,8 +271,8 @@ def test_merge_lanes_joins_a_nucleus_style_set_from_one_file(tmp_path):
     for lane in (1, 2):
         _lane_pair(tmp_path, "HABCDEFXX", lane, 3)
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L002_R2_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -300,8 +300,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
         )
     _lane_pair(tmp_path, "HAAAAAAXX", 1, 2)
     _lane_pair(tmp_path, "HAAAAAAXX", 2, 1)
-    kept = api.fastq.merge(
-        FastqMergeParams(input=first, merge_lanes=True, outdir=tmp_path / "a")
+    kept = api.reads.merge(
+        ReadsMergeParams(input=first, merge_lanes=True, outdir=tmp_path / "a")
     )
     assert sorted(Path(o.path).name for o in kept.outputs) == [
         "s_S16_HAAAAAAXX_R1.fastq.gz",
@@ -309,8 +309,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
         "s_S16_HBBBBBBXX_R1.fastq.gz",
         "s_S16_HBBBBBBXX_R2.fastq.gz",
     ]
-    joined = api.fastq.merge(
-        FastqMergeParams(input=first, merge_runs=True, outdir=tmp_path / "b")
+    joined = api.reads.merge(
+        ReadsMergeParams(input=first, merge_runs=True, outdir=tmp_path / "b")
     )
     # Lanes kept apart: lane 1 joins both runs, lane 2 is run A's alone.
     assert {Path(o.path).name: o.metrics["reads"] for o in joined.outputs} == {
@@ -323,8 +323,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
 
 def test_merge_interleave_alternates_mates(tmp_path):
     _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L001_R1_001.fastq.gz",
             interleave=True,
             outdir=tmp_path / "o",
@@ -341,8 +341,8 @@ def test_merge_refuses_read_files_that_do_not_pair_up(tmp_path):
         tmp_path / "s_S16_L002_R1_001.fastq.gz",
         [_read("HABCDEFXX", 2, 0, 1)],
     )  # its R2 is missing
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L001_R1_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -390,7 +390,7 @@ def test_split_with_nothing_to_split_is_refused(tmp_path):
 
 def test_merge_and_split_need_something_to_do(tmp_path):
     with pytest.raises(Exception, match="Choose what to merge"):
-        FastqMergeParams(input=tmp_path / "x.fastq.gz")
+        ReadsMergeParams(input=tmp_path / "x.fastq.gz")
     with pytest.raises(Exception, match="Choose how to split"):
         ReadsSplitParams(input=tmp_path / "x.fastq.gz")
 
@@ -398,7 +398,7 @@ def test_merge_and_split_need_something_to_do(tmp_path):
 def test_merge_declares_every_sibling_it_will_read(tmp_path):
     # PR #1740 review: a server checks only declared paths; merge reads all.
     _lane_pair(tmp_path, "HABCDEFXX", 1, 1)
-    params = FastqMergeParams(
+    params = ReadsMergeParams(
         input=tmp_path / "s_S16_L001_R1_001.fastq.gz", merge_lanes=True
     )
     declared = {path.name for _, path in params.implied_paths()}
@@ -427,8 +427,8 @@ def test_merge_lanes_of_a_single_end_casava_sample(tmp_path):
             tmp_path / f"s_L00{lane}.fastq.gz",
             [_read("HABCDEFXX", lane, n, 1) for n in range(2)],
         )
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_L001.fastq.gz", merge_lanes=True, outdir=tmp_path / "o"
         )
     )
@@ -442,8 +442,8 @@ def test_merge_names_the_missing_mate(tmp_path):
         _fastq(
             tmp_path / f"s_L00{lane}_R1_001.fastq.gz", [_read("HABCDEFXX", lane, 0, 1)]
         )
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_L001_R1_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -458,9 +458,38 @@ def test_interleave_keeps_records_apart_when_a_file_lacks_its_last_newline(tmp_p
     _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
     r1 = tmp_path / "s_S16_L001_R1_001.fastq.gz"
     r1.write_bytes(gzip.compress(gzip.decompress(r1.read_bytes()).rstrip(b"\n")))
-    result = api.fastq.merge(
-        FastqMergeParams(input=r1, interleave=True, outdir=tmp_path / "o")
+    result = api.reads.merge(
+        ReadsMergeParams(input=r1, interleave=True, outdir=tmp_path / "o")
     )
     lines = gzip.decompress(Path(result.outputs[0].path).read_bytes()).splitlines()
     assert len(lines) == 16 and all(line.startswith(b"@") for line in lines[::4])
     assert result.outputs[0].metrics["reads"] == 4
+
+
+def test_reads_merge_accepts_positional_fastq_and_rejects_mixed_mode_options(tmp_path):
+    for lane in (1, 2):
+        _lane_pair(tmp_path, "HABCDEFXX", lane, 2)
+    seed = tmp_path / "s_S16_L001_R1_001.fastq.gz"
+    params = ReadsMergeParams(inputs=(seed,), merge_lanes=True, outdir=tmp_path / "o")
+    assert params.fastq_input == seed
+    assert {p.name for _, p in params.implied_paths()} == {
+        "s_S16_L001_R1_001.fastq.gz",
+        "s_S16_L001_R2_001.fastq.gz",
+        "s_S16_L002_R1_001.fastq.gz",
+        "s_S16_L002_R2_001.fastq.gz",
+    }
+    result = api.reads.merge(params)
+    assert [(o.role, o.metrics["reads"]) for o in result.outputs] == [
+        ("fastq_r1", 4),
+        ("fastq_r2", 4),
+    ]
+    with pytest.raises(api.UsageError, match="not both"):
+        ReadsMergeParams(input=seed, inputs=(seed,), merge_lanes=True)
+    with pytest.raises(api.UsageError, match="Cannot mix FASTQ and BAM/CRAM"):
+        ReadsMergeParams(inputs=(seed, tmp_path / "a.bam"), merge_lanes=True)
+    with pytest.raises(api.UsageError, match="BAM/CRAM merging"):
+        ReadsMergeParams(input=seed, merge_lanes=True, cram=True)
+    with pytest.raises(api.UsageError, match="FASTQ merging"):
+        ReadsMergeParams(
+            inputs=(tmp_path / "a.bam", tmp_path / "b.bam"), merge_lanes=True
+        )

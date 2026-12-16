@@ -426,7 +426,7 @@ sort fails with `couldn't allocate memory for bam_mem` and the aligner then dies
 of a broken pipe (#781). An explicit `--memory` can ask for more. Automatic
 memory budgets start at 25% of effective RAM (host RAM capped by the Linux
 cgroup v2 limit), divided across threads and rounded down. `reads align`, `reads realign`,
-`pet`, `reads sort` and `bam to-ubam` give each sort the smallest of:
+`reads sort` and `bam to-ubam` give each sort the smallest of:
 
 - `--memory` per thread;
 - what its read files can fill: 96 bytes of records per byte of input (the

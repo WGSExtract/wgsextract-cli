@@ -102,7 +102,6 @@
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
     "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
-    "pet-align": ["job", "Align pet reads", 240, "Align and call a dog or cat genome"],
     "ref/gerp": ["net", "Download GERP++", 3, "Install conservation scores"],
     "ref/phylop": ["net", "Download phyloP", 10, "Install conservation scores"],
   };
@@ -237,7 +236,15 @@
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
       return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);
     }
-    if (op === "reads/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
+    if (op === "reads/merge") {
+      if (p.merge_lanes || p.merge_runs || p.interleave) {
+        if (p.interleave) return output(stem + "_interleaved.fastq.gz", size, "fastq");
+        return ["R1", "R2"].map(function (mate) {
+          return { path: dir + "/" + stem + "_" + mate + ".fastq.gz", gb: size, kind: "fastq", role: "output" };
+        });
+      }
+      return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
+    }
     if (op === "reads/repair") return output(stem + "_repaired.bam", bamSize, "bam");
     if (op === "vcf/repair") return output(stem + (p.source === "ftdna" ? "_repaired.vcf" : "_prepared.vcf.gz"), size, "vcf");
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
@@ -262,7 +269,7 @@
       var model = base(p.model || "hac").replace(/[^a-zA-Z0-9._-]/g, "_");
       return output(stem + "." + model + ".bam", size * 0.25, "bam");
     }
-    if (op === "pet-align") {
+    if (op === "reads/align" && (p.species === "dog" || p.species === "cat")) {
       var petStem = stem.replace(/_R?1(_001)?$/, "") + "_" + p.species;
       var petKind = String(p.format || "BAM").toLowerCase();
       return output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind)

@@ -124,6 +124,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
+  if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
@@ -134,20 +135,24 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
-  if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;
+  if (["fastq/info", "reads/split"].includes(op)) return reads;
   return [];
 }
 
-export function primaryInputs(op: string, schema: InputSchema) {
+export function primaryInputs(op: string, schema: InputSchema, slug?: string) {
   const fields = groupedFields(schema)
     .flatMap(({ fields }) => fields)
     .filter((field) => pathField(field) && sourceFormats(op, field.name).length);
   const names =
     op === "reads/align"
       ? ["r1"]
-      : op === "reads/realign" || op === "call/phase"
-        ? ["input"]
-        : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
+      : op === "reads/merge"
+        ? slug === "merge-fastq"
+          ? ["input"]
+          : ["inputs"]
+        : op === "reads/realign" || op === "call/phase"
+          ? ["input"]
+          : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
   return names.flatMap((name) => fields.filter((field) => field.name === name));
 }
 

@@ -103,7 +103,7 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
-_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
+_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall", "pet-align"})
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -199,6 +199,8 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
+        ["fastq", "merge", "--help"],
+        ["pet-align", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -877,7 +879,16 @@ _RIGHT_CMD = frozenset(string.ascii_letters + string.digits + "_/-")
 _IDENT_CHARS = frozenset(string.ascii_letters + string.digits + "_")
 _QUOTE_CHARS = frozenset("\"'`")
 _OP_SEPARATORS = ("/", "%2F", "%2f")
-_IDENT_ANCHORS = ("api.align", "AlignParams", "RealignParams", "BasecallParams")
+_IDENT_ANCHORS = (
+    "api.align",
+    "AlignParams",
+    "RealignParams",
+    "BasecallParams",
+    "api.pet",
+    "PetAlignParams",
+    "api.fastq.merge",
+    "FastqMergeParams",
+)
 
 
 def _find_literal_bounded(
@@ -1728,6 +1739,36 @@ def test_consolidated_small_call_migrates_the_caller(
     assert migrate_paths([job]).rewritten == 0
 
 
+def test_consolidated_fastq_merge_and_pet_align_migrate_saved_jobs(
+    tmp_path: Path,
+) -> None:
+    fq_job = tmp_path / "job-fastq-merge.json"
+    fq_doc = _job_doc("job-fastq-merge", "fastq/merge", "fastq merge")
+    fq_doc["params"] = {"input": "/tmp/sample_L001_R1.fastq.gz", "merge_lanes": True}
+    fq_job.write_text(json.dumps(fq_doc), encoding="utf-8")
+
+    pet_job = tmp_path / "job-pet-align.json"
+    pet_doc = _job_doc("job-pet-align", "pet-align", "pet-align")
+    pet_doc["params"] = {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}
+    pet_job.write_text(json.dumps(pet_doc), encoding="utf-8")
+
+    assert migrate_paths([fq_job, pet_job]).rewritten == 2
+    saved_fq = json.loads(fq_job.read_text(encoding="utf-8"))
+    assert saved_fq["op"] == "reads/merge"
+    assert saved_fq["params"] == {
+        "input": "/tmp/sample_L001_R1.fastq.gz",
+        "merge_lanes": True,
+    }
+    assert saved_fq["result"]["command"] == "reads merge"
+
+    saved_pet = json.loads(pet_job.read_text(encoding="utf-8"))
+    assert saved_pet["op"] == "reads/align"
+    assert saved_pet["params"] == {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}
+    assert saved_pet["result"]["command"] == "reads align"
+
+    assert migrate_paths([fq_job, pet_job]).rewritten == 0
+
+
 _MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], ...] = (
     ("y-mt-extract", "extract", {}, "ymt"),
     ("custom", "extract", {"region": "y"}, None),
@@ -1736,7 +1777,13 @@ _MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], 
     ("indel", "vcf", {}, "indel"),
     ("variantqc", "vcf", {}, "variantqc"),
     ("ftdna-vcf", "repair", {}, "ftdna"),
+    ("merge", "fastq", {"merge_lanes": True}, "fastq"),
+    ("pet-align", "", {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}, "dog"),
 )
+
+
+def _migrated_op_and_cmd(group: str, leaf: str) -> tuple[str, str]:
+    return (f"{group}/{leaf}", f"{group} {leaf}") if group else (leaf, leaf)
 
 
 @pytest.fixture(scope="module")
@@ -1748,7 +1795,8 @@ def _migrated_job_http_server(tmp_path_factory: pytest.TempPathFactory):
     directory.mkdir(parents=True)
     for idx, (leaf, group, params, _selector) in enumerate(_MIGRATED_JOB_VIEW_CASES):
         job_id = f"saved-job-{idx}"
-        doc = _job_doc(job_id, f"{group}/{leaf}", f"{group} {leaf}")
+        op, cmd = _migrated_op_and_cmd(group, leaf)
+        doc = _job_doc(job_id, op, cmd)
         doc["params"] = {"input": "/tmp/sample.cram", **params}
         (directory / f"{job_id}.json").write_text(json.dumps(doc), encoding="utf-8")
     assert migrate_paths([directory]).rewritten == len(_MIGRATED_JOB_VIEW_CASES)
@@ -1766,7 +1814,8 @@ def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
     directory = tmp_path / "state" / "jobs"
     directory.mkdir(parents=True)
     path = directory / "saved-job.json"
-    doc = _job_doc("saved-job", f"{group}/{leaf}", f"{group} {leaf}")
+    op, cmd = _migrated_op_and_cmd(group, leaf)
+    doc = _job_doc("saved-job", op, cmd)
     doc["params"] = {"input": "/tmp/sample.cram", **params}
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert migrate_paths([directory]).rewritten == 1

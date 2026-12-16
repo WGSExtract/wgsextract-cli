@@ -127,13 +127,36 @@ for (const [operation, extension, tag, properties] of [
 
 test("#2009: FASTQ recipes need a chosen operation and liftover needs a target", () => {
   const schema = { properties: {} };
-  assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes ?? "", /choose at least one/i);
-  assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
+  assert.match(recipeErrors("reads/merge", "merge-fastq", schema, {}).merge_lanes ?? "", /choose at least one/i);
+  assert.deepEqual(recipeErrors("reads/merge", "merge-fastq", schema, { interleave: true }), {});
+  assert.deepEqual(recipeErrors("reads/merge", "merge-reads", schema, {}), {});
   assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs ?? "", /choose at least one/i);
   assert.deepEqual(recipeErrors("reads/split", "split-fastq", schema, { split_runs: true }), {});
   const input = "/allowed/kit.txt";
   assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target ?? "", /target build/i);
   assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
+});
+
+test("#2181: reads/merge and reads/align recipes hide fields belonging to the other mode", () => {
+  assert.deepEqual(inactiveFields("reads/merge", {}, "merge-reads"), [
+    "input",
+    "merge_lanes",
+    "merge_runs",
+    "interleave",
+  ]);
+  assert.deepEqual(inactiveFields("reads/merge", {}, "merge-fastq"), [
+    "inputs",
+    "output",
+    "cram",
+    "attach_rg",
+    "sample",
+    "ref",
+  ]);
+  assert.deepEqual(inactiveFields("reads/align", {}, "align"), ["species"]);
+  assert.ok(inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("aligner"));
+  assert.ok(!inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("species"));
+  assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align"), { species: "dog" });
+  assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align", "cat"), { species: "cat" });
 });
 
 test("#1993: expected family uses only selected, unambiguous parents and actual sex facts", () => {

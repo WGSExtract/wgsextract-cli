@@ -103,10 +103,8 @@ def apply_genome_selection(
     ):
         _set_vcf_input(args, genome_dir, config, explicit_dests)
     elif (
-        (command == "reads" and getattr(args, "reads_cmd", None) == "align")
-        or command == "pet-align"
-        or getattr(args, "qc_cmd", None) == "fastp"
-    ):
+        command == "reads" and getattr(args, "reads_cmd", None) == "align"
+    ) or getattr(args, "qc_cmd", None) == "fastp":
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)

@@ -94,13 +94,13 @@ export const compactRecipes = new Set(
   catalog.filter(({ slug }) => compactSlugs.has(slug)).flatMap(({ ops }) => [...ops])
 );
 
-export function recipeCompatibility(op: string, schema: InputSchema, roles: readonly string[] = []) {
+export function recipeCompatibility(op: string, schema: InputSchema, roles: readonly string[] = [], slug?: string) {
   if (!mainRecipes.has(op) && !compactRecipes.has(op)) return;
   const fields = [
-    ...primaryInputs(op, schema).map(({ name }) => name),
+    ...primaryInputs(op, schema, slug).map(({ name }) => name),
     ...roles.filter((name) => schema.properties[name]),
   ];
-  const multi = sourceRule(op, schema);
+  const multi = op === "reads/merge" && slug === "merge-fastq" ? undefined : sourceRule(op, schema);
   const formats = multi ? (multi.anyFile ? [] : multi.formats) : fields.flatMap((name) => sourceFormats(op, name));
   const buildField = schema.properties.vep_assembly ? "vep_assembly" : "build";
   return {

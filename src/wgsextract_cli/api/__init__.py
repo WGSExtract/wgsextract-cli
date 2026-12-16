@@ -40,7 +40,7 @@ Stability: the names exported here and the group modules (``api.extract``,
 ``api.vcf``, ``api.lineage``, ``api.methylation``,
 ``api.microarray``, ``api.raw``, ``api.ref``, ``api.report``,
 ``api.lookup``, ``api.sample``, ``api.mygenomes``, ``api.support``,
-``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,
+``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,
 ``api.vep``, ``api.benchmark``, ``api.fastq``) follow
 semantic versioning from the 1.0 release; adding fields with defaults is not
 a breaking change.
@@ -114,7 +114,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "FakeDataParams": ("._specs.qc", "FakeDataParams"),
     "FastpParams": ("._specs.qc", "FastpParams"),
     "FastqInfoParams": ("._specs.fastq", "FastqInfoParams"),
-    "FastqMergeParams": ("._specs.fastq", "FastqMergeParams"),
     "FastqcParams": ("._specs.qc", "FastqcParams"),
     "FileRecord": ("wgsextract_cli.core.result_files", "FileRecord"),
     "HealthAcmgParams": ("._specs.health.clinical", "HealthAcmgParams"),
@@ -155,7 +154,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "MyGenomesSetParams": ("._specs.mygenomes", "MyGenomesSetParams"),
     "MyGenomesShowParams": ("._specs.mygenomes", "MyGenomesShowParams"),
     "Params": ("._params", "Params"),
-    "PetAlignParams": ("._specs.pet", "PetAlignParams"),
     "ProgressCallback": ("wgsextract_cli.core.operation_signals", "ProgressCallback"),
     "ProgressEvent": ("wgsextract_cli.core.operation_signals", "ProgressEvent"),
     "QcContaminationParams": ("._specs.qc", "QcContaminationParams"),
@@ -266,7 +264,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "methylation": (".methylation", None),
     "microarray": (".microarray", None),
     "mygenomes": (".mygenomes", None),
-    "pet": (".pet", None),
     "qc": (".qc", None),
     "raw": (".raw", None),
     "reads": (".reads", None),
