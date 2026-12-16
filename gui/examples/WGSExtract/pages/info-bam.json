@@ -127,8 +127,10 @@
           "textIcon": "🔎",
           "viewerInput": "bam_path",
           "prerequisiteArguments": [
-            "bam",
-            "to-cram",
+            "reads",
+            "convert",
+            "--to",
+            "cram",
             "--input",
             "{{bam_path}}"
           ]

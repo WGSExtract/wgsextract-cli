@@ -139,7 +139,9 @@ def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
     genome, ref = genome_and_ref
     source, pairs = _old_alignment(tmp_path, genome)
     ubam_dir = tmp_path / "ubam"
-    run_wgsextract("bam", "to-ubam", "--input", source, "--outdir", str(ubam_dir))
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--input", source, "--outdir", str(ubam_dir)
+    )
     ubam = ubam_dir / "x_unaligned.bam"
     assert "@SQ" not in _view("view", "-H", str(ubam))
     outdir = tmp_path / "out"

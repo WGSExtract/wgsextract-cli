@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectParams, groupedFields, pathPicker, type InputSchema } from "../src/tools/schema.ts";
+import {
+  collectParams,
+  effectiveToolSchema,
+  groupedFields,
+  pathField,
+  pathPicker,
+  type InputSchema,
+} from "../src/tools/schema.ts";
 import { savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import {
   compatibleFile,
@@ -28,7 +35,7 @@ import {
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
-import { prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
+import { applyToolDraftUpdate, prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
@@ -1085,4 +1092,107 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
   });
   assert.deepEqual(readyQuick.problems, {});
   assert.equal(readyQuick.params.quick, true);
+});
+
+test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FASTQ output modes", () => {
+  const drafts: Record<string, string | boolean> = {
+    to: "ubam",
+    r1: "/data/original_R1.fastq.gz",
+    r2: "/data/original_R2.fastq.gz",
+    ref: "/refs/hs38.fa",
+  };
+  const errors: Record<string, string> = { r1: "stale", r2: "stale" };
+
+  // In uBAM mode with r1, ref is hidden as inactive.
+  assert.ok(inactiveFields("reads/convert", drafts).includes("ref"));
+  assert.ok(!inactiveFields("reads/convert", { to: "ubam", input: "/data/sample.bam" }).includes("ref"));
+
+  // Switching to FASTQ clears input FASTQ drafts so they never overwrite original reads as outputs.
+  applyToolDraftUpdate({
+    op: "reads/convert",
+    name: "to",
+    value: "fastq",
+    drafts,
+    errors,
+    rows: [],
+  });
+  assert.equal(drafts.to, "fastq");
+  assert.equal(drafts.r1, "");
+  assert.equal(drafts.r2, "");
+  assert.equal(errors.r1, undefined);
+  assert.equal(errors.r2, undefined);
+
+  // Switching back from FASTQ output filenames to uBAM also clears r1/r2.
+  drafts.r1 = "custom_R1.fastq.gz";
+  drafts.r2 = "custom_R2.fastq.gz";
+  applyToolDraftUpdate({
+    op: "reads/convert",
+    name: "to",
+    value: "ubam",
+    drafts,
+    errors,
+    rows: [],
+  });
+  assert.equal(drafts.r1, "");
+  assert.equal(drafts.r2, "");
+
+  // Target-aware recipes give per-format action/output/lesson and role-accurate r1/r2 labels.
+  const schema: InputSchema = {
+    properties: {
+      to: { type: "string", enum: ["cram", "bam", "fastq", "ubam"] },
+      input: { type: "string", format: "path" },
+      r1: { type: "string" },
+      r2: { type: "string" },
+    },
+    required: ["to"],
+  };
+  assert.equal(recipeFor("reads/convert", "convert-format", "cram")?.action, "Make CRAM");
+  assert.equal(recipeFor("reads/convert", "convert-format", "bam")?.action, "Make BAM");
+  assert.equal(recipeFor("reads/convert", "convert-format", "fastq")?.action, "Extract FASTQ");
+  assert.equal(recipeFor("reads/convert", "convert-format", "ubam")?.action, "Make unaligned BAM");
+
+  const fastqRows = resolveRows(schema, recipeFor("reads/convert", "convert-format", "fastq"), "reads/convert");
+  assert.equal(fastqRows.find(({ name }) => name === "r1")?.label, "Read 1 FASTQ filename");
+  assert.equal(fastqRows.find(({ name }) => name === "r2")?.label, "Read 2 FASTQ filename");
+
+  const ubamRows = resolveRows(schema, recipeFor("reads/convert", "convert-format", "ubam"), "reads/convert");
+  assert.equal(ubamRows.find(({ name }) => name === "r1")?.label, "Read 1");
+  assert.equal(ubamRows.find(({ name }) => name === "r2")?.label, "Read 2");
+
+  // Live schema shape: r1/r2 lack static format:"path", so effectiveToolSchema promotes them
+  // to input file pickers & Library FASTQ choices ONLY when to === "ubam", keeping FASTQ mode plain text.
+  const ubamSchema = effectiveToolSchema("reads/convert", schema, { to: "ubam" });
+  const ubamEffectiveRows = resolveRows(
+    ubamSchema,
+    recipeFor("reads/convert", "convert-format", "ubam"),
+    "reads/convert"
+  );
+  const ubamR1 = ubamEffectiveRows.find(({ name }) => name === "r1");
+  const ubamR2 = ubamEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(ubamR1 && ubamR2);
+  assert.equal(pathField(ubamR1), true);
+  assert.equal(pathField(ubamR2), true);
+  assert.equal(pathPicker("reads/convert", ubamR1).mode, "file");
+  assert.equal(pathPicker("reads/convert", ubamR2).mode, "file");
+  assert.deepEqual(
+    primaryInputs("reads/convert", ubamSchema).map(({ name }) => name),
+    ["input", "r1"]
+  );
+  assert.deepEqual(sourceFormats("reads/convert", "r1"), ["FASTQ"]);
+
+  const fastqSchema = effectiveToolSchema("reads/convert", schema, { to: "fastq" });
+  const fastqEffectiveRows = resolveRows(
+    fastqSchema,
+    recipeFor("reads/convert", "convert-format", "fastq"),
+    "reads/convert"
+  );
+  const fastqR1 = fastqEffectiveRows.find(({ name }) => name === "r1");
+  const fastqR2 = fastqEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(fastqR1 && fastqR2);
+  assert.equal(pathField(fastqR1), false);
+  assert.equal(pathField(fastqR2), false);
+  assert.deepEqual(
+    primaryInputs("reads/convert", fastqSchema).map(({ name }) => name),
+    ["input"]
+  );
 });

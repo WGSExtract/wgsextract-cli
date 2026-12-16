@@ -1,4 +1,4 @@
-"""`bam` sort/index/unindex/unsort/to-cram/to-bam/unalign/identify/merge on a
+"""`reads` sort/index/unindex/unsort/convert/merge and `bam identify` on a
 tiny BAM: the exact reads, flags and headers each one writes, the reference a CRAM
 is made with, and what is left behind when a step fails."""
 
@@ -306,8 +306,9 @@ def test_968_sort_and_standalone_cram_use_their_own_auto_budgets(
     )
     assert sorted_result.provenance.params["thread_plan"]["sort"] == 4
     (sorted_bam,) = (tmp_path / "sort").glob("*_sorted.bam")
-    converted = api.bam.to_cram(
-        api.BamToCramParams(
+    converted = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram",
             input=sorted_bam,
             ref=genome["ref"],
             outdir=tmp_path / "cram",
@@ -410,12 +411,17 @@ def no_remote_refs(tmp_path, monkeypatch):
     monkeypatch.setenv("REF_CACHE", str(tmp_path / "no-ref-cache"))
 
 
-_READS_CMDS = frozenset({"sort", "unsort", "index", "unindex", "merge"})
+_READS_CMDS = frozenset({"convert", "sort", "unsort", "index", "unindex", "merge"})
 
 
 def _bam(*argv: str) -> None:
     group = "reads" if argv and argv[0] in _READS_CMDS else "bam"
-    fast_run_wgsextract(group, *argv, "--threads", "1", "--memory", "100M")
+    extra = (
+        []
+        if argv[:3] in {("convert", "--to", "cram"), ("convert", "--to", "bam")}
+        else ["--memory", "100M"]
+    )
+    fast_run_wgsextract(group, *argv, "--threads", "1", *extra)
 
 
 # --- sort -----------------------------------------------------------------
@@ -800,7 +806,9 @@ def test_unsort_cram_keeps_it_readable_with_the_reference(
 
 def test_to_cram_encodes_against_the_given_reference(genome, tmp_path, no_remote_refs):
     _bam(
-        "to-cram",
+        "convert",
+        "--to",
+        "cram",
         "--input",
         genome["bam"],
         "--ref",
@@ -824,7 +832,7 @@ def test_to_cram_encodes_against_the_given_reference(genome, tmp_path, no_remote
 
 def test_to_cram_version_and_region(genome, tmp_path, no_remote_refs):
     _bam(
-        "to-cram", "--input", genome["bam"], "--ref", genome["ref"],
+        "convert", "--to", "cram", "--input", genome["bam"], "--ref", genome["ref"],
         "--outdir", str(tmp_path), "--cram-version", "3.1", "-r", "chr1",
     )  # fmt: skip
     out = tmp_path / "s.cram"
@@ -836,7 +844,7 @@ def test_failed_to_cram_leaves_no_partial_output(genome, tmp_path, no_remote_ref
     bam = _copy(genome, tmp_path)  # no index, so a region can't be read
     with pytest.raises(WGSExtractError, match="Conversion to CRAM failed"):
         _bam(
-            "to-cram", "--input", str(bam), "--ref", genome["ref"],
+            "convert", "--to", "cram", "--input", str(bam), "--ref", genome["ref"],
             "--outdir", str(tmp_path / "o"), "-r", "chr1",
         )  # fmt: skip
     assert list((tmp_path / "o").iterdir()) == []
@@ -849,7 +857,7 @@ def test_region_naming_no_contig_in_the_file_is_not_silently_empty(
     out_dir = tmp_path / "o"
     try:
         _bam(
-            "to-bam", "--input", str(cram), "--ref", genome["ref"],
+            "convert", "--to", "bam", "--input", str(cram), "--ref", genome["ref"],
             "--outdir", str(out_dir), "-r", "2",
         )  # fmt: skip
     except WGSExtractError:
@@ -860,7 +868,7 @@ def test_region_naming_no_contig_in_the_file_is_not_silently_empty(
 def test_to_cram_without_a_reference_embeds_one(genome, tmp_path, no_remote_refs):
     # htslib falls back to embedding a consensus of the reads (embed_ref=2),
     # so the CRAM decodes on its own.
-    _bam("to-cram", "--input", genome["bam"], "--outdir", str(tmp_path))
+    _bam("convert", "--to", "cram", "--input", genome["bam"], "--outdir", str(tmp_path))
     assert _records(tmp_path / "s.cram") == _records(genome["bam"])
 
 
@@ -891,7 +899,15 @@ def test_to_cram_never_encodes_against_a_mismatched_library_genome(
     monkeypatch.setitem(settings, "reference_library", str(tmp_path / "lib"))
 
     try:
-        _bam("to-cram", "--input", genome["bam"], "--outdir", str(tmp_path / "o"))
+        _bam(
+            "convert",
+            "--to",
+            "cram",
+            "--input",
+            genome["bam"],
+            "--outdir",
+            str(tmp_path / "o"),
+        )
     except WGSExtractError:
         return  # refusing is fine
     assert _records(tmp_path / "o" / "s.cram", genome["ref"]) == _records(genome["bam"])
@@ -903,7 +919,9 @@ def test_to_cram_of_a_cram_refuses_to_overwrite_it(genome, tmp_path, no_remote_r
     with pytest.raises(WGSExtractError, match="overwrite the input"):
         # Only an output folder the user points at the input's own folder could.
         _bam(
-            "to-cram",
+            "convert",
+            "--to",
+            "cram",
             "--input",
             str(cram),
             "--ref",
@@ -918,7 +936,7 @@ def test_to_bam_of_a_bam_refuses_to_overwrite_it(genome, tmp_path):
     bam = _copy(genome, tmp_path, ".bai")
     before = bam.read_bytes()
     with pytest.raises(WGSExtractError, match="overwrite the input"):
-        _bam("to-bam", "--input", str(bam), "-o", str(bam.parent))
+        _bam("convert", "--to", "bam", "--input", str(bam), "-o", str(bam.parent))
     assert bam.read_bytes() == before
 
 
@@ -926,7 +944,15 @@ def test_to_bam_decodes_a_cram_with_its_reference(genome, tmp_path, no_remote_re
     cram = _cram(genome, tmp_path)
     out_dir = tmp_path / "out"
     _bam(
-        "to-bam", "--input", str(cram), "--ref", genome["ref"], "--outdir", str(out_dir)
+        "convert",
+        "--to",
+        "bam",
+        "--input",
+        str(cram),
+        "--ref",
+        genome["ref"],
+        "--outdir",
+        str(out_dir),
     )
     out = out_dir / "s.bam"
     assert Path(f"{out}.bai").is_file()
@@ -937,7 +963,9 @@ def test_to_bam_decodes_a_cram_with_its_reference(genome, tmp_path, no_remote_re
 def test_to_bam_region(genome, tmp_path, no_remote_refs):
     cram = _cram(genome, tmp_path)
     _bam(
-        "to-bam",
+        "convert",
+        "--to",
+        "bam",
         "--input",
         str(cram),
         "--ref",
@@ -972,11 +1000,13 @@ def test_to_bam_of_cram_without_its_reference_leaves_no_partial_bam(
 
     out_dir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="Conversion to BAM failed"):
-        _bam("to-bam", "--input", str(moved), "--outdir", str(out_dir))
+        _bam("convert", "--to", "bam", "--input", str(moved), "--outdir", str(out_dir))
     assert list(out_dir.iterdir()) == []
     # With the reference named, the same file converts.
     _bam(
-        "to-bam",
+        "convert",
+        "--to",
+        "bam",
         "--input",
         str(moved),
         "--ref",
@@ -997,7 +1027,7 @@ def _fastq(path: Path) -> list[tuple[str, str]]:
 
 def test_unalign_writes_mates_in_step_in_sequenced_orientation(genome, tmp_path):
     _bam(
-        "unalign", "--input", genome["bam"], "--outdir", str(tmp_path),
+        "convert", "--to", "fastq", "--input", genome["bam"], "--outdir", str(tmp_path),
         "--r1", "r1.fq", "--r2", "r2.fq", "--se", "se.fq",
     )  # fmt: skip
     r1, r2 = _fastq(tmp_path / "r1.fq"), _fastq(tmp_path / "r2.fq")
@@ -1018,7 +1048,9 @@ def test_unalign_names_the_fastqs_after_the_input_by_default(genome, tmp_path):
     """#825: the app's Unalign to FASTQ relied on a wrapper to name them."""
     bam = tmp_path / "sample.bam"
     shutil.copy(genome["bam"], bam)
-    _bam("unalign", "--input", str(bam), "--outdir", str(tmp_path / "o"))
+    _bam(
+        "convert", "--to", "fastq", "--input", str(bam), "--outdir", str(tmp_path / "o")
+    )
     names = []
     for mate in (1, 2):
         with gzip.open(
@@ -1030,7 +1062,7 @@ def test_unalign_names_the_fastqs_after_the_input_by_default(genome, tmp_path):
 
 def test_unalign_region_drops_mates_outside_it(genome, tmp_path):
     _bam(
-        "unalign", "--input", genome["bam"], "--outdir", str(tmp_path),
+        "convert", "--to", "fastq", "--input", genome["bam"], "--outdir", str(tmp_path),
         "--r1", "r1.fq", "--r2", "r2.fq", "-r", "chr1:1-1500",
     )  # fmt: skip
     assert sorted(n for n, _ in _fastq(tmp_path / "r1.fq")) == ["p0", "p1"]
@@ -1042,31 +1074,41 @@ def test_unalign_warns_that_read_groups_are_merged(genome, tmp_path, caplog):
     shutil.copy(genome["bam"], bam)
     _reheader(bam, lambda h: [*h, "@RG\tID:L2\tSM:S1\tPL:ILLUMINA"])
     _bam(
-        "unalign", "--input", bam, "--outdir", str(tmp_path),
+        "convert", "--to", "fastq", "--input", bam, "--outdir", str(tmp_path),
         "--r1", "r1.fq", "--r2", "r2.fq",
     )  # fmt: skip
     assert "2 read groups (L1, L2)" in caplog.text
-    assert "bam to-ubam" in caplog.text
+    assert "reads convert --to ubam" in caplog.text
 
 
 def test_unalign_failure_removes_partial_fastqs(genome, tmp_path):
     with pytest.raises(WGSExtractError):
         _bam(
-            "unalign", "--input", genome["bam"], "--outdir", str(tmp_path),
+            "convert", "--to", "fastq", "--input", genome["bam"], "--outdir", str(tmp_path),
             "--r1", "r1.fq", "--r2", str(tmp_path / "missing" / "r2.fq"),
         )  # fmt: skip
     assert not (tmp_path / "r1.fq").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="drive letters are Windows'")
-@pytest.mark.parametrize("command", ["unalign", "merge"])
+@pytest.mark.parametrize("command", ["fastq", "merge"])
 def test_a_drive_relative_output_name_is_refused(genome, tmp_path, command):
     # Review of PR #442: `D:evil.fq` wrote into drive D's working folder,
     # ignoring --outdir.
     name = f"{Path.cwd().drive}wgse_drive_relative_{command}.out"
     args = (
-        ["unalign", "--input", genome["bam"], "--r1", name, "--r2", "r2.fq"]
-        if command == "unalign"
+        [
+            "convert",
+            "--to",
+            "fastq",
+            "--input",
+            genome["bam"],
+            "--r1",
+            name,
+            "--r2",
+            "r2.fq",
+        ]
+        if command == "fastq"
         else ["merge", *_split(genome, tmp_path), "--output", f"{name}.bam"]
     )
     with pytest.raises(WGSExtractError, match="full path"):

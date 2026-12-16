@@ -1,5 +1,5 @@
-"""``reads``: basecall Nanopore signal, align and realign reads, and sort,
-index, merge, split, subset, repair and archive read files."""
+"""``reads``: basecall Nanopore signal, align and realign reads, and convert,
+sort, index, merge, split, subset, repair and archive read files."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
+from ._specs.bam import MIMALLOC_SETTINGS as MIMALLOC_SETTINGS
+from ._specs.bam import UBAM_PLATFORMS as UBAM_PLATFORMS
 from ._specs.extract import ReadsExtractParams as ReadsExtractParams
 from ._specs.reads import _FORMAT_DOC as _FORMAT_DOC
 from ._specs.reads import ALIGNERS as ALIGNERS
@@ -36,12 +38,14 @@ from ._specs.reads import GPU_HELP as GPU_HELP
 from ._specs.reads import NATIVE_ALIGNER_SETTINGS as NATIVE_ALIGNER_SETTINGS
 from ._specs.reads import PLATFORMS as PLATFORMS
 from ._specs.reads import PRESETS as PRESETS
+from ._specs.reads import READS_CONVERT_FORMATS as READS_CONVERT_FORMATS
 from ._specs.reads import REALIGN_STEPS as REALIGN_STEPS
 from ._specs.reads import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.reads import SPECIES as SPECIES
 from ._specs.reads import ReadsAlignParams as ReadsAlignParams
 from ._specs.reads import ReadsArchiveParams as ReadsArchiveParams
 from ._specs.reads import ReadsBasecallParams as ReadsBasecallParams
+from ._specs.reads import ReadsConvertParams as ReadsConvertParams
 from ._specs.reads import ReadsIndexParams as ReadsIndexParams
 from ._specs.reads import ReadsMergeParams as ReadsMergeParams
 from ._specs.reads import ReadsRealignParams as ReadsRealignParams
@@ -97,6 +101,20 @@ def basecall(
     from wgsextract_cli.commands.basecall import run_basecall
 
     return execute(params, run_basecall, progress=progress, cancel=cancel, check=check)
+
+
+def convert(
+    params: ReadsConvertParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Convert reads to CRAM, BAM, FASTQ or unaligned BAM (see
+    ``ReadsConvertParams``)."""
+    from wgsextract_cli.commands.bam import run_convert
+
+    return execute(params, run_convert, progress=progress, cancel=cancel, check=check)
 
 
 def sort(

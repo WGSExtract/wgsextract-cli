@@ -63,7 +63,7 @@ test("#2286: Library hides only claimed progress views and batch progress while 
     lane: "download",
     progress: { fraction: 0.45, fraction_scope: "job" },
   });
-  const unassignedJob = makeJob({ id: "j-unassigned", op: "bam/to-cram" });
+  const unassignedJob = makeJob({ id: "j-unassigned", op: "reads/convert" });
 
   const jobs = new Map<string, Job>([
     [realign.id, realign],

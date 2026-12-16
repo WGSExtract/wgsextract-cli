@@ -36,7 +36,7 @@
   import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourceFormats, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { GenomeFile, Library, Person } from "../library.ts";
-  import { fieldType, type Draft, type Params } from "./schema.ts";
+  import { effectiveToolSchema, fieldType, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
     readExtractPreset,
@@ -156,7 +156,9 @@
     enabled: untrack(() => op === "microarray"),
     onResourceUpdate: handleResourceUpdate,
   });
-  const recipe = $derived(recipeFor(op, slug));
+  const recipe = $derived(
+    recipeFor(op, slug, op === "reads/convert" && typeof drafts.to === "string" ? drafts.to : undefined)
+  );
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
@@ -186,9 +188,10 @@
       operation?.params.properties.dry_run &&
       fieldType(operation.params.properties.dry_run) === "boolean"
   );
+  const effectiveParams = $derived(operation ? effectiveToolSchema(op, operation.params, drafts) : undefined);
   const rows = $derived(
-    operation
-      ? resolveRows(operation.params, recipe, op).filter(
+    effectiveParams
+      ? resolveRows(effectiveParams, recipe, op).filter(
           ({ name }) => !hiddenFields.has(name) && (name !== "dry_run" || !dryRunAvailable)
         )
       : []
@@ -197,8 +200,8 @@
   const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
-    operation
-      ? primaryInputs(op, operation.params, slug).filter(
+    effectiveParams
+      ? primaryInputs(op, effectiveParams, slug).filter(
           ({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")
         )
       : []
@@ -395,7 +398,9 @@
 
   $effect(() => {
     if (!taskNav || !operation) return;
-    const formats = primaryInputs(op, operation.params, slug).flatMap((field) => sourceFormats(op, field.name, slug));
+    const formats = primaryInputs(op, effectiveParams ?? operation.params, slug).flatMap((field) =>
+      sourceFormats(op, field.name, slug)
+    );
     taskNav.setPrimaryFormats(formats);
     return () => taskNav.setPrimaryFormats(undefined);
   });

@@ -11,11 +11,8 @@ import (
 
 // conversionOps mirrors CONVERSION_OPS in src/wgsextract_cli/core/conversion_evidence.py.
 var conversionOps = map[string]struct{}{
-	"bam/to-bam":   {},
-	"bam/to-cram":  {},
-	"bam/unalign":  {},
-	"bam/to-ubam":  {},
-	"reads/subset": {},
+	"reads/convert": {},
+	"reads/subset":  {},
 }
 
 func isConversionOp(op string) bool {

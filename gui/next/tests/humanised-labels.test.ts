@@ -86,6 +86,10 @@ const RETIRED_OPS = new Set([
   "info/calculate-coverage",
   "info/coverage-sample",
   "vcf/gvcf-to-vcf",
+  "bam/to-cram",
+  "bam/to-bam",
+  "bam/unalign",
+  "bam/to-ubam",
 ]);
 
 function loadApiSpec(): MockSchema {

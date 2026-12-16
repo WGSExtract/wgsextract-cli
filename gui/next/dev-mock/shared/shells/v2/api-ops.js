@@ -20,7 +20,7 @@
     "reads/realign": ["job", "Realign", 216, "Realign a BAM or CRAM to another reference"],
     "reads/align": ["job", "Align", 300, "Align FASTQ reads to a reference"],
     "reads/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
-    "bam/to-cram": ["job", "Convert to CRAM", 55, "Convert a BAM to CRAM"],
+    "reads/convert": ["job", "Convert reads", 55, "Convert reads to CRAM, BAM, FASTQ or uBAM"],
     "call/all": ["job", "Variant calling", 45, "Call the selected variant types"],
     "call/phase": ["job", "Phase", 70, "Phase variants"],
     "call/impute": ["job", "Impute", 90, "Impute genotypes from a panel"],
@@ -70,9 +70,6 @@
     "ref/cadd": ["net", "Download CADD", 85, "Install CADD scores"],
     "ref/alphamissense": ["net", "Download AlphaMissense", 0.6, "Install AlphaMissense scores"],
     "ref/spliceai": ["net", "Download SpliceAI", 1, "Install SpliceAI scores"],
-    "bam/to-bam": ["job", "Convert to BAM", 40, "Convert an alignment to indexed BAM"],
-    "bam/to-ubam": ["job", "Make uBAM", 40, "Remove alignments and sort by read name"],
-    "bam/unalign": ["job", "Export FASTQ", 50, "Write name-matched paired FASTQs"],
     "reads/sort": ["job", "Sort and index", 25, "Coordinate-sort a new copy"],
     "reads/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
     "reads/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
@@ -130,7 +127,7 @@
     "reads/realign": [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
     "reads/align": [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
     microarray: [["Call chip positions", 9], ["Write files", 2]],
-    "bam/to-cram": [["Convert", 50], ["Index", 5]],
+    "reads/convert": [["Convert", 50], ["Index", 5]],
     "reads/index": [["Index", 1]],
     /* analyze.py's journal steps: info, both haplogroups, snp and indel
      * calling, then annotate and discovery per VCF */
@@ -189,8 +186,13 @@
         return [{ path: dir + "/" + stem + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.37 : 0.9)), kind: ext, role: "output", library: true }];
       case "reads/align":
         return [{ path: dir + "/" + stem.replace(/_R?1(_001)?$/, "") + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.44 : 1.1)), kind: ext, role: "output", library: true }];
-      case "bam/to-cram":
-        return [{ path: dir + "/" + stem + ".cram", gb: Math.round(size * (file && file.tag === "CRAM" ? 1 : 0.38)), kind: "cram", role: "output", library: true }];
+      case "reads/convert":
+        if (p.to === "cram") return [{ path: dir + "/" + stem + ".cram", gb: Math.round(size * (file && file.tag === "CRAM" ? 1 : 0.38)), kind: "cram", role: "output", library: true }];
+        if (p.to === "bam") return [{ path: dir + "/" + stem + ".bam", gb: Math.round(size * (file && file.tag === "CRAM" ? 3 : 1)), kind: "bam", role: "output", library: true }];
+        if (p.to === "ubam") return [{ path: dir + "/" + stem + "_unaligned.bam", gb: Math.round(size * (file && file.tag === "CRAM" ? 2.4 : 0.8)), kind: "bam", role: "output" }];
+        return ["R1", "R2"].map(function (mate) {
+          return { path: p[mate.toLowerCase()] || dir + "/" + stem + "_" + mate + ".fastq.gz", gb: size * (file && file.tag === "CRAM" ? 1.35 : 0.45), kind: "fastq", role: "output" };
+        });
       case "reads/index":
         var index = /\.cram$/i.test(p.input) ? "crai" : "bai";
         return [{ path: (file ? file.path : p.input) + "." + index, gb: 0.009, kind: index, role: "index" }];
@@ -226,11 +228,6 @@
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
     if (op === "reads/unindex" || op === "sign/verify" || op === "sample/show" || op === "info/chip" || op === "bam/identify") return [];
     if (/^sample\//.test(op)) return output("wgsextract.sample.toml", 0.000001, "toml");
-    if (op === "bam/to-bam") return output(stem + ".bam", bamSize, "bam");
-    if (op === "bam/to-ubam") return output(stem + "_unaligned.bam", bamSize * 0.8, "bam");
-    if (op === "bam/unalign") return ["R1", "R2"].map(function (mate) {
-      return { path: p[mate.toLowerCase()] || dir + "/" + stem + "_" + mate + ".fastq.gz", gb: bamSize * 0.45, kind: "fastq", role: "output" };
-    });
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
       return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);

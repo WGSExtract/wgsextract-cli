@@ -786,7 +786,7 @@ def test_a_modkit_crash_on_cram_names_the_signal_and_quotes_modkit(
     message = result.error.message
     assert "SIGSEGV" in message and "probabilites from reads" in message
     assert "stdout:\nmodkit wrapper: diagnostics on stdout" in message
-    assert f"to-bam -i {shlex.quote(str(cram))}`" in message
+    assert f"reads convert --to bam -i {shlex.quote(str(cram))}`" in message
     assert not list(out.glob("reads.*"))
 
 

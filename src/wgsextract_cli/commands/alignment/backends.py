@@ -597,7 +597,7 @@ def align_pbmm2(job: AlignJob) -> None:
         )
     if job.format == "CRAM":
         raise UsageError(
-            "pbmm2 writes sorted BAM. Convert to CRAM with 'bam to-cram' after alignment."
+            "pbmm2 writes sorted BAM. Convert to CRAM with 'reads convert --to cram' after alignment."
         )
     preset_arg = job.preset or ("subread" if job.platform == "clr" else "ccs")
     if preset_arg not in _PBMM2_PRESETS:

@@ -188,7 +188,7 @@ CRAM 3.1 directly). Rerun without the flag to restore staging.
 
 GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
-calling output, convert to BAM (`bam to-bam`), or specify `call small --caller gatk
+calling output, convert to BAM (`reads convert --to bam`), or specify `call small --caller gatk
 --region` for the existing regional BAM conversion.
 
 ### Chunked realignment

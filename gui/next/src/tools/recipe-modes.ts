@@ -43,6 +43,17 @@ export function recipeDefaults(op: string, schema: InputSchema, slug: string): R
 }
 
 export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?: string) {
+  if (op === "reads/convert") {
+    const to = typeof drafts.to === "string" && drafts.to ? drafts.to : "cram";
+    const ubamFromFastq = to === "ubam" && typeof drafts.r1 === "string" && Boolean(drafts.r1.trim());
+    return [
+      ...(to === "cram" ? [] : ["cram_version", "mimalloc"]),
+      ...(to === "fastq" || to === "ubam" ? [] : ["memory", "r1", "r2"]),
+      ...(to === "fastq" ? [] : ["se"]),
+      ...(to === "ubam" ? ["region", "gene"] : ["sample", "library", "platform"]),
+      ...(ubamFromFastq ? ["ref"] : []),
+    ];
+  }
   if (op === "reads/merge") {
     const fastqMode =
       slug === "merge-fastq" ||

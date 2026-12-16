@@ -154,6 +154,11 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "info calculate-coverage": "qc coverage",
         "info coverage-sample": "qc coverage",
         "vcf gvcf-to-vcf": "vcf convert",
+        # Phase 4: reads convert
+        "bam to-cram": "reads convert",
+        "bam to-bam": "reads convert",
+        "bam unalign": "reads convert",
+        "bam to-ubam": "reads convert",
     }
 )
 
@@ -175,6 +180,10 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "vcf clair3": {"caller": "clair3"},
         "info coverage-sample": {"quick": "true"},
         "vcf gvcf-to-vcf": {"to": "vcf"},
+        "bam to-cram": {"to": "cram"},
+        "bam to-bam": {"to": "bam"},
+        "bam unalign": {"to": "fastq"},
+        "bam to-ubam": {"to": "ubam"},
     }
 )
 

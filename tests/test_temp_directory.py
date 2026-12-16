@@ -296,11 +296,22 @@ def _failure(result: dict) -> str:
     [
         (["reads", "sort", "--memory", "1M"], 8, 4),
         (
-            ["bam", "unalign", "--r1", "a.fq.gz", "--r2", "b.fq.gz", "--memory", "1G"],
+            [
+                "reads",
+                "convert",
+                "--to",
+                "fastq",
+                "--r1",
+                "a.fq.gz",
+                "--r2",
+                "b.fq.gz",
+                "--memory",
+                "1G",
+            ],
             9,
             4,
         ),
-        (["bam", "to-ubam", "--memory", "1M"], 9, 4),
+        (["reads", "convert", "--to", "ubam", "--memory", "1M"], 9, 4),
     ],
     ids=["coordinate", "name", "ubam"],
 )
@@ -308,8 +319,8 @@ def _failure(result: dict) -> str:
 def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
     capsys, volumes, paired_bam, folders, command, spill_gb, final_gb, short
 ):
-    # Collate (bam unalign) always spills, and budget refusals exit before tools run.
-    pairs = 500 if (short is not None or command[1] == "unalign") else 6_000
+    # Collate (reads convert --to fastq) always spills, and budget refusals exit before tools run.
+    pairs = 500 if (short is not None or "fastq" in command) else 6_000
     _, bam = paired_bam(pairs)
     output, scratch = folders
     volumes.sizes[Path(bam)] = 4 * GIB

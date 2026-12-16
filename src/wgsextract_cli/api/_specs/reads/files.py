@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
 from wgsextract_cli.core import messages
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
@@ -21,7 +22,15 @@ from ..._shared import (
     ref_param,
     threads_param,
 )
-from ..bam import _ConvertParams, _gene_param, _InputParams, _region_param
+from ..bam import (
+    MIMALLOC_SETTINGS,
+    UBAM_PLATFORMS,
+    _ConvertParams,
+    _fastq_param,
+    _gene_param,
+    _InputParams,
+    _region_param,
+)
 
 SHARED_CLI_HELP = messages.CLI_HELP
 _ALIGNMENT_MERGE_SUFFIXES = (".bam", ".cram", ".sam")
@@ -66,6 +75,179 @@ def is_fastq_merge_request(
     return bool(
         input_path is not None and str(input_path) and fastq_flags and not has_bam_flags
     )
+
+
+READS_CONVERT_FORMATS: tuple[Literal["cram", "bam", "fastq", "ubam"], ...] = (
+    "cram",
+    "bam",
+    "fastq",
+    "ubam",
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReadsConvertParams(Params):
+    """Convert reads to indexed CRAM (``to='cram'``), indexed BAM (``to='bam'``),
+    name-sorted paired FASTQs (``to='fastq'``), or a queryname-sorted unaligned
+    BAM (``to='ubam'``) from an aligned BAM/CRAM or FASTQ ``r1``/``r2``."""
+
+    COMMAND = "reads convert"
+
+    to: Literal["cram", "bam", "fastq", "ubam"] = param(
+        help="Target format: cram (indexed CRAM), bam (indexed BAM), "
+        "fastq (paired FASTQs) or ubam (queryname-sorted unaligned BAM).",
+        choices=READS_CONVERT_FORMATS,
+        required_message="--to is required.",
+    )
+    input: Path | None = optional_input_param(
+        "BAM or CRAM file (with to='ubam', set input or r1, not both)."
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param()
+    threads: int | None = threads_param()
+    memory: str | None = memory_param()
+    region: str | None = _region_param()
+    gene: str | None = _gene_param()
+    cram_version: str | None = param(
+        None,
+        help="CRAM version to output (default: 3.0 for better compatibility; "
+        "only with --to cram).",
+        choices=("2.1", "3.0", "3.1"),
+    )
+    mimalloc: str | None = param(
+        None,
+        help="Windows CRAM 3.1: use the installed native mimalloc encoder (auto) "
+        "or system allocator (off). Default: config mimalloc, else auto "
+        "(only with --to cram).",
+        doc="Only native Windows CRAM 3.1 encoding with a local reference uses "
+        "the validated samtools-mimalloc variant; unavailable variants fall back "
+        "to samtools. The compatibility default CRAM 3.0 is unchanged.",
+        choices=MIMALLOC_SETTINGS,
+        config_key="mimalloc",
+    )
+    r1: str | Path | None = param(
+        None,
+        help="With --to fastq: Read 1 output FASTQ (a bare name goes in "
+        "--outdir; default: <input>_R1.fastq.gz). With --to ubam: Read 1 "
+        "input FASTQ (instead of --input).",
+        doc="With to='fastq', Read 1 FASTQ to write (a bare name goes in "
+        "outdir, a path is used as given; default <input>_R1.fastq.gz). "
+        "With to='ubam', Read 1 input FASTQ file (instead of input).",
+        may_name_file=True,
+    )
+    r2: str | Path | None = param(
+        None,
+        help="With --to fastq: Read 2 output FASTQ (a bare name goes in "
+        "--outdir; default: <input>_R2.fastq.gz). With --to ubam: Read 2 "
+        "input FASTQ for paired-end --r1.",
+        doc="With to='fastq', Read 2 FASTQ to write (a bare name goes in "
+        "outdir, a path is used as given; default <input>_R2.fastq.gz). "
+        "With to='ubam', Read 2 input FASTQ file for paired-end r1.",
+        may_name_file=True,
+    )
+    se: str | None = _fastq_param(
+        "FASTQ for reads without a mate (a bare name goes in --outdir; "
+        "only with --to fastq)",
+        "FASTQ for reads without a mate (only with to='fastq')",
+        False,
+    )
+    sample: str | None = param(
+        None,
+        help="Sample name (SM) for --to ubam FASTQ input, or for a BAM/CRAM "
+        "without @RG lines (default: the input file name).",
+        sample_role="output_label",
+    )
+    library: str | None = param(
+        None,
+        help="Library name (LB) for a new read group (default: lib1; "
+        "only with --to ubam).",
+    )
+    platform: str | None = param(
+        None,
+        help="Sequencing platform (PL) for a new read group (default: detected "
+        "from the read names; only with --to ubam).",
+        choices=UBAM_PLATFORMS,
+    )
+
+    @classmethod
+    def output_directory_inputs(cls, values: Mapping[str, Any]) -> list[Any] | None:
+        if values.get("to") == "ubam" and values.get("r1"):
+            return [values.get("r1"), values.get("r2")]
+        return [values.get("input")]
+
+    @classmethod
+    def prepare_cli_args(cls, args: Any, explicit_dests: Collection[str]) -> None:
+        to = getattr(args, "to", None)
+        if to == "ubam" and getattr(args, "r1", None):
+            if "input" not in explicit_dests and "genome" not in explicit_dests:
+                args.input = None
+            if "ref" not in explicit_dests:
+                args.ref = None
+        if to != "cram" and "mimalloc" not in explicit_dests:
+            args.mimalloc = None
+        if to not in ("fastq", "ubam") and "memory" not in explicit_dests:
+            args.memory = None
+
+    def ignored_config_fields(self) -> frozenset[str]:
+        ignored: set[str] = set()
+        if self.to != "cram":
+            ignored.add("mimalloc")
+        if self.to not in ("fastq", "ubam"):
+            ignored.add("memory")
+        if self.to == "ubam" and self.r1 is not None:
+            ignored.add("ref")
+        return frozenset(ignored)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for name in ("r1", "r2"):
+            raw = getattr(self, name)
+            if isinstance(raw, (str, os.PathLike)):
+                text = os.fspath(raw)
+                normalized: str | Path | None = (
+                    None if not text else Path(text) if self.to == "ubam" else text
+                )
+                object.__setattr__(self, name, normalized)
+        if isinstance(self.se, str) and not self.se:
+            object.__setattr__(self, "se", None)
+
+        validate_read_group_value("--sample", self.sample)
+        validate_read_group_value("--library", self.library)
+
+        if self.cram_version is not None and self.to != "cram":
+            raise UsageError("--cram-version applies only to --to cram.")
+        if self.mimalloc is not None and self.to != "cram":
+            raise UsageError("--mimalloc applies only to --to cram.")
+        if self.memory is not None and self.to not in ("fastq", "ubam"):
+            raise UsageError("--memory applies only to --to fastq or --to ubam.")
+        if self.r1 is not None and self.to not in ("fastq", "ubam"):
+            raise UsageError("--r1 applies only to --to fastq or --to ubam.")
+        if self.r2 is not None and self.to not in ("fastq", "ubam"):
+            raise UsageError("--r2 applies only to --to fastq or --to ubam.")
+        if self.se is not None and self.to != "fastq":
+            raise UsageError("--se applies only to --to fastq.")
+        if self.region is not None and self.to == "ubam":
+            raise UsageError("--region does not apply to --to ubam.")
+        if self.gene is not None and self.to == "ubam":
+            raise UsageError("--gene does not apply to --to ubam.")
+        if self.sample is not None and self.to != "ubam":
+            raise UsageError("--sample applies only to --to ubam.")
+        if self.library is not None and self.to != "ubam":
+            raise UsageError("--library applies only to --to ubam.")
+        if self.platform is not None and self.to != "ubam":
+            raise UsageError("--platform applies only to --to ubam.")
+
+        if self.to == "ubam":
+            if self.r2 is not None and self.r1 is None:
+                raise UsageError("--r2 needs --r1.")
+            if (self.input is None) == (self.r1 is None):
+                raise UsageError(
+                    "Pass either --input (aligned BAM/CRAM) or --r1 [--r2] (FASTQ)."
+                )
+            if self.r1 is not None and self.ref is not None:
+                raise UsageError("--ref does not apply when converting FASTQ to uBAM.")
+        elif self.input is None:
+            raise UsageError("--input is required.")
 
 
 @dataclass(frozen=True, kw_only=True)

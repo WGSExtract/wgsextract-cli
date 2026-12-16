@@ -1851,7 +1851,7 @@ test(
           jobs: [
             {
               id: "cloud-failed",
-              op: "bam/to-cram",
+              op: "reads/convert",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,

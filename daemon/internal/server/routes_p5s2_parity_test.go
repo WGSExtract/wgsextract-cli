@@ -807,7 +807,7 @@ origin = "generated"
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -860,10 +860,10 @@ origin = "generated"
 	}
 
 	// 3. Convert -> verify -> remove on catalogued LAB original MUST fail with 403 lab_file_protected (#2652)!
-	st, convLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": labBAM, "outdir": personDir}, desktopHdr)
+	st, convLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": labBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || convLab["status"] != "succeeded" {
-		t.Fatalf("lab bam/to-cram: got %d %v", st, convLab)
+		t.Fatalf("lab reads/convert: got %d %v", st, convLab)
 	}
 	st, verLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": convLab["id"]}, desktopHdr)
@@ -877,10 +877,10 @@ origin = "generated"
 	}
 
 	// 4. Convert -> verify -> remove on catalogued GENERATED file succeeds and passes conversion_evidence!
-	st, convGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": personDir}, desktopHdr)
+	st, convGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || convGen["status"] != "succeeded" {
-		t.Fatalf("gen bam/to-cram: got %d %v", st, convGen)
+		t.Fatalf("gen reads/convert: got %d %v", st, convGen)
 	}
 	st, verGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": convGen["id"]}, desktopHdr)
@@ -910,7 +910,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -944,10 +944,10 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	srv, ts, _, mgr, _ := startParityTestServer(t, stub, spawner, []string{root}, root, nil, true, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": root}, desktopHdr)
+	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": root}, desktopHdr)
 	if st != http.StatusOK || conv["status"] != "succeeded" {
-		t.Fatalf("bam/to-cram: got %d %v", st, conv)
+		t.Fatalf("reads/convert: got %d %v", st, conv)
 	}
 	st, ver := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": conv["id"]}, desktopHdr)
@@ -1003,7 +1003,7 @@ origin = "generated"
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -1045,10 +1045,10 @@ origin = "generated"
 	_, ts, _, _, _ := startParityTestServer(t, stub, spawner, []string{root}, root, nil, true, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": personDir}, desktopHdr)
+	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || conv["status"] != "succeeded" {
-		t.Fatalf("bam/to-cram: got %d %v", st, conv)
+		t.Fatalf("reads/convert: got %d %v", st, conv)
 	}
 	st, ver := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": conv["id"]}, desktopHdr)

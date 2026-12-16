@@ -1609,7 +1609,6 @@
 "next.data.recipe.choose-a-tsv-path-to-override" = "Choisissez un fichier TSV pour remplacer le modèle d’exons intégré. Laissez vide pour utiliser la valeur par défaut pour ce build."  # i18n-source-hash:03630c36
 "next.data.recipe.choose-a-vcf-or-gvcf-if" = "Choisissez un VCF ou gVCF. S'il contient plus d'un échantillon, entrez le nom exact de l'échantillon ci-dessous."  # i18n-source-hash:3088b87d
 "next.data.recipe.choose-a-wgs-extract-panel-file" = "Choisissez un fichier de panneau WGS Extract contenant les gènes à utiliser."  # i18n-source-hash:4597adbf
-"next.data.recipe.choose-an-aligned-bam-or-cram" = "Choisissez un BAM ou CRAM aligné au lieu de sélectionner FASTQ lit."  # i18n-source-hash:3c326c3d
 "next.data.recipe.choose-an-alphamissense-vcf-for-this" = "Choisissez un AlphaMissense VCF pour cette construction de référence."  # i18n-source-hash:bd93592b
 "next.data.recipe.choose-an-indexed-vcf-or-a" = "Choisissez un fichier d'annotation tabulaire VCF indexé sur la même référence."  # i18n-source-hash:9648f8d5
 "next.data.recipe.choose-an-installed-fasta-or-browse" = "Choisissez un FASTA installé ou naviguez dans un dossier autorisé."  # i18n-source-hash:4aeed310

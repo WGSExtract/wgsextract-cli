@@ -289,8 +289,9 @@ def test_2641_conversion_verify_and_remove_avoid_redundant_full_sha_and_thread_i
     with read_scope.limited_to_folders([root]):
         # 1. Ineligible regional conversion performs zero hashing (neither full SHA nor fast fingerprint).
         with execution_context.bound(server_job=True, compression_threads=4):
-            api.bam.to_cram(
-                api.BamToCramParams(
+            api.reads.convert(
+                api.ReadsConvertParams(
+                    to="cram",
                     input=bam,
                     ref=ref,
                     outdir=root / "regional",
@@ -303,10 +304,12 @@ def test_2641_conversion_verify_and_remove_avoid_redundant_full_sha_and_thread_i
         # run_to_cram writes the index inline via --write-index without calling run_sam_index.
         assert index_calls == []
 
-        # 2. Eligible whole-file bam/to-cram uses fast_identity (never full-file SHA-256) and --write-index.
+        # 2. Eligible whole-file reads/convert (cram) uses fast_identity (never full-file SHA-256) and --write-index.
         with execution_context.bound(server_job=True, compression_threads=4):
-            conv = api.bam.to_cram(
-                api.BamToCramParams(input=bam, ref=ref, outdir=root / "cram", threads=4)
+            conv = api.reads.convert(
+                api.ReadsConvertParams(
+                    to="cram", input=bam, ref=ref, outdir=root / "cram", threads=4
+                )
             )
         assert full_sha_paths == []
         assert len(fast_paths) == 3  # source, output, index
@@ -363,11 +366,13 @@ def test_2641_conversion_verify_and_remove_avoid_redundant_full_sha_and_thread_i
         recovery.rename(bam)
         recovery.parent.rmdir()
 
-        # 5. bam/to-bam threads run_sam_index when sambamba is used (or writes index inline).
+        # 5. reads/convert (bam) threads run_sam_index when sambamba is used (or writes index inline).
         index_calls.clear()
         with execution_context.bound(server_job=True, compression_threads=4):
-            bam_res = api.bam.to_bam(
-                api.BamToBamParams(input=cram, ref=ref, outdir=root / "back", threads=4)
+            bam_res = api.reads.convert(
+                api.ReadsConvertParams(
+                    to="bam", input=cram, ref=ref, outdir=root / "back", threads=4
+                )
             )
         out_bam = Path(bam_res.outputs[0].path)
         assert Path(f"{out_bam}.bai").is_file()
@@ -889,8 +894,8 @@ def test_2641_validate_crai_order_rejects_descending_same_ref_containers(
     monkeypatch.setattr(bam_module, "run_command", force_single_read_containers)
     outdir = root / "out_unsorted"
     outdir.mkdir()
-    res = api.bam.to_cram(
-        api.BamToCramParams(input=unsorted_bam, ref=ref, outdir=outdir),
+    res = api.reads.convert(
+        api.ReadsConvertParams(to="cram", input=unsorted_bam, ref=ref, outdir=outdir),
         check=False,
     )
     assert res.status == "failed"

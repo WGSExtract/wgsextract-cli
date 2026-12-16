@@ -1089,6 +1089,47 @@ func resolvePathWithNearestAncestor(target string) (string, error) {
 	}
 }
 
+func isBareOutputName(raw string) bool {
+	if raw == "" || raw == "." || raw == ".." || strings.HasPrefix(raw, "~") {
+		return false
+	}
+	if strings.ContainsAny(raw, `/\`) || filepath.IsAbs(raw) {
+		return false
+	}
+	// Reject Windows drive-relative paths like "D:evil.fq".
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	return true
+}
+
+func checkOutputNameAllowed(field, raw, outdir string, allowed []string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.HasPrefix(raw, "~") {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file by its absolute path, not ~.", field),
+		}
+	}
+	if raw == "." || raw == ".." {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file, not %q.", field, raw),
+		}
+	}
+	if isBareOutputName(raw) {
+		if outdir == "" {
+			return nil
+		}
+		return checkPathAllowed(field, filepath.Join(outdir, raw), allowed)
+	}
+	return checkPathAllowed(field, raw, allowed)
+}
+
 func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, catalogRoot string) error {
 	if sub.Outdir != "" {
 		if err := checkPathAllowed("outdir", sub.Outdir, allowed); err != nil {
@@ -1148,17 +1189,25 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 		}
 		return nil
 	}
+	fastqConvert := sub.Op == "reads/convert" && strParam(sub.Params, "to") == "fastq"
 	for key, val := range sub.Params {
+		fastqOutputField := fastqConvert && (key == "r1" || key == "r2" || key == "se")
 		_, isPathField := knownPathParamFields[key]
 		_, isRefField := refLikeParamFields[key]
-		if !isPathField && !isRefField {
+		if !isPathField && !isRefField && !fastqOutputField {
 			continue
 		}
 		_, isReadInput := knownReadInputParamFields[key]
 		if key == "paths" && sub.Op == "sign/create" {
 			isReadInput = true
 		}
+		if fastqOutputField {
+			isReadInput = false
+		}
 		checkFn := func(field, raw string) error {
+			if fastqOutputField {
+				return checkOutputNameAllowed(field, raw, sub.Outdir, allowed)
+			}
 			return checkPathAllowed(field, raw, allowed)
 		}
 		if isReadInput {

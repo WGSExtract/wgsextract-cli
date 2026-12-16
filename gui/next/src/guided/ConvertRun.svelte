@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Conversion, ConversionParameters } from "./convert.ts";
+  import type { Conversion, ConversionId, ConversionParameters } from "./convert.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { message } from "../locale.ts";
   import {
@@ -19,6 +19,7 @@
 
   let {
     input,
+    choiceId,
     op,
     format,
     params,
@@ -30,6 +31,7 @@
     rotateId,
   }: {
     input: string;
+    choiceId: ConversionId;
     op: Conversion;
     params?: ConversionParameters;
     submissions: Map<string, ConvertSubmission>;
@@ -46,7 +48,7 @@
   let retrying = $state(false);
   let retryFor = $state("");
   let recoveryMessage = $state("");
-  const key = $derived(runKey(input, op));
+  const key = $derived(runKey(input, choiceId));
   const submission = $derived(submissions.get(key));
   const canRetry = $derived(submission?.state === "uncertain" && retryFor === submission.id);
   const retryPreflight = usePreflight(

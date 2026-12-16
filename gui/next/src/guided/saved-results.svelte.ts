@@ -189,7 +189,12 @@ export function useSavedResults(
 
 export function resultFor(lookup: ResultLookup, op: string, selector?: string) {
   return lookup.state === "ready"
-    ? lookup.jobs.find((job) => job.op === op && (!selector || job.recipe_selector === selector))
+    ? lookup.jobs.find((job) => {
+        if (job.op !== op) return false;
+        if (!selector) return true;
+        const actual = job.recipe_selector ?? (typeof job.params?.to === "string" ? job.params.to : undefined);
+        return actual === selector;
+      })
     : undefined;
 }
 

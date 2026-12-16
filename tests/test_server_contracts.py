@@ -1139,7 +1139,6 @@ def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
     client, _ = _readonly_daemon
     for op, choices in (
         ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
-        ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
         ("qc/coverage", [[["with_bins"], ["bins"], ["by"]]]),
         ("call/phase", None),
     ):
@@ -1519,11 +1518,19 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
 @needs_htslib
 @pytest.mark.xdist_group("contracts_outside_ref_daemon")
-@pytest.mark.parametrize("op", ["qc/coverage", "bam/to-cram", "call/small"])
+@pytest.mark.parametrize(
+    ("op", "extra"),
+    [
+        ("qc/coverage", {}),
+        ("reads/convert", {"to": "cram"}),
+        ("call/small", {}),
+    ],
+)
 def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
     _configured_outside_ref_daemon: tuple[Client, Path, Path],
     _indexed_sample_template: tuple[Path, Path],
     op: str,
+    extra: dict[str, str],
 ) -> None:
     client, allowed, ref = _configured_outside_ref_daemon
     case_dir = allowed / f"case_{uuid4().hex}"
@@ -1532,7 +1539,7 @@ def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
     bam = case_dir / "sample.bam"
     shutil.copy2(src_bam, bam)
     shutil.copy2(Path(f"{src_bam}.bai"), Path(f"{bam}.bai"))
-    params = {"input": str(bam)}
+    params = {"input": str(bam), **extra}
     assert client.request("POST", "/estimate", {"op": op, "params": params})[0] == 200
     outside = {**params, "ref": str(ref)}
     for route, body in (
@@ -1583,7 +1590,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
             return body
 
         reads = {"input": str(bam), "ref": str(ref), "outdir": str(out), "threads": 2}
-        conversion = estimate("bam/to-cram", **reads)
+        conversion = estimate("reads/convert", to="cram", **reads)
         assert (
             conversion["disk"][0]["estimated_bytes"] >= conversion["output_bytes"] > 0
         )

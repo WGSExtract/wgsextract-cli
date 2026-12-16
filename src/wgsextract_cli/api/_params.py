@@ -318,6 +318,17 @@ class Params:
         write the same folder at once."""
         return iter(())
 
+    @classmethod
+    def prepare_cli_args(
+        cls, args: argparse.Namespace | Any, explicit_dests: Collection[str]
+    ) -> None:
+        """Clear inherited CLI config defaults that do not apply to the chosen mode."""
+        del args, explicit_dests
+
+    def ignored_config_fields(self) -> frozenset[str]:
+        """Config-backed fields that do not apply to this parameter selection."""
+        return frozenset()
+
     def preflight(self) -> None:
         """Refuse a run before anything is written, its output folder
         included, as the CLI does before dispatch (an opt-in not given)."""
@@ -426,6 +437,33 @@ def param_fields(cls: type[Params]) -> tuple[ParamField, ...]:
     return result
 
 
+def effective_path_kind(
+    command: str,
+    field: ParamField,
+    values: Mapping[str, Any] | object | None = None,
+) -> PathKind | None:
+    """Return the effective path kind for ``field`` given ``values`` (Params,
+    Namespace, or Mapping).
+
+    Handles mode-dependent fields such as ``reads convert``'s ``r1``/``r2``,
+    which are input FASTQ files when ``to == 'ubam'`` and output filenames when
+    ``to == 'fastq'``.
+    """
+    if field.spec.path is not None:
+        return field.spec.path
+    if command in {"reads convert", "reads/convert"} and field.name in {"r1", "r2"}:
+        to = (
+            values.get("to")
+            if isinstance(values, Mapping)
+            else getattr(values, "to", None)
+            if values is not None
+            else None
+        )
+        if to == "ubam":
+            return "file"
+    return None
+
+
 def output_directory_inputs(cls: type[Params], values: Mapping[str, Any]) -> list[Any]:
     """Input path values that determine a command's default output folder."""
     from wgsextract_cli.core.output_location import BESIDE_INPUT_COMMANDS
@@ -489,13 +527,17 @@ def with_config_defaults(
     from wgsextract_cli.core.config import setting_or_default
 
     updates: dict[str, Any] = {}
-    skip = set(keep) | set(params.ignored_config_defaults())
     fields = param_fields(type(params))
+    skipped = (
+        set(keep)
+        | set(params.ignored_config_defaults())
+        | set(params.ignored_config_fields())
+    )
     for item in fields:
         key = item.spec.config_key
         if (
             not key
-            or item.name in skip
+            or item.name in skipped
             or (only is not None and item.name not in only)
             or getattr(params, item.name) is not None
         ):
@@ -533,6 +575,9 @@ def from_namespace(cls: type[P], args: argparse.Namespace | Any) -> P:
     callers build keep working. A required field without a value raises the
     field's ``required_message`` as a usage error.
     """
+    explicit = getattr(args, "_explicit_dests", None)
+    if explicit is not None:
+        cls.prepare_cli_args(args, explicit)
     values: dict[str, Any] = {}
     for item in param_fields(cls):
         value = getattr(args, item.dest, None)
@@ -546,7 +591,6 @@ def from_namespace(cls: type[P], args: argparse.Namespace | Any) -> P:
             value = tuple(value)
         values[item.name] = value
     params = cls(**values)
-    explicit = getattr(args, "_explicit_dests", None)
     if explicit is not None:
         object.__setattr__(
             params,

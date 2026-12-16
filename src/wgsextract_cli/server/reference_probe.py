@@ -75,9 +75,7 @@ _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
 # from its header or name.
 _BASE_ARGS_OPERATIONS = frozenset(
     {
-        "bam/to-bam",
-        "bam/to-cram",
-        "bam/unalign",
+        "reads/convert",
         "reads/sort",
         "reads/subset",
         "reads/extract",
@@ -99,6 +97,7 @@ def local_reference(
     operation: str,
     alignment: bool = True,
     dfasta: bool = False,
+    search_beside_input: bool | None = None,
 ) -> ProbedReference:
     """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
     ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
@@ -126,11 +125,16 @@ def local_reference(
                     resolved = None
                 if resolved:
                     ref_spec = Path(resolved)
+        beside = (
+            search_beside_input
+            if search_beside_input is not None
+            else operation not in _BASE_ARGS_OPERATIONS
+        )
         fasta, unconfirmed, needs_records, build = resolve_metadata_reference(
             ref_spec,
             md5_sig=md5_sig,
             header=header,
-            input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
+            input_path=input_path if beside else None,
             probe=probe,
         )
         if unconfirmed is not None:

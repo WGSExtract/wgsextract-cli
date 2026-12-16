@@ -23,9 +23,7 @@ if TYPE_CHECKING:
 _FINGERPRINT_BLOCK = FULL_FINGERPRINT_LIMIT // 3
 
 
-CONVERSION_OPS = frozenset(
-    {"bam/to-bam", "bam/to-cram", "bam/unalign", "bam/to-ubam", "reads/subset"}
-)
+CONVERSION_OPS = frozenset({"reads/convert", "reads/subset"})
 _ARTIFACT_ROLES = {
     "alignment",
     "fastq_r1",
@@ -366,8 +364,11 @@ def _capture_file_identity(path: Path) -> FileIdentity:
 
 
 def _ineligible(params: _ConversionCommand, sources: Sequence[Path]) -> str | None:
-    suffixes = {"bam to-bam": ".cram", "bam to-cram": ".bam"}
-    expected = suffixes.get(params.COMMAND)
+    expected = (
+        {"bam": ".cram", "cram": ".bam"}.get(str(getattr(params, "to", "")))
+        if params.COMMAND == "reads convert"
+        else None
+    )
     if not expected or getattr(params, "region", None) or getattr(params, "gene", None):
         return "lossy_conversion"
     if len(sources) != 1 or sources[0].suffix.lower() != expected:

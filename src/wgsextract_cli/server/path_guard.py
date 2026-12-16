@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 import os
 import re
+import types
 import typing
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from wgsextract_cli.api._params import (
     UNSET,
     ParamField,
     Params,
+    effective_path_kind,
     json_schema,
     param_fields,
     with_config_defaults,
@@ -75,14 +77,15 @@ def resolved_fastq_outputs(
     command: str | None = None,
     pathmod: Any = os.path,
 ) -> tuple[tuple[str, str], ...]:
-    """Return ``(field, resolved_path)`` pairs for ``bam unalign`` FASTQ outputs.
+    """Return ``(field, resolved_path)`` pairs for ``reads convert --to fastq``
+    FASTQ outputs.
 
     Bare file names (and omitted ``r1``/``r2`` defaults) resolve inside ``outdir``.
     """
     resolved_command = (
         command if command is not None else getattr(params, "COMMAND", None)
     )
-    if resolved_command != "bam unalign":
+    if resolved_command != "reads convert":
         return ()
 
     def _get(name: str) -> Any:
@@ -91,6 +94,9 @@ def resolved_fastq_outputs(
             if isinstance(params, Mapping)
             else getattr(params, name, None)
         )
+
+    if _get("to") != "fastq":
+        return ()
 
     outdir = _get("outdir")
     input_path = _get("input")
@@ -317,14 +323,18 @@ def params_from_json(op: Operation, data: object, *, read_only: bool = False) ->
                 f"{key!r} saves files, which this read-only server doesn't do "
                 "(serve --mcp --allow-jobs allows it).",
             )
-        values[key] = _coerce(item, value)
+        values[key] = _coerce(
+            item,
+            value,
+            force_path=effective_path_kind(op.name, item, data) is not None,
+        )
     try:
         return op.params(**values)
     except UsageError as e:
         raise RequestError(400, "usage", str(e)) from None
 
 
-def _coerce(item: ParamField, value: object) -> object:
+def _coerce(item: ParamField, value: object, *, force_path: bool = False) -> object:
     if value is None:
         if type(None) not in typing.get_args(item.type):
             raise _type_error(item, "set (it can't be null)")
@@ -339,20 +349,26 @@ def _coerce(item: ParamField, value: object) -> object:
         if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
             raise _type_error(item, "an array of strings")
         return tuple(_expand(item, v) for v in value)
+    union_args = (
+        typing.get_args(base)
+        if typing.get_origin(base) in (typing.Union, types.UnionType)
+        else ()
+    )
     if (
         item.spec.path
         or base is Path
         or base is str
         or typing.get_origin(base) is typing.Literal
+        or (union_args and set(union_args) <= {str, Path, type(None)})
     ):
         if not isinstance(value, str):
             raise _type_error(item, "a string")
-        if item.spec.path and is_url(value):
+        if (item.spec.path or force_path) and is_url(value):
             # The server would fetch whatever a request names.
             raise RequestError(
                 400, "usage", f"{item.name!r}: URLs are for the command line only."
             )
-        return _expand(item, value)
+        return _expand(item, value, force_path=force_path)
     if base is bool:
         if not isinstance(value, bool):
             raise _type_error(item, "true or false")
@@ -378,7 +394,11 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
         if item is None:
             continue
         if isinstance(value, str):
-            expanded[key] = _expand(item, value)
+            expanded[key] = _expand(
+                item,
+                value,
+                force_path=effective_path_kind(op.name, item, data) is not None,
+            )
         elif isinstance(value, list):
             expanded[key] = [
                 _expand(item, v) if isinstance(v, str) else v for v in value
@@ -386,10 +406,10 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
     return expanded
 
 
-def _expand(item: ParamField, value: str) -> str:
+def _expand(item: ParamField, value: str, *, force_path: bool = False) -> str:
     """A path field's ``~`` as the operation will read it, so the path checks
     see the folder it names."""
-    if not item.spec.path:
+    if not item.spec.path and not force_path:
         return value
     expanded = os.path.expanduser(value)
     reject_parent_components(expanded, field=item.name)
@@ -586,7 +606,9 @@ class PathGuard(FolderScope):
                 self.check_path(name, path)
 
     def _check_paths(self, params: Params) -> None:
-        bam_unalign = params.COMMAND == "bam unalign"
+        fastq_convert = (
+            params.COMMAND == "reads convert" and getattr(params, "to", None) == "fastq"
+        )
         for item in param_fields(type(params)):
             value = getattr(params, item.name)
             for path in value if isinstance(value, tuple) else (value,):
@@ -596,7 +618,7 @@ class PathGuard(FolderScope):
                     else:
                         self.check_path(item.name, path)
                 elif (
-                    bam_unalign
+                    fastq_convert
                     and item.name in _BAM_UNALIGN_OUTPUT_FIELDS
                     and isinstance(path, str)
                 ):
@@ -637,7 +659,7 @@ class PathGuard(FolderScope):
                         self._lexical(self.pathmod.expanduser(os.fspath(chosen)))
                     ),
                 )
-        if bam_unalign and getattr(params, "outdir", None) is not None:
+        if fastq_convert and getattr(params, "outdir", None) is not None:
             for name, resolved in resolved_fastq_outputs(params, pathmod=self.pathmod):
                 self.check_output_path(name, resolved)
 

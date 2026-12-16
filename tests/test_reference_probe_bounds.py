@@ -323,9 +323,9 @@ def test_2291_base_args_preflight_ignores_a_fasta_only_beside_the_input(
     guard = PathGuard([tmp_path])
 
     # A command's ReferenceLibrary searches beside its input; base_args()
-    # (bam/to-cram's -T) doesn't, so it finds no FASTA.
+    # (reads/convert's -T) doesn't, so it finds no FASTA.
     caller = local_reference(None, bam, header, guard, operation="call/all")
-    to_cram = local_reference(None, bam, header, guard, operation="bam/to-cram")
+    to_cram = local_reference(None, bam, header, guard, operation="reads/convert")
 
     assert caller.fasta == beside
     assert to_cram == ProbedReference(None, {}, [])
@@ -371,11 +371,14 @@ def _admission_library(
 
 
 def _submission(
-    tmp_path: Path, sample: Path, operation: str = "bam/to-cram", **values: str
+    tmp_path: Path, sample: Path, operation: str = "reads/convert", **values: str
 ) -> Submission:
+    extra = (
+        {"to": "cram"} if operation == "reads/convert" and "to" not in values else {}
+    )
     return prepare_submission(
         operations()[operation],
-        {"input": str(sample), "outdir": str(tmp_path / "out"), **values},
+        {"input": str(sample), "outdir": str(tmp_path / "out"), **extra, **values},
         PathGuard([tmp_path]),
         allowed=[str(tmp_path)],
         network=None,
@@ -414,7 +417,7 @@ def test_2291_an_unconfirmed_reference_names_every_online_only_fasta_it_may_use(
     # handles the 409 that names the file.
     submission = _submission(tmp_path, bam)
     diagnostics = inspect_submission(
-        "bam/to-cram", submission, PathGuard([tmp_path])
+        "reads/convert", submission, PathGuard([tmp_path])
     ).diagnostics
     assert {(row["code"], row["field"], row.get("path")) for row in diagnostics} >= {
         ("input_online_only", "ref", str(genomes / "b.fa"))
@@ -445,7 +448,7 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
     # It may name any file, so its online-only files can't be named either.
     submission = _submission(tmp_path, bam)
     diagnostics = inspect_submission(
-        "bam/to-cram", submission, PathGuard([tmp_path])
+        "reads/convert", submission, PathGuard([tmp_path])
     ).diagnostics
     assert ("reference_unconfirmed", "warning", str(manifest)) in {
         (row["code"], row["severity"], row.get("path")) for row in diagnostics

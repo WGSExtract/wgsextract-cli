@@ -1609,7 +1609,6 @@
 "next.data.recipe.choose-a-tsv-path-to-override" = "Choose a TSV file to override the built-in exon model. Leave blank to use the default for this build."
 "next.data.recipe.choose-a-vcf-or-gvcf-if" = "Choose a VCF or gVCF. If it contains more than one sample, enter the exact sample name below."
 "next.data.recipe.choose-a-wgs-extract-panel-file" = "Choose a WGS Extract panel file containing the genes to use."
-"next.data.recipe.choose-an-aligned-bam-or-cram" = "Choose an aligned BAM or CRAM instead of selecting FASTQ reads."
 "next.data.recipe.choose-an-alphamissense-vcf-for-this" = "Choose an AlphaMissense VCF for this reference build."
 "next.data.recipe.choose-an-indexed-vcf-or-a" = "Choose an indexed VCF or a tabular annotation file on the same reference."
 "next.data.recipe.choose-an-installed-fasta-or-browse" = "Choose an installed FASTA or browse an allowed folder."

@@ -461,6 +461,10 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         region = params.get("region")
         if isinstance(region, str) and region in READS_EXTRACT_PRESETS:
             return region
+    if op == "reads/convert":
+        to = params.get("to")
+        if isinstance(to, str) and to in ("cram", "bam", "fastq", "ubam"):
+            return to
     if op == "call/small":
         caller = params.get("caller")
         if isinstance(caller, str) and caller in (

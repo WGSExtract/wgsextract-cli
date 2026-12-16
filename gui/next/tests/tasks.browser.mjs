@@ -28,10 +28,7 @@ const ops = [
   variantJob("vcf/index"),
   variantJob("vcf/info"),
   job("qc/coverage", { quick: { type: "boolean" } }),
-  job("bam/to-cram", { ref: path }),
-  job("bam/to-bam", { ref: path }),
-  job("bam/to-ubam"),
-  job("bam/unalign"),
+  job("reads/convert", { to: { type: "string", enum: ["cram", "bam", "fastq", "ubam"] }, ref: path }),
   job("microarray", { formats: { type: "string" } }),
   job("report/make"),
   job("annotate/clinvar"),
@@ -421,7 +418,7 @@ test(
     assert.equal(await reference.inputValue(), "/fixture/reference.fa");
 
     // A link that names the tool opens All options on its own, one click from the guided page.
-    await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}?tool=convert-format&op=bam%2Fto-bam`);
+    await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}?tool=convert-format&op=reads%2Fconvert`);
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
     assert.equal(await options.evaluate((details) => details.open), true);
     await main.getByRole("link", { name: "Show fewer options", exact: true }).click();
@@ -510,7 +507,7 @@ test(
     for (const { task, op, label, field, role, value, expected, key, action } of [
       {
         task: "convert",
-        op: "bam/to-cram",
+        op: "reads/convert",
         label: "From",
         field: "Region",
         role: "textbox",

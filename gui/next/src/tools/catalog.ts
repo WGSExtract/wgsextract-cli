@@ -148,7 +148,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.convert-format");
     },
-    ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
+    ops: ["reads/convert"],
     keywords: "extract & transform bam cram ubam fastq",
   },
   {

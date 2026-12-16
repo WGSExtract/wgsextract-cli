@@ -73,7 +73,7 @@ Two passes ran every command family:
     library (`ref bootstrap`).
 
   The other two were faults:
-  - `bam unalign` was run without its required `--r1`/`--r2` (a test-script
+  - `reads convert --to fastq` was run without its required `--r1`/`--r2` (a test-script
     error); given them it passes in 4 s;
   - `workflow run` stopped at the Y haplogroup step instead of going
     on to call variants. That is fixed in
@@ -468,7 +468,7 @@ accuracy benchmark.
 ### Whole-genome validation of the RAM-adaptive fallback
 
 The same HG002 **35x** input and 195-contig reference were rerun with the
-RAM-adaptive policy from #747 (low-memory realignment). Public `bam unalign`
+RAM-adaptive policy from #747 (low-memory realignment). Public `reads convert --to fastq`
 first recreated the full FASTQ pair with the original four-worker/1G collate
 plan; both sizes and fingerprints matched the original retained files.
 `reads realign --r1/--r2` then exercised the alignment stage with normal disk checks

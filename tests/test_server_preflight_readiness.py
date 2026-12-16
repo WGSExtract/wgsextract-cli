@@ -554,7 +554,9 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             },
         )[1]["ready"]
         _, converted = client.request(
-            "POST", "/estimate", {"op": "bam/to-bam", "params": {"input": str(reads)}}
+            "POST",
+            "/estimate",
+            {"op": "reads/convert", "params": {"to": "bam", "input": str(reads)}},
         )
         assert any(
             row.get("repair_op") == "reads/sort" for row in converted["diagnostics"]
@@ -576,11 +578,11 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
     with _serve(tmp_path, [tmp_path]) as client:
 
         def result(ref: Path | None) -> dict[str, object]:
-            params = {"input": str(cram)}
+            params = {"to": "bam", "input": str(cram)}
             if ref:
                 params["ref"] = str(ref)
             status, body = client.request(
-                "POST", "/estimate", {"op": "bam/to-bam", "params": params}
+                "POST", "/estimate", {"op": "reads/convert", "params": params}
             )
             assert status == 200 and isinstance(body, dict)
             return body
@@ -590,7 +592,10 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         status, wrong_body = client.request(
             "POST",
             "/estimate",
-            {"op": "bam/to-bam", "params": {"input": str(cram), "ref": str(wrong)}},
+            {
+                "op": "reads/convert",
+                "params": {"to": "bam", "input": str(cram), "ref": str(wrong)},
+            },
         )
         assert status == 200
         assert {d["code"]: d.get("repair") for d in wrong_body["diagnostics"]}[
@@ -628,7 +633,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         status, no_fasta = client.request(
             "POST",
             "/estimate",
-            {"op": "bam/to-bam", "params": {"input": str(cram)}},
+            {"op": "reads/convert", "params": {"to": "bam", "input": str(cram)}},
         )
         assert status == 200 and no_fasta["ready"]
         assert {d["code"]: d.get("repair") for d in no_fasta["diagnostics"]}[

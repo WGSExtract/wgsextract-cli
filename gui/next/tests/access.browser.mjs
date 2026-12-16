@@ -296,7 +296,13 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
       size_bytes: 200,
       status: "ready",
     };
-    const conversion = { id: "saved-conversion", op: "bam/to-cram", status: "succeeded", created: "2026-01-01" };
+    const conversion = {
+      id: "saved-conversion",
+      op: "reads/convert",
+      recipe_selector: "cram",
+      status: "succeeded",
+      created: "2026-01-01",
+    };
     const track = {
       id: "b".repeat(64),
       name: "converted.cram",

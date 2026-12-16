@@ -227,11 +227,16 @@ def test_2552_submission_rejects_approval_across_symlink_parent(
 ) -> None:
     approved, through_link = online_only_symlink_parent
     bam, _ = _sample(tmp_path)
-    params = {"input": str(bam), "outdir": str(tmp_path / "out"), "ref": str(approved)}
+    params = {
+        "to": "cram",
+        "input": str(bam),
+        "outdir": str(tmp_path / "out"),
+        "ref": str(approved),
+    }
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert shown["files"] == ["ref.fa"]
         respelled = {**params, "ref": str(through_link)}
@@ -241,7 +246,7 @@ def test_2552_submission_rejects_approval_across_symlink_parent(
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'ref' must not contain a '..' component."
         status, body = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": respelled}
+            "POST", "/estimate", {"op": "reads/convert", "params": respelled}
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'ref' must not contain a '..' component."
@@ -363,11 +368,11 @@ def test_2411_an_unconfirmed_reference_needs_the_digest_that_disclosed_it(
     bam, _ = _admission_library(
         tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "online"}
     )
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert shown["files"] == ["b.fa"]
 
@@ -386,7 +391,7 @@ def test_2411_an_unconfirmed_reference_needs_the_digest_that_disclosed_it(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
         status, plan = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+            "POST", "/estimate", {"op": "reads/convert", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
         status, job = client.request(
@@ -452,11 +457,11 @@ def test_2411_a_reference_unconfirmed_after_the_files_were_approved_is_shown(
         "is_cloud_offline",
         lambda info: library_offline(info) or (info.st_dev, info.st_ino) == evicted,
     )
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert (shown["files"], shown["references"]) == (["sample.bam.bai"], [])
 
@@ -474,7 +479,7 @@ def test_2411_a_reference_unconfirmed_after_the_files_were_approved_is_shown(
 
         # The estimate names the references its digest binds.
         status, plan = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+            "POST", "/estimate", {"op": "reads/convert", "params": params}
         )
         assert status == 200
         assert plan["online_only_digest"] == current["digest"]

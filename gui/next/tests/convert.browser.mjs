@@ -72,9 +72,16 @@ test(
                 },
               ]
             : [],
-          output_bytes: { "bam/to-cram": 3500, "reads/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
+          output_bytes:
+            body.op === "reads/convert" && body.params.to === "cram"
+              ? 3500
+              : body.op === "reads/sort"
+                ? 5200
+                : body.op === "reads/convert" && body.params.to === "fastq"
+                  ? 7900
+                  : null,
           temp_bytes: null,
-          wall_time_class: body.op === "bam/unalign" ? "under_hour" : null,
+          wall_time_class: body.op === "reads/convert" && body.params.to === "fastq" ? "under_hour" : null,
           disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
         },
       });
@@ -286,8 +293,14 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const url = await startPreview(t);
   const page = await openPage(t);
   const input = "/data/Alice/reads.bam";
-  const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
-  const sorted = { ...summary, id: "saved-sort", op: "reads/sort" };
+  const summary = {
+    id: "labelled-ubam",
+    op: "reads/convert",
+    recipe_selector: "ubam",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  const sorted = { id: "saved-sort", op: "reads/sort", status: "succeeded", created: "2026-01-01" };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
@@ -317,7 +330,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     route.fulfill({
       json: {
         ...summary,
-        params: { input, sample: "Alice" },
+        params: { to: "ubam", input, sample: "Alice" },
         result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.unaligned.bam" }] },
       },
     })
@@ -356,7 +369,13 @@ test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 
   const url = await startPreview(t);
   const page = await openPage(t);
   const r1 = "/data/reads_R1.fq.gz";
-  const summary = { id: "fastq-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  const summary = {
+    id: "fastq-ubam",
+    op: "reads/convert",
+    recipe_selector: "ubam",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
@@ -369,7 +388,7 @@ test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 
     route.fulfill({
       json: {
         ...summary,
-        params: { r1, r2: "/data/reads_R2.fq.gz" },
+        params: { to: "ubam", r1, r2: "/data/reads_R2.fq.gz" },
         result: { outputs: [{ path: "/data/WGSEv6/reads.unaligned.bam" }] },
       },
     })
@@ -391,7 +410,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   const r1 = `/data/Alice/${name}`;
   const r2 = "/data/Alice/reads_R2.fastq.bgz";
   const outName = "reads.unaligned.bam";
-  const op = "bam/to-ubam";
+  const op = "reads/convert";
   const outputDirectory = "/results";
   let job;
   let submitted;
@@ -428,6 +447,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
     job = {
       id,
       op,
+      recipe_selector: "ubam",
       status: "succeeded",
       created: "2026-01-01",
       params: { ...submitted, outdir },
@@ -450,12 +470,14 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   await page.waitForURL(new RegExp(`/next/task/convert/[^/]*${slugFor("alice")}/[^/]*${slugFor("reads")}$`));
   await page.getByRole("region", { name: "Source file" }).getByText(name, { exact: true }).waitFor();
   await page.getByText("All options", { exact: true }).click();
+  assert.equal(await page.getByLabel("Reference").count(), 0);
+  assert.equal(await page.getByText("Full path to the exact reference FASTA or its library folder.").count(), 0);
   await page.getByRole("textbox", { name: "Read 2", exact: true }).fill(r2);
   const action = page.getByRole("region", { name: "Conversion action" });
   await action.getByRole("button", { name: "Convert", exact: true }).click();
   await action.getByRole("link", { name: "View job" }).waitFor();
   assert.equal(submitted.outdir, undefined, "blank Save under must defer to the configured output directory");
-  assert.deepEqual(submitted, { r1, r2, network: "off" });
+  assert.deepEqual(submitted, { to: "ubam", r1, r2, network: "off" });
 
   await page.reload();
   const saved = page.getByRole("link", { name: "View saved result" });
@@ -624,7 +646,7 @@ async function conversionFollowUps(t, options = {}) {
   const file = (path) => ({ path, sha256: "1".repeat(64) });
   const verify = "bam/verify-conversion";
   const remove = "bam/remove-source";
-  await page.route(`${url}/v1/ops/bam/to-cram`, (route) => {
+  await page.route(`${url}/v1/ops/reads/convert`, (route) => {
     if (route.request().method() === "POST") conversionId = route.request().headers()["x-wgse-job-id"];
     return route.continue();
   });
@@ -860,7 +882,7 @@ test(
     let rejectBam = true;
     await page.route(`${url}/v1/estimate`, async (route) => {
       const body = route.request().postDataJSON();
-      if (body.op === "bam/to-cram") {
+      if (body.op === "reads/convert" && body.params.to === "cram") {
         cramAttempts += 1;
         if (cramAttempts === 1) {
           return route.fulfill({ status: 503, json: { error: { message: "Temporary outage" } } });
@@ -923,7 +945,7 @@ test(
     let cramCalls = 0;
     await page.route(`${url}/v1/estimate`, async (route) => {
       const body = route.request().postDataJSON();
-      if (body.op === "bam/to-cram") cramCalls += 1;
+      if (body.op === "reads/convert" && body.params.to === "cram") cramCalls += 1;
       await route.fulfill({
         json: {
           ready,
@@ -1004,9 +1026,9 @@ test(
         },
       })
     );
-    await page.route("**/v1/ops/bam/to-cram", (route) =>
+    await page.route("**/v1/ops/reads/convert", (route) =>
       route.fulfill({
-        json: { op: "bam/to-cram", params: { properties: { input: { type: "string", format: "path" } } } },
+        json: { op: "reads/convert", params: { properties: { input: { type: "string", format: "path" } } } },
       })
     );
     await page.route("**/v1/estimate", (route) => {

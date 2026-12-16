@@ -58,7 +58,7 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
 
 Each tool's output was compared with the Linux Bioconda build on the same
 input, using real reads against the full hs38DH reference: bwa, minimap2,
-samblaster, fastp, and the `reads align`, `call small`, `bam unalign` and `microarray`
+samblaster, fastp, and the `reads align`, `call small`, `reads convert --to fastq` and `microarray`
 workflows give identical results. bwa-mem2 alignment equivalence was verified
 with the chr20 reference. Its `windows-tools-8` package (`2.3-wgse_2`) also
 passed the separate native Windows/Linux full-human index gate: all five
@@ -115,7 +115,7 @@ empty-input variant calls against an otherwise identical UCRT build.
 samtools additionally ships `samtools-mimalloc.exe`, using the same guarded
 static bridge. Its system `samtools.exe` remains unchanged. The build compares
 exact decoded CRAM 3.1 records and verifies allocator activation in only the
-candidate. `bam to-cram --cram-version 3.1` with a local reference selects the
+candidate. `reads convert --to cram --cram-version 3.1` with a local reference selects the
 matching validated variant under `mimalloc = "auto"`; `--mimalloc off` uses the
 system build. The CLI never installs or downloads a variant at runtime.
 Missing, broken or version-mismatched variants retain the system allocator.

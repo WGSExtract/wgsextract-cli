@@ -248,8 +248,10 @@ class TestExpertScenariosSmoke:
         # Convert BAM to CRAM
         rc_conv, out_conv, err_conv = run_cli(
             [
-                "bam",
-                "to-cram",
+                "reads",
+                "convert",
+                "--to",
+                "cram",
                 "--input",
                 str(bam),
                 "--ref",

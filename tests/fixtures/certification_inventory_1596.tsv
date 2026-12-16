@@ -2,10 +2,7 @@ ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
 bam identify	Tested
-bam to-bam	Tested
-bam to-cram	Tested
-bam to-ubam	Tested
-bam unalign	Tested
+reads convert	Tested
 dev benchmark	Tested
 cohort summarize	Tested
 config	Tested
