@@ -930,6 +930,27 @@ def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch)
         ydna.run_y_haplogroup(LineageYParams(input=bam, outdir=tmp_path / "out_y"))
     assert analyzed == []
 
+    # Even with 93 contigs (which contig-count fallback associates with hg19) and
+    # no chr1, explicit chrY:57772954 must win as hg18 and fail with UsageError.
+    bam_93 = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chrY\tLN:57772954",
+                *(f"@SQ\tSN:chrUn_{i}\tLN:{10_000 + i}" for i in range(92)),
+            ],
+            tmp_path / "sample_93_chry_hg18.bam",
+        )
+    )
+    assert ydna._alignment_header_build(str(bam_93)) == "hg18"
+    empty_lib_93 = ReferenceLibrary("", skip_full_search=True, input_path=bam_93)
+    monkeypatch.setattr(
+        ydna, "resolve_y_lineage_reference", lambda *a, **k: empty_lib_93
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ydna.run_y_haplogroup(LineageYParams(input=bam_93, outdir=tmp_path / "out_y93"))
+    assert analyzed == []
+
 
 @needs_tools("samtools")
 def test_ystr_rejects_y_only_hg18_bam_even_with_default_hg38_library(

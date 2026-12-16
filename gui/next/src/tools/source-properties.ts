@@ -59,15 +59,28 @@ const UNSUPPORTED_BUILD36_RE = /^(?:36|b36|build[\s_-]*36|hg18h?|ncbi[\s_-]*36)$
 function referenceTargetName(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
-  // Preserve human build labels like "GRCh37 / hg19", while inspecting only the
-  // basename of file paths or URLs like "/refs/grch38/hg18.fa.gz".
+  // Preserve human build labels like "GRCh37 / hg19" (spaced slash separator).
+  if (/\s\/\s/.test(trimmed) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
+  // Parse URLs via URL.pathname so ?query and #fragment (e.g. file:///refs/hg18.fa.gz#GRCh38)
+  // cannot leak into build detection.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      const pathname = decodeURIComponent(new URL(trimmed).pathname).replace(/[/\\]+$/, "");
+      return pathname.split(/[/\\]/).at(-1) ?? trimmed;
+    } catch {
+      const withoutQueryOrFrag = (trimmed.split(/[?#]/)[0] ?? trimmed).replace(/[/\\]+$/, "");
+      return withoutQueryOrFrag.split(/[/\\]/).at(-1) ?? trimmed;
+    }
+  }
+  // Inspect only the basename for POSIX/Windows paths (including relative paths with
+  // spaces such as "refs/GRCh38/hg18 reference.fa.gz").
   const looksLikePath =
     trimmed.includes("\\") ||
-    /^(?:https?:|ftp:|file:|\/|\.{1,2}\/|[a-z]:\/)/i.test(trimmed) ||
-    /(?:^|\/)[^/\s]+\.[a-z0-9]{1,6}(?:\.(?:gz|bgz))?$/i.test(trimmed);
+    /^(?:\/|\.{1,2}\/|[a-z]:\/)/i.test(trimmed) ||
+    (trimmed.includes("/") && (/\.[a-z0-9]{1,6}(?:\.(?:gz|bgz))?$/i.test(trimmed) || trimmed.split("/").length > 2));
   if (!looksLikePath) return trimmed;
-  const withoutQuery = (trimmed.split("?")[0] ?? trimmed).replace(/[/\\]+$/, "");
-  return withoutQuery.split(/[/\\]/).at(-1) ?? trimmed;
+  const withoutQueryOrFrag = (trimmed.split(/[?#]/)[0] ?? trimmed).replace(/[/\\]+$/, "");
+  return withoutQueryOrFrag.split(/[/\\]/).at(-1) ?? trimmed;
 }
 
 export function hasIncompatibleT2tVersion(raw: string | null | undefined): boolean {

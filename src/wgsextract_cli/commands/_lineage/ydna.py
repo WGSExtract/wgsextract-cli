@@ -114,8 +114,9 @@ def extract_vcf_chromosome(
 
 
 def _alignment_header_build(input_file: str) -> str | None:
-    """Detect an alignment's own build from its header signature, chr1 length,
-    or chrY length without requiring a configured reference library."""
+    """Detect an alignment's own build from its exact header signature or
+    explicit chr1/chrY contig lengths before falling back to weaker
+    contig-count evidence, without requiring a configured reference library."""
     from wgsextract_cli.core._header_parsing import sequence_lengths
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.builds import canonical_build
@@ -131,9 +132,17 @@ def _alignment_header_build(input_file: str) -> str | None:
     if not lengths:
         return None
     model = identify_reference(header, sequence_signature(lengths))
+    if (
+        model
+        and model.evidence in {"signature", "chr1 length"}
+        and (detected := canonical_build(model.name))
+    ):
+        return detected
+    if detected := header_build(lengths):
+        return detected
     if model and (detected := canonical_build(model.name)):
         return detected
-    return header_build(lengths)
+    return None
 
 
 def _yleaf_build(build: str | None) -> str:

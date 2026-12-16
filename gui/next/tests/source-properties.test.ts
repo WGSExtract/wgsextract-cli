@@ -389,7 +389,9 @@ test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported
     "/refs/grch38/hg18.fa.gz",
     "C:\\refs\\GRCh38\\hg18.fa.gz",
     "file:///refs/GRCh38/hg18.fa.gz",
+    "file:///refs/hg18.fa.gz#GRCh38",
     "refs/hg38/hg18.fa.gz",
+    "refs/GRCh38/hg18 reference.fa.gz",
   ]) {
     assert.equal(hasUnsupportedBuild(refPath), true, `Expected hasUnsupportedBuild(${refPath}) to be true`);
     assert.equal(normalizeBuild(refPath), undefined, `Expected normalizeBuild(${refPath}) to be undefined`);
