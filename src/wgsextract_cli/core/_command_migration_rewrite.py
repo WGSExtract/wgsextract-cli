@@ -462,11 +462,19 @@ def _rewrite_result_dict(
             if target == "ref list":
                 updated.pop("list", None)
             elif target == "ref remove":
-                if "delete" in updated and "genome" not in updated:
-                    updated["genome"] = updated.pop("delete")
+                if "delete" in updated:
+                    value = updated.pop("delete")
+                    if "argv" in provenance or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
             elif target == "ref get":
-                if "install" in updated and "genome" not in updated:
-                    updated["genome"] = updated.pop("install")
+                if "install" in updated:
+                    value = updated.pop("install")
+                    if "argv" in provenance or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
             provenance["params"] = updated
     else:
         changed = _rewrite_name_field(document, renamed_commands)

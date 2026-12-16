@@ -2175,7 +2175,7 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
         provenance={
             "version": "0.15.0",
             "argv": ["ref", "library", "--delete", "hs38", "--ref", "/tmp/lib"],
-            "params": {"delete": "hs38", "ref": "/tmp/lib"},
+            "params": {"genome": None, "delete": "hs38", "ref": "/tmp/lib"},
             "finished": "2026-12-01T00:00:00+00:00",
         },
     )
@@ -2186,7 +2186,7 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
             provenance={
                 "version": "0.15.0",
                 "argv": ["ref", "library", "--install", "hs38", "--ref", "/tmp/lib"],
-                "params": {"install": "hs38", "ref": "/tmp/lib"},
+                "params": {"genome": None, "install": "hs38", "ref": "/tmp/lib"},
                 "finished": "2026-12-01T00:00:00+00:00",
             },
         ),
@@ -2241,13 +2241,17 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
 
     got_del = json.loads((tmp_path / "del.manifest.json").read_text(encoding="utf-8"))
     assert got_del["command"] == "ref remove"
-    assert got_del["provenance"]["params"]["genome"] == "hs38"
+    assert got_del["provenance"]["params"]["genome"] is None
+    assert got_del["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "delete" not in got_del["provenance"]["params"]
 
     got_install_lr = json.loads(
         (tmp_path / "install.last-run.json").read_text(encoding="utf-8")
     )
     assert got_install_lr["result"]["command"] == "ref get"
-    assert got_install_lr["result"]["provenance"]["params"]["genome"] == "hs38"
+    assert got_install_lr["result"]["provenance"]["params"]["genome"] is None
+    assert got_install_lr["result"]["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "install" not in got_install_lr["result"]["provenance"]["params"]
 
     got_list_lr = json.loads(
         (tmp_path / "list.last-run.json").read_text(encoding="utf-8")
