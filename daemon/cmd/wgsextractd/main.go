@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -418,7 +420,7 @@ func runServe(args []string) error {
 			BrowseRoots:      browseAllowed,
 			MyGenomesRoot:    mgDir,
 			RegistryPath:     regPath,
-			CacheDir:         filepath.Dir(regPath),
+			CacheDir:         resolveLocalLibraryCacheDir(regPath),
 			AllowDestructive: *allowDestructive,
 		})
 		defer func() {
@@ -785,4 +787,25 @@ func writeMCPDiscoveryAtomic(dest, mcpURL, token string) error {
 		return err
 	}
 	return os.Rename(tmpName, dest)
+}
+
+// resolveLocalLibraryCacheDir returns a per-registry local OS cache directory under
+// os.UserCacheDir()/wgsextract/library-cache/<hash> so the SSD scan cache never derives
+// its storage location from a user-supplied --library-registry path (which may sit on NAS).
+// Returns "" (disabling disk persistence cleanly) if os.UserCacheDir() is unavailable.
+func resolveLocalLibraryCacheDir(registryPath string) string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return ""
+	}
+	key := strings.TrimSpace(registryPath)
+	if abs, aerr := filepath.Abs(key); aerr == nil {
+		key = filepath.Clean(abs)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(base, "wgsextract", "library-cache", hex.EncodeToString(sum[:8]))
 }

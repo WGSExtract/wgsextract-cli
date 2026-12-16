@@ -96,6 +96,8 @@ type scanCache struct {
 	lastStamps               map[string]FileStamp
 	lastExternalDeps         []externalDepCheck
 	lastRoots                []string
+	lastBrowseRoots          []string
+	lastRefRoots             []string
 	lastMyGenomesRoot        string
 	lastRegistryPath         string
 	lastRegistryStatus       RegistryReadStatus
@@ -105,6 +107,8 @@ type scanCache struct {
 	lastHasCoverage          bool
 	warmSnapshot             *Library
 	warmRoots                []string
+	warmBrowseRoots          []string
+	warmRefRoots             []string
 	warmMyGenomesRoot        string
 	warmRegistryPath         string
 	warmHasDesktopSelections bool
@@ -160,8 +164,13 @@ func (c *scanCache) invalidate() uint64 {
 	c.lastDesktopSnapshot = nil
 	c.lastLocations = nil
 	c.lastStamps = nil
+	c.lastRoots = nil
+	c.lastBrowseRoots = nil
+	c.lastRefRoots = nil
 	c.warmSnapshot = nil
 	c.warmRoots = nil
+	c.warmBrowseRoots = nil
+	c.warmRefRoots = nil
 	c.warmMyGenomesRoot = ""
 	c.warmRegistryPath = ""
 	c.warmHasDesktopSelections = false

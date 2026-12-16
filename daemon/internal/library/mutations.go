@@ -550,11 +550,11 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
 		if _, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); err != nil {
-			s.cache.invalidate()
+			s.invalidateCacheDurable()
 			return "", err
 		}
 	}
-	s.cache.invalidate()
+	s.invalidateCacheDurable()
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return "", err
@@ -1986,12 +1986,12 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
 		st, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
 		if werr != nil {
-			s.cache.invalidate()
+			s.invalidateCacheDurable()
 			return nil, werr
 		}
 		postFirstWriteStamp = st
 	}
-	s.cache.invalidate()
+	s.invalidateCacheDurable()
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
@@ -2011,10 +2011,10 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		// Keep the exact revision so fresh.lib.Version stays valid for the next edit!
 		inv.reg.Revision = rev
 		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, postFirstWriteStamp, rev, inv.isOnlineOnly); werr != nil {
-			s.cache.invalidate()
+			s.invalidateCacheDurable()
 			return nil, werr
 		}
-		s.cache.invalidate()
+		s.invalidateCacheDurable()
 	}
 	return receipt, nil
 }

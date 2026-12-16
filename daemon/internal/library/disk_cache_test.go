@@ -270,6 +270,29 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		}
 	})
 
+	t.Run("SymlinkAncestorRefused", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		baseDir := realTempDir(t)
+		outsideDir := realTempDir(t)
+		linkAncestor := filepath.Join(baseDir, "link_ancestor")
+		if err := os.Symlink(outsideDir, linkAncestor); err != nil {
+			t.Fatalf("symlink ancestor: %v", err)
+		}
+		nestedCache := filepath.Join(linkAncestor, "nested", "cache")
+
+		svc := NewService(Options{AllowedRoots: []string{root}, CacheDir: nestedCache})
+		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		_ = svc.Close()
+
+		if _, err := os.Stat(filepath.Join(outsideDir, "nested")); !os.IsNotExist(err) {
+			t.Fatalf("symlink ancestor was traversed to create nested cache dir: stat err=%v", err)
+		}
+	})
+
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {
 		nestedCacheDir := filepath.Join(root, "state_inside_root")
 		if err := os.MkdirAll(nestedCacheDir, 0o700); err != nil {
@@ -313,6 +336,29 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 		t.Fatalf("svc1 Close: %v", err)
 	}
 
+	// Restart with DIFFERENT BrowseRoots -> stale_ok MUST NOT serve warm snapshot.
+	svcBrowse := NewService(Options{
+		AllowedRoots: []string{root1},
+		BrowseRoots:  []string{},
+		CacheDir:     cacheDir,
+	})
+	defer func() { _ = svcBrowse.Close() }()
+	if _, isStale, err := svcBrowse.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false when BrowseRoots changed, got err=%v stale=%v", err, isStale)
+	}
+
+	// Restart with DIFFERENT ReferenceRoots -> stale_ok MUST NOT serve warm snapshot.
+	refDir := realTempDir(t)
+	svcRef := NewService(Options{
+		AllowedRoots:   []string{root1},
+		ReferenceRoots: []string{refDir},
+		CacheDir:       cacheDir,
+	})
+	defer func() { _ = svcRef.Close() }()
+	if _, isStale, err := svcRef.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false when ReferenceRoots changed, got err=%v stale=%v", err, isStale)
+	}
+
 	// Restart with DIFFERENT AllowedRoots -> stale_ok MUST NOT serve root1-only cached snapshot.
 	svc2 := NewService(Options{AllowedRoots: []string{root1, root2}, CacheDir: cacheDir})
 	defer func() { _ = svc2.Close() }()
@@ -327,13 +373,40 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 		t.Fatalf("expected 9 people across root1+root2, got %d", len(snap2.People))
 	}
 
-	// Verify concurrent Snapshot calls coalesce cleanly without racing.
+	// Verify concurrent Snapshot calls coalesce onto a SINGLE scan (scans == 1).
 	svc2.Invalidate()
 	const callers = 6
+	var scanCountMu sync.Mutex
+	scanCount := 0
+	scanStarted := make(chan struct{}, 1)
+	releaseScan := make(chan struct{})
+	svc2.onScanAndBuildStart = func() {
+		scanCountMu.Lock()
+		scanCount++
+		first := scanCount == 1
+		scanCountMu.Unlock()
+		if first {
+			scanStarted <- struct{}{}
+			<-releaseScan
+		}
+	}
+	defer func() { svc2.onScanAndBuildStart = nil }()
+
 	var wg sync.WaitGroup
 	errs := make([]error, callers)
 	counts := make([]int, callers)
-	for i := 0; i < callers; i++ {
+	// Launch leader first and wait until it is inside scanAndBuild, then launch all followers.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		lib, serr := svc2.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+		errs[0] = serr
+		if lib != nil {
+			counts[0] = len(lib.People)
+		}
+	}()
+	<-scanStarted
+	for i := 1; i < callers; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -344,10 +417,125 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 			}
 		}(i)
 	}
+	// Give followers a brief moment to register on flight.done before releasing leader.
+	time.Sleep(30 * time.Millisecond)
+	close(releaseScan)
 	wg.Wait()
+
 	for i := 0; i < callers; i++ {
 		if errs[i] != nil || counts[i] != 9 {
 			t.Fatalf("caller %d: err=%v people=%d", i, errs[i], counts[i])
 		}
+	}
+	scanCountMu.Lock()
+	gotScans := scanCount
+	scanCountMu.Unlock()
+	if gotScans != 1 {
+		t.Fatalf("expected singleflight scans == 1 across %d concurrent callers, got %d", callers, gotScans)
+	}
+	if st := svc2.Stats(); st.CoalescedScans == 0 {
+		t.Fatalf("expected CoalescedScans > 0, got %+v", st)
+	}
+}
+
+func TestDiskCacheDurableMutationInvalidationBeforeRestart(t *testing.T) {
+	root := realTempDir(t)
+	stateDir := realTempDir(t)
+	cacheDir := realTempDir(t)
+
+	aliceDir := filepath.Join(root, "Alice")
+	writeFile(t, filepath.Join(aliceDir, "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+	regPath := filepath.Join(stateDir, "library.json")
+
+	opts := Options{
+		AllowedRoots: []string{root},
+		RegistryPath: regPath,
+		CacheDir:     cacheDir,
+	}
+
+	// 1. Warm SSD cache and flush it to disk via Close().
+	svc1 := NewService(opts)
+	snap1, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil || len(snap1.People) != 1 {
+		t.Fatalf("svc1 Snapshot: err=%v people=%d", err, len(snap1.People))
+	}
+	if err := svc1.Close(); err != nil {
+		t.Fatalf("svc1 Close: %v", err)
+	}
+
+	// 2. Reopen svc2, run a real mutation (EditPerson renaming Alice -> Alicia), then DO NOT call Close()
+	//    (simulating immediate process exit / crash right after mutation completes!).
+	svc2 := NewService(opts)
+	before, err := svc2.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil || len(before.People) != 1 {
+		t.Fatalf("svc2 Snapshot: err=%v", err)
+	}
+	personID := before.People[0].ID
+	if _, err := svc2.EditPerson(context.Background(), personID, EditPersonRequest{
+		Version: before.Version,
+		Name:    "Alicia Renamed",
+		Note:    "Updated",
+		HasNote: true,
+	}); err != nil {
+		t.Fatalf("EditPerson: %v", err)
+	}
+	// Intentionally skip svc2.Close() to simulate immediate crash after mutation.
+
+	// 3. Restart svc3: persisted last_snapshot MUST have been durably cleared on mutation!
+	svc3 := NewService(opts)
+	defer func() { _ = svc3.Close() }()
+	after, isStale, err := svc3.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true)
+	if err != nil {
+		t.Fatalf("svc3 SnapshotWithStale: %v", err)
+	}
+	if isStale {
+		t.Fatal("expected stale=false on restart after durable mutation invalidation")
+	}
+	if len(after.People) != 1 || after.People[0].Name != "Alicia Renamed" {
+		t.Fatalf("expected post-mutation name Alicia Renamed, got %+v", after.People)
+	}
+}
+
+func TestRemoteNeverServesStaleAndCloseAdmissionRace(t *testing.T) {
+	root := realTempDir(t)
+	cacheDir := realTempDir(t)
+	writeFile(t, filepath.Join(root, "Alice", "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+
+	opts := Options{AllowedRoots: []string{root}, CacheDir: cacheDir}
+	svc1 := NewService(opts)
+	if _, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("svc1 Snapshot: %v", err)
+	}
+	if err := svc1.Close(); err != nil {
+		t.Fatalf("svc1 Close: %v", err)
+	}
+
+	// Remote requests must NEVER receive stale=true even with a warm SSD cache.
+	svc2 := NewService(opts)
+	snap, isStale, err := svc2.SnapshotWithStale(context.Background(), SnapshotOptions{RedactRemote: true}, true)
+	if err != nil {
+		t.Fatalf("remote SnapshotWithStale: %v", err)
+	}
+	if isStale {
+		t.Fatal("remote request must never receive stale=true")
+	}
+	if len(snap.People) != 1 {
+		t.Fatalf("expected 1 person, got %d", len(snap.People))
+	}
+	_ = svc2.Close()
+
+	// Shutdown-during-admission stress test: concurrent SnapshotWithStale + Close must not race bgWG.
+	for iter := 0; iter < 10; iter++ {
+		s := NewService(opts)
+		var wg sync.WaitGroup
+		for g := 0; g < 6; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _, _ = s.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true)
+			}()
+		}
+		_ = s.Close()
+		wg.Wait()
 	}
 }

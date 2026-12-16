@@ -210,3 +210,80 @@ test(
     assert.equal(await page.getByText("Loading library…").count(), 0);
   }
 );
+
+test(
+  "#2738: failed non-destructive refresh keeps displayed Library visible and surfaces Try again notice",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    let stage2Attempts = 0;
+
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/library*", async (route) => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.searchParams.get("stale_ok") === "1") {
+        await route.fulfill({
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "X-WGSE-Library-Stale": "1",
+          },
+          body: JSON.stringify({
+            version: "v1-stale",
+            people: [makePerson(aliceId, "Alice Lovelace", aliceFileId, "alice.cram")],
+            unassigned: [],
+            unlisted: [],
+            truncated: false,
+          }),
+        });
+        return;
+      }
+      stage2Attempts += 1;
+      if (stage2Attempts === 1) {
+        await route.fulfill({ status: 500, body: JSON.stringify({ error: { code: "internal", message: "boom" } }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: "v2-recovered",
+          people: [
+            makePerson(aliceId, "Alice Lovelace", aliceFileId, "alice.cram"),
+            makePerson(bobId, "Bob Babbage", bobFileId, "bob.cram"),
+          ],
+          unassigned: [],
+          unlisted: [],
+          truncated: false,
+        }),
+      });
+    });
+
+    await page.goto(`${url}/next/`);
+    const libraryTable = page.getByRole("table", { name: "Library", exact: true });
+    await libraryTable.getByRole("link", { name: "Alice Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // Stage 2 failed -> Alice stays visible (non-destructive) and a Retry alert is surfaced!
+    const refreshAlert = page.getByRole("alert").filter({ hasText: "Couldn’t load the library." });
+    await refreshAlert.waitFor();
+    assert.equal(await page.getByText("Loading library…").count(), 0);
+    await libraryTable.getByRole("link", { name: "Alice Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // Clicking Try again recovers in place and clears the alert without blanking!
+    await refreshAlert.getByRole("button", { name: "Try again", exact: true }).click();
+    await libraryTable.getByRole("link", { name: "Bob Babbage", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    await refreshAlert.waitFor({ state: "hidden" });
+    assert.equal(await page.getByText("Loading library…").count(), 0);
+  }
+);

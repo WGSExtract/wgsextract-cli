@@ -130,6 +130,7 @@
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let refreshing = $state(false);
+  let refreshError = $state(false);
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
@@ -480,33 +481,43 @@
     }
     libraryReadStartedAt = startedAt;
     if (!library.stale) disksStale = false;
+    refreshError = false;
     loadState = "ready";
     beingMadeWatchers.sync(library, { remote, retryStopped });
   }
 
-  async function revalidateLibrary(requestId: number) {
+  function markRefreshFailed() {
+    refreshing = false;
+    refreshError = true;
+    feedback = "";
+    undo = undefined;
+  }
+
+  async function revalidateLibrary(requestId: number, retryStopped: boolean) {
     const startedAt = Date.now();
     try {
       const fresh = await readLibrary(scope.signal, libraryEdits && !remote, remote, { staleOk: false });
       if (requestId !== loadId) return;
       if (!fresh) {
-        refreshing = false;
+        markRefreshFailed();
         return;
       }
-      applyLibrarySnapshot(fresh, startedAt, false);
+      applyLibrarySnapshot(fresh, startedAt, retryStopped);
       refreshing = false;
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (requestId === loadId && !scope.signal.aborted) refreshing = false;
+      else if (requestId === loadId && !scope.signal.aborted) markRefreshFailed();
     }
   }
 
-  async function load(showLoading = true, options?: { staleOk?: boolean }) {
+  async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
     clearTimeout(sexRefresh);
     const requestId = ++loadId;
     const startedAt = Date.now();
     const hadData = loadState === "ready";
     const showFullLoading = showLoading && !hadData;
+    const retryStopped = options?.retryStopped ?? showLoading;
+    refreshError = false;
     if (showFullLoading) loadState = "loading";
     else if (hadData) refreshing = true;
     try {
@@ -515,14 +526,17 @@
       });
       if (requestId !== loadId) return;
       if (!library) {
-        refreshing = false;
-        if (!hadData) loadState = "unavailable";
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "unavailable";
+        }
         return;
       }
-      applyLibrarySnapshot(library, startedAt, showLoading);
+      applyLibrarySnapshot(library, startedAt, retryStopped);
       if (library.stale) {
         refreshing = true;
-        void revalidateLibrary(requestId);
+        void revalidateLibrary(requestId, retryStopped);
         return library;
       }
       refreshing = false;
@@ -530,8 +544,11 @@
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
       else if (requestId === loadId && !scope.signal.aborted) {
-        refreshing = false;
-        if (!hadData) loadState = "error";
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "error";
+        }
       }
     }
   }
@@ -546,7 +563,7 @@
   function refreshLibrary() {
     dismissEditor();
     if (adding) navigate("");
-    void load(false);
+    void load(false, { retryStopped: true });
   }
 
   async function edited(message: string, options?: { removed?: boolean; undo?: typeof undo }) {
@@ -923,6 +940,17 @@
           </div>
         {/if}
         {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
+        {#if loadState === "ready" && refreshError}
+          <div class="library-feedback" role="alert">
+            <span>{text.failed}</span>
+            <button type="button" class="quiet" onclick={() => void load(false, { retryStopped: true })}>
+              {text.retry}
+            </button>
+            <button type="button" class="quiet" onclick={() => (refreshError = false)}>
+              {text.dismiss}
+            </button>
+          </div>
+        {/if}
         {#if loadState === "ready" && refreshing}
           <p class="library-refreshing" role="status" aria-live="polite">{text.refreshing}</p>
         {/if}

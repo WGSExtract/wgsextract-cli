@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -50,6 +51,8 @@ type diskVCFCopyEntry struct {
 type diskSnapshot struct {
 	Library               *Library `json:"library"`
 	Roots                 []string `json:"roots"`
+	BrowseRoots           []string `json:"browse_roots"`
+	ReferenceRoots        []string `json:"reference_roots,omitempty"`
 	MyGenomesRoot         string   `json:"mygenomes_root,omitempty"`
 	RegistryPath          string   `json:"registry_path,omitempty"`
 	HasDesktopSelections  bool     `json:"has_desktop_selections,omitempty"`
@@ -71,6 +74,7 @@ func (s *Service) cacheDirConfig() (string, bool) {
 	cacheDir := strings.TrimSpace(s.opts.CacheDir)
 	roots := append([]string(nil), s.opts.AllowedRoots...)
 	browseRoots := append([]string(nil), s.opts.BrowseRoots...)
+	refRoots := append([]string(nil), s.opts.ReferenceRoots...)
 	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
 	if cacheDir == "" {
@@ -85,12 +89,18 @@ func (s *Service) cacheDirConfig() (string, bool) {
 	if len(browseRoots) > 0 && stateDirInRoots(probePath, normalizeConfiguredRoots(browseRoots)) {
 		return "", false
 	}
+	if len(refRoots) > 0 && stateDirInRoots(probePath, normalizeConfiguredRoots(refRoots)) {
+		return "", false
+	}
 	return cacheDir, true
 }
 
+// openSafeCacheDir opens (and when create is true, creates) cacheDir strictly component-by-component
+// from the OS volume root using confined no-follow directory handles, refusing every symlink ancestor
+// or symlink leaf without ever calling os.MkdirAll or filepath.EvalSymlinks.
 func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 	trimmed := strings.TrimSpace(cacheDir)
-	if trimmed == "" {
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return nil, os.ErrNotExist
 	}
 	absDir, err := filepath.Abs(trimmed)
@@ -98,40 +108,67 @@ func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 		return nil, err
 	}
 	cleanDir := filepath.Clean(absDir)
-
-	if linfo, lerr := os.Lstat(cleanDir); lerr == nil {
-		if linfo.Mode()&os.ModeSymlink != 0 {
-			return nil, confined.ErrSymlink
+	if runtime.GOOS == "darwin" {
+		// Map only Apple SIP root symlinks (/var, /tmp -> /private/...) so macOS temp dirs work
+		// while still refusing every non-SIP symlink ancestor via OpenChildDirNoFollow.
+		if cleanDir == "/var" || strings.HasPrefix(cleanDir, "/var/") {
+			cleanDir = "/private" + cleanDir
+		} else if cleanDir == "/tmp" || strings.HasPrefix(cleanDir, "/tmp/") {
+			cleanDir = "/private" + cleanDir
 		}
-		if !linfo.IsDir() {
-			return nil, os.ErrInvalid
-		}
-	} else if errors.Is(lerr, os.ErrNotExist) {
-		if !create {
-			return nil, lerr
-		}
-		if merr := os.MkdirAll(cleanDir, 0o700); merr != nil {
-			return nil, merr
-		}
-		linfo2, lerr2 := os.Lstat(cleanDir)
-		if lerr2 != nil {
-			return nil, lerr2
-		}
-		if linfo2.Mode()&os.ModeSymlink != 0 {
-			return nil, confined.ErrSymlink
-		}
-		if !linfo2.IsDir() {
-			return nil, os.ErrInvalid
-		}
-	} else {
-		return nil, lerr
 	}
 
-	canonDir, err := confined.CanonicalRoot(cleanDir)
+	vol := filepath.VolumeName(cleanDir)
+	volRoot := vol + string(filepath.Separator)
+	rest := strings.TrimPrefix(cleanDir, volRoot)
+	if rest == cleanDir {
+		return nil, confined.ErrOutsideRoot
+	}
+
+	cur, err := confined.OpenDirNoFollow(volRoot)
 	if err != nil {
 		return nil, err
 	}
-	return confined.OpenDirNoFollow(canonDir)
+	if rest != "" {
+		for _, seg := range strings.Split(filepath.ToSlash(rest), "/") {
+			if seg == "" {
+				continue
+			}
+			if seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
+				_ = cur.Close()
+				return nil, confined.ErrOutsideRoot
+			}
+			next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+			if oerr != nil && errors.Is(oerr, os.ErrNotExist) && create {
+				if merr := confined.MkdirChildNoFollow(cur, seg, 0o700); merr != nil && !errors.Is(merr, os.ErrExist) {
+					_ = cur.Close()
+					return nil, merr
+				}
+				next, oerr = confined.OpenChildDirNoFollow(cur, seg)
+			}
+			_ = cur.Close()
+			if oerr != nil {
+				return nil, oerr
+			}
+			cur = next
+		}
+	}
+
+	meta, err := confined.FileHandleMeta(cur)
+	if err != nil || !meta.IsDir || meta.IsSymlink || meta.IsOnlineOnly {
+		_ = cur.Close()
+		if err != nil {
+			return nil, err
+		}
+		if meta.IsSymlink {
+			return nil, confined.ErrSymlink
+		}
+		if meta.IsOnlineOnly {
+			return nil, confined.ErrOnlineOnly
+		}
+		return nil, os.ErrInvalid
+	}
+	return cur, nil
 }
 
 func loadDiskCache(cacheDir string) *diskScanCachePayload {
@@ -283,6 +320,8 @@ func (s *Service) applyDiskCachePayload(payload *diskScanCachePayload) {
 		restoreInternalFileFlags(snap, payload.LastSnapshot.WithheldRemoteFileIDs)
 		s.cache.warmSnapshot = snap
 		s.cache.warmRoots = append([]string(nil), payload.LastSnapshot.Roots...)
+		s.cache.warmBrowseRoots = append([]string(nil), payload.LastSnapshot.BrowseRoots...)
+		s.cache.warmRefRoots = append([]string(nil), payload.LastSnapshot.ReferenceRoots...)
 		s.cache.warmMyGenomesRoot = payload.LastSnapshot.MyGenomesRoot
 		s.cache.warmRegistryPath = payload.LastSnapshot.RegistryPath
 		s.cache.warmHasDesktopSelections = payload.LastSnapshot.HasDesktopSelections
@@ -393,6 +432,8 @@ func (s *Service) buildDiskCachePayload() *diskScanCachePayload {
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
 			Roots:                 append([]string(nil), s.cache.lastRoots...),
+			BrowseRoots:           append([]string(nil), s.cache.lastBrowseRoots...),
+			ReferenceRoots:        append([]string(nil), s.cache.lastRefRoots...),
 			MyGenomesRoot:         s.cache.lastMyGenomesRoot,
 			RegistryPath:          s.cache.lastRegistryPath,
 			HasDesktopSelections:  true,
@@ -403,6 +444,8 @@ func (s *Service) buildDiskCachePayload() *diskScanCachePayload {
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
 			Roots:                 append([]string(nil), s.cache.lastRoots...),
+			BrowseRoots:           append([]string(nil), s.cache.lastBrowseRoots...),
+			ReferenceRoots:        append([]string(nil), s.cache.lastRefRoots...),
 			MyGenomesRoot:         s.cache.lastMyGenomesRoot,
 			RegistryPath:          s.cache.lastRegistryPath,
 			HasDesktopSelections:  false,
@@ -413,6 +456,8 @@ func (s *Service) buildDiskCachePayload() *diskScanCachePayload {
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
 			Roots:                 append([]string(nil), s.cache.warmRoots...),
+			BrowseRoots:           append([]string(nil), s.cache.warmBrowseRoots...),
+			ReferenceRoots:        append([]string(nil), s.cache.warmRefRoots...),
 			MyGenomesRoot:         s.cache.warmMyGenomesRoot,
 			RegistryPath:          s.cache.warmRegistryPath,
 			HasDesktopSelections:  s.cache.warmHasDesktopSelections,
@@ -487,9 +532,14 @@ func (s *Service) scheduleDiskFlush() {
 }
 
 func (s *Service) flushDiskCacheSync() error {
-	s.diskFlushMu.Lock()
-	defer s.diskFlushMu.Unlock()
+	s.diskWriteMu.Lock()
+	defer s.diskWriteMu.Unlock()
+	return s.flushDiskCacheLocked(false)
+}
 
+// flushDiskCacheLocked writes the scan cache while s.diskWriteMu is held, serializing
+// admission, containment re-verification, and atomic rename against root/option changes.
+func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 	cacheDir, ok := s.cacheDirConfig()
 	if !ok {
 		s.cache.mu.Lock()
@@ -497,18 +547,16 @@ func (s *Service) flushDiskCacheSync() error {
 		s.cache.mu.Unlock()
 		return nil
 	}
-	if !s.cache.isDirty() {
+	dirty := s.cache.isDirty()
+	if !dirty && !forceIfExists {
 		return nil
 	}
 
-	payload := s.buildDiskCachePayload()
-	data, fits := marshalBoundedDiskCache(payload)
-	if !fits {
-		return nil
-	}
-
-	dirFD, err := openSafeCacheDir(cacheDir, true)
+	dirFD, err := openSafeCacheDir(cacheDir, dirty)
 	if err != nil {
+		if !dirty && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	defer dirFD.Close()
@@ -521,9 +569,37 @@ func (s *Service) flushDiskCacheSync() error {
 		if !meta.IsRegular {
 			return confined.ErrNotRegular
 		}
-	} else if !errors.Is(serr, os.ErrNotExist) {
+	} else if errors.Is(serr, os.ErrNotExist) {
+		if !dirty {
+			return nil
+		}
+	} else {
 		return serr
 	}
 
+	// Re-verify containment before building and writing the payload.
+	if _, stillOK := s.cacheDirConfig(); !stillOK {
+		s.cache.mu.Lock()
+		s.cache.dirty = false
+		s.cache.mu.Unlock()
+		return nil
+	}
+
+	payload := s.buildDiskCachePayload()
+	data, fits := marshalBoundedDiskCache(payload)
+	if !fits {
+		return nil
+	}
+
 	return confined.WriteFileAtomicInDir(dirFD, DiskCacheFilename, data, 0o600)
+}
+
+// invalidateCacheDurable clears in-memory snapshots/directories and synchronously drops any
+// persisted last_snapshot on disk under diskWriteMu so an immediate process exit after a
+// mutation or root change can never serve a pre-mutation snapshot on restart.
+func (s *Service) invalidateCacheDurable() {
+	s.diskWriteMu.Lock()
+	defer s.diskWriteMu.Unlock()
+	s.cache.invalidate()
+	_ = s.flushDiskCacheLocked(true)
 }

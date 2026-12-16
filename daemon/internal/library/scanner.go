@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -123,8 +124,7 @@ type inflightScan struct {
 // Service provides confined, cloud-safe, stat-cached library scanning and My Genomes grouping.
 type Service struct {
 	// Lock hierarchy (strictly ordered to prevent deadlocks):
-	// policyMu -> scanMu -> cfgMu -> cache.mu.
-	// diskFlushMu (async flush / Close) -> cfgMu -> cache.mu.
+	// policyMu -> scanMu -> diskWriteMu -> cfgMu -> cache.mu.
 	// inflightMu and flushTimerMu are strict leaf locks (never acquire another lock while held).
 	// Policy publishers (SetAllowedRoots, SetAllowDestructive) take policyMu.Lock(),
 	// while mutations take policyMu.RLock() from admission through commit.
@@ -136,12 +136,13 @@ type Service struct {
 
 	inflightMu sync.Mutex
 	inflight   *inflightScan
+	bgClosed   bool
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
 
-	diskFlushMu  sync.Mutex
+	diskWriteMu  sync.Mutex
 	flushTimerMu sync.Mutex
 	flushTimer   *time.Timer
 	flushClosed  bool
@@ -150,6 +151,7 @@ type Service struct {
 	// Optional white-box test hooks (nil in production).
 	onBeforePolicyLock   func(op string)
 	onPolicyLockAcquired func(op string)
+	onScanAndBuildStart  func()
 }
 
 // NewService constructs a native Go library scanning service.
@@ -211,6 +213,10 @@ func (s *Service) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.inflightMu.Lock()
+	s.bgClosed = true
+	s.inflightMu.Unlock()
+
 	s.bgCancel()
 	s.bgWG.Wait()
 
@@ -226,8 +232,8 @@ func (s *Service) Close() error {
 }
 
 // SetAllowedRoots replaces the configured allowed roots and immediately invalidates the cache.
-// Serializes against in-flight mutations via policyMu so root revocation cannot complete while
-// a mutation is still operating on a previously captured root set.
+// Serializes against in-flight mutations via policyMu and against disk-cache flushes via diskWriteMu
+// so root revocation cannot complete while a mutation or cache write operates on prior roots.
 func (s *Service) SetAllowedRoots(roots []string) {
 	if s.onBeforePolicyLock != nil {
 		s.onBeforePolicyLock("roots")
@@ -237,10 +243,13 @@ func (s *Service) SetAllowedRoots(roots []string) {
 	if s.onPolicyLockAcquired != nil {
 		s.onPolicyLockAcquired("roots")
 	}
+	s.diskWriteMu.Lock()
+	defer s.diskWriteMu.Unlock()
 	s.cfgMu.Lock()
 	s.opts.AllowedRoots = append([]string(nil), roots...)
-	s.cache.invalidate()
 	s.cfgMu.Unlock()
+	s.cache.invalidate()
+	_ = s.flushDiskCacheLocked(true)
 }
 
 // AllowedRoots returns a copy of the configured allowed roots.
@@ -305,8 +314,10 @@ func relocateLibraryPrefix(p, oldRoot, newRoot string) string {
 }
 
 // RelocateOptions returns a copy of this Service's Options with paths inside
-// oldRoot rewritten to newRoot.
+// oldRoot rewritten to newRoot. Serialized against disk cache flushes via diskWriteMu.
 func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
+	s.diskWriteMu.Lock()
+	defer s.diskWriteMu.Unlock()
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	opts := s.opts
@@ -405,10 +416,11 @@ func effectiveScanRoots(normRoots []string, normMG string) []string {
 	return normalizeConfiguredRoots(combined)
 }
 
-// Invalidate clears the cached snapshot and directory listings so the next Snapshot re-walks disk
-// (per-file content caches keyed by path+FileStamp stay valid for unchanged files).
+// Invalidate clears the cached snapshot and directory listings (and synchronously drops any
+// persisted warm snapshot on disk) so the next Snapshot re-walks disk while keeping per-file
+// content caches keyed by path+FileStamp valid for unchanged files.
 func (s *Service) Invalidate() {
-	s.cache.invalidate()
+	s.invalidateCacheDurable()
 }
 
 // Stats returns cache hit/miss counters for telemetry and tests.
@@ -421,7 +433,9 @@ func (s *Service) snapshotConfigWithGen() (Options, uint64) {
 	cp := s.opts
 	cp.AllowedRoots = append([]string(nil), s.opts.AllowedRoots...)
 	if s.opts.BrowseRoots != nil {
-		cp.BrowseRoots = append([]string(nil), s.opts.BrowseRoots...)
+		bcp := make([]string, len(s.opts.BrowseRoots))
+		copy(bcp, s.opts.BrowseRoots)
+		cp.BrowseRoots = bcp
 	}
 	cp.ReferenceRoots = append([]string(nil), s.opts.ReferenceRoots...)
 	gen := s.cache.currentGen()
@@ -483,7 +497,7 @@ func (s *Service) RunExternalMutation(
 	if err := fn(mctx); err != nil {
 		return "", err
 	}
-	s.cache.invalidate()
+	s.invalidateCacheDurable()
 	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
 	if ferr != nil {
 		return "", ferr
@@ -602,7 +616,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				s.storeDesktopSnapshot(proj, flight.startGen)
+				s.storeDesktopSnapshot(flight.full, proj, flight.startGen)
 			}
 		} else {
 			proj = projectSnapshot(flight.full, snapOpts)
@@ -615,13 +629,15 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 	}
 }
 
-func (s *Service) storeDesktopSnapshot(proj *Library, expectedGen uint64) {
-	if proj == nil {
+func (s *Service) storeDesktopSnapshot(full, proj *Library, expectedGen uint64) {
+	if full == nil || proj == nil {
 		return
 	}
 	s.cache.mu.Lock()
 	var cb func()
-	if s.cache.invalidationGen == expectedGen && s.cache.lastBuiltGen == expectedGen && s.cache.lastSnapshot != nil {
+	if s.cache.invalidationGen == expectedGen &&
+		s.cache.lastBuiltGen == expectedGen &&
+		s.cache.lastSnapshot == full {
 		s.cache.lastDesktopSnapshot = proj.Clone()
 		s.cache.dirty = true
 		cb = s.cache.onDirty
@@ -656,7 +672,10 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 	)
 	s.cache.mu.Lock()
 	regStatus = s.cache.lastRegistryStatus
-	if s.cache.invalidationGen == startGen && s.cache.lastBuiltGen == startGen && s.cache.lastDesktopSnapshot != nil {
+	if s.cache.invalidationGen == startGen &&
+		s.cache.lastBuiltGen == startGen &&
+		s.cache.lastSnapshot == full &&
+		s.cache.lastDesktopSnapshot != nil {
 		cachedDesktop = s.cache.lastDesktopSnapshot
 		desktopMatches = true
 	}
@@ -690,15 +709,12 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 				return
 			}
 			flight.desktopSnap = desktopProj
-			s.storeDesktopSnapshot(desktopProj, startGen)
+			s.storeDesktopSnapshot(full, desktopProj, startGen)
 		}
 	}
 }
 
 func (s *Service) triggerBackgroundRevalidation(snapOpts SnapshotOptions) {
-	if s.bgCtx.Err() != nil {
-		return
-	}
 	key := inflightScanKey{
 		gen:         s.cache.currentGen(),
 		jobEpoch:    snapOpts.JobEpoch,
@@ -707,16 +723,7 @@ func (s *Service) triggerBackgroundRevalidation(snapOpts SnapshotOptions) {
 	}
 
 	s.inflightMu.Lock()
-	if s.inflight != nil && s.inflight.key == key {
-		s.inflightMu.Unlock()
-		return
-	}
-	if s.inflight != nil {
-		// Another scan is already running; avoid piling up background goroutines.
-		s.inflightMu.Unlock()
-		return
-	}
-	if s.bgCtx.Err() != nil {
+	if s.bgClosed || s.inflight != nil || s.bgCtx.Err() != nil {
 		s.inflightMu.Unlock()
 		return
 	}
@@ -738,10 +745,10 @@ func (s *Service) triggerBackgroundRevalidation(snapOpts SnapshotOptions) {
 
 // SnapshotWithStale returns a Library inventory and whether it was served immediately from
 // a cached in-memory or SSD-warmed snapshot while a deduplicated background revalidation runs.
-// When staleOK is false or no cached snapshot matches the exact current scope, it performs a
-// fresh coalesced Snapshot and returns stale=false.
+// Remote requests (RedactRemote == true) NEVER receive a stale snapshot so newly hidden/removed
+// people or unreadable catalogs cannot be disclosed; they always execute a fresh coalesced Snapshot.
 func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOptions, staleOK bool) (*Library, bool, error) {
-	if !staleOK {
+	if !staleOK || snapOpts.RedactRemote {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
 	}
@@ -753,20 +760,11 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 
 	opts, startGen := s.snapshotConfigWithGen()
-	isOnlineOnly := opts.IsOnlineOnlyPath
-	if isOnlineOnly == nil {
-		isOnlineOnly = dataless.IsOnlineOnlyPath
-	}
-	if snapOpts.RedactRemote {
-		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
-		if regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable {
-			return nil, false, ErrVisibilityPolicyUnavailable
-		}
-	}
-
 	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
+	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
-	wantDesktop := snapOpts.IncludeUnlisted && !snapOpts.RedactRemote
+	wantDesktop := snapOpts.IncludeUnlisted
 
 	var candidate *Library
 	s.cache.mu.Lock()
@@ -774,6 +772,8 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 		switch {
 		case s.cache.lastSnapshot != nil &&
 			sameStringSlice(s.cache.lastRoots, normRoots) &&
+			sameStringSlice(s.cache.lastBrowseRoots, normBrowseRoots) &&
+			sameStringSlice(s.cache.lastRefRoots, normRefRoots) &&
 			s.cache.lastMyGenomesRoot == normMG &&
 			s.cache.lastRegistryPath == opts.RegistryPath:
 			if wantDesktop {
@@ -785,15 +785,14 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 			}
 		case s.cache.warmSnapshot != nil &&
 			sameStringSlice(s.cache.warmRoots, normRoots) &&
+			sameStringSlice(s.cache.warmBrowseRoots, normBrowseRoots) &&
+			sameStringSlice(s.cache.warmRefRoots, normRefRoots) &&
 			s.cache.warmMyGenomesRoot == normMG &&
 			s.cache.warmRegistryPath == opts.RegistryPath:
 			if !wantDesktop || s.cache.warmHasDesktopSelections {
 				candidate = s.cache.warmSnapshot
 			}
 		}
-	}
-	if candidate != nil {
-		s.cache.stats.StaleSnapshotHits++
 	}
 	s.cache.mu.Unlock()
 
@@ -803,6 +802,15 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 
 	proj := projectSnapshot(candidate, snapOpts)
+	if s.cache.currentGen() != startGen {
+		lib, err := s.Snapshot(ctx, snapOpts)
+		return lib, false, err
+	}
+
+	s.cache.mu.Lock()
+	s.cache.stats.StaleSnapshotHits++
+	s.cache.mu.Unlock()
+
 	s.triggerBackgroundRevalidation(snapOpts)
 	return proj, true, nil
 }
@@ -905,6 +913,7 @@ func (s *Service) loadFullSnapshotLocked(
 		}
 
 		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+		normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 		normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
 		scanRoots := effectiveScanRoots(normRoots, normMG)
@@ -923,6 +932,8 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
 			(snapOpts.CoverageLookup == nil || s.cache.lastHasCoverage) &&
 			sameStringSlice(s.cache.lastRoots, normRoots) &&
+			sameStringSlice(s.cache.lastBrowseRoots, normBrowseRoots) &&
+			sameStringSlice(s.cache.lastRefRoots, normRefRoots) &&
 			s.cache.lastMyGenomesRoot == normMG &&
 			s.cache.lastRegistryPath == opts.RegistryPath &&
 			s.cache.lastRegistryStatus == regRes.Status &&
@@ -990,6 +1001,8 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastDesktopSnapshot = nil
 		s.cache.warmSnapshot = nil
 		s.cache.warmRoots = nil
+		s.cache.warmBrowseRoots = nil
+		s.cache.warmRefRoots = nil
 		s.cache.warmMyGenomesRoot = ""
 		s.cache.warmRegistryPath = ""
 		s.cache.warmHasDesktopSelections = false
@@ -997,6 +1010,8 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastStamps = stamps
 		s.cache.lastExternalDeps = extDeps
 		s.cache.lastRoots = normRoots
+		s.cache.lastBrowseRoots = normBrowseRoots
+		s.cache.lastRefRoots = normRefRoots
 		s.cache.lastMyGenomesRoot = normMG
 		s.cache.lastRegistryPath = opts.RegistryPath
 		s.cache.lastRegistryStatus = regRes.Status
@@ -1636,6 +1651,10 @@ type scannedDirResult struct {
 	root      string
 }
 
+func isResourceExhaustionErr(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENOMEM)
+}
+
 func (s *Service) scanAndBuild(
 	ctx context.Context,
 	opts Options,
@@ -1647,6 +1666,9 @@ func (s *Service) scanAndBuild(
 	reg *RegistryFile,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) (*Library, map[string]string, map[string]FileStamp, []externalDepCheck, error) {
+	if s.onScanAndBuildStart != nil {
+		s.onScanAndBuildStart()
+	}
 	seenDirs := make(map[string]struct{})
 	var scannedDirs []scannedDirResult
 	totalEntries := 0
@@ -1812,47 +1834,40 @@ func (s *Service) scanAndBuild(
 		})
 
 		// Parallelize top-level sibling subdirectories (e.g. per-person folders) with a bounded
-		// worker pool (min(GOMAXPROCS, 4)) when the remaining entry/file budget is not tight,
-		// committing results in exact deterministic order.
+		// worker pool (min(GOMAXPROCS, 4)), shared mutex-guarded entry/file budget, and immediate
+		// per-sibling FD close so at most w <= 4 sibling FDs are open simultaneously, committing
+		// results in exact deterministic order.
 		remEntries := opts.MaxEntries - totalEntries
 		remFiles := opts.MaxFiles - totalFiles
 		if item.depth == 0 && dirWorkers > 1 && len(dirEntry.Subdirs) > 1 && item.depth < opts.MaxDepth &&
 			remEntries >= 256 && remFiles >= 64 {
 			type preparedSubdir struct {
-				childFD      *os.File
-				childPath    string
-				dirStamp     FileStamp
-				entry        *cachedDirEntry
-				ws           *SampleWorkspace
-				isRef        bool
-				reused       bool
-				completed    bool
-				dirTruncated bool
-				err          error
+				childPath       string
+				dirStamp        FileStamp
+				entry           *cachedDirEntry
+				ws              *SampleWorkspace
+				isRef           bool
+				reused          bool
+				completed       bool
+				dirTruncated    bool
+				budgetExhausted bool
+				err             error
 			}
 			subs := dirEntry.Subdirs
 			results := make([]preparedSubdir, len(subs))
-			defer func() {
-				for i := range results {
-					if results[i].childFD != nil {
-						_ = results[i].childFD.Close()
-						results[i].childFD = nil
-					}
-				}
-			}()
 
 			w := dirWorkers
 			if w > len(subs) {
 				w = len(subs)
 			}
-			childOpts := opts
-			childOpts.MaxEntries = remEntries
-			childOpts.MaxFiles = remFiles
 			perDirWorkers := opts.Workers / w
 			if perDirWorkers < 1 {
 				perDirWorkers = 1
 			}
-			childOpts.Workers = perDirWorkers
+
+			var budgetMu sync.Mutex
+			sharedEntries := totalEntries
+			sharedFiles := totalFiles
 
 			idxCh := make(chan int, len(subs))
 			for i, sub := range subs {
@@ -1875,6 +1890,105 @@ func (s *Service) scanAndBuild(
 			}
 			close(idxCh)
 
+			processSibling := func(i int) {
+				if ctx.Err() != nil {
+					results[i].err = ctx.Err()
+					return
+				}
+				budgetMu.Lock()
+				availEntries := opts.MaxEntries - sharedEntries
+				availFiles := opts.MaxFiles - sharedFiles
+				budgetMu.Unlock()
+				if availEntries <= 0 || availFiles <= 0 {
+					results[i].budgetExhausted = true
+					return
+				}
+
+				sub := subs[i]
+				childPath := results[i].childPath
+				childFD, oerr := confined.OpenChildDirNoFollow(dirFD, sub)
+				if oerr != nil {
+					if isResourceExhaustionErr(oerr) {
+						results[i].err = oerr
+					}
+					return
+				}
+				defer childFD.Close()
+
+				childMeta, merr := confined.FileHandleMeta(childFD)
+				if merr != nil || !childMeta.IsDir {
+					return
+				}
+				cStamp := stampFromMeta(childMeta)
+				results[i].dirStamp = cStamp
+				if IsReferenceFolder(childFD, filepath.Base(childPath)) {
+					results[i].isRef = true
+					return
+				}
+
+				s.cache.mu.Lock()
+				cPrev := s.cache.dirs[childPath]
+				s.cache.mu.Unlock()
+				if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && sameDirStamp(cPrev.Stamp, cStamp) &&
+					s.validateSingleDir(ctx, childFD, cPrev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
+					results[i].entry = cPrev
+					results[i].reused = true
+				} else {
+					localOpts := opts
+					localOpts.MaxEntries = availEntries
+					localOpts.MaxFiles = availFiles
+					localOpts.Workers = perDirWorkers
+					localEntries := 0
+					localFiles := 0
+					cEntry, cTrunc, cComp, _, serr := s.scanSingleDir(
+						ctx, childFD, childPath, item.root, cStamp, normMG, localOpts,
+						&localEntries, &localFiles, isOnlineOnly,
+					)
+					if serr != nil {
+						results[i].err = serr
+						return
+					}
+					results[i].entry = cEntry
+					results[i].dirTruncated = cTrunc
+					results[i].completed = cComp
+				}
+
+				budgetMu.Lock()
+				sharedEntries += results[i].entry.EntryCount
+				sharedFiles += len(results[i].entry.Files)
+				budgetMu.Unlock()
+
+				cWS := results[i].entry.Workspace
+				if cWS == nil {
+					cWS = ws
+				}
+				results[i].ws = cWS
+				if cWS != nil && cWS.Valid {
+					for fi := range results[i].entry.Files {
+						if ctx.Err() != nil {
+							results[i].err = ctx.Err()
+							return
+						}
+						f := &results[i].entry.Files[fi]
+						if f.OnlineOnly || f.Fingerprint != "" {
+							continue
+						}
+						key := cWS.WorkspaceKey(f.Path)
+						if !cWS.HasFileEntries(key) {
+							continue
+						}
+						if fp, ok := s.cache.getFingerprint(f.Path, f.Stamp); ok {
+							f.Fingerprint = fp
+							continue
+						}
+						if fp, ferr := ComputeFingerprint(childFD, f.Name); ferr == nil && fp != "" {
+							f.Fingerprint = fp
+							s.cache.putFingerprint(f.Path, f.Stamp, fp)
+						}
+					}
+				}
+			}
+
 			var wg sync.WaitGroup
 			for worker := 0; worker < w; worker++ {
 				wg.Add(1)
@@ -1882,78 +1996,7 @@ func (s *Service) scanAndBuild(
 					defer wg.Done()
 					_ = dataless.WithoutMaterialization(func() error {
 						for i := range idxCh {
-							if ctx.Err() != nil {
-								results[i].err = ctx.Err()
-								continue
-							}
-							sub := subs[i]
-							childPath := results[i].childPath
-							childFD, oerr := confined.OpenChildDirNoFollow(dirFD, sub)
-							if oerr != nil {
-								continue
-							}
-							results[i].childFD = childFD
-							childMeta, merr := confined.FileHandleMeta(childFD)
-							if merr != nil || !childMeta.IsDir {
-								continue
-							}
-							cStamp := stampFromMeta(childMeta)
-							results[i].dirStamp = cStamp
-							if IsReferenceFolder(childFD, filepath.Base(childPath)) {
-								results[i].isRef = true
-								continue
-							}
-							s.cache.mu.Lock()
-							cPrev := s.cache.dirs[childPath]
-							s.cache.mu.Unlock()
-							if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && sameDirStamp(cPrev.Stamp, cStamp) &&
-								s.validateSingleDir(ctx, childFD, cPrev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
-								results[i].entry = cPrev
-								results[i].reused = true
-							} else {
-								localEntries := 0
-								localFiles := 0
-								cEntry, cTrunc, cComp, _, serr := s.scanSingleDir(
-									ctx, childFD, childPath, item.root, cStamp, normMG, childOpts,
-									&localEntries, &localFiles, isOnlineOnly,
-								)
-								if serr != nil {
-									results[i].err = serr
-									continue
-								}
-								results[i].entry = cEntry
-								results[i].dirTruncated = cTrunc
-								results[i].completed = cComp
-							}
-							cWS := results[i].entry.Workspace
-							if cWS == nil {
-								cWS = ws
-							}
-							results[i].ws = cWS
-							if cWS != nil && cWS.Valid {
-								for fi := range results[i].entry.Files {
-									if ctx.Err() != nil {
-										results[i].err = ctx.Err()
-										break
-									}
-									f := &results[i].entry.Files[fi]
-									if f.OnlineOnly || f.Fingerprint != "" {
-										continue
-									}
-									key := cWS.WorkspaceKey(f.Path)
-									if !cWS.HasFileEntries(key) {
-										continue
-									}
-									if fp, ok := s.cache.getFingerprint(f.Path, f.Stamp); ok {
-										f.Fingerprint = fp
-										continue
-									}
-									if fp, ferr := ComputeFingerprint(childFD, f.Name); ferr == nil && fp != "" {
-										f.Fingerprint = fp
-										s.cache.putFingerprint(f.Path, f.Stamp, fp)
-									}
-								}
-							}
+							processSibling(i)
 						}
 						return nil
 					})
@@ -1971,12 +2014,34 @@ func (s *Service) scanAndBuild(
 					walkErr = res.err
 					return
 				}
-				if res.childPath == "" || res.childFD == nil {
+				if res.childPath == "" {
 					continue
 				}
 				if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
 					truncated = true
 					break
+				}
+				if res.budgetExhausted {
+					// Earlier siblings may have stayed below cap; scan serially for exact remaining budget.
+					childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
+					if oerr != nil {
+						if isResourceExhaustionErr(oerr) {
+							walkErr = oerr
+							return
+						}
+						continue
+					}
+					walkDir(childFD, walkItem{
+						path:      res.childPath,
+						depth:     item.depth + 1,
+						root:      item.root,
+						inherited: ws,
+					})
+					_ = childFD.Close()
+					if walkErr != nil {
+						return
+					}
+					continue
 				}
 				if res.isRef {
 					seenDirs[PathID(res.childPath)] = struct{}{}
@@ -1990,13 +2055,9 @@ func (s *Service) scanAndBuild(
 						}
 					}
 					s.cache.mu.Unlock()
-					_ = res.childFD.Close()
-					res.childFD = nil
 					continue
 				}
 				if res.entry == nil {
-					_ = res.childFD.Close()
-					res.childFD = nil
 					continue
 				}
 
@@ -2022,42 +2083,60 @@ func (s *Service) scanAndBuild(
 						workspace: res.ws,
 						root:      item.root,
 					})
-					for _, grandSub := range res.entry.Subdirs {
-						if ctx.Err() != nil {
-							walkErr = ctx.Err()
-							return
-						}
-						if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
-							truncated = true
-							break
-						}
-						if item.depth+1 >= opts.MaxDepth {
-							truncated = true
+					if len(res.entry.Subdirs) > 0 {
+						childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
+						if oerr != nil {
+							if isResourceExhaustionErr(oerr) {
+								walkErr = oerr
+								return
+							}
 							continue
 						}
-						grandFD, gerr := confined.OpenChildDirNoFollow(res.childFD, grandSub)
-						if gerr != nil {
-							continue
+						for _, grandSub := range res.entry.Subdirs {
+							if ctx.Err() != nil {
+								_ = childFD.Close()
+								walkErr = ctx.Err()
+								return
+							}
+							if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
+								truncated = true
+								break
+							}
+							if item.depth+1 >= opts.MaxDepth {
+								truncated = true
+								continue
+							}
+							grandFD, gerr := confined.OpenChildDirNoFollow(childFD, grandSub)
+							if gerr != nil {
+								if isResourceExhaustionErr(gerr) {
+									_ = childFD.Close()
+									walkErr = gerr
+									return
+								}
+								continue
+							}
+							walkDir(grandFD, walkItem{
+								path:      filepath.Join(res.childPath, grandSub),
+								depth:     item.depth + 2,
+								root:      item.root,
+								inherited: res.ws,
+							})
+							_ = grandFD.Close()
+							if walkErr != nil {
+								_ = childFD.Close()
+								return
+							}
 						}
-						walkDir(grandFD, walkItem{
-							path:      filepath.Join(res.childPath, grandSub),
-							depth:     item.depth + 2,
-							root:      item.root,
-							inherited: res.ws,
-						})
-						_ = grandFD.Close()
-						if walkErr != nil {
-							return
-						}
+						_ = childFD.Close()
 					}
-					_ = res.childFD.Close()
-					res.childFD = nil
 				} else {
-					// Remaining budget is tight for this sibling; close and re-open cleanly for exact serial truncation.
-					_ = res.childFD.Close()
-					res.childFD = nil
+					// Remaining budget is tight for this sibling; scan serially for exact truncation boundary.
 					childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
 					if oerr != nil {
+						if isResourceExhaustionErr(oerr) {
+							walkErr = oerr
+							return
+						}
 						continue
 					}
 					walkDir(childFD, walkItem{
@@ -2225,7 +2304,7 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	regLoadedRev := reg.Revision
 
 	// Walk fresh without relying on potentially stale directory snapshots.
-	s.cache.invalidate()
+	s.invalidateCacheDurable()
 	_, startGen = s.snapshotConfigWithGen()
 
 	scannedDirs, truncated, walkProvIncomplete, err := s.walkAllowedRoots(ctx, opts, startGen, scanRoots, normRefRoots, normMG, isOnlineOnly)

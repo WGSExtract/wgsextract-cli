@@ -182,19 +182,22 @@ hidden = true
 		t.Fatalf("expected fresh Stage-2 snapshot to include Bob, got %+v", freshLib.People)
 	}
 
-	// 6. Query validation still rejects malformed stale_ok or unknown params.
+	// 6. Query validation rejects malformed RawQuery escapes, bad stale_ok, and unknown params.
 	for _, bad := range []string{
 		"/v1/library?stale_ok=2",
 		"/v1/library?stale_ok=1&foo=bar",
+		"/v1/library?stale_ok=1&%ZZ",
 		"/api/next/library?include_unlisted=1",
 		"/api/next/library?stale_ok=true",
+		"/api/next/library?%ZZ",
 	} {
 		if r, _ := doJSONString(t, client, http.MethodGet, ts.URL+bad, nil, desktopHeaders); r.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d", bad, r.StatusCode)
 		}
 	}
 
-	// 7. Enable remote access and verify remote GET /api/next/library?stale_ok=1 enforces RedactForRemote()!
+	// 7. Enable remote access and verify remote GET /api/next/library?stale_ok=1 NEVER serves a stale
+	// snapshot (always fresh + RedactForRemote()) so newly hidden people/files are NEVER disclosed!
 	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
 		map[string]any{"action": "enable", "password": "remote-secret-123"},
 		map[string]string{auth.APITokenHeader: testDesktopToken, "Origin": ts.URL},
@@ -217,14 +220,41 @@ hidden = true
 		}
 	}
 
+	// Hide Bob via library.json visibility + removed person AFTER Bob was already cached in svc2,
+	// then query remote ?stale_ok=1 and assert Bob and bob.bam are excluded!
+	bobBAMPath := filepath.Join(bobDir, "bob.bam")
+	if resolvedBob, rerr := filepath.EvalSymlinks(bobBAMPath); rerr == nil {
+		bobBAMPath = resolvedBob
+	}
+	var bobPersonID string
+	for _, p := range freshLib.People {
+		if p.Name == "Bob" {
+			bobPersonID = p.ID
+		}
+	}
+	if bobPersonID == "" {
+		t.Fatalf("expected Bob person ID in freshLib: %+v", freshLib.People)
+	}
+	hiddenReg := fmt.Sprintf(
+		`{"revision":"rev-hide-bob","people":{%q:{"removed":true}},"visibility":{%q:{"location":%q,"hidden":true}}}`,
+		bobPersonID,
+		library.PathID(bobBAMPath),
+		bobBAMPath,
+	)
+	if err := os.WriteFile(regPath, []byte(hiddenReg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	regFuture := time.Now().Add(5 * time.Second)
+	_ = os.Chtimes(regPath, regFuture, regFuture)
+
 	remoteStaleResp, rawRemoteStale := doJSONString(t, client, http.MethodGet, remoteBase+"/api/next/library?stale_ok=1", nil, map[string]string{
 		"Cookie": sessionCookie,
 	})
 	if remoteStaleResp.StatusCode != http.StatusOK {
 		t.Fatalf("remote stale GET /api/next/library = %d %s", remoteStaleResp.StatusCode, rawRemoteStale)
 	}
-	if remoteStaleResp.Header.Get("X-WGSE-Library-Stale") != "1" {
-		t.Fatalf("expected X-WGSE-Library-Stale: 1 on remote stale GET, got %q", remoteStaleResp.Header.Get("X-WGSE-Library-Stale"))
+	if got := remoteStaleResp.Header.Get("X-WGSE-Library-Stale"); got != "" {
+		t.Fatalf("remote /api/next/library?stale_ok=1 must NEVER serve stale (got X-WGSE-Library-Stale=%q)", got)
 	}
 	for _, forbidden := range []string{
 		libRoot,
@@ -233,12 +263,14 @@ hidden = true
 		"secret_unlisted.vcf.gz",
 		"UnreadablePerson",
 		"hidden.bam",
+		"bob.bam",
+		`"Bob"`,
 		`"location"`,
 		`"folder"`,
 		`"selection"`,
 	} {
 		if strings.Contains(rawRemoteStale, forbidden) {
-			t.Fatalf("remote stale /api/next/library?stale_ok=1 leaked %q:\n%s", forbidden, rawRemoteStale)
+			t.Fatalf("remote /api/next/library?stale_ok=1 leaked %q:\n%s", forbidden, rawRemoteStale)
 		}
 	}
 

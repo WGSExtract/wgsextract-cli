@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -983,7 +984,14 @@ func parseV1LibraryQuery(r *http.Request) (bool, bool, *auth.HTTPError) {
 	if r.URL.RawQuery == "" {
 		return false, false, nil
 	}
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return false, false, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "Expected optional include_unlisted=1 and/or stale_ok=1.",
+			Code:    "usage",
+		}
+	}
 	var includeUnlisted, staleOK bool
 	for key, vals := range q {
 		switch key {
@@ -1020,7 +1028,14 @@ func parseNextLibraryQuery(r *http.Request) (bool, *auth.HTTPError) {
 	if r.URL.RawQuery == "" {
 		return false, nil
 	}
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return false, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "Expected stale_ok=1 or no query.",
+			Code:    "usage",
+		}
+	}
 	vals, ok := q["stale_ok"]
 	if !ok || len(q) != 1 || len(vals) != 1 || vals[0] != "1" {
 		return false, &auth.HTTPError{
