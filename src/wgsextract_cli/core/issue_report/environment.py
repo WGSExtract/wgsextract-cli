@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -276,12 +276,19 @@ def _disks() -> list[dict[str, object]]:
 _FOLDER_SETTING_KEYS: tuple[str, ...] = (
     "output_directory",
     "temp_directory",
-    "working_copy_dir",
     "mygenomes_library",
     "reference_genome_library",
     "reference_library",
     "log_dir",
     "state_directory",
+    "jar_directory",
+    "vep_cache_directory",
+    "pharmcat_directory",
+    "dorado_models_directory",
+    "acmg_sa_dir",
+)
+_OPAQUE_FOLDER_SETTING_KEYS: frozenset[str] = frozenset(
+    (*_FOLDER_SETTING_KEYS, "working_copy_dir")
 )
 
 
@@ -305,8 +312,8 @@ def _folder_free_space(target: Path) -> str:
         return "free space unavailable"
 
 
-def _configured_folder_lines(redactor: Redactor) -> list[str]:
-    """List every configured folder category, redacted, with per-folder free disk space."""
+def _configured_folder_lines() -> list[str]:
+    """List every configured folder category with opaque placeholders and per-mount free space."""
     from wgsextract_cli.core.config import settings
 
     raw_entries: list[tuple[str, Path]] = [("current folder", Path.cwd())]
@@ -314,6 +321,17 @@ def _configured_folder_lines(redactor: Redactor) -> list[str]:
         val = settings.get(key)
         if isinstance(val, str) and val.strip():
             raw_entries.append((key, Path(val.strip()).expanduser()))
+
+    storage_tbl = settings.get("storage")
+    working_copy_dir: object = None
+    if isinstance(storage_tbl, Mapping):
+        working_copy_dir = storage_tbl.get("working_copy_dir")
+    if not (isinstance(working_copy_dir, str) and working_copy_dir.strip()):
+        working_copy_dir = settings.get("working_copy_dir")
+    if isinstance(working_copy_dir, str) and working_copy_dir.strip():
+        raw_entries.append(
+            ("storage.working_copy_dir", Path(working_copy_dir.strip()).expanduser())
+        )
 
     allowed = settings.get("server_allowed_paths")
     allowed_items: Sequence[object]
@@ -342,7 +360,9 @@ def _configured_folder_lines(redactor: Redactor) -> list[str]:
     lines: list[str] = []
     for index, norm in enumerate(ordered_keys, start=1):
         categories, target = by_key[norm]
-        redacted_path = redactor.path(str(target))
+        # Fixed opaque placeholder: never route configured folder paths through
+        # the traceback path redactor (which retains suffixes after package roots).
+        redacted_path = f"<path>/folder-{index}"
         free_text = _folder_free_space(target)
         lines.append(
             f"  - Folder {index} ({', '.join(categories)}): {redacted_path} — {free_text}"
@@ -365,8 +385,7 @@ def environment_lines() -> list[str]:
         f"- CPU: {_cpu_model()}, {cores}",
         f"- RAM: {_gib(memory.total)} total, {_gib(memory.available)} available",
     ]
-    redactor = Redactor.for_this_computer()
-    folder_lines = _configured_folder_lines(redactor)
+    folder_lines = _configured_folder_lines()
     if folder_lines:
         lines.append("- Folders:")
         lines.extend(folder_lines)
@@ -399,6 +418,15 @@ def settings_lines(redactor: Redactor) -> list[str]:
             continue
         if _SECRET_NAME.search(key) or known is None:
             shown = "<set>"
+        elif key in _OPAQUE_FOLDER_SETTING_KEYS:
+            shown = "<path>"
+        elif key == "server_allowed_paths":
+            if isinstance(value, str):
+                shown = "<path>"
+            elif isinstance(value, (list, tuple)):
+                shown = json.dumps(["<path>" for _ in value])
+            else:
+                shown = "<path>"
         elif isinstance(value, str):
             shown = redactor.text(value)
         else:

@@ -1491,6 +1491,29 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         await recovery.getByRole("link", { name: "Open Network settings" }).getAttribute("href"),
         "/next/settings/network"
       );
+
+      // 403 desktop_only preserves the real server reason instead of blaming Network settings.
+      openResponse = {
+        status: 403,
+        json: { error: "This action is only available on this computer.", code: "desktop_only" },
+      };
+      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await recovery.getByText("This action is only available on this computer.").waitFor(); // locator-guard: dynamic — server error message
+      assert.equal(await recovery.getByRole("link", { name: "Open Network settings" }).count(), 0);
+      await recovery.getByRole("link", { name: "Open new issue on GitHub" }).waitFor();
+
+      // Demo mode (!installed) omits Report issue from the sidebar.
+      const demoPage = await openPage(t, { viewport: { width: 1280, height: 800 }, locale: "en-US" });
+      await demoPage.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+      await demoPage.getByRole("heading", { name: "Settings" }).waitFor();
+      assert.equal(
+        await demoPage
+          .getByRole("navigation", { name: "WGS Extract" })
+          .getByRole("link", { name: "Report issue" })
+          .count(),
+        0
+      );
     }
   );
 });

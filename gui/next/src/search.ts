@@ -17,7 +17,7 @@ export interface SearchEntry {
   person?: Pick<Person, "id" | "name" | "avatar">;
 }
 
-export function searchDestinations(people: readonly Person[], canAdd: boolean): SearchEntry[] {
+export function searchDestinations(people: readonly Person[], canAdd: boolean, canReportIssue = false): SearchEntry[] {
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
     [text.library, "/next/", "my genomes"],
     [text.jobs, "/next/jobs"],
@@ -27,7 +27,9 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
     [text.references, "/next/references/data", "reference data"],
     [text.programTools, "/next/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
-    [text.reportIssue, "/next/settings#report-issue", "bug problem report issue"],
+    ...(canReportIssue
+      ? ([[text.reportIssue, "/next/settings#report-issue", "bug problem report issue"]] as const)
+      : []),
     [text.settings, "/next/settings"],
     ...(canAdd ? [[text.add, "/next/add"] as const] : []),
   ];
@@ -57,9 +59,10 @@ export function searchEntries(
   query: string,
   people: readonly Person[],
   unassigned: readonly GenomeFile[],
-  canAdd: boolean
+  canAdd: boolean,
+  canReportIssue = false
 ): SearchEntry[] {
-  const destinations = searchDestinations(people, canAdd);
+  const destinations = searchDestinations(people, canAdd, canReportIssue);
   const term = query.trim().toLocaleLowerCase();
   if (!term) return destinations.slice(0, 30);
   const files = [

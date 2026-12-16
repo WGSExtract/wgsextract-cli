@@ -7,6 +7,7 @@
   import { parityText } from "./parity-text.ts";
   import {
     classifyProblemReportOpenError,
+    openProblemReportDraftInBrowserTab,
     PROBLEM_REPORT_NEW_ISSUE_URL,
     shouldOpenDraftInBrowserTab,
     validatedProblemReportDraftUrl,
@@ -36,6 +37,7 @@
   let consent = $state(false);
   let opening = $state(false);
   let opened = $state(false);
+  let openedDraftUrl = $state<string>();
   let openFailure = $state<ProblemReportOpenFailure>();
   let detailsEl: HTMLDetailsElement | undefined = $state();
   let summaryEl: HTMLElement | undefined = $state();
@@ -70,6 +72,7 @@
   function clear() {
     draft = undefined;
     consent = opened = previewError = false;
+    openedDraftUrl = undefined;
     openFailure = undefined;
     copy = undefined;
   }
@@ -136,9 +139,8 @@
     if (!draft || !consent || opening) return;
     opening = true;
     openFailure = undefined;
+    openedDraftUrl = undefined;
     const openInBrowserTab = shouldOpenDraftInBrowserTab({ localDesktop: localDesktop(), remote: remote() });
-    const tab = openInBrowserTab ? window.open("about:blank", "_blank") : null;
-    if (tab) tab.opener = null;
     try {
       const result = await desktop<{ ok?: boolean; url?: string }>(
         "next/problem-report/open",
@@ -153,25 +155,16 @@
       if (openInBrowserTab) {
         const targetUrl = validatedProblemReportDraftUrl(result?.url);
         if (!targetUrl) {
-          tab?.close();
           consent = false;
           openFailure = { kind: "unknown", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
           return;
         }
-        if (tab) {
-          tab.location.replace(targetUrl);
-          consent = false;
-          opened = true;
-        } else {
-          consent = false;
-          openFailure = { kind: "popup", fallbackUrl: targetUrl };
-        }
-      } else {
-        consent = false;
-        opened = true;
+        openProblemReportDraftInBrowserTab(targetUrl);
+        openedDraftUrl = targetUrl;
       }
+      consent = false;
+      opened = true;
     } catch (err) {
-      tab?.close();
       consent = false;
       openFailure = classifyProblemReportOpenError(err);
     } finally {
@@ -267,7 +260,16 @@
             </div>
           </div>
         {/if}
-        {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
+        {#if opened}
+          <p role="status">
+            {labels.reportOpened}
+            {#if openedDraftUrl}
+              <a class="v2-link" href={openedDraftUrl} target="_blank" rel="noopener noreferrer">
+                {t.reportOpenDraftLink}
+              </a>
+            {/if}
+          </p>
+        {/if}
         {#if openFailure}
           <div class="report-open-recovery" role="alert">
             <p>
@@ -275,8 +277,6 @@
                 {t.reportOpenNetworkBlocked}
               {:else if openFailure.kind === "expired"}
                 {t.reportOpenExpired}
-              {:else if openFailure.kind === "popup"}
-                {t.reportOpenPopupBlocked}
               {:else if openFailure.kind === "host"}
                 {t.reportOpenHostFailed}
               {:else}
@@ -295,7 +295,7 @@
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  {openFailure.kind === "popup" ? t.reportOpenDraftLink : t.reportOpenNewIssueLink}
+                  {t.reportOpenNewIssueLink}
                 </a>
               {/if}
             </div>

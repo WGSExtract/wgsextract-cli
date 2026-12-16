@@ -4614,7 +4614,6 @@
 "next.settings.reportOpenNetworkBlocked" = "Network settings currently block opening GitHub. Change Network settings to allow external links, or copy the report text below."
 "next.settings.reportOpenNetworkLink" = "Open Network settings"
 "next.settings.reportOpenNewIssueLink" = "Open new issue on GitHub"
-"next.settings.reportOpenPopupBlocked" = "Your browser blocked opening a new tab. Open the prefilled draft directly using the link below, or copy the report text."
 "next.settings.reportPreview" = "Redacted report preview"
 "next.settings.restartRoots" = "Folder changes are saved. Once running jobs finish, choose Apply now or restart WGS Extract."
 "next.settings.restartSettings" = "Restart WGS Extract before using these settings for new jobs."

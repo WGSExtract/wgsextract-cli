@@ -19,10 +19,13 @@
   including alongside Tailscale tunnels) are detected as Full instead of
   falling back to Low data, while cellular and USB-tether uplinks remain Low
   data.
-- Fixed **Open draft on GitHub** when using the desktop UI from a non-local
-  browser (over Tailscale or LAN) to open the validated draft URL directly in a
-  new browser tab instead of failing on host-side `xdg-open`, with popup-block
-  and error recovery.
+- Fixed **Open draft on GitHub** in separately authenticated desktop-bridge
+  browser sessions (such as viewing a local desktop daemon over Tailscale or a
+  reverse proxy where the browser origin is non-loopback while remaining a
+  desktop session) to open the allowlist-validated draft URL in a new
+  `noopener,noreferrer` browser tab instead of failing on host-side `xdg-open`,
+  while keeping the daemon's `desktop_only` guard intact for ordinary remote
+  sign-in sessions.
 
 ## Removed
 

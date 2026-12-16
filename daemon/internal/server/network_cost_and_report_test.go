@@ -120,6 +120,12 @@ func TestProblemReportOpenReturnURLAndFailureCode(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	fastCrypto := fastTestPasswordCrypto()
+	pwHash, err := fastCrypto.HashPassword("remote-test-pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	var openerCalls int
 	var openerErr error
 	srv, err := New(Config{
@@ -127,6 +133,8 @@ func TestProblemReportOpenReturnURLAndFailureCode(t *testing.T) {
 		BundleRoot:          bundleDir,
 		WorkspaceDir:        tmp,
 		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+		RemotePasswordHash:  pwHash,
+		PasswordCrypto:      &fastCrypto,
 		DetectNetworkCost:   func() string { return "unconstrained" },
 		OpenerLauncher: func(_ context.Context, _ opener.Command, _ opener.Options) error {
 			openerCalls++
@@ -194,7 +202,30 @@ func TestProblemReportOpenReturnURLAndFailureCode(t *testing.T) {
 		t.Fatalf("expected 403 when network mode=off, got %d", r.StatusCode)
 	}
 
-	// 4. Host opener failure returns 500 with code=open_failed.
+	// 4. Unauthenticated requests get 401, and authenticated remote sign-in sessions remain
+	//    strictly rejected with 403 desktop_only even with returnUrl=true.
+	r, unauthResp := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/problem-report/open",
+		map[string]any{"id": preview2["id"], "confirmed": true, "returnUrl": true}, nil)
+	if r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without desktop token, got status=%d body=%v", r.StatusCode, unauthResp)
+	}
+	remoteTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		srv.Handler().ServeHTTP(w, auth.WithRemoteListener(req))
+	}))
+	defer remoteTS.Close()
+	loginResp, _ := doJSON(t, remoteTS.Client(), http.MethodPost, remoteTS.URL+"/api/remote-access/login",
+		map[string]any{"password": "remote-test-pw"}, nil)
+	if loginResp.StatusCode != http.StatusOK || len(loginResp.Cookies()) == 0 {
+		t.Fatalf("remote login failed: status=%d", loginResp.StatusCode)
+	}
+	remoteHdr := map[string]string{"Cookie": loginResp.Cookies()[0].Name + "=" + loginResp.Cookies()[0].Value}
+	r, remoteResp := doJSON(t, remoteTS.Client(), http.MethodPost, remoteTS.URL+"/api/next/problem-report/open",
+		map[string]any{"id": preview2["id"], "confirmed": true, "returnUrl": true}, remoteHdr)
+	if r.StatusCode != http.StatusForbidden || remoteResp["code"] != "remote_forbidden" {
+		t.Fatalf("expected 403 remote_forbidden on remote session with returnUrl=true, got status=%d body=%v", r.StatusCode, remoteResp)
+	}
+
+	// 5. Host opener failure returns 500 with code=open_failed.
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/network-settings", map[string]any{"mode": "full"}, hdr)
 	openerErr = errors.New("xdg-open: no display")
 	r, failResp := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/problem-report/open",

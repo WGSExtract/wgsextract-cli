@@ -597,9 +597,6 @@ export const settingsText = {
   get reportOpenExpired() {
     return message("next.settings.reportOpenExpired");
   },
-  get reportOpenPopupBlocked() {
-    return message("next.settings.reportOpenPopupBlocked");
-  },
   get reportOpenHostFailed() {
     return message("next.settings.reportOpenHostFailed");
   },

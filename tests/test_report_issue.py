@@ -751,19 +751,19 @@ def test_environment_lines_lists_numbered_redacted_folders_with_distinct_free_sp
     text = "\n".join(lines)
 
     assert "- Folders:" in lines
-    assert "Folder 1 (current folder): <path>/<name> — 80.0 GiB free" in text
-    assert "Folder 2 (output_directory): <path>/<name> — 250.0 GiB free" in text
-    assert "Folder 3 (temp_directory): <path>/<name> — 250.0 GiB free" in text
+    assert "Folder 1 (current folder): <path>/folder-1 — 80.0 GiB free" in text
+    assert "Folder 2 (output_directory): <path>/folder-2 — 250.0 GiB free" in text
+    assert "Folder 3 (temp_directory): <path>/folder-3 — 250.0 GiB free" in text
     assert (
-        "Folder 4 (mygenomes_library, server_allowed_paths): <path>/<name> — 4096.0 GiB free"
+        "Folder 4 (mygenomes_library, server_allowed_paths): <path>/folder-4 — 4096.0 GiB free"
         in text
     )
     assert (
-        "Folder 5 (reference_genome_library, reference_library): <path>/<name> — 4096.0 GiB free"
+        "Folder 5 (reference_genome_library, reference_library): <path>/folder-5 — 4096.0 GiB free"
         in text
     )
-    assert "Folder 6 (log_dir): <path>/<name> — 80.0 GiB free" in text
-    assert "Folder 7 (server_allowed_paths): <path>/<name> — 4096.0 GiB free" in text
+    assert "Folder 6 (log_dir): <path>/folder-6 — 80.0 GiB free" in text
+    assert "Folder 7 (server_allowed_paths): <path>/folder-7 — 4096.0 GiB free" in text
 
     # Strict redaction: no raw private folder names or paths may leak.
     for leaked in (
@@ -778,3 +778,87 @@ def test_environment_lines_lists_numbered_redacted_folders_with_distinct_free_sp
         str(tmp_path),
     ):
         assert leaked not in text, f"raw path detail leaked: {leaked}"
+
+
+def test_configured_folders_from_real_config_never_leak_package_root_suffixes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import shutil
+    from collections import namedtuple
+
+    from wgsextract_cli.core import config
+    from wgsextract_cli.core.issue_report import environment as env_mod
+
+    Usage = namedtuple("Usage", ["total", "used", "free"])
+
+    cwd_dir = tmp_path / "wgsextract_cli" / "Family-Smith"
+    work_dir = tmp_path / "nvme_cache" / "site-packages" / "Family-Jones"
+    jar_dir = tmp_path / "tools_disk" / "jars_private"
+    vep_dir = tmp_path / "nas_vep" / "vep_private"
+    out_dir = tmp_path / "wgsextract_cli" / "Family-Smith" / "Out"
+    for d in (cwd_dir, work_dir, jar_dir, vep_dir, out_dir):
+        d.mkdir(parents=True)
+
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        "\n".join(
+            [
+                f"output_directory = {json.dumps(str(out_dir))}",
+                f"jar_directory = {json.dumps(str(jar_dir))}",
+                f"vep_cache_directory = {json.dumps(str(vep_dir))}",
+                "[storage]",
+                f"working_copy_dir = {json.dumps(str(work_dir))}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_disk_usage(path: Path) -> object:
+        s = str(path)
+        if "nvme_cache" in s:
+            return Usage(total=2 * 1024**4, used=1024**4, free=900 * 1024**3)
+        if "tools_disk" in s:
+            return Usage(total=500 * 1024**3, used=200 * 1024**3, free=300 * 1024**3)
+        if "nas_vep" in s:
+            return Usage(total=20 * 1024**4, used=5 * 1024**4, free=15000 * 1024**3)
+        return Usage(total=1024**4, used=900 * 1024**3, free=120 * 1024**3)
+
+    monkeypatch.chdir(cwd_dir)
+    monkeypatch.setattr(shutil, "disk_usage", _fake_disk_usage)
+    monkeypatch.setattr(issue_report, "environment_lines", env_mod.environment_lines)
+
+    with config.scoped_config(cfg_path):
+        report = issue_report.build_report(run=None, probe_tools=lambda used: {})
+
+    combined = report.diagnostics + "\n" + report.link_diagnostics + "\n" + report.url
+    assert (
+        "Folder 1 (current folder): <path>/folder-1 — 120.0 GiB free"
+        in report.diagnostics
+    )
+    assert (
+        "Folder 2 (output_directory): <path>/folder-2 — 120.0 GiB free"
+        in report.diagnostics
+    )
+    assert (
+        "Folder 3 (jar_directory): <path>/folder-3 — 300.0 GiB free"
+        in report.diagnostics
+    )
+    assert (
+        "Folder 4 (vep_cache_directory): <path>/folder-4 — 15000.0 GiB free"
+        in report.diagnostics
+    )
+    assert (
+        "Folder 5 (storage.working_copy_dir): <path>/folder-5 — 900.0 GiB free"
+        in report.diagnostics
+    )
+    for secret in (
+        "Family-Smith",
+        "Family-Jones",
+        "jars_private",
+        "vep_private",
+        "nvme_cache",
+        "tools_disk",
+        "nas_vep",
+    ):
+        assert secret not in combined, f"private directory suffix leaked: {secret}"

@@ -20,43 +20,75 @@ type LinuxEnv struct {
 }
 
 // DetectLinux determines network cost on Linux:
-//  1. NetworkManager metered state via nmcli when NM is running and reports an
-//     explicit YES / GUESS_YES ("constrained") or NO / GUESS_NO ("unconstrained").
-//  2. Fallback to active default-route physical uplinks via /proc/net/route
-//     (and /proc/net/ipv6_route) + /sys/class/net/<iface>/.
+//  1. Identifies the lowest-metric active physical default-route uplink(s)
+//     independently for IPv4 (/proc/net/route) and IPv6 (/proc/net/ipv6_route),
+//     requiring physical sysfs backing (/sys/class/net/<iface>/device) and
+//     excluding bridges, loopback, and virtual/tunnel interfaces.
+//  2. Matches NetworkManager metered state (via nmcli) strictly against those
+//     active physical uplink interface(s) when NM reports an explicit verdict
+//     (YES/GUESS_YES -> "constrained", NO/GUESS_NO -> "unconstrained").
+//  3. Falls back to sysfs interface classification for any active physical
+//     uplink without a decisive NM metered state, then conservatively combines
+//     IPv4 and IPv6 verdicts (if either active family is "constrained", returns
+//     "constrained").
 func DetectLinux(ctx context.Context, env LinuxEnv) string {
-	if env.RunCommand != nil {
-		if cost, ok := detectViaNMCLI(ctx, env.RunCommand); ok {
-			return cost
-		}
+	if env.ReadFile == nil {
+		return Unknown
 	}
-	return detectViaProcAndSysfs(env)
+	var v4Routes, v6Routes []routeEntry
+	if v4, err := env.ReadFile("/proc/net/route"); err == nil {
+		v4Routes = ParseProcNetRoute(v4)
+	}
+	if v6, err := env.ReadFile("/proc/net/ipv6_route"); err == nil {
+		v6Routes = ParseProcNetIPv6Route(v6)
+	}
+
+	v4Uplinks := selectFamilyActivePhysicalUplinks(v4Routes, env)
+	v6Uplinks := selectFamilyActivePhysicalUplinks(v6Routes, env)
+	if len(v4Uplinks) == 0 && len(v6Uplinks) == 0 {
+		return Unknown
+	}
+
+	var nmByDevice map[string]string
+	if env.RunCommand != nil {
+		nmByDevice = probeNMCLIMeteredByDevice(ctx, env.RunCommand)
+	}
+
+	v4Cost := evaluateFamilyUplinks(v4Uplinks, nmByDevice, env)
+	v6Cost := evaluateFamilyUplinks(v6Uplinks, nmByDevice, env)
+
+	// Conservatively combine IPv4 and IPv6 verdicts: if either active address
+	// family routes over a constrained uplink, treat the connection as constrained.
+	if v4Cost == Constrained || v6Cost == Constrained {
+		return Constrained
+	}
+	if v4Cost == Unconstrained || v6Cost == Unconstrained {
+		return Unconstrained
+	}
+	return Unknown
 }
 
-func detectViaNMCLI(ctx context.Context, run func(context.Context, string, ...string) (string, error)) (string, bool) {
+func probeNMCLIMeteredByDevice(ctx context.Context, run func(context.Context, string, ...string) (string, error)) map[string]string {
 	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	out, err := run(probeCtx, "nmcli", "--terse", "--fields", "GENERAL.TYPE,GENERAL.STATE,GENERAL.METERED", "device", "show")
+	out, err := run(probeCtx, "nmcli", "--terse", "--fields", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.METERED", "device", "show")
 	if err != nil {
-		return Unknown, false
+		return nil
 	}
-	return ParseNMCLIOutput(out)
+	return ParseNMCLIDeviceCosts(out)
 }
 
-// ParseNMCLIOutput parses `nmcli --terse --fields GENERAL.TYPE,GENERAL.STATE,GENERAL.METERED device show`.
-// Returns (cost, true) only when NetworkManager reports a decisive metered state
-// for active connected non-loopback devices; otherwise returns (Unknown, false)
-// so callers can fall back to procfs/sysfs inspection.
-func ParseNMCLIOutput(output string) (string, bool) {
+// ParseNMCLIDeviceCosts parses `nmcli --terse --fields GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.METERED device show`
+// into a map of connected device interface name -> decisive cost ("constrained" or "unconstrained").
+// Devices that are disconnected, loopback, virtual, or report unknown metering are omitted.
+func ParseNMCLIDeviceCosts(output string) map[string]string {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
-		return Unknown, false
+		return nil
 	}
-	// Devices are separated by blank lines.
 	normalized := strings.ReplaceAll(trimmed, "\r\n", "\n")
 	blocks := splitBlankLineBlocks(normalized)
-	knownUnconstrained := false
-	hasUnknown := false
+	costs := make(map[string]string, len(blocks))
 	for _, block := range blocks {
 		fields := map[string]string{}
 		for _, line := range strings.Split(block, "\n") {
@@ -66,27 +98,20 @@ func ParseNMCLIOutput(output string) (string, bool) {
 			}
 			fields[strings.TrimSpace(line[:idx])] = strings.TrimSpace(line[idx+1:])
 		}
+		devName := fields["GENERAL.DEVICE"]
 		devType := strings.ToLower(fields["GENERAL.TYPE"])
 		state := fields["GENERAL.STATE"]
-		if devType == "loopback" || !isNMStateConnected(state) {
+		if devName == "" || devType == "loopback" || isVirtualNMType(devType) || !isNMStateConnected(state) {
 			continue
 		}
-		metered := strings.ToLower(fields["GENERAL.METERED"])
-		switch metered {
+		switch strings.ToLower(fields["GENERAL.METERED"]) {
 		case "yes", "yes (guessed)":
-			return Constrained, true
+			costs[devName] = Constrained
 		case "no", "no (guessed)":
-			knownUnconstrained = true
-		default:
-			if !isVirtualNMType(devType) {
-				hasUnknown = true
-			}
+			costs[devName] = Unconstrained
 		}
 	}
-	if knownUnconstrained && !hasUnknown {
-		return Unconstrained, true
-	}
-	return Unknown, false
+	return costs
 }
 
 func splitBlankLineBlocks(s string) []string {
@@ -121,7 +146,7 @@ func isNMStateConnected(state string) bool {
 
 func isVirtualNMType(devType string) bool {
 	switch devType {
-	case "tun", "tap", "wireguard", "bridge", "veth", "dummy", "vxlan", "macvlan":
+	case "tun", "tap", "wireguard", "bridge", "veth", "dummy", "vxlan", "macvlan", "vlan", "bond":
 		return true
 	default:
 		return false
@@ -230,108 +255,161 @@ func isIgnoredVirtualInterface(iface string) bool {
 	return false
 }
 
-func detectViaProcAndSysfs(env LinuxEnv) string {
-	if env.ReadFile == nil {
-		return Unknown
+func isTunnelDefaultInterface(iface string) bool {
+	if iface == "" || iface == "lo" {
+		return false
 	}
-	var allRoutes []routeEntry
-	if v4, err := env.ReadFile("/proc/net/route"); err == nil {
-		allRoutes = append(allRoutes, ParseProcNetRoute(v4)...)
+	lower := strings.ToLower(iface)
+	for _, prefix := range []string{"tailscale", "wg", "tun", "tap", "utun"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
 	}
-	if v6, err := env.ReadFile("/proc/net/ipv6_route"); err == nil {
-		allRoutes = append(allRoutes, ParseProcNetIPv6Route(v6)...)
-	}
-	if len(allRoutes) == 0 {
-		return Unknown
-	}
+	return false
+}
 
-	sort.SliceStable(allRoutes, func(i, j int) bool {
-		return allRoutes[i].metric < allRoutes[j].metric
-	})
-
-	// 1. Check physical default-route interfaces first.
+// selectFamilyActivePhysicalUplinks returns the active physical interface(s) tied
+// for the lowest metric within a single address family (IPv4 or IPv6).
+func selectFamilyActivePhysicalUplinks(routes []routeEntry, env LinuxEnv) []string {
+	if len(routes) == 0 {
+		return nil
+	}
 	var physicalDefaults []routeEntry
 	hasTunnelDefault := false
-	for _, rt := range allRoutes {
+	for _, rt := range routes {
 		if !rt.isDefault {
 			continue
 		}
-		if isIgnoredVirtualInterface(rt.iface) {
-			if rt.iface != "lo" {
-				hasTunnelDefault = true
-			}
-			continue
+		if isActivePhysicalInterface(rt.iface, env) {
+			physicalDefaults = append(physicalDefaults, rt)
+		} else if isTunnelDefaultInterface(rt.iface) {
+			hasTunnelDefault = true
 		}
-		physicalDefaults = append(physicalDefaults, rt)
+	}
+	if chosen := lowestMetricIfaces(physicalDefaults); len(chosen) > 0 {
+		return chosen
 	}
 
-	if cost := evaluateCandidates(physicalDefaults, env); cost != Unknown {
-		return cost
-	}
-
-	// 2. When a VPN/tunnel (e.g. Tailscale exit node or WireGuard full tunnel) owns
-	//    the default route, inspect active physical interfaces carrying non-default routes.
+	// When a VPN/tunnel (e.g. Tailscale exit node or WireGuard full tunnel) owns
+	// the default route, inspect active physical interfaces carrying non-default routes.
 	if hasTunnelDefault {
-		var physicalUnderlying []routeEntry
-		for _, rt := range allRoutes {
-			if rt.isDefault || isIgnoredVirtualInterface(rt.iface) {
+		var underlying []routeEntry
+		for _, rt := range routes {
+			if rt.isDefault {
 				continue
 			}
-			physicalUnderlying = append(physicalUnderlying, rt)
+			if isActivePhysicalInterface(rt.iface, env) {
+				underlying = append(underlying, rt)
+			}
 		}
-		if cost := evaluateCandidates(physicalUnderlying, env); cost != Unknown {
-			return cost
-		}
+		return lowestMetricIfaces(underlying)
 	}
 
-	return Unknown
+	return nil
 }
 
-func evaluateCandidates(candidates []routeEntry, env LinuxEnv) string {
-	if len(candidates) == 0 {
-		return Unknown
+func lowestMetricIfaces(entries []routeEntry) []string {
+	if len(entries) == 0 {
+		return nil
 	}
+	// entries is already sorted by metric ascending.
+	lowest := entries[0].metric
 	seen := map[string]bool{}
-	var (
-		haveLowest   bool
-		lowestMetric uint64
-		bestCost     = Unknown
-	)
-	for _, rt := range candidates {
+	var out []string
+	for _, rt := range entries {
+		if rt.metric > lowest {
+			break
+		}
 		if seen[rt.iface] {
 			continue
 		}
 		seen[rt.iface] = true
-		cost := classifyLinuxInterface(rt.iface, env)
-		if cost == Unknown {
-			continue
-		}
-		if !haveLowest {
-			haveLowest = true
-			lowestMetric = rt.metric
-			bestCost = cost
-			continue
-		}
-		// Only break ties among interfaces sharing the lowest active metric:
-		// prefer constrained (fail-safe) when tied at the same metric.
-		if rt.metric > lowestMetric {
-			break
-		}
-		if cost == Constrained {
-			bestCost = Constrained
-		}
+		out = append(out, rt.iface)
 	}
-	return bestCost
+	return out
 }
 
-func classifyLinuxInterface(iface string, env LinuxEnv) string {
+func evaluateFamilyUplinks(ifaces []string, nmByDevice map[string]string, env LinuxEnv) string {
+	if len(ifaces) == 0 {
+		return Unknown
+	}
+	hasUnconstrained := false
+	for _, iface := range ifaces {
+		var cost string
+		if nmByDevice != nil {
+			cost = nmByDevice[iface]
+		}
+		if cost == "" {
+			cost = classifyLinuxInterface(iface, env)
+		}
+		if cost == Constrained {
+			return Constrained
+		}
+		if cost == Unconstrained {
+			hasUnconstrained = true
+		}
+	}
+	if hasUnconstrained {
+		return Unconstrained
+	}
+	return Unknown
+}
+
+// isActivePhysicalInterface reports whether iface is an active, physical (non-bridge,
+// non-virtual) network interface backed by /sys/class/net/<iface>/device.
+func isActivePhysicalInterface(iface string, env LinuxEnv) bool {
+	if isIgnoredVirtualInterface(iface) {
+		return false
+	}
 	base := "/sys/class/net/" + iface
 	oper := readTrimmed(env.ReadFile, base+"/operstate")
 	carrier := readTrimmed(env.ReadFile, base+"/carrier")
 	if !isInterfaceActive(oper, carrier) {
+		return false
+	}
+	if isVirtualSysfsDevice(base, env) {
+		return false
+	}
+	return hasPhysicalDeviceBacking(base, env)
+}
+
+func isVirtualSysfsDevice(sysfsBase string, env LinuxEnv) bool {
+	// Reject software Linux bridges (e.g. br0, lan0) even when they don't start with "br-".
+	if env.Stat != nil {
+		if _, err := env.Stat(sysfsBase + "/bridge"); err == nil {
+			return true
+		}
+	}
+	uevent := readTrimmed(env.ReadFile, sysfsBase+"/uevent")
+	switch strings.ToLower(parseUeventValue(uevent, "DEVTYPE")) {
+	case "bridge", "vlan", "bond", "veth", "dummy", "wireguard", "tun", "tap":
+		return true
+	}
+	return false
+}
+
+func hasPhysicalDeviceBacking(sysfsBase string, env LinuxEnv) bool {
+	if env.Stat != nil {
+		if _, err := env.Stat(sysfsBase + "/device"); err == nil {
+			return true
+		}
+	}
+	if env.Readlink != nil {
+		if target, err := env.Readlink(sysfsBase + "/device"); err == nil && strings.TrimSpace(target) != "" {
+			return true
+		}
+		if target, err := env.Readlink(sysfsBase + "/device/driver"); err == nil && strings.TrimSpace(target) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyLinuxInterface(iface string, env LinuxEnv) string {
+	if !isActivePhysicalInterface(iface, env) {
 		return Unknown
 	}
-
+	base := "/sys/class/net/" + iface
 	uevent := readTrimmed(env.ReadFile, base+"/uevent")
 	devType := parseUeventValue(uevent, "DEVTYPE")
 	driver := readDriverName(env.Readlink, base+"/device/driver")
@@ -346,7 +424,7 @@ func classifyLinuxInterface(iface string, env LinuxEnv) string {
 		return Unconstrained
 	}
 
-	// Wired Ethernet: ARPHRD_ETHER (type == 1) and not wireless/cellular/tether.
+	// Wired Ethernet: ARPHRD_ETHER (type == 1) and physically backed, not wireless/cellular/tether.
 	ifType := readTrimmed(env.ReadFile, base+"/type")
 	if ifType == "1" {
 		return Unconstrained
@@ -369,7 +447,8 @@ func isCellularOrTether(iface, devType, driver string) bool {
 		return true
 	}
 	lowerIface := strings.ToLower(iface)
-	for _, prefix := range []string{"wwan", "wwp", "rmnet", "ccmni", "rndis", "ppp"} {
+	// Treat any usb* interface conservatively as constrained regardless of driver name.
+	for _, prefix := range []string{"wwan", "wwp", "rmnet", "ccmni", "rndis", "ppp", "usb"} {
 		if strings.HasPrefix(lowerIface, prefix) {
 			return true
 		}
@@ -377,9 +456,6 @@ func isCellularOrTether(iface, devType, driver string) bool {
 	lowerDriver := strings.ToLower(driver)
 	switch lowerDriver {
 	case "ipheth", "rndis_host", "cdc_ncm", "cdc_mbim", "qmi_wwan", "cdc_wdm", "sierra_net", "huawei_cdc_ncm", "option", "qcserial":
-		return true
-	}
-	if strings.HasPrefix(lowerIface, "usb") && (lowerDriver == "" || lowerDriver == "cdc_ether") {
 		return true
 	}
 	return false

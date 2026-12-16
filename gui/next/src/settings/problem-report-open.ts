@@ -6,7 +6,6 @@ export const PROBLEM_REPORT_NEW_ISSUE_URL = `${PROBLEM_REPORT_ISSUE_PAGE}?templa
 export type ProblemReportOpenFailure =
   | { kind: "network" }
   | { kind: "expired"; fallbackUrl: string }
-  | { kind: "popup"; fallbackUrl: string }
   | { kind: "host"; fallbackUrl: string }
   | { kind: "unknown"; detail?: string; fallbackUrl: string };
 
@@ -19,8 +18,7 @@ export function validatedProblemReportDraftUrl(raw: unknown): string | undefined
   try {
     const parsed = new URL(raw);
     if (
-      parsed.protocol === "https:" &&
-      parsed.hostname === "github.com" &&
+      parsed.origin === "https://github.com" &&
       parsed.pathname === "/WGSExtract/wgsextract-cli/issues/new" &&
       parsed.searchParams.get("template") === "bug_report.yml" &&
       !parsed.username &&
@@ -35,21 +33,39 @@ export function validatedProblemReportDraftUrl(raw: unknown): string | undefined
   return undefined;
 }
 
+export function openProblemReportDraftInBrowserTab(url: string): void {
+  // Genuine noopener,noreferrer navigation; per the HTML spec window.open returns
+  // null even on success when noopener is specified, so null is not an error.
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+const NETWORK_BLOCKED_CODES = new Set(["network_disallowed", "network_off", "network_forbidden"]);
+const EXPIRED_DRAFT_CODES = new Set(["expired", "draft_expired"]);
+
 export function classifyProblemReportOpenError(err: unknown): ProblemReportOpenFailure {
-  const status = err instanceof DesktopResponseError || err instanceof HttpStatusError ? err.status : undefined;
-  const code = err instanceof DesktopResponseError ? err.code : undefined;
-  if (status === 403 || code === "network_disallowed") {
-    return { kind: "network" };
+  if (err instanceof DesktopResponseError) {
+    if (err.code && NETWORK_BLOCKED_CODES.has(err.code)) {
+      return { kind: "network" };
+    }
+    if (err.code && EXPIRED_DRAFT_CODES.has(err.code)) {
+      return { kind: "expired", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
+    }
+    if (err.code === "open_failed") {
+      return { kind: "host", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
+    }
+    // Preserve specific server errors (e.g. desktop_only or custom 5xx messages)
+    // rather than misclassifying every 403 as network mode or every 500 as host opener.
+    return {
+      kind: "unknown",
+      detail: err.message,
+      fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL,
+    };
   }
-  if (status === 409 || code === "expired") {
+  if (err instanceof HttpStatusError && err.status === 409) {
     return { kind: "expired", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
-  }
-  if (code === "open_failed" || status === 500) {
-    return { kind: "host", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
   }
   return {
     kind: "unknown",
-    detail: err instanceof DesktopResponseError ? err.message : undefined,
     fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL,
   };
 }

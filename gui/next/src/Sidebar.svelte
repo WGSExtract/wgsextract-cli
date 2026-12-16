@@ -17,6 +17,7 @@
     SlidersHorizontal,
   } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
+  import { desktopLocation } from "./desktop-location.ts";
   import WgseIcon from "./icons/WgseIcon.svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
@@ -85,6 +86,8 @@
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
+  const { installed, remote: locationRemote } = desktopLocation();
+  const canReportIssue = $derived(installed && !remote && !locationRemote());
   const canSwitchUI = Boolean(desktopToken());
   let switching = $state(false);
   let switchError = $state(false);
@@ -245,7 +248,7 @@
     <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
-    {#if !remote}
+    {#if canReportIssue}
       <a class="nav" href="/next/settings#report-issue" aria-current={settings && reportIssueHash ? "page" : undefined}>
         <Bug size={18} aria-hidden="true" />{text.reportIssue}
       </a>
