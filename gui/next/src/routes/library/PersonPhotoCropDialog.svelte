@@ -452,7 +452,7 @@
 <style>
   .photo-crop-dialog {
     width: min(440px, calc(100% - var(--sp-6)));
-    max-height: calc(100% - var(--sp-6));
+    max-block-size: calc(100dvh - var(--dev-build-bar-height, 0px) - 32px);
     padding: 0;
     border: 1px solid var(--c-border);
     border-radius: var(--r-lg);

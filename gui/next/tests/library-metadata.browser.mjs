@@ -404,6 +404,18 @@ test(
     await page.getByRole("button", { name: "Unlist 2 files…" }).click();
     const batchDialog = page.getByRole("dialog");
     await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog
+      .getByText(
+        "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides the selected files from this person and your Library and leaves the files on disk untouched. You can restore them later from Unlisted files.",
+        { exact: true }
+      )
+      .waitFor();
+    await batchDialog
+      .getByText(
+        "To delete these files yourself and free disk space, remove them manually in your file manager (Finder, File Explorer, or your system file manager).",
+        { exact: true }
+      )
+      .waitFor();
     await batchDialog.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Unlist 2 files…" }).click();
     await batchDialog.getByRole("button", { name: "Unlist files" }).click();
@@ -792,5 +804,145 @@ test(
     await rawRow.getByRole("button", { name: "Mark as generated", exact: true }).waitFor();
     await rawRow.getByRole("button", { name: /^Unlist/ }).waitFor();
     await page.keyboard.press("Escape");
+  }
+);
+
+test(
+  "Unlist dialogs never leak local location or fallback path nor render Show in folder on non-loopback LAN or remote sessions",
+  { timeout: 60_000 },
+  async (t) => {
+    const previewUrl = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const secretLocation = "/secret/Alice/alice.cram";
+    const secretFallbackPath = "/secret/Alice/fallback_only.vcf.gz";
+    const libraryPayload = {
+      version: "lan-privacy-v1",
+      people: [
+        {
+          id: personId,
+          name: "Alice Sample",
+          files: [
+            {
+              id: cramId,
+              name: "alice.cram",
+              kind: "CRAM",
+              size_bytes: 2_000_000_000,
+              status: "ready",
+              location: secretLocation,
+              origin: "lab",
+            },
+            {
+              id: vcfId,
+              name: "fallback_only.vcf.gz",
+              kind: "VCF",
+              size_bytes: 40_000_000,
+              status: "ready",
+              path: secretFallbackPath,
+              origin: "lab",
+            },
+          ],
+        },
+      ],
+      unassigned: [],
+      unlisted: [],
+    };
+
+    // 1. Non-loopback LAN host (remote: false, localDesktop: false, canEdit: true):
+    // Both LibraryDialog (single-file unlist) and BatchUnlistDialog must show safety copy
+    // while withholding both `location` and fallback `path` and omitting "Show in folder".
+    const lanOrigin = "http://192.168.1.50:8788";
+    const lanPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    t.after(() => lanPage.close());
+    await lanPage.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-lan-privacy";
+    });
+    await lanPage.route(`${lanOrigin}/**`, async (route) => {
+      const parsed = new URL(route.request().url());
+      if (parsed.pathname === "/v1/library") {
+        return route.fulfill({ json: libraryPayload });
+      }
+      if (parsed.pathname === "/v1/disks") {
+        return route.fulfill({ json: { disks: [] } });
+      }
+      if (parsed.pathname === "/v1/jobs" || parsed.pathname === "/api/next/jobs") {
+        return route.fulfill({ json: { jobs: [] } });
+      }
+      if (parsed.pathname === "/api/next/settings") {
+        return route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } });
+      }
+      const upstream = await fetch(`${previewUrl}${parsed.pathname}${parsed.search}`);
+      const headers = Object.fromEntries(upstream.headers.entries());
+      delete headers["content-encoding"];
+      delete headers["content-length"];
+      const body = Buffer.from(await upstream.arrayBuffer());
+      return route.fulfill({ status: upstream.status, headers, body });
+    });
+
+    await lanPage.goto(`${lanOrigin}${personRoute}`);
+    await lanPage.getByRole("heading", { level: 1, name: "Alice Sample" }).waitFor();
+    assert.equal(await lanPage.evaluate(() => globalThis.location.hostname), "192.168.1.50");
+
+    // Single-file Unlist dialog for file with `location` AND file with fallback `path` only.
+    for (const filename of ["alice.cram", "fallback_only.vcf.gz"]) {
+      const row = lanPage.locator(".source-files > li").filter({ hasText: filename });
+      await row.getByLabel(`Actions for ${filename}`).click();
+      await row.getByRole("button", { name: new RegExp(`^Unlist ${filename.replaceAll(".", "\\.")}`) }).click();
+      const dialog = lanPage.getByRole("dialog");
+      await dialog.getByRole("heading", { name: "Unlist this file?", exact: true }).waitFor();
+      await dialog
+        .getByText(
+          "To delete this file yourself and free disk space, remove it manually in your file manager (Finder, File Explorer, or your system file manager).",
+          { exact: true }
+        )
+        .waitFor();
+      const dialogText = (await dialog.textContent()) ?? "";
+      assert.equal(dialogText.includes(secretLocation), false, `Must not leak location path in ${filename} dialog`);
+      assert.equal(dialogText.includes(secretFallbackPath), false, `Must not leak fallback path in ${filename} dialog`);
+      assert.equal(await dialog.getByRole("button", { name: "Show in folder", exact: true }).count(), 0);
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+    }
+
+    // BatchUnlistDialog with both files selected.
+    const cramRow = lanPage.locator(".source-files > li").filter({ hasText: "alice.cram" });
+    const vcfRow = lanPage.locator(".source-files > li").filter({ hasText: "fallback_only.vcf.gz" });
+    await cramRow.getByLabel("Select alice.cram").check();
+    await vcfRow.getByLabel("Select fallback_only.vcf.gz").check();
+    await lanPage.getByRole("button", { name: "Unlist 2 files…" }).click();
+    const batchDialog = lanPage.getByRole("dialog");
+    await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog
+      .getByText(
+        "To delete these files yourself and free disk space, remove them manually in your file manager (Finder, File Explorer, or your system file manager).",
+        { exact: true }
+      )
+      .waitFor();
+    const batchText = (await batchDialog.textContent()) ?? "";
+    assert.equal(batchText.includes(secretLocation), false, "BatchUnlistDialog must not leak location path on LAN");
+    assert.equal(batchText.includes(secretFallbackPath), false, "BatchUnlistDialog must not leak fallback path on LAN");
+    assert.equal(await batchDialog.getByRole("button", { name: "Show in folder", exact: true }).count(), 0);
+    await batchDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 2. Remote session (remote: true): unlist actions and local paths are completely unreachable.
+    const remotePage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    t.after(() => remotePage.close());
+    await remotePage.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-remote-privacy";
+    });
+    await remotePage.route("**/api/next/settings*", (route) =>
+      route.fulfill({ json: { remote: true, network: { consent: "deferred" }, values: {} } })
+    );
+    await remotePage.route("**/api/next/library*", (route) => route.fulfill({ json: libraryPayload }));
+    await remotePage.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await remotePage.goto(`${previewUrl}${personRoute}`);
+    await remotePage.getByRole("heading", { level: 1, name: "Alice Sample" }).waitFor();
+    await remotePage.locator(".source-files").getByText("alice.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await remotePage.locator(".source-files").getByText("fallback_only.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    assert.equal(await remotePage.getByRole("checkbox", { name: /^Select / }).count(), 0);
+    assert.equal(await remotePage.getByRole("button", { name: /^Unlist/ }).count(), 0);
+    assert.equal(await remotePage.getByRole("button", { name: "Show in folder", exact: true }).count(), 0);
+    const remoteBodyText = (await remotePage.locator("main").textContent()) ?? "";
+    assert.equal(remoteBodyText.includes(secretLocation), false, "Remote session must not leak location path");
+    assert.equal(remoteBodyText.includes(secretFallbackPath), false, "Remote session must not leak fallback path");
   }
 );

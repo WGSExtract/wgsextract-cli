@@ -163,6 +163,7 @@
   .calc-status {
     display: grid;
     gap: var(--sp-1);
+    inline-size: 100%;
     min-inline-size: 0;
     font-size: var(--fs-sm);
     color: var(--c-text-2);
@@ -186,11 +187,17 @@
     text-decoration: underline;
   }
   .calc-status progress {
-    inline-size: min(100%, 220px);
+    inline-size: 100%;
+    max-inline-size: none;
     block-size: 6px;
   }
   .calc-status.compact {
     margin-block-start: var(--sp-1);
+  }
+  .calc-status.compact progress {
+    inline-size: 100%;
+    min-inline-size: min(100%, 96px);
+    max-inline-size: 100%;
   }
   .calc-error {
     min-inline-size: 0;

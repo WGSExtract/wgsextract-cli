@@ -396,6 +396,38 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           assert.deepEqual(mixStart.origin, { surface: "person", people: ["Gordon Sample"] });
           await ancestryRegion.locator(`a[href="${jobPath(mixStart.id)}"]`).waitFor();
 
+          // Verify fluid progress bar widths stretch cleanly to their parent containers without overflow.
+          const progressWidths = await page.evaluate(() => {
+            const covStatus = document.querySelector("#person-coverage .calc-status");
+            const covBar = covStatus?.querySelector("progress");
+            const compactStatus = document.querySelector(".calc-status.compact");
+            const compactBar = compactStatus?.querySelector("progress");
+            if (!covStatus || !covBar || !compactStatus || !compactBar) return null;
+            const covStatusRect = covStatus.getBoundingClientRect();
+            const covBarRect = covBar.getBoundingClientRect();
+            const compactStatusRect = compactStatus.getBoundingClientRect();
+            const compactBarRect = compactBar.getBoundingClientRect();
+            return {
+              covStatusWidth: covStatusRect.width,
+              covBarWidth: covBarRect.width,
+              compactStatusWidth: compactStatusRect.width,
+              compactBarWidth: compactBarRect.width,
+            };
+          });
+          assert.ok(progressWidths, "Expected both full-width and compact calc-status progress bars");
+          assert.ok(
+            progressWidths.covBarWidth > 300,
+            `Expected full-width card progress bar (${progressWidths.covBarWidth}px) to expand past static 220px cap`
+          );
+          assert.ok(
+            Math.abs(progressWidths.covStatusWidth - progressWidths.covBarWidth) <= 2,
+            `Expected coverage progress bar (${progressWidths.covBarWidth}px) to match parent container (${progressWidths.covStatusWidth}px)`
+          );
+          assert.ok(
+            Math.abs(progressWidths.compactStatusWidth - progressWidths.compactBarWidth) <= 2,
+            `Expected compact progress bar (${progressWidths.compactBarWidth}px) to match parent container (${progressWidths.compactStatusWidth}px)`
+          );
+
           // Verify zero horizontal overflow at both desktop (1440px) and mobile (390px) while running.
           await assertMainFits(page);
           await page.setViewportSize({ width: 390, height: 844 });

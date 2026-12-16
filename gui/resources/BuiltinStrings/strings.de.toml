@@ -3870,7 +3870,8 @@
 "next.library.summary.search" = "Personen oder Dateien filtern"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Bibliotheksansicht"  # i18n-source-hash:58c2a275
 "next.libraryMeta.batchUnlistConfirm" = "Dateien ausblenden"  # i18n-source-hash:bf4f0962
-"next.libraryMeta.batchUnlistHelp" = "Ausgewählte Dateien werden für diese Person und in der Bibliothek ausgeblendet. Auf dem Datenträger wird nichts gelöscht; Sie können sie später unter Ausgeblendete Dateien wiederherstellen."  # i18n-source-hash:3c5b89d4
+"next.libraryMeta.batchUnlistDeleteInstructions" = "Um diese Dateien selbst zu löschen und Speicherplatz freizugeben, entfernen Sie sie manuell in Ihrem Dateimanager (Finder, Datei-Explorer oder Ihrem System-Dateimanager)."  # i18n-source-hash:bf199299
+"next.libraryMeta.batchUnlistHelp" = "Als Sicherheitsmaßnahme, damit unersetzliche Genom- und Sequenzierungsdateien niemals versehentlich vom Datenträger gelöscht werden, blendet WGS Extract die ausgewählten Dateien nur für diese Person und in Ihrer Bibliothek aus und lässt die Dateien auf dem Datenträger unverändert. Sie können sie später unter Nicht in der Liste aufgeführte Dateien wiederherstellen."  # i18n-source-hash:b6cb3b51
 "next.libraryMeta.batchUnlistTitle.one" = "%{count} Datei aus der Bibliothek ausblenden?"  # i18n-source-hash:65e8c456
 "next.libraryMeta.batchUnlistTitle.other" = "%{count} Dateien aus der Bibliothek ausblenden?"  # i18n-source-hash:44e3c7a2
 "next.libraryMeta.batchUnlisted.one" = "%{count} Datei ausgeblendet."  # i18n-source-hash:9eb7126f
@@ -4950,8 +4951,9 @@
 "next.shell.unassignedHelp" = "Wessen Lektüre sind das?"  # i18n-source-hash:510c159e
 "next.shell.undo" = "Rückgängig"  # i18n-source-hash:39fc7212
 "next.shell.unlistFile" = "Unlist-Datei"  # i18n-source-hash:97e1bbf2
+"next.shell.unlistFileDeleteInstructions" = "Um diese Datei selbst zu löschen und Speicherplatz freizugeben, entfernen Sie sie manuell in Ihrem Dateimanager (Finder, Datei-Explorer oder Ihrem System-Dateimanager)."  # i18n-source-hash:c23ca83e
 "next.shell.unlistFileFlow" = "Nicht in der Liste..."  # i18n-source-hash:c1fa2776
-"next.shell.unlistFileHelp" = "Die Datei bleibt dort, wo sie ist. Sie können sie in der Bibliothek erneut aus nicht gelisteten Dateien anzeigen."  # i18n-source-hash:81383f42
+"next.shell.unlistFileHelp" = "Als Sicherheitsmaßnahme, damit unersetzliche Genom- und Sequenzierungsdateien niemals versehentlich vom Datenträger gelöscht werden, blendet WGS Extract diese Datei nur in Ihrer Bibliothek aus und lässt die Datei auf dem Datenträger unverändert. Sie können sie später über Nicht in der Liste aufgeführte Dateien wieder in der Bibliothek anzeigen."  # i18n-source-hash:44206416
 "next.shell.unlistFileTitle" = "Diese Datei auflisten?"  # i18n-source-hash:02e45010
 "next.shell.unlistNamed.with" = "%{name} (%{location}) aus der Bibliotheksliste ausblenden"  # i18n-source-hash:2f12432b
 "next.shell.unlistNamed.without" = "Unlist %{name}"  # i18n-ignore
