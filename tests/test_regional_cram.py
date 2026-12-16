@@ -103,8 +103,8 @@ def test_854_regional_coverage_csv_has_no_prose(
     cram, reference = regional_cram
     run_wgsextract(
         "info",
-        "--csv",
         command,
+        "--csv",
         "--input",
         str(cram),
         "--ref",

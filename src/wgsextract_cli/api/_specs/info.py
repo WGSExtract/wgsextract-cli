@@ -54,7 +54,7 @@ class CalculateCoverageParams(Params):
     with_bins: bool = param(
         False,
         help="Also measure the --bins depth breadth and show its table in place "
-        "of the coverage table, which info --detailed then shows; up-to-date "
+        "of the coverage table, which inspect --detailed then shows; up-to-date "
         "whole-file reports are shown again instead of rescanned.",
         action="store_true",
     )

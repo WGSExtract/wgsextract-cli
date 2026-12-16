@@ -171,8 +171,17 @@ def _render(data: dict[str, Any]) -> str:
 
 
 def run_fastq_info(params: InspectParams) -> None:
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.fastq_reads import sibling_paths
+    from wgsextract_cli.core.paths import online_only_message
+
     source = Path(params.input)
     verify_paths_exist({"--input": source})
+    if execution_context.current().server_job:
+        for sibling in sibling_paths(source):
+            if execution_context.is_unapproved_online_only(sibling):
+                raise OnlineOnlyError(online_only_message(sibling))
     files = sample_fastqs(source)
     if not files:
         raise WGSExtractError(f"No FASTQ files found for {source}.")

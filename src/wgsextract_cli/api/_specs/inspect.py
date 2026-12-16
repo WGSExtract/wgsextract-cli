@@ -6,7 +6,11 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core.input_kinds import InputKind, detect_input_kind
+from wgsextract_cli.core.input_kinds import (
+    InputKind,
+    detect_input_kind,
+    input_kind_by_suffix,
+)
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.utils import UsageError
 
@@ -89,11 +93,11 @@ class InspectParams(Params):
         writes=True,
     )
     table_format: str | None = table_format_param(_TABLES)
-    cache: bool = param(
-        True,
-        help="Save BAM/CRAM metrics as manifests/<input>.wgse_info.json for later runs (default: on).",
+    cache: bool | None = param(
+        None,
+        help="Save BAM/CRAM metrics as manifests/<input>.wgse_info.json for later runs (default: on for BAM/CRAM).",
         doc="Save BAM/CRAM metrics as ``manifests/<input>.wgse_info.json`` for later runs; an "
-        "existing cache is read either way.",
+        "existing cache is read either way (default: on for BAM/CRAM).",
         action="boolean_optional",
         safe_value=False,
     )
@@ -104,21 +108,22 @@ class InspectParams(Params):
         action="store_true",
         writes=True,
     )
-    html: bool = param(
-        True,
-        help="Write a standalone HTML report in dFASTA --detailed mode (default: on).",
+    html: bool | None = param(
+        None,
+        help="Write a standalone HTML report in dFASTA --detailed mode (default: on for dFASTA).",
         action="boolean_optional",
     )
 
     def read_only_overrides(self) -> dict[str, object]:
-        """In read-only mode, disable BAM/CRAM cache only for alignment inputs."""
-        if self.input_format == "alignment":
+        """In read-only mode, disable BAM/CRAM cache for alignment suffixes without I/O;
+        extensionless alignments are also suppressed at execution time via read_only context."""
+        if input_kind_by_suffix(self.input) == "alignment":
             return {"cache": False}
         return {}
 
     @property
     def input_format(self) -> InputKind | None:
-        """Detected input format (suffix first, sniffing only existing files)."""
+        """Detected input format (suffix first, sniffing only existing local files in read_scope)."""
         return detect_input_kind(self.input)
 
     def detailed_html_folder(self) -> Path:
@@ -154,17 +159,16 @@ class InspectParams(Params):
             ):
                 if path is not None and ".." in path.parts:
                     yield name, absolute_path(path)
-            if (self.detailed or self.verify_md5) and self.html and self.outdir is None:
+            if (
+                (self.detailed or self.verify_md5)
+                and self.html is not False
+                and self.outdir is None
+            ):
                 yield "outdir", self.detailed_html_folder()
             if self.verify_md5:
                 yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        kind = self.input_format
-        validate_inspect_kind(self.input, kind)
-        if kind is None:
-            return
+    def _validate_format_flags(self, kind: InputKind) -> None:
         shown = self.input.name
         label = _KIND_LABELS[kind]
         if self.detailed and kind not in ("alignment", "dfasta"):
@@ -176,7 +180,7 @@ class InspectParams(Params):
             raise UsageError(
                 f"--format applies only to BAM/CRAM inspection; {shown} is {label}."
             )
-        if not self.cache and kind != "alignment":
+        if self.cache is not None and kind != "alignment":
             raise UsageError(
                 f"--cache/--no-cache applies only to BAM/CRAM inspection; "
                 f"{shown} is {label}."
@@ -186,11 +190,18 @@ class InspectParams(Params):
                 f"--verify-md5 applies only to dFASTA (.dfna) inspection; "
                 f"{shown} is {label}."
             )
-        if not self.html and kind != "dfasta":
+        if self.html is not None and kind != "dfasta":
             raise UsageError(
                 f"--html/--no-html applies only to dFASTA (.dfna) inspection; "
                 f"{shown} is {label}."
             )
+
+    def __post_init__(self) -> None:
+        # Pure suffix-only validation: zero filesystem I/O before path admission!
+        super().__post_init__()
+        kind = input_kind_by_suffix(self.input)
+        if kind in ("alignment", "fastq", "vcf", "dfasta"):
+            self._validate_format_flags(kind)
 
     def preflight(self) -> None:
         super().preflight()
@@ -198,6 +209,7 @@ class InspectParams(Params):
         validate_inspect_kind(self.input, kind)
         if kind is None:
             return
+        self._validate_format_flags(kind)
         shown = self.input.name
         label = _KIND_LABELS[kind]
         if kind == "fastq" and self.explicitly_set("ref"):

@@ -150,10 +150,10 @@ at = "2026-11-04T22:31:02+00:00"
 
 | Fact | Detected by | Used by |
 | :--- | :--- | :--- |
-| `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `call small`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
+| `sex` | `inspect --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `call small`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
 | `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `call small`, `call small --caller deepvariant`, `call sv`, `methylation`, `reads align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
-| `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `call small`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
+| `target_depths` | `inspect --detailed`, else a read count on first use | the low-depth warning of `call small`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
 | `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |
 | `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
 | `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `sample show` |

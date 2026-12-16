@@ -375,7 +375,7 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
     run_wgsextract(*args)
     first = capsys.readouterr().out
     # The bins table is the report (the v4 Detailed Coverage window); the
-    # chromosome table is cached for `info --detailed`.
+    # chromosome table is cached for `inspect --detailed`.
     assert first.startswith("Bin Coverage by Sequence Name")
     assert "Map ARD" not in first
     assert any(line.startswith("chrM") for line in first.splitlines())  # as in v4

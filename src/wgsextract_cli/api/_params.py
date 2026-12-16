@@ -480,7 +480,7 @@ def output_directory_default(
         if kind in ("fastq", "vcf"):
             return None
         if (
-            not values.get("cache", True)
+            values.get("cache") is False
             and not values.get("detailed", False)
             and not values.get("table_format")
             and not values.get("verify_md5", False)

@@ -712,11 +712,11 @@ def test_shared_options_apply_at_every_subcommand_level(argv, expected):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "x.bam"], None),
+        (["inspect", "--input", "x.bam"], None),
         (["--config", "a.toml", "info"], "a.toml"),
-        (["info", "--config=b.toml"], "b.toml"),
+        (["inspect", "--config=b.toml"], "b.toml"),
         (["--config", "a.toml", "info", "--config", "c.toml"], "c.toml"),
-        (["info", "--", "--config", "d.toml"], None),
+        (["inspect", "--", "--config", "d.toml"], None),
     ],
 )
 def test_config_path_from_argv(argv, expected):

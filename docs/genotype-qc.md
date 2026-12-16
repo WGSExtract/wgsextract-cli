@@ -16,7 +16,7 @@ with `--format` export `<input>_<region>_breadth.tsv` (or `.parquet`).
 Exports use numeric `breadth_pct` values; Parquet's `breadth` metadata
 distinguishes exact coverage from a sampled estimate. `info --csv` retains
 pure CSV output for regional requests.
-Run `info --detailed` separately for global metrics.
+Run `inspect --detailed` separately for global metrics.
 
 `lineage y` likewise extracts evidence only on chrY. Its sex guard
 uses an existing sample fact or current info cache; without one, sex remains

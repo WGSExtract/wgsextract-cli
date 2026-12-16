@@ -397,7 +397,6 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
   inspect: {
-    detailed: ["next.data.recipe.include-detailed-file-facts", "next.data.recipe.raw-info-detailed-help"],
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
   "raw/phase": {

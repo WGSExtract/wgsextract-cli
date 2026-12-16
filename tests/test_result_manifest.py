@@ -464,15 +464,15 @@ def test_every_subcommand_gets_its_full_command_name():
     args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
-    assert parser.parse_args(["info"])._command == "info"
+    assert parser.parse_args(["inspect"])._command == "inspect"
 
 
 def test_cli_usage_error_exits_2_with_a_manifest_on_stdout():
-    rc, stdout, stderr = run_cli_in_process(["info", "--json"])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "--json"])
     assert rc == 2, stderr
     document = json.loads(stdout)
     assert_valid(document)
-    assert document["command"] == "info" and document["error"]["kind"] == "usage"
+    assert document["command"] == "inspect" and document["error"]["kind"] == "usage"
 
 
 def test_cli_extract_writes_a_valid_manifest(tmp_path, _manifest_sample):
@@ -1168,7 +1168,7 @@ def test_analyze_steps_show_their_output_and_keep_their_results(
     result = results.CommandResult("workflow run")
     with results.collecting(result):
         run_cli_subcommand(
-            ["info", "--detailed", "--input", str(bam), "--outdir", str(out)], args
+            ["inspect", "--detailed", "--input", str(bam), "--outdir", str(out)], args
         )
         run_cli_subcommand(
             ["qc", "vcf", "--vcf-input", str(_manifest_sample.vcf)]
@@ -1180,7 +1180,7 @@ def test_analyze_steps_show_their_output_and_keep_their_results(
     # info writes no manifest, yet its warnings, with their details, survive.
     assert not list(out.glob("info*.manifest.json"))
     (low,) = (w for w in result.warnings if w.code == "low_coverage")
-    assert low.details["step"] == "info"
+    assert low.details["step"] == "inspect"
     assert len(low.details) > 1  # depth and threshold survive, not just the step
     roles = {o.role: o for o in result.outputs}
     assert roles["vcf_stats"].path == str(out / "fake.vcf.gz.vcfstats.txt")

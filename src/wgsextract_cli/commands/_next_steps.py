@@ -35,6 +35,13 @@ _ANNOTATE = (
     "wgsextract annotate vep --input {vcf}",
 )
 
+INSPECT_NEXT_STEPS: dict[str, tuple[str, ...]] = {
+    "alignment": (_TO_CHIP, _MT),
+    "fastq": ("wgsextract reads align --r1 {fastq}",),
+    "vcf": ("wgsextract annotate clinvar --vcf-input {vcf_in}",),
+    "dfasta": (_TO_CHIP, _MT),
+}
+
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "inspect": (_TO_CHIP, _MT),
     "info coverage-sample": (_TO_CHIP,),

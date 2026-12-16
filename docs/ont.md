@@ -1176,14 +1176,14 @@ about 51x, GRCh38 analysis set), without realigning it:
 
 | Command | Result on HG002 | Wall time | Peak RSS |
 | --- | --- | --- | --- |
-| `info --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
+| `inspect --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
 | `lineage y` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
 | `lineage mt` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
 | `microarray --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
 | `call sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
 | `methylation --region chr20` | 65.5% of 746,117 CpGs methylated (>= 5 calls) | 43 s | 1.7 GB |
 
-`info --detailed` estimates short-read depth as mapped records x mean read
+`inspect --detailed` estimates short-read depth as mapped records x mean read
 length. For long reads it instead samples 1 kb windows with `samtools depth`
 ([#427](https://github.com/WGSExtract/wgsextract-cli/issues/427)). Index
 record counts include secondary and supplementary alignments, and an ONT
@@ -1277,7 +1277,7 @@ needs a full pass over a large file:
 `<input>_qc` table gains `read_n50` and `mapped_read_pct` columns. The older
 `reads_mapped_pct` counts records, so it overstates long reads' mapping.
 
-| Input | Read N50 | Mapped reads (`info --detailed`) | Truth (full pass) |
+| Input | Read N50 | Mapped reads (`inspect --detailed`) | Truth (full pass) |
 |---|---|---|---|
 | ONT chr20 + chrY slice, 5.4 GB BAM, 500,591 records | 31,740 (estimate) | 100.0%, sampled (19 s) | N50 31,874; 100.0% |
 | The slice's chr20:10-12M and chrY:2.8-7M reads, mapped to chr20 only | 32,412 (estimate) | 90.77%, exact; warns (14 s) | N50 32,114; 90.77% (98.3% of records) |

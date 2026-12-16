@@ -1908,7 +1908,6 @@
 "next.data.recipe.raw-compare-input-help" = "Choose a diploid consensus FASTA (.dfna/.dfna.gz), or a consumer microarray RAW file when the second file is a dFASTA."
 "next.data.recipe.raw-compare-input2" = "Second dFASTA or microarray file"
 "next.data.recipe.raw-compare-input2-help" = "Choose a second dFASTA or a consumer microarray RAW file on the same reference build."
-"next.data.recipe.raw-info-detailed-help" = "Scan every contig for base composition, heterozygosity, indels, sex inference, integrity checks and an HTML report."
 "next.data.recipe.raw-info-verify-md5" = "Verify contig MD5 checksums"
 "next.data.recipe.raw-info-verify-md5-help" = "Check each contig's [M5=...] header tag against the matching reference FASTA (implies detailed scan)."
 "next.data.recipe.raw-phase-child-help" = "Choose the child's diploid consensus FASTA (.dfna or .dfna.gz) to phase."

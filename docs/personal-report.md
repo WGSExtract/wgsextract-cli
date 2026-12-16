@@ -69,7 +69,7 @@ sample name.
 
 | Section | Source runs | Findings |
 | --- | --- | --- |
-| Sample overview | workspace facts (sex, platform, build, coverage, depth by target, read length, each with its method and confidence); `info --detailed` (QC metrics, plus sex, coverage and read length with confidence "not recorded" when the folder has no workspace) | none: facts and QC tables |
+| Sample overview | workspace facts (sex, platform, build, coverage, depth by target, read length, each with its method and confidence); `inspect --detailed` (QC metrics, plus sex, coverage and read length with confidence "not recorded" when the folder has no workspace) | none: facts and QC tables |
 | Lineage | `lineage y`, `lineage mt` | the Y and mtDNA haplogroups, with tree/frequency links (YFull, HRAS, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
 | Ancestral Roots (an admixture calculator) | `ancestry admixture` | the K=7 and K=12 reference mixture shares with their 95% intervals and the reference populations that carry each component most, worded as reference mixture shares, not ethnicities ([ancestry.md](ancestry.md)) |
 | Pharmacogenomics | `health pgx`, `health cyp2d6` (Cyrius), `health hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |

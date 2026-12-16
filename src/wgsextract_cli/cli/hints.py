@@ -11,8 +11,9 @@ import sys
 from collections.abc import Iterable
 from typing import IO
 
-from wgsextract_cli.commands._next_steps import NEXT_STEPS
+from wgsextract_cli.commands._next_steps import INSPECT_NEXT_STEPS, NEXT_STEPS
 from wgsextract_cli.commands._next_steps import quote as quote
+from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.results import CommandResult, FileRecord
 
 from ._style import _heading, use_color
@@ -37,6 +38,10 @@ def next_steps(
         words.append(f"--input {quote(str(source))}")
     if words:
         values["source"] = " ".join(words)
+    if source:
+        quoted_source = quote(str(source))
+        values["fastq"] = quoted_source
+        values["vcf_in"] = quoted_source
     # Settings the user chose for this run must carry over to the next.
     context = "".join(
         f" {flag} {quote(str(getattr(args, dest)))}"
@@ -48,8 +53,13 @@ def next_steps(
         found = next((o.path for o in outputs if o.kind in kinds), None)
         if found:
             values[name] = quote(_display_path(found))
+    if command == "inspect":
+        kind = detect_input_kind(source) if source else "alignment"
+        templates = INSPECT_NEXT_STEPS.get(kind or "alignment", ())
+    else:
+        templates = NEXT_STEPS.get(command, ())
     hints = []
-    for template in NEXT_STEPS.get(command, ()):
+    for template in templates:
         names = set(_PLACEHOLDER.findall(template))
         if names <= values.keys():
             hints.append(_PLACEHOLDER.sub(lambda m: values[m[1]], template) + context)

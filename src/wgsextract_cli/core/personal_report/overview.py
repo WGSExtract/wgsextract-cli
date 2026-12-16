@@ -24,6 +24,7 @@ from wgsextract_cli.core.report_documents import (
 )
 
 from .context import (
+    Source,
     _command,
     _contamination_fact,
     _Context,
@@ -62,8 +63,30 @@ _QC_METRICS = (
 _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
+def _is_alignment_inspect(source: Source) -> bool:
+    if source.command != "inspect":
+        return False
+    return any(
+        str(r.get("kind") or "").lower() in {"bam", "cram", "sam"}
+        or str(r.get("path") or "").lower().endswith((".bam", ".cram", ".sam"))
+        for r in source.records("inputs")
+        if r.get("role") == "input"
+    )
+
+
+def _is_dfasta_inspect(source: Source) -> bool:
+    if source.command != "inspect":
+        return False
+    return any(
+        str(r.get("kind") or "").lower() == "dfasta"
+        or str(r.get("path") or "").lower().endswith((".dfna", ".dfna.gz", ".dfna.bgz"))
+        for r in source.records("inputs")
+        if r.get("role") == "input"
+    )
+
+
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_command("inspect"))
+    info = ctx.latest_vcf(_is_alignment_inspect) or ctx.latest_vcf(_is_dfasta_inspect)
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))
@@ -155,8 +178,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
     if info is None or info.status != "ok":
         _missing(
             section,
-            "QC metrics and sex (info --detailed)",
-            ctx.command_for("info --detailed", ctx.alignment, "cram"),
+            "QC metrics and sex (inspect --detailed)",
+            ctx.command_for("inspect --detailed", ctx.alignment, "cram"),
         )
     if ctx.alignment and freemix is None:
         _missing(

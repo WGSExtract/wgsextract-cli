@@ -65,7 +65,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 
 | v44.2 action | Desktop page | CLI command | Notes |
 | --- | --- | --- | --- |
-| Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
+| Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `inspect --detailed` | Placed-unmapped reads are no longer counted as mapped |
 | Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
 | Header (view, save) | BAM / CRAM: Analyze & Report: Header | `inspect build --header` | Save the printed header from the CLI |
 | Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `bam to-cram`, `bam to-bam` | |

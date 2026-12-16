@@ -229,3 +229,160 @@ def test_inspect_is_offered_as_read_only():
     from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
 
     assert "inspect" in READ_ONLY_COMMANDS
+
+
+def test_inspect_cli_ignores_configured_output_directory_and_ref_for_fastq(
+    tmp_path, capsys
+):
+    """P1 (#2181 review): CLI inspect on FASTQ ignores config.toml output_directory
+    and reference_fasta without creating the configured output folder."""
+    from wgsextract_cli.main import main
+
+    fq = _fastq(tmp_path / "s_R1.fastq.gz", [_read(1, 0, 1)])
+    outdir = tmp_path / "configured_out"
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f'reference_fasta = "{(tmp_path / "ref.fa").as_posix()}"\n'
+        f'output_directory = "{outdir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    main(["--config", str(cfg), "inspect", "--input", str(fq)])
+    out = capsys.readouterr().out
+    assert "Reads:" in out
+    assert not outdir.exists()
+
+
+def test_inspect_rejects_explicit_positive_incompatible_flags_in_api_and_http(tmp_path):
+    """P1 (#2181 review): explicit cache=True on FASTQ or html=True on BAM is rejected
+    over Python API and HTTP JSON, matching CLI validation."""
+    from wgsextract_cli.server.operations import find
+    from wgsextract_cli.server.path_guard import RequestError, params_from_json
+
+    fq = _fastq(tmp_path / "s_R1.fastq.gz", [_read(1, 0, 1)])
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"")
+
+    with pytest.raises(api.UsageError, match="--cache/--no-cache"):
+        InspectParams(input=fq, cache=True)
+    with pytest.raises(api.UsageError, match="--html/--no-html"):
+        InspectParams(input=bam, html=True)
+
+    op = find("inspect")
+    with pytest.raises(RequestError) as fq_err:
+        params_from_json(op, {"input": str(fq), "cache": True})
+    assert fq_err.value.status == 400
+    with pytest.raises(RequestError) as bam_err:
+        params_from_json(op, {"input": str(bam), "html": True})
+    assert bam_err.value.status == 400
+
+
+def test_inspect_fastq_online_only_sibling_r2_is_disclosed_and_rechecked(
+    tmp_path, monkeypatch
+):
+    """P0 (#2181 review): local R1 with online-only R2 discloses R2 during admission
+    and refuses to open an unapproved online-only R2 at execution time."""
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.server.online_only_inputs import online_only_input_paths
+    from wgsextract_cli.server.operations import find
+    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
+
+    r1 = _fastq(tmp_path / "s_S1_L001_R1_001.fastq.gz", [_read(1, 0, 1)])
+    r2 = _fastq(tmp_path / "s_S1_L001_R2_001.fastq.gz", [_read(1, 0, 2)])
+
+    def fake_offline(path):
+        return Path(path).resolve() == r2.resolve()
+
+    monkeypatch.setattr("wgsextract_cli.core.paths.is_cloud_offline_path", fake_offline)
+    monkeypatch.setattr(
+        "wgsextract_cli.server.online_only_inputs.is_cloud_offline_path", fake_offline
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.execution_context.is_cloud_offline_path", fake_offline
+    )
+
+    op = find("inspect")
+    params = params_from_json(op, {"input": str(r1)})
+    disclosed = online_only_input_paths(
+        "inspect", params, {"input": str(r1)}, PathGuard([str(tmp_path)])
+    )
+    assert disclosed == (r2,)
+
+    # At execution time inside a server job without R2 approved, run_fastq_info
+    # must fail with OnlineOnlyError before opening R2.
+    with execution_context.bound(server_job=True, approved_online_only=frozenset()):
+        with pytest.raises(OnlineOnlyError):
+            from wgsextract_cli.commands.fastq_info import run_fastq_info
+
+            run_fastq_info(InspectParams(input=r1))
+
+
+def test_inspect_recognizes_case_insensitive_diploid_assembly_type_in_fa_gz(tmp_path):
+    """P1 (#2181 review): [assembly_type=Diploid] in .fa.gz is recognized as dfasta."""
+    from wgsextract_cli.core.input_kinds import detect_input_kind
+
+    dfna = tmp_path / "sample.fa.gz"
+    dfna.write_bytes(gzip.compress(b">chr1 [LN=4] [assembly_type=Diploid]\nACGT\n"))
+    assert detect_input_kind(dfna) == "dfasta"
+    res = api.inspect.inspect(InspectParams(input=dfna))
+    assert res.status == "ok"
+    assert res.details["contig_count"] == 1
+
+
+def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
+    """P1/P2 (#2181 review): tools ready and Next: hints adapt to inspect's input format."""
+    from wgsextract_cli.cli.hints import next_steps
+    from wgsextract_cli.commands._readiness_tools import command_tools
+
+    fq = tmp_path / "reads_R1.fastq.gz"
+    vcf = tmp_path / "calls.vcf.gz"
+    bam = tmp_path / "sample.cram"
+    dfna = tmp_path / "sample.dfna.gz"
+
+    assert command_tools(_parse("inspect", "--input", str(fq))) == []
+    assert command_tools(_parse("inspect", "--input", str(dfna))) == []
+    assert command_tools(_parse("inspect", "--input", str(vcf))) == ["bcftools"]
+    assert command_tools(_parse("inspect", "--input", str(bam))) == ["samtools"]
+
+    fq_hints = next_steps("inspect", _parse("inspect", "--input", str(fq)), [])
+    assert any("reads align --r1" in h for h in fq_hints)
+    assert not any("microarray" in h or "lineage mt" in h for h in fq_hints)
+
+    vcf_hints = next_steps("inspect", _parse("inspect", "--input", str(vcf)), [])
+    assert any("annotate clinvar --vcf-input" in h for h in vcf_hints)
+    assert not any("microarray" in h for h in vcf_hints)
+
+    bam_hints = next_steps("inspect", _parse("inspect", "--input", str(bam)), [])
+    assert any("microarray" in h for h in bam_hints)
+
+
+def test_inspect_read_only_context_suppresses_cache_for_extensionless_alignment(
+    tmp_path,
+):
+    """P1 (#2181 review): read-only execution suppresses cache writes at runtime even
+    when an alignment file has no .bam/.cram extension."""
+    import shutil
+    import subprocess
+
+    from wgsextract_cli.core import execution_context
+
+    if not shutil.which("samtools"):
+        pytest.skip("samtools not installed")
+
+    sam = tmp_path / "tiny.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        "@SQ\tSN:chr1\tLN:100\n"
+        "r1\t0\tchr1\t1\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\n",
+        encoding="utf-8",
+    )
+    blob = tmp_path / "alignment_blob"
+    subprocess.run(["samtools", "view", "-bS", "-o", str(blob), str(sam)], check=True)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    with execution_context.bound(read_only=True):
+        res = api.inspect.inspect(InspectParams(input=blob, outdir=outdir))
+    assert res.status == "ok"
+    assert not (outdir / "manifests" / f"{blob.name}.wgse_info.json").exists()
+    assert not (outdir / f"{blob.name}.wgse_info.json").exists()

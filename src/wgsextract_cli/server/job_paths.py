@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Collection, Iterable, Mapping
@@ -265,14 +266,27 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
-    if default_outdir and "outdir" in values and not values["outdir"]:
-        values["outdir"] = default_outdir
-    inferred_lab_default = (
-        "outdir" in values
-        and not values["outdir"]
-        and not settings.get("output_directory")
+    scope = (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
     )
-    filled = with_config_defaults(params_from_json(op, values))
+    with scope:
+        ignored_defaults = set(original.ignored_config_defaults())
+        if (
+            default_outdir
+            and "outdir" in values
+            and not values["outdir"]
+            and "outdir" not in ignored_defaults
+        ):
+            values["outdir"] = default_outdir
+        inferred_lab_default = (
+            "outdir" in values
+            and not values["outdir"]
+            and "outdir" not in ignored_defaults
+            and not settings.get("output_directory")
+        )
+        filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
     job_id = batch_job_id or guided_job_id or isolated_job_id

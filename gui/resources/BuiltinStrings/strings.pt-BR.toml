@@ -1908,7 +1908,6 @@
 "next.data.recipe.raw-compare-input-help" = "Escolha um arquivo FASTA consenso diploide (.dfna/.dfna.gz) ou um arquivo RAW de microarranjo quando o segundo arquivo for um dFASTA."  # i18n-source-hash:422dd991
 "next.data.recipe.raw-compare-input2" = "Segundo arquivo dFASTA ou microarranjo"  # i18n-source-hash:39a954a9
 "next.data.recipe.raw-compare-input2-help" = "Escolha um segundo dFASTA ou um arquivo RAW de microarranjo na mesma montagem de referência."  # i18n-source-hash:8a60fda3
-"next.data.recipe.raw-info-detailed-help" = "Analisar cada contig quanto à composição de bases, heterozigosidade, indels, inferência de sexo, verificações de integridade e relatório HTML."  # i18n-source-hash:0b662dea
 "next.data.recipe.raw-info-verify-md5" = "Verificar somas MD5 dos contigs"  # i18n-source-hash:c813ce1c
 "next.data.recipe.raw-info-verify-md5-help" = "Verificar a marcação [M5=...] de cada contig em relação ao FASTA de referência correspondente (implica análise detalhada)."  # i18n-source-hash:4f7b9246
 "next.data.recipe.raw-phase-child-help" = "Escolha o arquivo FASTA consenso diploide (.dfna ou .dfna.gz) do filho para fasear."  # i18n-source-hash:858dc33f

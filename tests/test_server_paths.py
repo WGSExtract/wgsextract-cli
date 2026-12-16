@@ -133,10 +133,10 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
 @pytest.mark.parametrize(
     ("op", "params", "status", "code"),
     [
-        ("info", {"input": "{outside}/a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "{work}/../outside/a.bam"}, 400, "usage"),
-        ("info", {"input": "{work}/escape/a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "a.bam"}, 400, "usage"),
+        ("inspect", {"input": "{outside}/a.bam"}, 403, "path_not_allowed"),
+        ("inspect", {"input": "{work}/../outside/a.bam"}, 400, "usage"),
+        ("inspect", {"input": "{work}/escape/a.bam"}, 403, "path_not_allowed"),
+        ("inspect", {"input": "a.bam"}, 400, "usage"),
         # #431: realign reads URLs on the command line; a server would fetch
         # whatever a request names.
         (
@@ -146,9 +146,9 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
             "usage",
         ),
         # Security review of PR #422: Windows opens UNC paths over SMB.
-        ("info", {"input": "//attacker/share/a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "\\\\attacker\\share\\a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "{work}/a.bam", "bogus": 1}, 400, "usage"),
+        ("inspect", {"input": "//attacker/share/a.bam"}, 403, "path_not_allowed"),
+        ("inspect", {"input": "\\\\attacker\\share\\a.bam"}, 403, "path_not_allowed"),
+        ("inspect", {"input": "{work}/a.bam", "bogus": 1}, 400, "usage"),
         ("call/small", {"input": "{work}/a.bam", "threads": "four"}, 400, "usage"),
         # #1117: executable sidecars must remain local-only, even in allowed folders.
         (
@@ -338,5 +338,104 @@ def test_a_negative_or_nan_depth_is_refused(depth):
             params_from_json(
                 find("call/small"), {"input": "/a.bam", "qc_min_depth": depth}
             )
+
+
+def test_inspect_never_opens_denied_path_before_guard_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2181 review): InspectParams construction and server admission must not
+    open or stat a denied path before PathGuard rejects it."""
+    import builtins
+
+    from wgsextract_cli.server.job_paths import prepare_submission
+
+    allowed = tmp_path / "allowed"
+    denied = tmp_path / "denied"
+    allowed.mkdir()
+    denied.mkdir()
+    secret = denied / "secret.txt"
+    secret.write_text(">chr1 [assembly_type=Diploid]\nACGT\n", encoding="utf-8")
+
+    real_open = builtins.open
+    opened: list[str] = []
+
+    def tracking_open(file, *args, **kwargs):
+        if str(secret) in str(file):
+            opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", tracking_open)
+    guard = PathGuard([str(allowed)])
+    op = find("inspect")
+    # Direct InspectParams construction is 100% I/O-free.
+    params = params_from_json(op, {"input": str(secret)})
+    assert params.input == secret
+    assert opened == []
+
+    # Server prepare_submission rejects with 403 path_not_allowed without opening.
+    with pytest.raises(RequestError) as refused:
+        prepare_submission(
+            op,
+            {"input": str(secret)},
+            guard,
+            allowed=[str(allowed)],
+            network="off",
+            allow_large_download=False,
+            rerun=False,
+            default_outdir=str(allowed / "out"),
+        )
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+    assert opened == []
+
+
+@pytest.mark.parametrize("filename", ["reads_R1.fastq.gz", "calls.vcf.gz"])
+def test_inspect_fastq_and_vcf_do_not_inherit_server_default_outdir(
+    tmp_path: Path, filename: str
+) -> None:
+    """P1 (#2181 review): server default_outdir must not be injected into FASTQ/VCF
+    inspect submissions or estimates, nor rejected as an explicit --outdir."""
+    import gzip
+
+    from wgsextract_cli.server.job_paths import prepare_submission
+    from wgsextract_cli.server.plan_helper import PreflightContext, _handle_estimate
+
+    work = tmp_path / "work"
+    default_out = tmp_path / "default_out"
+    work.mkdir()
+    default_out.mkdir()
+    target = work / filename
+    if filename.endswith(".fastq.gz"):
+        target.write_bytes(gzip.compress(b"@r1\nACGT\n+\nIIII\n"))
+    else:
+        target.write_bytes(
+            gzip.compress(
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            )
+        )
+
+    guard = PathGuard([str(work), str(default_out)])
+    op = find("inspect")
+    sub = prepare_submission(
+        op,
+        {"input": str(target)},
+        guard,
+        allowed=[str(work), str(default_out)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(default_out),
+    )
+    assert sub.values.get("outdir") is None
+
+    ctx = PreflightContext(
+        allowed=[str(work), str(default_out)],
+        default_outdir=str(default_out),
+        network="off",
+        local=True,
+    )
+    est = _handle_estimate(
+        {"op": "inspect", "params": {"input": str(target)}}, ctx, guard
+    )
+    assert est["ready"] is True
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0

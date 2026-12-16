@@ -320,7 +320,7 @@ def target_depths(
     try:
         found = _cached_depths(alignment, outdir, n_basis or "")
         if found is not None:
-            depths, source = found, "cached `info --detailed` metrics"
+            depths, source = found, "cached `inspect --detailed` metrics"
         else:
             counted = _counted_depths(alignment, outdir, ref, n_lengths or {})
             if counted is None:

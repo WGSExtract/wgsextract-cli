@@ -1468,6 +1468,42 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 continue
             for m in ops_rx.finditer(decoded):
                 hits.add(m.group(1))
+        if _BARE_GROUP_COMMANDS and any(
+            bare.encode("utf-8") in raw for bare in _BARE_GROUP_COMMANDS
+        ):
+            decoded = _ensure_text()
+            if decoded is not None:
+                for bare, kept in _BARE_GROUP_COMMANDS.items():
+                    if bare not in decoded:
+                        continue
+                    # Catch bare group invocations in Python/JS callers and help text:
+                    # `["info", "--input", ...]`, `("info", {"input": ...})`,
+                    # `"info --detailed"` (unless followed by a retained subcommand).
+                    kept_alt = "|".join(re.escape(sub) for sub in kept)
+                    bare_rx = re.compile(
+                        rf"""(?:(?:\[|\()\s*["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
+                        rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
+                    )
+                    for m in bare_rx.finditer(decoded):
+                        line_start = decoded.rfind("\n", 0, m.start()) + 1
+                        line_end = decoded.find("\n", m.end())
+                        line = decoded[
+                            line_start : line_end if line_end != -1 else len(decoded)
+                        ]
+                        before = decoded[line_start : m.start()]
+                        if bare == "info" and (
+                            before.endswith("pixi ")
+                            or "pixi" in line.lower()
+                            or "cmd[1:3]" in before
+                            or "command[1:3]" in before
+                        ):
+                            continue
+                        rest = decoded[
+                            m.end() : line_end if line_end != -1 else len(decoded)
+                        ]
+                        if not re.search(rf"""["'](?:{kept_alt})["']""", rest):
+                            hits.add(f"bare:{bare}")
+                            break
         for tok_b, tok, guard in english_entries:
             if tok_b in raw:
                 decoded = _ensure_text()
@@ -2104,7 +2140,9 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         job["params"] = dict(params)
         (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
 
-    # Retained `info` subcommands in report recommendations must NOT be rewritten.
+    # Retained `info` subcommands in report recommendations (including after flags)
+    # must NOT be rewritten, and `vcf info` with both `--input` and `--vcf-input`
+    # must keep only the VCF override in either argument order.
     report_path = tmp_path / "report.manifest.json"
     report_path.write_text(
         json.dumps(
@@ -2117,12 +2155,27 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
                             {
                                 "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
                             },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz"
+                            },
+                            {
+                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam"
+                            },
                             {"command": "wgsextract info chip --input /tmp/raw.txt"},
                             {
                                 "command": "wgsextract info calculate-coverage --input /tmp/s.bam"
                             },
                             {
                                 "command": "wgsextract info coverage-sample --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info --input /tmp/s.bam coverage-sample"
+                            },
+                            {
+                                "command": "wgsextract info --format parquet calculate-coverage --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info --csv calculate-coverage --with-bins --input /tmp/s.bam"
                             },
                         ]
                     }
@@ -2132,8 +2185,68 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         encoding="utf-8",
     )
 
+    # Saved `vcf/info` job with both vcf_input and outdir strips obsolete outdir on
+    # the runnable job params while keeping historical provenance outdir intact.
+    vcf_job_path = tmp_path / "job-vcf-outdir.json"
+    vcf_job = _job_doc("job-vcf-outdir", "vcf/info", "vcf info")
+    vcf_job["params"] = {
+        "input": "/tmp/old.bam",
+        "vcf_input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    vcf_job["result"] = _manifest(
+        "vcf info",
+        provenance={
+            "params": {
+                "input": "/tmp/old.bam",
+                "vcf_input": "/tmp/s.vcf.gz",
+                "outdir": "/tmp/legacy_out",
+            }
+        },
+    )
+    vcf_job_path.write_text(json.dumps(vcf_job), encoding="utf-8")
+
+    # Step journal with retained `info --input ... coverage-sample` vs `vcf info`
+    # with both --input and --vcf-input.
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_cov": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "info",
+                                "--input",
+                                "/tmp/s.bam",
+                                "coverage-sample",
+                            ]
+                        },
+                    },
+                    "s_vcf": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "info",
+                                "--input",
+                                "/tmp/old.bam",
+                                "--vcf-input",
+                                "/tmp/s.vcf.gz",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
     summary = migrate_paths([tmp_path])
-    assert summary.rewritten == len(cases) * 2 + 1
+    assert summary.rewritten == len(cases) * 2 + 3
 
     for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
         manifest = json.loads(
@@ -2147,13 +2260,44 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
             assert job["params"] == {"input": "/tmp/s.vcf.gz"}
             assert manifest["provenance"]["params"] == {"input": "/tmp/s.vcf.gz"}
 
+    migrated_vcf_job = json.loads(vcf_job_path.read_text(encoding="utf-8"))
+    assert migrated_vcf_job["op"] == "inspect"
+    assert migrated_vcf_job["params"] == {"input": "/tmp/s.vcf.gz"}
+    assert migrated_vcf_job["result"]["provenance"]["params"] == {
+        "input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    from wgsextract_cli.server.operations import find as find_op
+
+    path_guard.params_from_json(
+        find_op("inspect"), migrated_vcf_job["params"]
+    ).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_cov"]["params"]["command"] == [
+        "info",
+        "--input",
+        "/tmp/s.bam",
+        "coverage-sample",
+    ]
+    assert migrated_journal["steps"]["s_vcf"]["params"]["command"] == [
+        "inspect",
+        "--input",
+        "/tmp/s.vcf.gz",
+    ]
+
     report = json.loads(report_path.read_text(encoding="utf-8"))
     commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
     assert commands == [
         "wgsextract inspect --input /tmp/s.bam",
         "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input=/tmp/s.vcf.gz",
         "wgsextract info chip --input /tmp/raw.txt",
         "wgsextract info calculate-coverage --input /tmp/s.bam",
         "wgsextract info coverage-sample --input /tmp/s.bam",
+        "wgsextract info --input /tmp/s.bam coverage-sample",
+        "wgsextract info --format parquet calculate-coverage --input /tmp/s.bam",
+        "wgsextract info --csv calculate-coverage --with-bins --input /tmp/s.bam",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0

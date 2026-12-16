@@ -761,7 +761,7 @@ def test_done_callbacks_run_in_the_context_they_were_added_in(tmp_path):
 def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     variant, overlaps, fake_data, tmp_path, monkeypatch
 ):
-    """#824 review: info --detailed/--format and ref library-list
+    """#824 review: inspect --detailed/--format and ref library-list
     --remote-sizes ran beside each other like plain reads, racing on their
     tables and the library's size cache."""
     import threading

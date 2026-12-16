@@ -118,16 +118,78 @@ _RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     }
 )
 
+_VALUE_OPTIONS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--outdir",
+        "-o",
+        "--ref",
+        "--genome",
+        "--threads",
+        "-t",
+        "--memory",
+        "-m",
+        "--tmp-dir",
+        "--config",
+        "--log-file",
+        "--log-dir",
+        "--result-file",
+        "--parent-pid",
+        "--network",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+        "--format",
+    }
+)
+
+
+def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    retained = _RETAINED_SUBCOMMANDS.get(old)
+    if not retained:
+        return False
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return False
+        if token in _VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        return token in retained
+    return False
+
 
 def _vcf_info_argv(args: list[str]) -> list[str]:
+    has_vcf_input = any(
+        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in args
+    )
     rewritten: list[str] = []
-    for arg in args:
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rewritten.extend(args[index:])
+            break
+        if has_vcf_input:
+            if arg in ("--input", "-i"):
+                index += 2
+                continue
+            if arg.startswith("--input=") or (arg.startswith("-i") and len(arg) > 2):
+                index += 1
+                continue
         if arg == "--vcf-input":
             rewritten.append("--input")
         elif arg.startswith("--vcf-input="):
             rewritten.append("--input=" + arg.partition("=")[2])
         else:
             rewritten.append(arg)
+        index += 1
     return rewritten
 
 
@@ -137,18 +199,27 @@ def _is_legacy_vcf_info(command: str) -> bool:
     return command == LEGACY_VCF_INFO
 
 
-def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
+def _rewritten_params(
+    old: str, current: object, *, for_job: bool = False
+) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
         params = dict(params)
         params["literal_region"] = params.pop("region")
         return params
-    if _is_legacy_vcf_info(old) and "vcf_input" in params:
-        params = dict(params)
-        vcf_input = params.pop("vcf_input")
-        if vcf_input:
-            params["input"] = vcf_input
-        return params
+    if _is_legacy_vcf_info(old):
+        updated = dict(params)
+        changed = False
+        if "vcf_input" in updated:
+            vcf_input = updated.pop("vcf_input")
+            if vcf_input:
+                updated["input"] = vcf_input
+            changed = True
+        if for_job and "outdir" in updated:
+            updated.pop("outdir")
+            changed = True
+        if changed:
+            return updated
     if added := _renamed_arguments(old):
         return {**params, **added}
     return None
@@ -193,7 +264,9 @@ def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool
     old = mapping.get("op")
     if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
         return False
-    params = _rewritten_params(old.replace("/", " "), mapping.get("params"))
+    params = _rewritten_params(
+        old.replace("/", " "), mapping.get("params"), for_job=True
+    )
     if params is not None:
         mapping["params"] = params
     return True
@@ -214,9 +287,12 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
-            if (retained := _RETAINED_SUBCOMMANDS.get(old)) is not None:
-                first_arg = args.lstrip().split(None, 1)
-                if first_arg and first_arg[0] in retained:
+            if old in _RETAINED_SUBCOMMANDS:
+                try:
+                    tokens = shlex.split(args)
+                except ValueError:
+                    tokens = args.split()
+                if _has_retained_subcommand(old, tokens):
                     return None
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
@@ -312,9 +388,8 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
-            if (retained := _RETAINED_SUBCOMMANDS.get(old)) is not None:
-                if args and args[0] in retained:
-                    return None
+            if _has_retained_subcommand(old, args):
+                return None
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
             elif _is_legacy_vcf_info(old):

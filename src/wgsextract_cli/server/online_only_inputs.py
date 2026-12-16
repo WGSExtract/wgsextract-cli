@@ -438,6 +438,19 @@ def online_only_input_entries(
                 if not references_only or reference_argument:
                     record(field.name, path)
                 if (
+                    not references_only
+                    and op_name == "inspect"
+                    and field.name == "input"
+                ):
+                    from wgsextract_cli.core.fastq_reads import (
+                        is_fastq_path,
+                        sibling_paths,
+                    )
+
+                    if is_fastq_path(path):
+                        for sibling in sibling_paths(path.expanduser()):
+                            record(field.name, sibling)
+                if (
                     references_only
                     and reference_argument
                     and params.COMMAND == "ref index"

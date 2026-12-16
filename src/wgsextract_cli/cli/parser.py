@@ -53,7 +53,7 @@ GLOBAL_OPTIONS_TITLE = "global options"
 
 class WgsArgumentParser(argparse.ArgumentParser):
     """An ArgumentParser that rejects a global option given with different
-    values before and after a command (``--input a info --input b``),
+    values before and after a command (``--input a inspect --input b``),
     suggests close matches for a mistyped command, option or choice, leaves
     advanced options out of --help (--help-all shows them), and ends a
     command's help with its examples and outputs."""

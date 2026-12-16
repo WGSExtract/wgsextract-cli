@@ -331,7 +331,7 @@ Start with environment checks and tiny regions. It is much cheaper to catch miss
 ::: code-panel title=verification-recipes.sh subtitle="safe first commands"
 ```
 wgsextract tools check
-wgsextract --input /data/sample.cram info --detailed
+wgsextract --input /data/sample.cram inspect --detailed
 wgsextract --input /data/sample.cram call mt
 wgsextract --input /data/sample.cram call small --region chrM
 wgsextract --input /data/sample.cram microarray --formats 23andme_v5 --region chrM

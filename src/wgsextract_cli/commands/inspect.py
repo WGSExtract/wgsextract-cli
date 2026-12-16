@@ -25,6 +25,7 @@ def run_inspect(params: InspectParams, *, as_csv: bool = False) -> None:
     verify_paths_exist({"--input": str(params.input)})
     kind = input_kind(params.input)
     validate_inspect_kind(params.input, kind)
+    params._validate_format_flags(kind)
     if as_csv and kind != "alignment":
         raise UsageError(
             f"--csv applies only to BAM/CRAM inspection; "
@@ -46,27 +47,14 @@ _inspect_handler = cli_handler(InspectParams, run_inspect, as_csv="csv")
 
 
 def cmd_inspect(args: argparse.Namespace) -> None:
-    """CLI handler of ``inspect``: reject explicit incompatible flags, then run."""
+    """CLI handler of ``inspect``: reject CLI-only --csv on non-alignments, then run."""
     source = getattr(args, "input", None)
-    if source:
+    if source and getattr(args, "csv", False):
         kind = detect_input_kind(source)
         validate_inspect_kind(Path(source), kind)
-        if kind in ("alignment", "fastq", "vcf", "dfasta"):
-            shown = Path(source).name
-            label = _KIND_LABELS[kind]
-            typed: set[str] = getattr(args, "_explicit_dests", set())
-            if getattr(args, "csv", False) and kind != "alignment":
-                raise UsageError(
-                    f"--csv applies only to BAM/CRAM inspection; {shown} is {label}."
-                )
-            if "cache" in typed and kind != "alignment":
-                raise UsageError(
-                    f"--cache/--no-cache applies only to BAM/CRAM inspection; "
-                    f"{shown} is {label}."
-                )
-            if "html" in typed and kind != "dfasta":
-                raise UsageError(
-                    f"--html/--no-html applies only to dFASTA (.dfna) inspection; "
-                    f"{shown} is {label}."
-                )
+        if kind in ("fastq", "vcf", "dfasta"):
+            raise UsageError(
+                f"--csv applies only to BAM/CRAM inspection; "
+                f"{Path(source).name} is {_KIND_LABELS[kind]}."
+            )
     _inspect_handler(args)

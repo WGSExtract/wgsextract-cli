@@ -669,6 +669,9 @@ func semanticFlags(flags map[string]any, bundleRoot string) map[string]string {
 		}
 		switch x := v.(type) {
 		case bool:
+			if k == "html" && x {
+				continue
+			}
 			out[k] = strconv.FormatBool(x)
 		case []string:
 			if k == "y_scope" {
@@ -696,6 +699,9 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 		rec, exists := params[k]
 		if k == "y_scope" && !exists {
 			rec = "primary"
+		}
+		if k == "html" && (!exists || rec == nil) {
+			rec = true
 		}
 		switch x := v.(type) {
 		case bool:
@@ -730,6 +736,11 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 	}
 	if _, hasY := current.flags["y_scope"]; !hasY {
 		if yv, ok := params["y_scope"]; ok && yv != nil && yv != "primary" {
+			return false
+		}
+	}
+	if _, hasHTML := current.flags["html"]; !hasHTML {
+		if hv, ok := params["html"]; ok && hv != nil && !truthyParam(hv) {
 			return false
 		}
 	}

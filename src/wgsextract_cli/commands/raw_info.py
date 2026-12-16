@@ -33,7 +33,7 @@ def run_raw_info(params: InspectParams) -> None:
         verify_md5=params.verify_md5,
     )
 
-    if summary.detailed and params.html:
+    if summary.detailed and params.html is not False:
         folder = params.detailed_html_folder()
         folder.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)

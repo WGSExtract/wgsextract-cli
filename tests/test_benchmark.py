@@ -199,10 +199,10 @@ def test_benchmark_result_names_include_cli_command_labels() -> None:
     assert (
         benchmark._name_with_command_label(
             "BAM metadata and sequencing metrics",
-            ["info", "--detailed", "--input", "sample.bam"],
-            "info --detailed",
+            ["inspect", "--detailed", "--input", "sample.bam"],
+            "inspect --detailed",
         )
-        == "BAM metadata and sequencing metrics [info --detailed]"
+        == "BAM metadata and sequencing metrics [inspect --detailed]"
     )
 
 

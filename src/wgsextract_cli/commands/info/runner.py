@@ -484,8 +484,13 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         not isinstance(params, InspectParams) or params.detailed or bool(table_format)
     )
     bins = isinstance(params, CalculateCoverageParams) and params.bins
-    # Only `inspect` can be told not to save its cache (as a read-only server does).
-    cache = not isinstance(params, InspectParams) or params.cache
+    from wgsextract_cli.core import execution_context
+
+    # Only `inspect` can be told not to save its cache, and read-only server
+    # executions suppress cache writes at runtime regardless of file extension.
+    cache = not execution_context.current().read_only and (
+        not isinstance(params, InspectParams) or params.cache is not False
+    )
 
     # If it's a CRAM and we have a ref, resolve it early so samtools can read the header
     initial_ref = None
@@ -806,7 +811,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins
     # With bins, their table is the report; the chromosome table, breadth and
-    # all, is cached for `info --detailed`.
+    # all, is cached for `inspect --detailed`.
     _print_detailed(data, as_csv, (input_file, header), show=not with_bins)
     if table_format:
         _export_tables(data, table_stem, table_format, metadata)

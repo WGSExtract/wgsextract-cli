@@ -569,7 +569,7 @@ def _shared_wgsextractd_bin(tmp_path_factory: pytest.TempPathFactory) -> Path | 
 
 
 def test_info_detailed(fake_data_dir):
-    """Test 'info --detailed' on generated BAM."""
+    """Test 'inspect --detailed' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     rc, stdout, stderr = run_cli_in_process(
         ["inspect", "--detailed", "--input", bam_path]

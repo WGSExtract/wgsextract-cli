@@ -296,6 +296,19 @@ def _run_command(
 
     command = str(getattr(args, "_command", None) or result.command or "")
     cls = command_params(command)
+    if (
+        cls is not None
+        and cls.ignored_config_defaults is not Params.ignored_config_defaults
+    ):
+        from wgsextract_cli.core.utils import UsageError
+
+        try:
+            ignored = set(from_namespace(cls, args).ignored_config_defaults())
+        except UsageError:
+            ignored = set()
+        for item in param_fields(cls):
+            if item.name in ignored and item.dest not in explicit_dests:
+                setattr(args, item.dest, None)
     # --genome fills in the input; preflight failures keep the snapshot.
     if (
         hasattr(args, "outdir")

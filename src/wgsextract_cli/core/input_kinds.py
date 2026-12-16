@@ -87,12 +87,12 @@ def input_kind(path: PathInput) -> InputKind:
 def _sniff(path: PathInput) -> InputKind:
     try:
         with open(path, "rb") as stream:
-            head = stream.read(4096)
+            head = stream.read(8192)
         if head[:4] == b"CRAM":
             return "alignment"
         if head[:2] == b"\x1f\x8b":
             with gzip.open(path, "rb") as stream:
-                head = stream.read(512)
+                head = stream.read(8192)
     except (OSError, EOFError, zlib.error):
         return "microarray"
     if head.startswith((b"BAM\x01", b"BCF\x02", b"BCF\x04")):
@@ -104,11 +104,10 @@ def _sniff(path: PathInput) -> InputKind:
     if head.startswith(b"@"):
         return "fastq"
     if head.startswith(b">"):
-        first_line = head.split(b"\n", 1)[0]
-        if (
-            b"[format=wgse-diploid-fasta/" in first_line
-            or b"[assembly_type=diploid]" in first_line
-        ):
+        from wgsextract_cli.core.raw.reader import is_dfasta_header
+
+        first_line = head.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+        if is_dfasta_header(first_line):
             return "dfasta"
         return "fasta"
     return "microarray"

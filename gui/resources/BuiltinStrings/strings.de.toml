@@ -1908,7 +1908,6 @@
 "next.data.recipe.raw-compare-input-help" = "Wählen Sie eine diploide Konsensus-FASTA (.dfna/.dfna.gz) oder eine Mikroarray-RAW-Datei, wenn die zweite Datei eine dFASTA ist."  # i18n-source-hash:422dd991
 "next.data.recipe.raw-compare-input2" = "Zweite dFASTA- oder Mikroarray-Datei"  # i18n-source-hash:39a954a9
 "next.data.recipe.raw-compare-input2-help" = "Wählen Sie eine zweite dFASTA oder eine Mikroarray-RAW-Datei auf demselben Referenz-Build."  # i18n-source-hash:8a60fda3
-"next.data.recipe.raw-info-detailed-help" = "Alle Contigs auf Basenzusammensetzung, Heterozygotie, Indels, Geschlechtsbestimmung, Integritätsprüfungen und HTML-Bericht prüfen."  # i18n-source-hash:0b662dea
 "next.data.recipe.raw-info-verify-md5" = "Contig-MD5-Prüfsummen prüfen"  # i18n-source-hash:c813ce1c
 "next.data.recipe.raw-info-verify-md5-help" = "Das [M5=...]-Kopfzeilen-Tag jedes Contigs gegen die passende Referenz-FASTA prüfen (schließt Detailprüfung ein)."  # i18n-source-hash:4f7b9246
 "next.data.recipe.raw-phase-child-help" = "Wählen Sie die zu phasende diploide Konsensus-FASTA (.dfna oder .dfna.gz) des Kindes."  # i18n-source-hash:858dc33f

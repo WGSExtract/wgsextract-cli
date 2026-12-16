@@ -1265,14 +1265,14 @@ needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "b
 
 @needs_benchmark_tools
 def test_failed_step_stops_run_and_still_writes_report(tmp_path, monkeypatch):
-    _steps(monkeypatch, tmp_path, "info --detailed")
+    _steps(monkeypatch, tmp_path, "inspect --detailed")
     result = _run(tmp_path)
     assert result.exit_code == 1
     assert re.search(
         r"BAM metadata .*00a-info-detailed\.stderr\.log", result.error.message
     )
     out = result.text
-    assert "info --detailed went wrong" in out
+    assert "inspect --detailed went wrong" in out
     slugs = [r["slug"] for r in _report(tmp_path)["results"]]
     assert slugs == ["00-generate-bam", "00a-info-detailed"]
     assert "Failed: 1" in out
