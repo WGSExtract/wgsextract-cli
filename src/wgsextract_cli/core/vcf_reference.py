@@ -375,7 +375,7 @@ def _match_rsids(
     counts: dict[str, int] = {"hg19": 0, "hg38": 0}
     tested: dict[str, int] = {"hg19": 0, "hg38": 0}
     sqlite_tested: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
-    site_matches: dict[str, dict[int, bool]] = {"hg19": {}, "hg38": {}}
+    rsid_matches: dict[str, dict[str, bool]] = {"hg19": {}, "hg38": {}}
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
@@ -398,7 +398,7 @@ def _match_rsids(
                 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
                 try:
                     cur = conn.cursor()
-                    for idx, site in enumerate(rsid_sites):
+                    for site in rsid_sites:
                         assert site.rsid is not None
                         m = _RSID_RE.match(site.rsid)
                         if not m:
@@ -415,7 +415,9 @@ def _match_rsids(
                                 == _canonical_chrom(site.chrom)
                                 and int(row[1]) == site.pos
                             )
-                            site_matches[build][idx] = hit
+                            rsid_matches[build][site.rsid] = (
+                                rsid_matches[build].get(site.rsid, True) and hit
+                            )
                             if hit:
                                 counts[build] += 1
                 finally:
@@ -424,7 +426,7 @@ def _match_rsids(
                 logging.debug("dbSNP lookup skipped for %s", db_path, exc_info=True)
 
     # 2. Also check our compact bundled diagnostic rsID panel (works with zero downloads).
-    for idx, site in enumerate(rsid_sites):
+    for site in rsid_sites:
         assert site.rsid is not None
         diag = DIAGNOSTIC_RSIDS.get(site.rsid)
         if not diag:
@@ -438,9 +440,36 @@ def _match_rsids(
                 _canonical_chrom(site.chrom) == _canonical_chrom(diag_chrom)
                 and site.pos == pos
             )
-            site_matches[build][idx] = hit
+            rsid_matches[build][site.rsid] = (
+                rsid_matches[build].get(site.rsid, True) and hit
+            )
             if hit:
                 counts[build] += 1
+
+    if require_competitor:
+        shared = rsid_matches["hg38"].keys() & rsid_matches["hg19"].keys()
+        if len(shared) < 3:
+            return None
+        shared_total = len(shared)
+        shared_counts = {
+            b: sum(rsid_matches[b][rsid] for rsid in shared) for b in ("hg38", "hg19")
+        }
+        shared_ranked = sorted(
+            (
+                (shared_counts[b] / shared_total, shared_counts[b], shared_total, b)
+                for b in ("hg38", "hg19")
+            ),
+            key=lambda item: (item[0], item[1]),
+            reverse=True,
+        )
+        rate, matched, total, build = shared_ranked[0]
+        if (
+            matched < 3
+            or rate < 0.80
+            or shared_ranked[0][0] - shared_ranked[1][0] < 0.25
+        ):
+            return None
+        return display_build(build) or build, build, matched, total
 
     ranked = [
         (counts[b] / tested[b], counts[b], tested[b], b)
@@ -453,15 +482,6 @@ def _match_rsids(
     rate, matched, total, build = ranked[0]
     if rate < 0.80:
         return None
-    if require_competitor:
-        other = "hg19" if build == "hg38" else "hg38"
-        shared = site_matches[build].keys() & site_matches[other].keys()
-        if len(shared) < 3:
-            return None
-        shared_top = sum(site_matches[build][i] for i in shared) / len(shared)
-        shared_other = sum(site_matches[other][i] for i in shared) / len(shared)
-        if shared_top < 0.80 or shared_top - shared_other < 0.25:
-            return None
     if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < 0.25:
         return None
     return display_build(build) or build, build, matched, total

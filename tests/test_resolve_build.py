@@ -765,6 +765,95 @@ def test_single_build_dbsnp_sqlite_does_not_guess_or_veto_override(
     )
     assert identify_vcf_reference(vcf, ref_lib_dir=str(asym_lib)).build == "hg38"
 
+    # (a) 3 VCF records repeating the SAME single rsID count as 1 distinct rsID -> strict returns None.
+    dup_lib = tmp_path / "dup_lib"
+    dup_downloads = dup_lib / "downloads"
+    dup_downloads.mkdir(parents=True)
+    for build_name, pos in (("hg38", 101), ("hg19", 999)):
+        db_conn = sqlite3.connect(
+            dup_downloads / f"dbsnp_common_{build_name}.rsid.sqlite"
+        )
+        try:
+            db_conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            db_conn.execute("CREATE TABLE chroms (cid INTEGER PRIMARY KEY, name TEXT)")
+            db_conn.execute(
+                "CREATE TABLE rsids (rsid INTEGER PRIMARY KEY, cid INTEGER, pos INTEGER)"
+            )
+            db_conn.execute("INSERT INTO chroms VALUES (1, 'Y')")
+            db_conn.execute("INSERT INTO rsids VALUES (9990001, 1, ?)", (pos,))
+            db_conn.commit()
+        finally:
+            db_conn.close()
+    dup_vcf = _write_vcf(
+        tmp_path / "dup_rsid.vcf.gz",
+        {},
+        body="\n".join(
+            "chrY\t101\trs9990001\tA\tG\t50\tPASS\t.\tGT\t1" for _ in range(3)
+        ),
+    )
+    assert (
+        identify_vcf_reference(
+            dup_vcf, ref_lib_dir=str(dup_lib), require_ref_competitor=True
+        ).build
+        is None
+    )
+
+    # (b) 4/4 vs 3/4 shared rsIDs + 1 extra unshared hg19 hit (overall 4/4 vs 4/5 = 0.20 gap,
+    # but shared-site gap is 1.00 - 0.75 = 0.25) -> strict returns "hg38".
+    shared_win_lib = tmp_path / "shared_win_lib"
+    shared_win_downloads = shared_win_lib / "downloads"
+    shared_win_downloads.mkdir(parents=True)
+    for build_name, rows in (
+        (
+            "hg38",
+            [
+                (9_990_001, 101),
+                (9_990_002, 102),
+                (9_990_003, 103),
+                (9_990_004, 104),
+            ],
+        ),
+        (
+            "hg19",
+            [
+                (9_990_001, 101),
+                (9_990_002, 102),
+                (9_990_003, 103),
+                (9_990_004, 999),  # shared miss -> 3/4 on shared sites
+                (9_990_005, 105),  # unshared extra hg19 hit
+            ],
+        ),
+    ):
+        db_conn = sqlite3.connect(
+            shared_win_downloads / f"dbsnp_common_{build_name}.rsid.sqlite"
+        )
+        try:
+            db_conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            db_conn.execute("CREATE TABLE chroms (cid INTEGER PRIMARY KEY, name TEXT)")
+            db_conn.execute(
+                "CREATE TABLE rsids (rsid INTEGER PRIMARY KEY, cid INTEGER, pos INTEGER)"
+            )
+            db_conn.execute("INSERT INTO chroms VALUES (1, 'Y')")
+            for rsid_num, pos in rows:
+                db_conn.execute("INSERT INTO rsids VALUES (?, 1, ?)", (rsid_num, pos))
+            db_conn.commit()
+        finally:
+            db_conn.close()
+    shared_win_vcf = _write_vcf(
+        tmp_path / "shared_win.vcf.gz",
+        {},
+        body="\n".join(
+            f"chrY\t{100 + i}\trs{9_990_000 + i}\tA\tG\t50\tPASS\t.\tGT\t1"
+            for i in range(1, 6)
+        ),
+    )
+    assert (
+        identify_vcf_reference(
+            shared_win_vcf, ref_lib_dir=str(shared_win_lib), require_ref_competitor=True
+        ).build
+        == "hg38"
+    )
+
 
 def test_unsupported_recognized_signature_is_preserved_not_treated_as_unknown() -> None:
     """Recognized-but-unsupported dictionary signatures (e.g. THGv27) must trigger contradiction/unsupported errors."""
