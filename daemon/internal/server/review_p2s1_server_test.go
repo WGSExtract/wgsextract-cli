@@ -133,9 +133,9 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 	dlRec := &jobs.JobRecord{
 		Schema:  jobs.RecordSchema,
 		ID:      "20261212-110001-ref001",
-		Op:      "ref/library",
+		Op:      "ref/get",
 		Kind:    jobs.KindJob,
-		Params:  map[string]any{"install": "hs38", "ref": refLibDir},
+		Params:  map[string]any{"genome": "hs38", "ref": refLibDir},
 		Status:  jobs.StatusSucceeded,
 		Created: "2026-12-12T11:00:01+00:00",
 	}

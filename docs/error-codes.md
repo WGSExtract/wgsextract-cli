@@ -68,7 +68,7 @@ See [calling reference](calling-reference.md).
 ### `reference_missing`
 
 Variant calling could not find a local reference FASTA. Select the FASTA
-that matches the input or check the installed references with `ref library --list`.
+that matches the input or check the installed references with `ref list`.
 
 ### `public_data_missing`
 

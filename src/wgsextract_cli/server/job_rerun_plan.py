@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
-from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.api._specs.ref import RefGetParams
 from wgsextract_cli.core.download_progress import parse_ftp_url
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
@@ -193,8 +193,8 @@ def public_download_plan(
         size = resource_transfer_size(params, files)
         licences = resource_licences(params, files)
     selection: object = None
-    if isinstance(params, RefLibraryParams):
-        selection = params.install
+    if isinstance(params, RefGetParams):
+        selection = params.genome
         size = transfer_bytes(
             [source for source, _ in files], catalog_sizes(params.library(), guard)
         )
@@ -260,13 +260,13 @@ def check_finished(job: JobSnapshot) -> None:
 
 
 def catalog_files(params: Params) -> list[tuple[str, Path]]:
-    if isinstance(params, RefLibraryParams) and params.install:
+    if isinstance(params, RefGetParams) and params.genome:
         from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
         destination = Path(reference_genomes_dir(params.library()))
         return [
             (mirror["url"], destination / mirror["final"])
-            for mirror in library_mirrors(params.install)
+            for mirror in library_mirrors(params.genome)
         ]
     if isinstance(params, ExampleGenomeDownloadParams):
         from wgsextract_cli.commands.examples import catalog_download_plan

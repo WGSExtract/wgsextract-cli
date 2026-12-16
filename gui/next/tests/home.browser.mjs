@@ -3779,7 +3779,7 @@ test(
     const page = await browser.newPage();
     const job = {
       id: "reference-job",
-      op: "ref/library",
+      op: "ref/get",
       status: "running",
       lane: "download",
       created: "2026-01-01T10:00:00Z",

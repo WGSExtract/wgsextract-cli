@@ -937,7 +937,7 @@ def test_unreadable_reads_warn_and_report_unknown_not_zero(
     assert "Could not read the reads in sample.bam" in warning["message"]
     if code == "cram_reference_missing":
         assert "the hg38 reference is not installed" in warning["message"]
-        assert "ref library --install hg38" in warning["message"]
+        assert "ref get hg38" in warning["message"]
 
 
 def test_readable_reads_do_not_warn_about_unreadable_reads(info_env, capsys):
@@ -1096,7 +1096,7 @@ def _bins_total(text: str) -> str:
 def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
     tmp_path, tmp_path_factory, monkeypatch
 ):
-    """Review of the N-aware bins: a reference counted (ref count-ns) after a
+    """Review of the N-aware bins: a reference counted (ref check --count-ns) after a
     run must change the reused reports, not leave the old figures."""
     from wgsextract_cli.commands.info import bins
 

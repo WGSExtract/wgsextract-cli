@@ -186,9 +186,10 @@ def test_benchmark_download_error_redacts_url_query(
 def test_benchmark_result_names_include_cli_command_labels() -> None:
     assert (
         benchmark._name_with_command_label(
-            "Reference N-base counting", ["ref", "count-ns", "--ref", "ref.fa"]
+            "Reference N-base counting",
+            ["ref", "check", "--count-ns", "--ref", "ref.fa"],
         )
-        == "Reference N-base counting [ref count-ns]"
+        == "Reference N-base counting [ref check]"
     )
     assert (
         benchmark._name_with_command_label(

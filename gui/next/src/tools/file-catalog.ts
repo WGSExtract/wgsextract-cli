@@ -60,7 +60,7 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.reference-n-counts");
     },
-    ops: ["ref/count-ns"],
+    ops: ["ref/check"],
     keywords: "fasta unknown bases sequence gaps count",
   },
 ] as const satisfies readonly ToolLink[];

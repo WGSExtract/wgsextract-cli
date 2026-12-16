@@ -100,7 +100,7 @@ def _rewrite_name_field(
     return False
 
 
-def _renamed_arguments(command: str) -> Mapping[str, str]:
+def _renamed_arguments(command: str) -> Mapping[str, str | bool]:
     from .command_migration import RENAMED_COMMAND_ARGUMENTS
 
     return RENAMED_COMMAND_ARGUMENTS.get(command, {})
@@ -112,15 +112,47 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
+def _is_legacy_ref_library(command: str) -> bool:
+    from .command_migration import LEGACY_REF_LIBRARY
+
+    return command == LEGACY_REF_LIBRARY
+
+
 def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
         params = dict(params)
         params["literal_region"] = params.pop("region")
         return params
+    if _is_legacy_ref_library(old) and "install" in params and "genome" not in params:
+        params = dict(params)
+        params["genome"] = params.pop("install")
+        return params
     if added := _renamed_arguments(old):
         return {**params, **added}
     return None
+
+
+def _rewrite_ref_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite legacy reference-library mode flags to ``ref list|get|remove``."""
+    rest: list[str] = []
+    verb: str | None = None
+    for arg in args:
+        if arg == "--list":
+            verb = "list"
+        elif arg == "--delete":
+            verb = "remove"
+        elif arg.startswith("--delete="):
+            verb = "remove"
+            rest.append(arg.partition("=")[2])
+        elif arg == "--install":
+            verb = "get"
+        elif arg.startswith("--install="):
+            verb = "get"
+            rest.append(arg.partition("=")[2])
+        else:
+            rest.append(arg)
+    return ["ref", verb, *rest] if verb else None
 
 
 def _custom_region_argv(args: list[str]) -> list[str] | None:
@@ -148,14 +180,14 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    return [
-        *new.split(),
-        *(
-            arg
-            for key, value in _renamed_arguments(old).items()
-            for arg in ("--" + key.replace("_", "-"), value)
-        ),
-    ]
+    args = list(new.split())
+    for key, value in _renamed_arguments(old).items():
+        flag = "--" + key.replace("_", "-")
+        if value is True:
+            args.append(flag)
+        elif value is not False:
+            args.extend((flag, str(value)))
+    return args
 
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
@@ -183,6 +215,12 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if _is_legacy_ref_library(old):
+                with contextlib.suppress(ValueError):
+                    if (
+                        lib := _rewrite_ref_library_argv(shlex.split(args))
+                    ) is not None:
+                        return f"{prefix}{shlex.join(lib)}"
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
@@ -274,6 +312,8 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
+                return lib
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
             return [*_renamed_argv(old, renamed_commands[old]), *args]

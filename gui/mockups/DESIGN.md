@@ -142,12 +142,12 @@ generated from the JSON Schema for the Advanced tools page.
 
 Operation names are the server’s (`POST /v1/ops/{op}`; list with
 `GET /v1/ops`). Queries (`info`, `info/chip`, `sample/show`, `ref/status`,
-`ref/library-list`, `example-genome/list`, `tools/check`) answer at once;
+`ref/list`, `example-genome/list`, `tools/check`) answer at once;
 everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 
 | Screen | Reads | Starts | Notes |
 | --- | --- | --- | --- |
-| First-run setup | `tools/check`, `ref/library-list`, `example-genome/list` | `ref/library` (install), `example-genome/download` | Workspace choice writes config; `ref bootstrap` is CLI-only by design |
+| First-run setup | `tools/check`, `ref/list`, `example-genome/list` | `ref/get`, `example-genome/download` | Workspace choice writes config; `ref bootstrap` is CLI-only by design |
 | My genomes (home) | `sample/show` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
 | Add files | `info` (query, cached `.wgse_info.json`), `bam/identify` | `info/calculate-coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
 | File detail | `info`, `sample/show`, `GET /v1/manifest`, `GET /v1/report` | `info/calculate-coverage`, `report` | Coverage chart from `info` (detailed) |
@@ -155,7 +155,7 @@ everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 | Ancestry & lineage | manifests of earlier runs | `lineage/y`, `lineage/mt`, `lineage/y-str`, `ancestry/admixture` (PR #683), `ancestry/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
 | Convert | `ref/status` | `bam/to-cram`, `bam/to-bam`, `bam/unalign`, `bam/to-ubam`, `call/all` | |
 | Jobs | `GET /v1/jobs`, `/jobs/{id}/events`, `/jobs/{id}/log?tail=` | `DELETE /v1/jobs/{id}` (cancel), `POST /v1/jobs/{id}/rerun` (resume) | `interrupted` jobs rerun from their last step ([step-resume](../../docs/step-resume.md)) |
-| Reference genomes | `ref/library-list`, `ref/status` | `ref/library`, `ref/index`, `ref/verify`, `ref/count-ns`, `ref/clinvar`, `ref/gnomad`, `ref/cadd`, `vep/download`, `vep/verify` | Removing data (`delete` on `ref/*` resources, `vep/delete`) is `destructive`: refused unless the server allows it, and from a phone it needs approval on the computer |
+| Reference genomes | `ref/list`, `ref/status` | `ref/get`, `ref/index`, `ref/check`, `ref/clinvar`, `ref/gnomad`, `ref/cadd`, `vep/download`, `vep/verify` | Removing data (`ref/remove`, `delete` on `ref/*` resources, `vep/delete`) is `destructive`: refused unless the server allows it, and from a phone it needs approval on the computer |
 | Advanced tools | `GET /v1/ops/{op}` (JSON Schema → form) | any op, e.g. `reads/realign`, `reads/align`, `call/small`, `call/sv`, `qc/contamination`, `annotate/vep`, `vcf/export` | `dry_run` where offered (realign, downloads) for the preview; `GET /v1/variants` for tables |
 | Settings | config | — | Folders map to `dataset_library`, `reference_library`, `output_directory`, `server_allowed_paths`; Diagnostics uses `tools/check` and `support` |
 | Phone access | — | — | New; §7 |

@@ -99,9 +99,9 @@ def test_1901_genome_delete_clears_an_adjacent_ref_download_manifest(tmp_path):
     fasta = tmp_path / "genomes/hs38.fa.gz"
     fasta.parent.mkdir()
     with serving(None, {"first": b"old", "second": b"replacement"}) as server:
-        api.ref.download(api.RefDownloadParams(url=server.url_for("first"), out=fasta))
+        api.ref.get(api.RefGetParams(url=server.url_for("first"), out=fasta))
         remove_genome(fasta.parent, fasta.name)
-        api.ref.download(api.RefDownloadParams(url=server.url_for("second"), out=fasta))
+        api.ref.get(api.RefGetParams(url=server.url_for("second"), out=fasta))
 
     assert fasta.read_bytes() == b"replacement"
 

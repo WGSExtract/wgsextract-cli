@@ -174,6 +174,7 @@
   const hiddenFields = $derived(
     new Set([
       ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
+      ...(op === "ref/check" && slug === "reference-n-counts" ? ["count_ns"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
@@ -217,7 +218,13 @@
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
-  const action = $derived(recipe?.action ?? formText.start);
+  const action = $derived(
+    op === "ref/index" && drafts.dense_sa === true
+      ? uiText("next.jobs.task.refDenseSa")
+      : op === "ref/check" && drafts.count_ns !== true && slug !== "reference-n-counts"
+        ? uiText("next.jobs.task.refVerify")
+        : (recipe?.action ?? formText.start)
+  );
   const region = $derived(toolRegionState(rows, recipe, drafts, selectedRegion, chromosomeDraft));
   const { regionChooser, regionGene, panelScope, allowWhole, regionMode, regionValue } = $derived(region);
   const sharedTrio = $derived(

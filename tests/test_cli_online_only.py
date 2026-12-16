@@ -20,16 +20,15 @@ from wgsextract_cli.api import (
     AncestryRelateParams,
     BamToCramParams,
     RawInfoParams,
-    RefDenseSaParams,
+    RefCheckParams,
     RefIndexParams,
     RefStatusParams,
-    RefVerifyParams,
     WorkflowRunParams,
 )
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import online_only as cli_online_only
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
-from wgsextract_cli.commands.ref.core_commands import run_verify
+from wgsextract_cli.commands.ref.core_commands import run_check
 from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES
@@ -111,7 +110,7 @@ def test_check_reference_inputs_skips_admission_on_linux(
     monkeypatch.setattr(
         online_only_inputs, "online_only_input_entries", unexpected_admission
     )
-    cli_online_only.check_reference_inputs(RefVerifyParams(ref=tmp_path))
+    cli_online_only.check_reference_inputs(RefCheckParams(ref=tmp_path))
 
 
 def test_ftdna_vcf_repair_ignores_online_only_configured_fasta(
@@ -360,7 +359,7 @@ def test_reference_approval_cannot_cross_a_symlink_with_parent_components(
         approved_online_only=frozenset(map(key, (approved, approved_index))),
     ):
         with pytest.raises(UsageError, match="must not contain"):
-            cli_online_only.check_reference_inputs(RefVerifyParams(ref=alias))
+            cli_online_only.check_reference_inputs(RefCheckParams(ref=alias))
         with (
             pytest.raises(UsageError, match="must not contain"),
             online_only.reference_read(alias),
@@ -383,7 +382,7 @@ def test_ref_verify_accepts_local_parent_path_on_cloud_platforms(
     monkeypatch.chdir(work)
     _offline(monkeypatch)  # Simulate placeholder support with no online-only files.
 
-    main(["ref", "verify", "--ref", "../ref.fa", "--network", "off", "--json"])
+    main(["ref", "check", "--ref", "../ref.fa", "--network", "off", "--json"])
 
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
@@ -409,7 +408,7 @@ def test_ref_verify_refuses_parent_path_when_cloud_status_is_unconfirmed(
     monkeypatch.setattr(os, "stat", unconfirmed)
     with execution_context.bound(cli_run=True):
         with pytest.raises(UsageError, match="must not contain"):
-            cli_online_only.check_reference_inputs(RefVerifyParams(ref=alias))
+            cli_online_only.check_reference_inputs(RefCheckParams(ref=alias))
         with (
             pytest.raises(UsageError, match="must not contain"),
             online_only.reference_read(alias),
@@ -639,7 +638,7 @@ def test_reference_library_guards_explicit_fasta_before_header_probe(
     fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     with monkeypatch.context() as admission:
         _offline(admission)  # Simulate cloud-aware admission while the FASTA is local.
-        cli_online_only.check_reference_inputs(RefVerifyParams(ref=fasta))
+        cli_online_only.check_reference_inputs(RefCheckParams(ref=fasta))
     _offline(monkeypatch, fasta)
 
     with (
@@ -739,7 +738,7 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
     )
     sidecars = {dictionary, genomes / "ref.fa.gz.fai", genomes / "ref.fa.gz.gzi"}
     _offline(monkeypatch, *sidecars)
-    params = RefVerifyParams(ref=tmp_path)
+    params = RefCheckParams(ref=tmp_path)
 
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, sidecars)
@@ -751,7 +750,7 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
             execution_context.bound(cli_run=True),
             pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as late,
         ):
-            run_verify(params)
+            run_check(params)
         for refusal in (early, late):
             assert {f"  {path}" for path in sidecars} <= set(
                 str(refusal.value).splitlines()
@@ -761,7 +760,7 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
     main(
         [
             "ref",
-            "verify",
+            "check",
             "--ref",
             str(tmp_path),
             "--network",
@@ -852,7 +851,18 @@ def test_ref_dense_sa_delete_does_not_need_fasta_download_approval(
     _offline(monkeypatch, fasta, index)
     attempts = _forbid_reads(monkeypatch, {fasta, index})
 
-    main(["ref", "dense-sa", "--delete", "--ref", str(fasta), "--network", "off"])
+    main(
+        [
+            "ref",
+            "index",
+            "--dense-sa",
+            "--delete",
+            "--ref",
+            str(fasta),
+            "--network",
+            "off",
+        ]
+    )
 
     assert fasta.is_file()
     assert not index.exists()
@@ -893,7 +903,18 @@ def test_ref_dense_sa_list_estimates_without_fasta_approval(
     _offline(monkeypatch, fasta, bwt)
     attempts = _forbid_reads(monkeypatch, {fasta, bwt})
 
-    main(["ref", "dense-sa", "--list", "--ref", str(fasta), "--network", "off"])
+    main(
+        [
+            "ref",
+            "index",
+            "--dense-sa",
+            "--list",
+            "--ref",
+            str(fasta),
+            "--network",
+            "off",
+        ]
+    )
 
     assert "builds one (0.1 MB)" in capsys.readouterr().out
     assert not attempts
@@ -979,7 +1000,7 @@ def test_ref_dense_sa_build_requires_exact_sa_approval(
     sa = Path(f"{fasta}.sa")
     sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 400))
     _offline(monkeypatch, sa, Path(f"{fasta}.amb"))
-    args = ["ref", "dense-sa", "--ref", str(fasta), "--network", "off"]
+    args = ["ref", "index", "--dense-sa", "--ref", str(fasta), "--network", "off"]
     target = Path(f"{fasta}.wgse-sa16")
 
     with monkeypatch.context() as no_approval:
@@ -1023,7 +1044,7 @@ def test_ref_dense_sa_list_estimate_guards_online_only_sa_at_runtime(
     _offline(monkeypatch, sa)
     attempts = _forbid_reads(monkeypatch, {sa})
 
-    params = RefDenseSaParams(ref=fasta, list_files=True)
+    params = RefIndexParams(ref=fasta, dense_sa=True, list_files=True)
     # Check admission and then exercise the read guard independently.
     with execution_context.bound(cli_run=True):
         for check in (cli_online_only.check_reference_inputs, run_dense_sa):
@@ -1048,7 +1069,7 @@ def test_ref_dense_sa_list_guards_native_probe_inputs(
     sa.touch()
     dense.touch()
     _offline(monkeypatch, fasta, sa, dense)
-    params = RefDenseSaParams(ref=fasta, list_files=True)
+    params = RefIndexParams(ref=fasta, dense_sa=True, list_files=True)
 
     def no_index_probe(argv: Sequence[str]) -> None:
         if str(fasta) in argv:

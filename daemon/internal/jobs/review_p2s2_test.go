@@ -248,11 +248,11 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 		false,
 		"",
 	); err == nil {
-		t.Fatalf("expected ref/library-delete without expected token to fail when AllowDestructive=false")
+		t.Fatalf("expected ref/remove without expected token to fail when AllowDestructive=false")
 	} else {
 		var vreq *RequestError
 		if !errors.As(err, &vreq) || vreq.Status != http.StatusBadRequest || vreq.Code != "usage" {
-			t.Fatalf("expected 400 usage for ref/library-delete without expected token, got %v", err)
+			t.Fatalf("expected 400 usage for ref/remove without expected token, got %v", err)
 		}
 	}
 	if _, err := ValidateSubmissionAdmission(
@@ -261,7 +261,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 		false,
 		"",
 	); err != nil {
-		t.Fatalf("expected ref/library-delete with AllowReferenceRemoval+expected to pass, got %v", err)
+		t.Fatalf("expected ref/remove with AllowReferenceRemoval+expected to pass, got %v", err)
 	}
 	if _, err := mgr.Submit(SubmitRequest{Op: VerifyConversionOp, Kind: KindJob, Params: map[string]any{"conversion_job_id": "missing"}}); err == nil {
 		t.Fatalf("expected bam/verify-conversion without session receipt to fail")
@@ -345,7 +345,7 @@ func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
 	}
 	eval := &PythonPreflightEvaluator{Executable: pyExec}
 	_, pyErr := eval.PrepareSubmission(context.Background(), PrepareRequest{
-		Op:     "ref/library-delete",
+		Op:     "ref/remove",
 		Params: map[string]any{"genome": "hs38"},
 		Context: PreflightContext{
 			Allowed:          nil,

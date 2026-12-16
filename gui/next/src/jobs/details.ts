@@ -16,7 +16,7 @@ const taskNames: Record<string, () => string> = {
   "reads/index": () => message("next.jobs.task.index"),
   "vcf/compress": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
-  "ref/library": () => message("next.jobs.task.downloadData"),
+  "ref/get": () => message("next.jobs.task.downloadData"),
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
@@ -25,7 +25,9 @@ export function hasOperationLabel(op: string): boolean {
   return Object.hasOwn(taskNames, op) || Object.hasOwn(opLabels, op) || toolFor(op) !== undefined;
 }
 
-export function operationLabel(op: string): string {
+export function operationLabel(op: string, selector?: string): string {
+  if (op === "ref/index" && selector === "dense-sa") return message("next.jobs.task.refDenseSa");
+  if (op === "ref/check" && selector === "count-ns") return message("next.data.file-catalog.reference-n-counts");
   const taskName = Object.hasOwn(taskNames, op) ? taskNames[op] : undefined;
   if (taskName) return taskName();
   const opLabel = Object.hasOwn(opLabels, op) ? opLabels[op] : undefined;
@@ -44,14 +46,14 @@ export function jobIcon(op?: string): WgseIconName | undefined {
   return undefined;
 }
 
-export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download" | "recipe_selector">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
-  const task = operationLabel(job.op);
+  const task = operationLabel(job.op, job.recipe_selector);
   return person ? message("next.jobs.task.forPerson", { task, person }) : task;
 }
 
@@ -133,10 +135,15 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
   if (op === "vcf/repair") return selector === "ftdna" ? "repair-ftdna" : "vcf-prepare";
   if (op === "reads/merge") return selector === "fastq" ? "merge-fastq" : "merge-reads";
   if (op === "reads/align" && (selector === "dog" || selector === "cat")) return "pet-align";
+  if (op === "ref/check" && selector === "count-ns") return "reference-n-counts";
+  if (op === "ref/index" && selector === "dense-sa") return "sort-index";
 }
 
 export function savedRecipeSelector(job: Job) {
   if (job.op === "reads/align" && (job.recipe_selector === "dog" || job.recipe_selector === "cat")) {
+    return job.recipe_selector;
+  }
+  if (job.op === "ref/index" && job.recipe_selector === "dense-sa") {
     return job.recipe_selector;
   }
   return savedRecipeSlug(job) ? undefined : job.recipe_selector;

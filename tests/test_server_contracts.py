@@ -940,7 +940,7 @@ def test_929_empty_writer_enum_does_not_emit_invalid_typescript() -> None:
     ("problem", "code", "repair"),
     [
         ("index", "index_missing", "reads/index"),
-        ("reference", "reference_missing", "ref/library-list"),
+        ("reference", "reference_missing", "ref/list"),
     ],
 )
 def test_2003_failed_calls_report_allowlisted_repair_without_running_it(

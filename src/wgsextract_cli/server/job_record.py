@@ -269,7 +269,7 @@ class Job:
 
     def prepare_reference_identity(self, resolve: PathResolver) -> None:
         """Resolve guarded identity before publishing or indexing this record."""
-        if self.op == "ref/library" and self.is_download:
+        if self.op == "ref/get" and self.is_download:
             self._reference_identity = _reference_download(self.params, resolve)
 
     def detail(self) -> JobDetail:
@@ -332,7 +332,7 @@ def supports_step_resume(params: Mapping[str, object]) -> bool:
 def _reference_download(
     params: Mapping[str, object], resolve: PathResolver
 ) -> ReferenceDownload | None:
-    selector, ref = params.get("install"), params.get("ref")
+    selector, ref = params.get("genome"), params.get("ref")
     if (
         not isinstance(selector, str)
         or not isinstance(ref, str)
@@ -489,6 +489,10 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         species = params.get("species")
         if isinstance(species, str) and species in ("dog", "cat"):
             return species
+    if op == "ref/index" and params.get("dense_sa"):
+        return "dense-sa"
+    if op == "ref/check" and params.get("count_ns"):
+        return "count-ns"
     return None
 
 

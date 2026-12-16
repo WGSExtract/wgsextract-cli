@@ -33,7 +33,7 @@
     "lineage/y-str": ["job", "Y-STR markers", 4, "Read Y-STR markers"],
     "ancestry/admixture": ["job", "Ancestry", 3, "Estimate ancestry proportions"],
     "report/make": ["job", "Personal report", 6, "Build the personal report"],
-    "ref/library": ["net", "Download reference", 0.9, "Install a reference genome"],
+    "ref/get": ["net", "Download reference", 0.9, "Install a reference genome"],
     "ref/index": ["net", "Download indexes", 17, "Download (or build) aligner indexes"],
     "ref/imputation": ["net", "Download the 1000 Genomes panel", 30, "Install the imputation panel"],
     "vep/download": ["net", "Download the VEP cache", 26, "Install the VEP cache"],
@@ -112,10 +112,10 @@
 
   /* Every operation of the real API (shared/data/api-schema.js); OPS adds
    * how long a run takes. One without an entry is a 10-minute job. */
-  /* A reference's catalog code: ref/library's install, or the name of a
+  /* A reference's catalog code: ref/get's genome, or the name of a
    * FASTA path as other operations send it (…/genomes/hs38.fa.gz) */
   function refName(p) {
-    var ref = p.install || p.ref || p.code;
+    var ref = p.genome || p.ref || p.code;
     return ref ? String(ref).replace(/^.*[\\/]/, "").replace(/\.(fa|fasta|fna)(\.gz)?$/, "") : null;
   }
 
@@ -317,13 +317,15 @@
     var ref = refName(p) || "hs38";
     var gb = OPS[op][2];
     var path;
-    if (op === "ref/library") {
-      gb = REF_GB[ref] || gb;
-      path = refDir(machine, ref) + "/" + ref + ".fa.gz";
+    if (op === "ref/get") {
+      if (p.url) {
+        path = p.out || machine.workspace + "/downloads/" + base(p.url || "file");
+      } else {
+        gb = REF_GB[ref] || gb;
+        path = refDir(machine, ref) + "/" + ref + ".fa.gz";
+      }
     } else if (op === "ref/index") {
       path = refDir(machine, ref) + "/" + ref + ".fa.gz." + (p.aligner || "bwa-mem2") + ".tar";
-    } else if (op === "ref/download") {
-      path = p.out || machine.workspace + "/downloads/" + base(p.url || "file");
     } else if (op === "vep/download") {
       if (p.assembly === "T2T-CHM13v2.0") gb = 1;
       path = machine.workspace + "/reference/vep/" + (p.engine || "vep-rs") + "/" + (p.assembly || "GRCh38") + ".tar";
@@ -335,7 +337,7 @@
 
   function flagsFor(op, p, file) {
     var ref = refName(p);
-    if (op === "ref/library" && ref) return ["ref-" + ref];
+    if (op === "ref/get" && ref) return ["ref-" + ref];
     if (op === "ref/index" && ref && (p.aligner || "bwa-mem2") === "bwa-mem2") return ["mem2-" + ref];
     if (op === "ref/imputation") return ["panel-1kg"];
     if (op === "vep/download") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
@@ -349,7 +351,7 @@
     var ref = refName(p);
     if (op === "reads/realign") return "Realign " + who + " to " + (ref || "hs38");
     if (op === "reads/align") return "Align " + who + "’s reads to " + (ref || "hs38");
-    if (op === "ref/library") return "Download reference " + (ref || "");
+    if (op === "ref/get") return "Download reference " + (ref || "");
     if (op === "ref/index") return "Download " + (p.aligner || "bwa-mem2") + "’s index for " + (ref || "hs38");
     if (op === "reads/index") return "Index " + who + "’s file";
     return who ? title + " for " + who : title;

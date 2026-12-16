@@ -308,7 +308,7 @@ func (s *Server) runReferenceJob(
 			errMsg = "The reference operation did not finish."
 		}
 		httpStatus := http.StatusBadGateway
-		if operation == "ref/library-delete" && errKind == "usage" {
+		if operation == "ref/remove" && errKind == "usage" {
 			httpStatus = http.StatusConflict
 		}
 		return nil, &auth.HTTPError{Status: httpStatus, Message: errMsg, Code: "reference_failed"}
@@ -620,7 +620,7 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		if libAvail {
 			listParams = map[string]any{"ref": libPath}
 		}
-		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/library-list", listParams)
+		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/list", listParams)
 		if rerr != nil {
 			return referenceProbeSnapshot{}, rerr
 		}
@@ -1468,7 +1468,15 @@ func (s *Server) handleNextReferencesCheck(w http.ResponseWriter, r *http.Reques
 	if alignerStr != "" {
 		params["aligner"] = alignerStr
 	}
-	jid, serr := s.startReferenceJob(r.Context(), ws, caps, "", "ref/"+action, params)
+	op := "ref/index"
+	switch action {
+	case "verify":
+		op = "ref/check"
+	case "count-ns":
+		op = "ref/check"
+		params["count_ns"] = true
+	}
+	jid, serr := s.startReferenceJob(r.Context(), ws, caps, "", op, params)
 	if serr != nil {
 		writeHTTPError(w, serr, false)
 		return
@@ -1522,7 +1530,7 @@ func (s *Server) handleNextReferencesRemove(w http.ResponseWriter, r *http.Reque
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The active reference library is unavailable or has changed.", Code: "conflict"}, false)
 		return
 	}
-	details, derr := s.runReferenceJob(r.Context(), ws, caps, "ref/library-delete", map[string]any{
+	details, derr := s.runReferenceJob(r.Context(), ws, caps, "ref/remove", map[string]any{
 		"genome":   genome,
 		"ref":      libPath,
 		"expected": expected,

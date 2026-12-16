@@ -7,7 +7,7 @@ from pathlib import Path
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_resources import RefGtexParams
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
-from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.api._specs.ref import RefGetParams
 from wgsextract_cli.core import annotation_resources, gtex_data, online_only, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
@@ -56,11 +56,11 @@ def estimate_downloads(
 def _installer_assets(
     params: Params, root: str | Path, guard: PathGuard
 ) -> set[Asset] | None:
-    if isinstance(params, (RefLibraryParams, ExampleGenomeDownloadParams)):
+    if isinstance(params, (RefGetParams, ExampleGenomeDownloadParams)):
         files = catalog_files(params)
         for _, destination in files:
             guard.check_path("download destination", destination)
-        if isinstance(params, RefLibraryParams):
+        if isinstance(params, RefGetParams):
             if not files:
                 return None
             destination = files[0][1]

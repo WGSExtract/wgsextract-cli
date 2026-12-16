@@ -321,7 +321,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
     ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
-    ["reference-n-counts", "ref/count-ns", "Reference N counts", "Reference FASTA", { ref: path }],
+    [
+      "reference-n-counts",
+      "ref/check",
+      "Reference N counts",
+      "Reference FASTA",
+      { ref: path, count_ns: { type: "boolean", default: false } },
+    ],
   ];
   const describe = Object.fromEntries(
     cases.map(([, op, , , fields]) => [
@@ -1136,7 +1142,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-uninstall-1",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
@@ -1196,7 +1202,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-uninstall-3",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:04:00Z",
@@ -1581,7 +1587,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-delete-tool-2238",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
@@ -1715,7 +1721,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-delete-overlap-2238",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",

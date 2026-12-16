@@ -793,7 +793,7 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     # #352: a deprecated command keeps working and says what to use instead, in
     # the result and on stderr; 'help --all' lists it apart.
     monkeypatch.setattr(parser, "build_parser", _REAL_BUILD_PARSER)
-    retired = Deprecation("ref status", "ref library --list", "9.9.0")
+    retired = Deprecation("ref status", "ref list", "9.9.0")
     monkeypatch.setitem(DEPRECATED, retired.path, retired)
 
     main(["--json", "ref", "status", "--ref", str(tmp_path)])
@@ -802,20 +802,20 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     assert result["status"] == "ok"
     assert [w["code"] for w in result["warnings"]] == ["deprecated_command"]
     assert result["warnings"][0]["details"] == {
-        "replacement": "ref library --list",
+        "replacement": "ref list",
         "remove_in": "9.9.0",
     }
-    assert "ref library --list" in captured.err
+    assert "ref list" in captured.err
 
     main(["help", "--all"])
     deprecated = capsys.readouterr().out.split("Deprecated:", 1)[1]
-    assert "ref status" in deprecated and "Use 'ref library --list'" in deprecated
+    assert "ref status" in deprecated and "Use 'ref list'" in deprecated
     main(["help", "--all", "--json"])
     doc = json.loads(capsys.readouterr().out)
     marked = {c["path"]: c["deprecated"] for c in doc["commands"] if "deprecated" in c}
     assert marked == {
         "ref status": {
-            "replacement": "ref library --list",
+            "replacement": "ref list",
             "remove_in": "9.9.0",
             "without_subcommand": False,
         }
@@ -825,22 +825,20 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        (["ref", "library-list"], "Did you mean 'library'?"),
+        (["ref", "catalog"], "unknown 'ref' subcommand 'catalog'"),
         (["vep", "--input", "x.vcf.gz"], "required: <command>"),
     ],
 )
 def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):
-    # #352: 'ref library-list' (use 'ref library --list') and bare 'vep' (use
-    # 'annotate vep') were removed; they fail like any unknown or incomplete command.
+    # Unknown or incomplete commands fail cleanly with exit code 2.
     with pytest.raises(SystemExit) as exit_info:
         main(argv)
     assert exit_info.value.code == 2
     assert error in capsys.readouterr().err
 
 
-def test_ref_library_list_option_lists_the_library(tmp_path, capsys):
-    # #352: 'ref library --list' replaces the removed 'ref library-list'.
-    main(["--json", "ref", "library", "--list", "--ref", str(tmp_path)])
+def test_ref_list_command_lists_the_library(tmp_path, capsys):
+    main(["--json", "ref", "list", "--ref", str(tmp_path)])
 
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
@@ -848,12 +846,12 @@ def test_ref_library_list_option_lists_the_library(tmp_path, capsys):
     assert {g["status"] for g in result["details"]["genomes"]} == {"missing"}
 
 
-def test_1247_ref_library_list_reports_downloaded_gnomad_table(tmp_path, capsys):
+def test_1247_ref_list_reports_downloaded_gnomad_table(tmp_path, capsys):
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     (downloads / "gnomad_hg38.tsv.gz").touch()
 
-    main(["--json", "ref", "library", "--list", "--ref", str(tmp_path)])
+    main(["--json", "ref", "list", "--ref", str(tmp_path)])
 
     resources = json.loads(capsys.readouterr().out)["details"]["resources"]
     assert resources["hg38"]["gnomad"] is True

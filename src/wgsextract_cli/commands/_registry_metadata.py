@@ -208,7 +208,7 @@ JOURNEYS: tuple[Journey, ...] = (
         (
             ("tools check", "check that the external tools are installed"),
             ("ref bootstrap", "download the small shared files, e.g. liftover chains"),
-            ("ref library", "download a reference genome"),
+            ("ref get", "download a reference genome"),
             ("example-genome download", "get a public example genome to practise on"),
         ),
     ),

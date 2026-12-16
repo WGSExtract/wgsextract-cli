@@ -112,13 +112,13 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 						"vepCache":               map[string]any{"path": vepDir, "versions": []any{}},
 					},
 				}
-			case "ref/library-list":
+			case "ref/list":
 				listCalls.Add(1)
 				return map[string]any{
 					"status":  "ok",
 					"details": map[string]any{"genomes": []any{}},
 				}
-			case "ref/library-delete":
+			case "ref/remove":
 				return map[string]any{
 					"status":  "ok",
 					"details": map[string]any{"removed": "hs38"},
@@ -142,7 +142,7 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 			"download_bytes": float64(1024),
 		},
 		downloadSub: &jobs.PreparedSubmission{
-			Op:     "ref/library-install",
+			Op:     "ref/get",
 			Kind:   jobs.KindJob,
 			Params: map[string]any{"genome": "hs38"},
 		},

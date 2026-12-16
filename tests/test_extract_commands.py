@@ -246,9 +246,7 @@ def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signa
         tmp_path / "hs38.bam",
         index=False,
     )
-    with pytest.raises(
-        WGSExtractError, match=f"wgsextract ref library --install {code}"
-    ):
+    with pytest.raises(WGSExtractError, match=f"wgsextract ref get {code}"):
         require_reference(None, "Y extraction", bam)
 
 

@@ -205,6 +205,8 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
   }
   if (op === "vcf/repair" && slug === "repair-ftdna") return { source: "ftdna" };
   if (op === "reads/align" && slug === "pet-align") return { species: selector === "cat" ? "cat" : "dog" };
+  if (op === "ref/check" && (slug === "reference-n-counts" || selector === "count-ns")) return { count_ns: true };
+  if (op === "ref/index" && selector === "dense-sa") return { dense_sa: true };
   return {};
 }
 

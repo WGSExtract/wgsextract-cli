@@ -522,7 +522,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 			"folders": []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
-			Op:                   "ref/download",
+			Op:                   "ref/get",
 			Kind:                 jobs.KindJob,
 			Params:               map[string]any{"outdir": allowedDir, "network": "full"},
 			Outdir:               allowedDir,
@@ -845,18 +845,18 @@ origin = "generated"
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
 	// 1. Remote sessions MUST get 403 on all 3 guarded ops.
-	for _, op := range []string{"ref/library-delete", "bam/verify-conversion", "bam/remove-source"} {
+	for _, op := range []string{"ref/remove", "bam/verify-conversion", "bam/remove-source"} {
 		st, _ := doParityRequest(t, http.MethodPost, remoteURL+"/v1/ops/"+op, map[string]any{}, map[string]string{"Cookie": remoteCookie})
 		if st != http.StatusForbidden {
 			t.Fatalf("remote POST /v1/ops/%s: got %d, want 403", op, st)
 		}
 	}
 
-	// 2. ref/library-delete executes cleanly when destructive is enabled.
-	st, refDel := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/ref/library-delete?wait=5",
+	// 2. ref/remove executes cleanly when destructive is enabled.
+	st, refDel := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/ref/remove?wait=5",
 		map[string]any{"genome": "hs38", "expected": "tok123"}, desktopHdr)
 	if st != http.StatusOK || refDel["status"] != "succeeded" {
-		t.Fatalf("ref/library-delete: got %d %v", st, refDel)
+		t.Fatalf("ref/remove: got %d %v", st, refDel)
 	}
 
 	// 3. Convert -> verify -> remove on catalogued LAB original MUST fail with 403 lab_file_protected (#2652)!

@@ -95,6 +95,12 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
+        "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
+        "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
+        "docs/release-notes/unreleased/2720-offline-download-sizes.md",
+        "docs/release-notes/unreleased/2721-download-network-speed.md",
+        "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
+        "docs/improvement-audit-2026-12.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -198,6 +204,13 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["align", "--help"],
         ["realign", "--help"],
         ["basecall", "--help"],
+        ["ref", "dense-sa", "--help"],
+        ["ref", "verify", "--help"],
+        ["ref", "count-ns", "--help"],
+        ["ref", "download", "--help"],
+        ["ref", "library", "--help"],
+        ["ref", "library-list", "--help"],
+        ["ref", "library-delete", "--help"],
         ["bam", "sort", "--help"],
         ["bam", "unsort", "--help"],
         ["bam", "index", "--help"],
@@ -2061,3 +2074,75 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
         assert job["op"] == new_op
         assert job["result"]["command"] == new_cmd
+
+
+def test_v11_migrates_ref_genome_verbs_and_selectors(tmp_path: Path) -> None:
+    """Phase 4 migration rewrites retired ref genome verbs, params, and selectors."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    dense_job = _job_doc("job-dense", "ref/dense-sa", "ref dense-sa")
+    dense_job["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense.json").write_text(json.dumps(dense_job), encoding="utf-8")
+
+    count_job = _job_doc("job-count", "ref/count-ns", "ref count-ns")
+    count_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-count.json").write_text(json.dumps(count_job), encoding="utf-8")
+
+    verify_job = _job_doc("job-verify", "ref/verify", "ref verify")
+    verify_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-verify.json").write_text(json.dumps(verify_job), encoding="utf-8")
+
+    lib_job = _job_doc("job-lib", "ref/library", "ref library")
+    lib_job["params"] = {"install": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-lib.json").write_text(json.dumps(lib_job), encoding="utf-8")
+
+    list_job = _job_doc("job-list", "ref/library-list", "ref library-list")
+    list_job["params"] = {"ref": "/tmp/lib"}
+    (jobs_dir / "job-list.json").write_text(json.dumps(list_job), encoding="utf-8")
+
+    del_job = _job_doc("job-del", "ref/library-delete", "ref library-delete")
+    del_job["params"] = {"genome": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-del.json").write_text(json.dumps(del_job), encoding="utf-8")
+
+    dl_manifest = _manifest("ref download")
+    (tmp_path / "dl.manifest.json").write_text(
+        json.dumps(dl_manifest), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 7
+
+    dense = json.loads((jobs_dir / "job-dense.json").read_text(encoding="utf-8"))
+    assert dense["op"] == "ref/index"
+    assert dense["params"] == {"ref": "/tmp/hs38.fa", "interval": 8, "dense_sa": True}
+    assert dense["result"]["command"] == "ref index"
+
+    count = json.loads((jobs_dir / "job-count.json").read_text(encoding="utf-8"))
+    assert count["op"] == "ref/check"
+    assert count["params"] == {"ref": "/tmp/hs38.fa", "count_ns": True}
+    assert count["result"]["command"] == "ref check"
+
+    verify = json.loads((jobs_dir / "job-verify.json").read_text(encoding="utf-8"))
+    assert verify["op"] == "ref/check"
+    assert verify["params"] == {"ref": "/tmp/hs38.fa"}
+    assert verify["result"]["command"] == "ref check"
+
+    lib = json.loads((jobs_dir / "job-lib.json").read_text(encoding="utf-8"))
+    assert lib["op"] == "ref/get"
+    assert lib["params"] == {"genome": "hs38", "ref": "/tmp/lib"}
+    assert lib["result"]["command"] == "ref get"
+
+    listed = json.loads((jobs_dir / "job-list.json").read_text(encoding="utf-8"))
+    assert listed["op"] == "ref/list"
+    assert listed["result"]["command"] == "ref list"
+
+    deleted = json.loads((jobs_dir / "job-del.json").read_text(encoding="utf-8"))
+    assert deleted["op"] == "ref/remove"
+    assert deleted["result"]["command"] == "ref remove"
+
+    dl = json.loads((tmp_path / "dl.manifest.json").read_text(encoding="utf-8"))
+    assert dl["command"] == "ref get"
+
+    # Second pass is idempotent.
+    assert migrate_paths([tmp_path]).rewritten == 0

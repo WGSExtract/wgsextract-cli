@@ -960,7 +960,7 @@ the check, or is older than the oldest supported release, raises the
   but only 1.3% with `--cuda` on a Ryzen 5 5600X with an RTX 3090. The file
   takes 0.80 GB on disk for hs38 and as much RAM while aligning. It is opt-in
   and never built or used automatically:
-  - `wgsextract ref dense-sa --ref <fasta>` builds it with `wgse-bwa
+  - `wgsextract ref index --dense-sa --ref <fasta>` builds it with `wgse-bwa
     densify-sa` (it shows the disk it will take first; `--interval 8`, `4` or
     `2` makes a larger file with shorter walks; on x86 Linux interval 8 wasn't
     clearly faster than 16), `--list` shows the FASTA's files and the
@@ -972,7 +972,7 @@ the check, or is older than the oldest supported release, raises the
     Production 0.11.0 and 0.12.0 cannot parse that switch: the CLI omits it
     when no side file exists, but refuses alignment if one is present.
     Upgrade to 0.12.1 or delete the side files with
-    `wgsextract ref dense-sa --ref <fasta> --delete`;
+    `wgsextract ref index --dense-sa --ref <fasta> --delete`;
     those older builds cannot safely honor the opt-in setting.
     The memory estimate counts the file as index memory (with the GPU it
     replaces the denser sample the GPU

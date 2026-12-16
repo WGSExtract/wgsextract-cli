@@ -118,8 +118,7 @@
     store.snapshot
       .filter(
         (job) =>
-          job.status === "succeeded" &&
-          /^(?:ref\/(?!status$|library-list$)|vep\/|example-genome\/download$)/.test(job.op)
+          job.status === "succeeded" && /^(?:ref\/(?!status$|list$)|vep\/|example-genome\/download$)/.test(job.op)
       )
       .map(({ id }) => id)
       .sort()

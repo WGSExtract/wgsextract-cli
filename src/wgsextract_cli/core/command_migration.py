@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 10
+MIGRATION_VERSION = 11
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -48,6 +48,7 @@ _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
+LEGACY_REF_LIBRARY = "ref library"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -150,11 +151,19 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         # Phase 4: reads consolidations
         "fastq merge": "reads merge",
         "pet-align": "reads align",
+        # Phase 4: ref reference-genome verbs
+        "ref dense-sa": "ref index",
+        "ref verify": "ref check",
+        "ref count-ns": "ref check",
+        "ref download": "ref get",
+        "ref library": "ref get",
+        "ref library-list": "ref list",
+        "ref library-delete": "ref remove",
     }
 )
 
 # Retired commands whose new entry point needs a selector to do the same work.
-RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxyType(
     {
         "repair ftdna-vcf": {"source": "ftdna"},
         "vcf variantqc": {"engine": "variantqc"},
@@ -169,6 +178,8 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "vcf gatk": {"caller": "gatk"},
         "vcf deepvariant": {"caller": "deepvariant"},
         "vcf clair3": {"caller": "clair3"},
+        "ref dense-sa": {"dense_sa": True},
+        "ref count-ns": {"count_ns": True},
     }
 )
 

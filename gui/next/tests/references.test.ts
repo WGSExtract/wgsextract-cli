@@ -86,7 +86,7 @@ test("#2180: buildGenomeRows merges installed, catalog, needed and downloading g
   const jobs: Job[] = [
     {
       id: "dl-t2t",
-      op: "ref/library",
+      op: "ref/get",
       lane: "download",
       status: "running",
       created: "2026-01-01",

@@ -421,7 +421,11 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
-                if field.name == "ref" and params.COMMAND == "ref dense-sa":
+                if (
+                    field.name == "ref"
+                    and params.COMMAND == "ref index"
+                    and getattr(params, "dense_sa", False)
+                ):
                     from wgsextract_cli.core.dense_suffix_array import (
                         dense_sa_read_paths,
                     )
@@ -430,7 +434,7 @@ def online_only_input_entries(
                         path,
                         delete=bool(getattr(params, "delete", False)),
                         list_files=bool(getattr(params, "list_files", False)),
-                        interval=int(getattr(params, "interval", 16)),
+                        interval=int(getattr(params, "interval", None) or 16),
                     ):
                         record(field.name, candidate)
                     continue
@@ -564,9 +568,14 @@ def online_only_input_entries(
         ):
             record(*region_bed)
 
-        ref_verify_path = getattr(params, "ref", None)
-        if references_only and params.COMMAND == "ref verify" and ref_verify_path:
-            folder = Path(expand_path(ref_verify_path))
+        ref_check_path = getattr(params, "ref", None)
+        if (
+            references_only
+            and params.COMMAND == "ref check"
+            and not getattr(params, "count_ns", False)
+            and ref_check_path
+        ):
+            folder = Path(expand_path(ref_check_path))
             if read_scope.may_follow(folder) and folder.is_dir():
                 selection = _disclosed_reference(folder, "", "", None)
                 if selection.fasta is not None:

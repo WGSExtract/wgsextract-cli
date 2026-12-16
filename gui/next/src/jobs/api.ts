@@ -135,7 +135,7 @@ export function active(job: Job) {
 
 const backgroundProbeOps = new Set([
   "ref/status",
-  "ref/library-list",
+  "ref/list",
   "ref/recheck",
   "example-genome/list",
   "tools/list",

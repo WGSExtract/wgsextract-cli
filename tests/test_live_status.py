@@ -254,7 +254,7 @@ def test_only_long_commands_at_a_terminal_without_json_or_quiet_get_it(
     assert not shown(_namespace(json=True), "microarray")
     assert not shown(_namespace(quiet=True), "microarray")
     assert not shown(_namespace(), "info")  # seconds
-    assert shown(_namespace(), "ref download")  # Python HTTP download shows live speed
+    assert shown(_namespace(), "ref get")  # Python HTTP download shows live speed
     monkeypatch.setenv("TERM", "dumb")
     assert not shown(_namespace(), "microarray")
     monkeypatch.delenv("TERM")
@@ -297,7 +297,7 @@ def test_download_progress_and_speed_reach_the_line_through_progress_events():
     from wgsextract_cli.core.download_progress import report_transfer
 
     with _terminal() as tty:
-        line = live_status.LiveStatus("ref download", tty, delay=0, interval=0.01)
+        line = live_status.LiveStatus("ref get", tty, delay=0, interval=0.01)
         with line, dispatch._rendering_progress(line):
             report_transfer(
                 "hs38.fa.gz",

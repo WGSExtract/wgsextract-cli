@@ -677,7 +677,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const library = "/fixtures/reference";
       const parent = {
         id: "reference-interrupted",
-        op: "ref/library",
+        op: "ref/get",
         lane: "download",
         status: "interrupted",
         created: "2026-01-01",
@@ -841,7 +841,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
               : [
                   {
                     id: "t2t-dl",
-                    op: "ref/library",
+                    op: "ref/get",
                     lane: "download",
                     status: "running",
                     created: "2026-01-01T00:00:00Z",

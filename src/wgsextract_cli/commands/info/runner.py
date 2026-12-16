@@ -431,7 +431,7 @@ _KIND_COMMANDS = {
     "fastq": "fastq info",
     "vcf": "vcf info",
     "microarray": "info chip",
-    "fasta": "ref verify",
+    "fasta": "ref check",
     "dfasta": "raw info",
 }
 

@@ -83,6 +83,13 @@ const RETIRED_OPS = new Set([
   "benchmark",
   "fastq/merge",
   "pet-align",
+  "ref/dense-sa",
+  "ref/verify",
+  "ref/count-ns",
+  "ref/download",
+  "ref/library",
+  "ref/library-list",
+  "ref/library-delete",
 ]);
 
 function loadApiSpec(): MockSchema {

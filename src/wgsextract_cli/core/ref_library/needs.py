@@ -9,7 +9,7 @@ A command needs the reference genome its BAM/CRAM ``--input`` was aligned to
 when it decodes a CRAM's reads, or when it calls variants or otherwise reads
 the reference sequence (``GENOME_COMMANDS``). The genome is named from the
 input header's sequence-dictionary signature and the reference catalog, which
-also gives the code ``ref library --install`` takes. VCF annotation commands
+also gives the code ``ref get`` takes. VCF annotation commands
 need their annotation data file (``ANNOTATION_COMMANDS``).
 """
 
@@ -340,8 +340,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
             reason=reason,
             install_arguments=[
                 "ref",
-                "library",
-                "--install",
+                "get",
                 str(genome["code"]),
                 *_library_option(library),
             ],
@@ -520,8 +519,7 @@ def _vcf_genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | Non
             reason=command,
             install_arguments=[
                 "ref",
-                "library",
-                "--install",
+                "get",
                 str(genome["code"]),
                 *_library_option(library),
             ],

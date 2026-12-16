@@ -206,7 +206,7 @@ def inspect_submission(
                         "Choose an existing, accessible path.",
                         severity="error",
                         path=path,
-                        repair=repair_hint("ref/library-list", path)
+                        repair=repair_hint("ref/list", path)
                         if code == "reference_missing"
                         else None,
                     )

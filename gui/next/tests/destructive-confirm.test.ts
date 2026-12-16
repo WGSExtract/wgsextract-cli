@@ -30,7 +30,7 @@ test("#2195: canRerun blocks destructive operations and server-flagged destructi
     "vcf/unindex",
     "sample/unset",
     "bam/remove-source",
-    "ref/library-delete",
+    "ref/remove",
     "vep/delete",
     "mygenomes/remove",
   ]) {

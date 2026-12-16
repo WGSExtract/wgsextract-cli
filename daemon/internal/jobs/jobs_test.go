@@ -318,6 +318,20 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if compactView.RecipeSelector != "deepvariant" {
 		t.Fatalf("compact view recipe_selector = %q, want deepvariant", compactView.RecipeSelector)
 	}
+	for _, tc := range []struct {
+		op     string
+		params map[string]any
+		want   string
+	}{
+		{op: "ref/index", params: map[string]any{"aligner": "bwa"}, want: ""},
+		{op: "ref/index", params: map[string]any{"dense_sa": true}, want: "dense-sa"},
+		{op: "ref/check", params: map[string]any{}, want: ""},
+		{op: "ref/check", params: map[string]any{"count_ns": true}, want: "count-ns"},
+	} {
+		if got := recipeSelector(tc.op, tc.params); got != tc.want {
+			t.Fatalf("recipeSelector(%q, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
+		}
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}

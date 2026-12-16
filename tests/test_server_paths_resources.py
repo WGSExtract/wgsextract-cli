@@ -154,7 +154,7 @@ def test_1087_trio_proband_overrides_unused_inputs_for_output_inference(
 
 
 @pytest.mark.parametrize(
-    "op", ["ref/gene-map", "ref/clinvar", "ref/status", "ref/library-list"]
+    "op", ["ref/gene-map", "ref/clinvar", "ref/status", "ref/list"]
 )
 def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
     # PR #458 review: a FASTA in <library>/genomes names that library, which
@@ -171,7 +171,7 @@ def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
 
 
 @pytest.mark.xdist_group("server_paths_resources_home_daemon")
-@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])
+@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/list"])
 def test_path_guard_checks_the_library_of_a_home_relative_fasta(
     _home_relative_daemon, monkeypatch, op
 ):
@@ -576,17 +576,17 @@ def test_a_library_list_request_checks_the_library_it_falls_back_to(
         else:
             config_lines.append(f"{key} = {json.dumps(str(case_outside_root / value))}")
         shared_config.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
-        status, body = shared_client.request("POST", "/ops/ref/library-list", {})
+        status, body = shared_client.request("POST", "/ops/ref/list", {})
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
         status, body = shared_client.request(
-            "POST", "/ops/ref/library-list", {"ref": str(case_work)}
+            "POST", "/ops/ref/list", {"ref": str(case_work)}
         )
         assert status == 202, body
         # Await completion before ExitStack resets shared_config and removes trees.
         shared_client.events(body["id"])
 
 
-@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])
+@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/list"])
 def test_params_from_json_rejects_a_fasta_named_through_dotdot(tmp_path, op):
     # PR #499 review: a request spelled this way could bypass the guard when
     # the command collapsed the `..` and read the library above genomes.
@@ -614,8 +614,8 @@ def test_a_library_list_request_checks_a_configured_fasta_link(
         pytest.skip("symbolic links need privileges here")
     monkeypatch.setitem(settings, "reference_fasta", str(link))
     with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([work]).check(find("ref/library-list").params())
-    PathGuard([work, outside]).check(find("ref/library-list").params())
+        PathGuard([work]).check(find("ref/list").params())
+    PathGuard([work, outside]).check(find("ref/list").params())
 
 
 def test_path_guard_checks_the_library_hla_typing_builds_its_index_in(tmp_path):

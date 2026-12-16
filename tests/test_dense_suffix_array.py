@@ -1,4 +1,4 @@
-"""wgse-bwa's optional dense suffix-array file (#543): `ref dense-sa` builds,
+"""wgse-bwa's optional dense suffix-array file (#543): `ref index --dense-sa` builds,
 lists and deletes it, and `align`/`realign` have wgse-bwa read it only when
 asked (--dense-suffix-array or config dense_suffix_array).
 
@@ -438,7 +438,7 @@ def test_the_estimate_counts_the_file_as_index_memory(tmp_path):
 
 
 def _ref_dense_sa(*options):
-    return _run("ref", "dense-sa", *options)
+    return _run("ref", "index", "--dense-sa", *options)
 
 
 def test_ref_dense_sa_builds_lists_and_deletes_the_file(tmp_path, bwa_bin):

@@ -244,7 +244,7 @@ Use the launcher that matches your install (see [Running the CLI](install.html#r
 
 ::: card
 ### Reference errors
-Verify the FASTA exists, is indexed, and matches the build used by the input BAM, CRAM, or VCF. `wgsextract ref verify --ref <fasta>` checks the index and sequence-dictionary signature. A CRAM may fail even when the path looks correct if the reference content does not match.
+Verify the FASTA exists, is indexed, and matches the build used by the input BAM, CRAM, or VCF. `wgsextract ref check --ref <fasta>` checks the index and sequence-dictionary signature. A CRAM may fail even when the path looks correct if the reference content does not match.
 :::
 
 ::: card

@@ -22,7 +22,7 @@ import (
 
 var automaticOriginOps = map[string]struct{}{
 	"ref/status":          {},
-	"ref/library-list":    {},
+	"ref/list":            {},
 	"example-genome/list": {},
 	"tools/list":          {},
 }

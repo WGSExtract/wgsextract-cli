@@ -228,7 +228,7 @@ def test_1180_dropping_a_stable_field_from_producer_and_schema_still_fails(
     """The gap #1180 closes: a field removed from both the writer and its
     schema passes the current contract but not the previous release's."""
     library = tmp_path / "library"
-    result = api.ref.library_list(api.RefLibraryListParams(ref=library)).to_dict()
+    result = api.ref.list(api.RefListParams(ref=library)).to_dict()
     edit(repo, RESULT, drop_exit_code)
     result.pop("exit_code")
     schema = json.loads((repo / RESULT).read_text(encoding="utf-8"))

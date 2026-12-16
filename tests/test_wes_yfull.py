@@ -524,7 +524,7 @@ def _no_bed(*_args):
 def test_t2t_reference_is_the_librarys_chm13(tmp_path, monkeypatch):
     lib = tmp_path / "lib"
     monkeypatch.setattr(yfull_realign, "resolve_reference_library", lambda *_: str(lib))
-    with pytest.raises(UsageError, match="ref library --install T2Tv20"):
+    with pytest.raises(UsageError, match="ref get T2Tv20"):
         _extract_yfull.t2t_reference(None)
     fasta = lib / "genomes" / "chm13v2.0.fa.gz"
     fasta.parent.mkdir(parents=True)

@@ -22,7 +22,7 @@ ORIGIN_HEADER = {
 }
 AUTOMATIC = {
     "ref/status": "Reference status check",
-    "ref/library-list": "Reference library refresh",
+    "ref/list": "Reference library refresh",
     "example-genome/list": "Example list refresh",
     "tools/list": "Installed programs check",
 }

@@ -102,7 +102,7 @@ def run(job: PetJob) -> None:
         ref_file = str(
             Path(reference_genomes_dir(job.ref), _SPECIES_REFERENCES[job.species])
         )
-        hint = " Download it with `wgsextract ref library --install`."
+        hint = " Download it with `wgsextract ref get`."
     logging.debug(f"Resolved reference: {ref_file}")
     if not Path(ref_file).is_file():
         raise WGSExtractError(

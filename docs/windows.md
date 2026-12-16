@@ -562,7 +562,7 @@ user with no tools preinstalled.
   | step | time |
   | --- | --- |
   | download the 30x BAM (curl) | 5 min |
-  | `ref library --install hs38` | 44 s |
+  | `ref get hs38` | 44 s |
   | `reads realign` (builds the BWA index first: none ships for hs38) | 8 h 31 min |
   | `info` on the realigned BAM | 2 s |
   | `call small` | 2 h 48 min |

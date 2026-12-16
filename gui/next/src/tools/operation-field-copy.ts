@@ -114,7 +114,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "methylation/regions": ["next.data.recipe.include-hydroxymethylation", "next.data.field.regions-5hmc-help"],
   },
   install: {
-    "ref/library": ["next.data.field.install"],
     "ref/test-genome": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {

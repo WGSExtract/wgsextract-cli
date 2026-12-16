@@ -71,7 +71,7 @@ BARE_COMMANDS = [
     ["lineage", "mt"],
     ["lineage", "y"],
     ["lineage", "y-str"],
-    ["ref", "download"],
+    ["ref", "get"],
     ["ref", "index"],
     ["reads", "align"],
 ]
@@ -122,7 +122,7 @@ DIRECTORY_INPUTS = [
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
     ["reads", "align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
-    ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
+    ["ref", "get", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
     ["reads", "align", "--r1", "{dir}"],
 ]

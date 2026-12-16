@@ -26,6 +26,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   gene: "Gene symbol",
   gene_file: "File of gene symbols",
   gene_list: "Built-in or local gene list",
+  genome: "Catalog reference genome code or file name",
   gvcf: "Same-sample gVCF evidence",
   html: "Also save an HTML report",
   include_filtered: "Include non-PASS records",

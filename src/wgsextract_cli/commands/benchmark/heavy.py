@@ -51,7 +51,8 @@ def _run_heavy_reference_and_bam_steps(
             slug="12a-ref-count-ns",
             command_args=[
                 "ref",
-                "count-ns",
+                "check",
+                "--count-ns",
                 "--ref",
                 str(ref_path),
                 "--outdir",
@@ -71,11 +72,9 @@ def _run_heavy_reference_and_bam_steps(
             slug="12b-ref-verify",
             command_args=[
                 "ref",
-                "verify",
+                "check",
                 "--ref",
                 str(ref_path),
-                "--outdir",
-                str(ref_verify_dir),
             ],
             output_dir=ref_verify_dir,
             logs_dir=logs_dir,

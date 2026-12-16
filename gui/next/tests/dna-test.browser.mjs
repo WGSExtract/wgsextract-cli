@@ -752,7 +752,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-uninstall-1",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
@@ -956,7 +956,7 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-delete-2238",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",

@@ -1197,6 +1197,7 @@
 "next.data.field.control-pool" = "Gènes témoins autosomiques"  # i18n-source-hash:789d987f
 "next.data.field.control-pool-help" = "Ajoute ce nombre de gènes témoins autosomiques non masqués. Nécessite l’option « Conserver des intervalles de gènes séparés »."  # i18n-source-hash:2c22968f
 "next.data.field.conversion-job-id" = "Tâche de conversion"  # i18n-source-hash:dc3d4b2a
+"next.data.field.count-ns" = "Compter les bases N"  # i18n-source-hash:1bb3e29b
 "next.data.field.coverage" = "Profondeur de couverture cible"  # i18n-source-hash:3d3fe329
 "next.data.field.coverage-wes-help" = "Mesurer la couverture par cible des régions d’exome (WES) de la bibliothèque de référence pour le build de l’entrée."  # i18n-source-hash:73c72c2a
 "next.data.field.cursor" = "Curseur de page"  # i18n-source-hash:9981a9df
@@ -1204,6 +1205,7 @@
 "next.data.field.deepvariant-ont-help" = "Utilise le modèle Nanopore, qui ne prend en charge que les lectures R10.4.1 et nécessite un ordinateur x86-64."  # i18n-source-hash:fafd7755
 "next.data.field.delete" = "Supprimer les fichiers"  # i18n-source-hash:223d8539
 "next.data.field.delete-outputs" = "Supprimer aussi les sorties générées"  # i18n-source-hash:20d31ade
+"next.data.field.dense-sa" = "Table des suffixes dense"  # i18n-source-hash:dfb8da48
 "next.data.field.dense-suffix-array" = "Index de table de suffixes dense"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Produit les mêmes alignements plus vite en gardant en mémoire le fichier de tableau de suffixes dense de wgse-bwa. Utilisé uniquement quand wgse-bwa aligne."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Entrée CRAM 3.1 directe"  # i18n-source-hash:517ea581
@@ -1269,7 +1271,6 @@
 "next.data.field.input-build-help" = "Utilisé quand l’en-tête du fichier n’indique pas son build."  # i18n-source-hash:9b1ed8b2
 "next.data.field.input-ref" = "Référence source"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "La FASTA avec laquelle un CRAM d’entrée a été encodé, qui peut différer de la référence d’alignement. Laisser vide pour en choisir automatiquement une correspondante."  # i18n-source-hash:2f38ff75
-"next.data.field.install" = "Référence à installer"  # i18n-source-hash:8ef22336
 "next.data.field.install-test-genome" = "Installer le génome de test"  # i18n-source-hash:565aa679
 "next.data.field.install-test-genome-help" = "Télécharger le génome de test de 84 Mo, vérifier sa somme SHA-256 et le décompresser."  # i18n-source-hash:087d01e9
 "next.data.field.interval" = "Intervalle de table de suffixes"  # i18n-source-hash:f06817d8

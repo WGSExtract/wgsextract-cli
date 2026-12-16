@@ -48,7 +48,7 @@ def _arguments(params: Params) -> list[str] | None:
             continue
         flag = field.flags[0]
         if flag in command:
-            # A mode alias such as ref library --delete already names this option.
+            # A CLI_COMMAND override may already name this option.
             command.remove(flag)
         if spec.action == "store_true" and value is True:
             options.append(flag)

@@ -19,7 +19,7 @@ READ_ONLY_COMMANDS = frozenset(
         "mygenomes scan",
         "ref status",
         "ref recheck",
-        "ref library-list",
+        "ref list",
         "report diff",
         "example-genome list",
         "tools check",

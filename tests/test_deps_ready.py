@@ -471,8 +471,7 @@ def test_1183_reports_the_vcf_reference_found_by_ref_needs(offline, tmp_path, ca
     assert missing["status"] == "missing"
     assert missing["fix_arguments"] == [
         "ref",
-        "library",
-        "--install",
+        "get",
         "hg38",
         "--ref",
         str(library),
@@ -554,7 +553,7 @@ def test_1183_a_cram_without_its_genome_names_the_explicit_download(
     assert (code, reference["status"], reference["blocking"]) == (3, "missing", True)
     # The install goes into the library of the config the command was checked with.
     assert reference["fix_arguments"] == [
-        "--config", str(config.resolve()), "ref", "library", "--install", "hs37d5",
+        "--config", str(config.resolve()), "ref", "get", "hs37d5",
     ]  # fmt: skip
     assert list((library / "genomes").iterdir()) == []
 

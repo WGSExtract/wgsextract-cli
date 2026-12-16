@@ -644,37 +644,32 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_imputation.py",
             "Panel installation and reuse checked with fixture GLIMPSE2 resources.",
         ),
-        "ref download": tested(
-            "2026-11-25",
-            "test_download_file_http.py",
-            "The shared downloader's checksum verification and local publication are tested against a local HTTP server.",
-        ),
         "ref index": validated(
             "2026-11-25",
-            "Canonical hs38 BWA index used in the HG002 30× Windows qualification; other indexes were not part of that run.",
+            "Canonical hs38 BWA index used in the HG002 30× Windows qualification; other indexes and --dense-sa were not part of that run.",
             ("Windows",),
             f"{REPO}/issues/1024#issuecomment-7046241211",
             f"{REPO}/blob/main/tests/test_ref_commands.py",
         ),
-        "ref dense-sa": tested(
-            "2026-11-25",
-            "test_dense_suffix_array.py",
-            "Dense suffix array artifacts checked on fixture FASTAs.",
-        ),
-        "ref count-ns": tested(
+        "ref check": tested(
             "2026-11-25",
             "test_ref_commands.py",
-            "Known N runs counted in fixture FASTAs.",
+            "Reference checks and N-run counts exercised with real faidx and fixture FASTAs.",
         ),
-        "ref verify": tested(
-            "2026-11-25",
-            "test_ref_commands.py",
-            "Reference checks exercised with real faidx and fixture FASTAs.",
-        ),
-        "ref library": tested(
+        "ref list": tested(
             "2026-11-25",
             "test_ref_commands.py",
             "Local reference inventory and resource state checked.",
+        ),
+        "ref get": tested(
+            "2026-11-25",
+            "test_download_file_http.py",
+            "Catalog genome downloads and direct URL downloads checked against a local HTTP server.",
+        ),
+        "ref remove": tested(
+            "2026-11-25",
+            "test_ref_commands.py",
+            "Catalog reference genome removal checked in fixture libraries.",
         ),
         "ref status": tested(
             "2026-11-25",

@@ -98,7 +98,7 @@ for argv in (
 ):
     run_step(argv)
 fasta.unlink()
-run_step(["ref", "verify", "--ref", str(reference)])
+run_step(["ref", "check", "--ref", str(reference)])
 """
 
 

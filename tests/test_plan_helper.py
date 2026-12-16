@@ -187,7 +187,7 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     denied_destructive = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "ref/library-delete",
+            "op": "ref/remove",
             "params": {"genome": "hs38"},
             "context": {"allowed": None, "allow_destructive": False},
         }

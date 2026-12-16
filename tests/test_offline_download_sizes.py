@@ -11,8 +11,8 @@ from tests.network_helpers import blocked_network as blocked_network
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_genomes import (
-    RefLibraryListParams,
-    RefLibraryParams,
+    RefGetParams,
+    RefListParams,
     RefTestGenomeParams,
 )
 from wgsextract_cli.api._ref_resources import (
@@ -121,7 +121,7 @@ def test_ref_library_download_plan_reports_exact_pinned_size_offline(
     """Multi-mirror catalog genomes disclose the pinned GitHub mirror byte size
     offline without probing upstream alternative mirrors."""
     guard = PathGuard([tmp_path])
-    params = RefLibraryParams(install=code, ref=tmp_path)
+    params = RefGetParams(genome=code, ref=tmp_path)
 
     plan = public_download_plan(params, guard)
     assert plan["download_bytes"] == expected_bytes
@@ -133,7 +133,7 @@ def test_unpinned_external_only_genome_stays_unknown_offline(
     tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
     guard = PathGuard([tmp_path])
-    plan = public_download_plan(RefLibraryParams(install="hg37", ref=tmp_path), guard)
+    plan = public_download_plan(RefGetParams(genome="hg37", ref=tmp_path), guard)
     assert plan["download_bytes"] is None
     assert not blocked_network
 
@@ -440,7 +440,7 @@ def test_analysis_transfer_size_rejects_sum_above_max_safe_int(
 def test_library_list_reports_pinned_remote_bytes_offline(
     tmp_path: Path, blocked_network: list[tuple[object, ...]]
 ) -> None:
-    result = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
+    result = api.ref.list(RefListParams(ref=tmp_path))
     assert result.details is not None
     genomes = result.details["genomes"]
     assert isinstance(genomes, list)
@@ -454,7 +454,7 @@ def test_library_list_reports_pinned_remote_bytes_offline(
         json.dumps({hg38_url: {"bytes": 111_222, "fetched_at": 1}}),
         encoding="utf-8",
     )
-    cached = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
+    cached = api.ref.list(RefListParams(ref=tmp_path))
     assert cached.details is not None
     cached_genomes = cached.details["genomes"]
     assert isinstance(cached_genomes, list)

@@ -254,8 +254,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
     fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     sa = Path(f"{fasta}.sa")
     sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
-    route = "/ops/ref/dense-sa"
-    params = {"ref": str(fasta), "list_files": True, "network": "off"}
+    route = "/ops/ref/index"
+    params = {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"}
     with _serve(
         tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(sa)
     ) as client:
@@ -298,8 +298,8 @@ def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
     ) as client:
         status, job = client.request(
             "POST",
-            "/ops/ref/dense-sa",
-            {"ref": str(fasta), "list_files": True, "network": "off"},
+            "/ops/ref/index",
+            {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"},
         )
         assert status == 202, job
         status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")

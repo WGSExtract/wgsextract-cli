@@ -316,11 +316,19 @@ def test_path_guard_refuses_drive_relative_output_names(op, body):
 
 
 def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
-    # #346: ref download fetches any URL; #2194: ref bootstrap is allowed as a
-    # scoped public download and never saves config.toml in server_job mode.
+    # #346: ref get --url fetches any URL (local-only fields); #2194: ref
+    # bootstrap is allowed as a scoped public download and never saves
+    # config.toml in server_job mode.
     ref_ops = {name for name in operations() if name.startswith("ref/")}
-    assert {"ref/index", "ref/status", "ref/clinvar", "ref/bootstrap"} <= ref_ops
-    assert "ref/download" not in ref_ops
+    assert {
+        "ref/index",
+        "ref/status",
+        "ref/clinvar",
+        "ref/bootstrap",
+        "ref/get",
+    } <= ref_ops
+    props = find("ref/get").schema()["properties"]
+    assert "url" not in props and "out" not in props
 
 
 def test_server_does_not_offer_benchmark():

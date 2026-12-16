@@ -270,14 +270,11 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             MINUTES, "samtools", "verifybamid2", optional="bcftools"
         ),
         # ref
-        "ref download": _n(DOWNLOAD),
+        "ref list": _n(SECONDS, scale=""),
+        "ref get": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
+        "ref remove": _n(SECONDS, scale=""),
         "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
-        "ref count-ns": _n(MINUTES, scale=REFERENCE),
-        "ref dense-sa": _n(MINUTES, scale=REFERENCE),
-        "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
-        "ref library": _n(
-            DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"
-        ),
+        "ref check": _n(MINUTES, *_SAM, scale=REFERENCE),
         "ref status": _n(SECONDS, optional="tabix", scale=""),
         "ref recheck": _n(SECONDS, scale=""),
         "ref test-genome": _n(DOWNLOAD),

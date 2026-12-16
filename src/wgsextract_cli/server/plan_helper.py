@@ -1092,7 +1092,7 @@ def _handle_prepare_alternate_output(
 
 
 _PUBLIC_DOWNLOAD_SELECTORS = {
-    "reference": ("ref/library", "install"),
+    "reference": ("ref/get", "genome"),
     "example": ("example-genome/download", "example_ids"),
     "example-tag": ("example-genome/download", "tag"),
     "example-all": ("example-genome/download", "all"),

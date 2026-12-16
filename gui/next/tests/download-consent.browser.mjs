@@ -10,7 +10,7 @@ const captures = fileURLToPath(new URL("../../../out/w2c/", import.meta.url));
 const HISTORY_JOBS = [
   {
     id: "public-transfer",
-    op: "ref/library",
+    op: "ref/get",
     lane: "download",
     status: "cancelled",
     created: "2026-01-01",
@@ -19,7 +19,7 @@ const HISTORY_JOBS = [
   },
   {
     id: "never-started",
-    op: "ref/library",
+    op: "ref/get",
     lane: "download",
     status: "cancelled",
     created: "2026-01-01",

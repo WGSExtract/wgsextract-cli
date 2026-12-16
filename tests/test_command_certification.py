@@ -25,7 +25,7 @@ def test_1596_compact_help_matches_the_approved_certification_inventory(
     # https://github.com/WGSExtract/wgsextract-cli/issues/1596#issuecomment-7183272426
     rows = APPROVED_INVENTORY.read_text(encoding="utf-8").splitlines()
     expected = {path: level for path, _, level in (row.partition("\t") for row in rows)}
-    assert len(rows) == len(expected) == 142
+    assert len(rows) == len(expected) == 141
     main(["help", "--all", "--json"])
     commands = json.loads(capsys.readouterr().out)["commands"]
     actual = {command["path"]: command["certification"] for command in commands}
@@ -71,7 +71,18 @@ def test_1596_certification_notice_is_configurable_but_manifest_keeps_level(
     )
     ref = tmp_path / "sample.fa"
     ref.write_text(">chr1\nACGTNNACGT\n", encoding="utf-8")
-    main(["--config", str(config), "--json", "ref", "count-ns", "--ref", str(ref)])
+    main(
+        [
+            "--config",
+            str(config),
+            "--json",
+            "ref",
+            "check",
+            "--count-ns",
+            "--ref",
+            str(ref),
+        ]
+    )
     captured = capsys.readouterr()
     doc = json.loads(captured.out)
     Draft202012Validator(load_schema()).validate(doc)
