@@ -311,6 +311,13 @@ def select_build(detection: Detection) -> tuple[str | None, str]:
     return "GRCh37", "assumed default (no build detected or declared)"
 
 
+def known_build_for_par(parsed: ParsedRawFile) -> str | None:
+    """Return the parsed file's build for PAR classification, or ``None`` if only assumed."""
+    if not parsed.build or parsed.build_source.startswith("assumed default"):
+        return None
+    return parsed.build
+
+
 def strand_quirk_map(detection: Detection) -> StrandQuirkMap:
     """Map ``(rsid, norm_chrom, pos) -> (reported_bases, forward_bases)`` for known
     reverse-strand markers of the detected chip revision."""

@@ -23,13 +23,14 @@ from wgsextract_cli.core.microarray.raw_parse import (
     ParsedRawFile,
     build_key,
     is_par_raw_chrom,
-    is_x_par,
+    known_build_for_par,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
 )
 from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
+from wgsextract_cli.core.par_regions import is_par_x
 
 INLINE_MISMATCH_LIMIT = 100
 
@@ -277,6 +278,7 @@ def _index_file(
 ]:
     """Index a parsed RAW file by coordinate or rsID, normalizing XY PAR into ``XY``."""
     build = parsed.build
+    par_build = known_build_for_par(parsed)
     strand_quirks = parsed.strand_quirks
     index: dict[tuple[str, int] | tuple[str, str], _Marker | list[_Marker]] = {}
 
@@ -296,14 +298,19 @@ def _index_file(
 
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
-        par_status = True if explicit_par else is_x_par(raw_chrom, pos, build)
         if explicit_par:
+            par_status: bool | None = True
             compare_chrom = "XY"
             par_explicit += 1
-        elif norm_chrom == "X" and par_status is True:
-            compare_chrom = "XY"
-            par_lumped_x += 1
+        elif norm_chrom == "X":
+            par_status = is_par_x(pos, par_build)
+            if par_status is True:
+                compare_chrom = "XY"
+                par_lumped_x += 1
+            else:
+                compare_chrom = "X"
         else:
+            par_status = False
             compare_chrom = norm_chrom
 
         allele, is_nocall = normalize_genotype(raw_gt)

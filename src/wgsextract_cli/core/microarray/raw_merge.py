@@ -25,12 +25,14 @@ from wgsextract_cli.core.microarray.raw_parse import (
     build_key,
     is_par_raw_chrom,
     is_x_par,
+    known_build_for_par,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
 )
 from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
+from wgsextract_cli.core.par_regions import is_par_x
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 MIN_MERGE_FILES = 2
@@ -275,6 +277,7 @@ def _inspect_file_meta(
 ]:
     """Classify rows for one input file and collect per-file ploidy/PAR metadata."""
     build = parsed.build
+    par_build = known_build_for_par(parsed)
     strand_quirks = parsed.strand_quirks
     nocalls = 0
     par_explicit = 0
@@ -289,14 +292,19 @@ def _inspect_file_meta(
     classified: list[tuple[str, str, int, str, bool, bool, bool, str | None]] = []
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
-        par_status = True if explicit_par else is_x_par(raw_chrom, pos, build)
         if explicit_par:
+            par_status: bool | None = True
             out_chrom = "X"
             par_explicit += 1
-        elif norm_chrom == "X" and par_status is True:
-            out_chrom = "X"
-            par_lumped_x += 1
+        elif norm_chrom == "X":
+            par_status = is_par_x(pos, par_build)
+            if par_status is True:
+                out_chrom = "X"
+                par_lumped_x += 1
+            else:
+                out_chrom = "X"
         else:
+            par_status = False
             out_chrom = norm_chrom
 
         allele, is_nocall = normalize_genotype(raw_gt)
@@ -500,9 +508,7 @@ def merge_raw_files(
     # Reject inputs whose genome build was neither declared nor detected so a
     # headerless GRCh38/NCBI36 file is never silently merged as assumed GRCh37.
     unknown_build_files = [
-        pf.filename
-        for pf in parsed_files
-        if not pf.build or pf.build_source.startswith("assumed default")
+        pf.filename for pf in parsed_files if known_build_for_par(pf) is None
     ]
     if unknown_build_files:
         listing = ", ".join(unknown_build_files)

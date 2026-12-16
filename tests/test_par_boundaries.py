@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core import sample_ploidy, sex_inference
-from wgsextract_cli.core.microarray import raw_parse, templates
+from wgsextract_cli.core.microarray import raw_compare, raw_info, raw_parse, templates
 from wgsextract_cli.core.raw import dfasta_info
 from wgsextract_cli.core.ref_library import processing
 
@@ -30,33 +30,16 @@ _V2_NCBI36_ONLY_PAR2_MARKERS: tuple[tuple[str, int, str], ...] = (
 )
 
 
-def test_23andme_v2_packaged_body_contains_ncbi36_par2_markers() -> None:
-    """Confirm the four NCBI36-only PAR2 markers exist in the shipped 23andMe_V2 body."""
-    fmt = templates.get_template_format("23andMe_V2")
-    assert fmt is not None
-    assert fmt.get("build") == "NCBI36"
-    _, bodies = templates._resolve_templates_for_format(
-        _PACKAGED_TEMPLATES, "23andMe_V2", fmt
-    )
-    wanted = {rsid for rsid, _, _ in _V2_NCBI36_ONLY_PAR2_MARKERS}
-    found: dict[str, tuple[str, int]] = {}
-    for body in bodies:
-        for rsid, chrom, pos in templates.template_rows("23andMe_V2", body):
-            if rsid in wanted:
-                found[rsid] = (chrom, int(pos))
-    assert found == {rsid: ("X", pos) for rsid, pos, _ in _V2_NCBI36_ONLY_PAR2_MARKERS}
-
-
-def test_23andme_v2_male_ncbi36_par2_markers_are_written_diploid(
+def _write_minimal_vendor_template(
     tmp_path: Path,
-) -> None:
-    """Male 23andMe V2 export must write all 4 NCBI36 PAR2 markers as diploid (2 letters)."""
-    # Build a minimal 23andMe_V2 template containing the 4 NCBI36 PAR2 markers
-    # plus 120 homozygous non-PAR X markers so the kit is identified as male.
+    format_name: str,
+    markers: tuple[tuple[str, int, str], ...],
+) -> tuple[Path, Path]:
+    """Create a minimal male kit and vendor template for ``format_name``."""
     tmpl_root = tmp_path / "raw_file_templates"
-    (tmpl_root / "head").mkdir(parents=True)
-    (tmpl_root / "body").mkdir()
-    (tmpl_root / "head" / "23andMe_V2.txt").write_text(
+    (tmpl_root / "head").mkdir(parents=True, exist_ok=True)
+    (tmpl_root / "body").mkdir(exist_ok=True)
+    (tmpl_root / "head" / f"{format_name}.txt").write_text(
         "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8"
     )
 
@@ -67,29 +50,57 @@ def test_23andme_v2_male_ncbi36_par2_markers_are_written_diploid(
         pos = 10_000_000 + i * 1_000
         body_lines.append(f"{rsid}\tX\t{pos}\n")
         kit_lines.append(f"{rsid}\tX\t{pos}\tAA\n")
-    for rsid, pos, gt in _V2_NCBI36_ONLY_PAR2_MARKERS:
+    for rsid, pos, gt in markers:
         body_lines.append(f"{rsid}\tX\t{pos}\n")
         kit_lines.append(f"{rsid}\tX\t{pos}\t{gt}\n")
 
-    (tmpl_root / "body" / "23andMe_V2.txt").write_text(
+    (tmpl_root / "body" / f"{format_name}.txt").write_text(
         "".join(body_lines), encoding="utf-8"
     )
-    kit_path = tmp_path / "male_kit.txt"
+    kit_path = tmp_path / f"male_kit_{format_name}.txt"
     kit_path.write_text("".join(kit_lines), encoding="utf-8")
-    out_path = tmp_path / "out_23andMe_V2.txt"
+    out_path = tmp_path / f"out_{format_name}.txt"
+    return kit_path, out_path
+
+
+def _parse_emitted_genotypes(path: Path) -> dict[str, str]:
+    emitted: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        rsid, _chrom, _pos_str, gt = line.split("\t")
+        emitted[rsid] = gt
+    return emitted
+
+
+def test_23andme_v2_packaged_body_contains_ncbi36_par2_markers() -> None:
+    """Confirm the four NCBI36-only PAR2 markers exist in the shipped 23andMe_V2 body."""
+    fmt = templates.get_template_format("23andMe_V2")
+    assert fmt is not None
+    assert fmt.get("build") == "NCBI36"
+    body = _PACKAGED_TEMPLATES / "body" / "23andMe_V2.txt.gz"
+    wanted = {rsid for rsid, _, _ in _V2_NCBI36_ONLY_PAR2_MARKERS}
+    found: dict[str, tuple[str, int]] = {}
+    for rsid, chrom, pos in templates.template_rows("23andMe_V2", str(body)):
+        if rsid in wanted:
+            found[rsid] = (chrom, int(pos))
+    assert found == {rsid: ("X", pos) for rsid, pos, _ in _V2_NCBI36_ONLY_PAR2_MARKERS}
+
+
+def test_23andme_v2_male_ncbi36_par2_markers_are_written_diploid(
+    tmp_path: Path,
+) -> None:
+    """Male 23andMe V2 export must write all 4 NCBI36 PAR2 markers as diploid (2 letters)."""
+    kit_path, out_path = _write_minimal_vendor_template(
+        tmp_path, "23andMe_V2", _V2_NCBI36_ONLY_PAR2_MARKERS
+    )
 
     # Without a lift chain, convert_to_vendor_format matches markers by rsID
     # and writes them at the template's NCBI36 coordinates.
     templates.convert_to_vendor_format(
         "23andMe_V2", str(kit_path), str(out_path), str(tmp_path)
     )
-
-    emitted: dict[str, str] = {}
-    for line in out_path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("#") or not line.strip():
-            continue
-        rsid, _chrom, _pos_str, gt = line.split("\t")
-        emitted[rsid] = gt
+    emitted = _parse_emitted_genotypes(out_path)
 
     # Non-PAR male chrX markers must still be written haploid (1 letter).
     assert emitted["rs_nonpar_0"] == "A"
@@ -138,8 +149,48 @@ def test_raw_parse_known_builds_use_canonical_x_par_boundaries() -> None:
     assert raw_parse.is_x_par("X", 50_000, "t2t") is True
 
 
-def test_single_authoritative_par_table_consistent_across_all_six_consumers() -> None:
-    """All six consumer modules derive PAR boundaries from core.par_regions without drift."""
+def test_headerless_unrecognized_kit_does_not_classify_x_par_or_default_x_ploidy(
+    tmp_path: Path,
+) -> None:
+    """Headerless unrecognized kits (assumed build) must not assign GRCh37 PAR or default X ploidy 2.0."""
+    lines = ["rs_unknown_par\tX\t150000\tAG"]
+    for i in range(60):
+        gt = "AG" if i % 3 == 0 else "AA"
+        lines.append(f"rs_unknown_x_{i}\tX\t{5_000_000 + i * 100}\t{gt}")
+    lines.append("rs_unknown_a1\t1\t100000\tCC")
+    content = "\n".join(lines) + "\n"
+
+    kit1 = tmp_path / "headerless_1.txt"
+    kit2 = tmp_path / "headerless_2.txt"
+    kit1.write_text(content, encoding="utf-8")
+    kit2.write_text(content, encoding="utf-8")
+
+    # Public raw_info path: X has only unclassified calls -> inferred_sex is None
+    # and X ploidy is None (NOT defaulted to 2.0), while autosome chr1 stays 2.0.
+    info = raw_info.analyze_raw_file(kit1)
+    assert info.build_source.startswith("assumed default")
+    assert info.inferred_sex is None
+    by_seq = {seq.name: seq for seq in info.sequences}
+    assert by_seq["X"].ploidy is None
+    assert by_seq["1"].ploidy == 2.0
+
+    # Public raw_compare path: X:150000 must NOT be lumped into PAR ("XY").
+    comparison = raw_compare.compare_raw_files(kit1, kit2)
+    assert comparison.file1.par_probes == 0
+    assert comparison.file1.par_encoding == "none"
+    assert comparison.file1.inferred_sex is None
+    assert comparison.file2.par_probes == 0
+    assert comparison.file2.par_encoding == "none"
+    assert comparison.file2.inferred_sex is None
+    compared_chroms = {row.chrom for row in comparison.chromosomes}
+    assert "XY" not in compared_chroms
+    assert "X" in compared_chroms
+
+
+def test_single_authoritative_par_table_consistent_across_all_six_consumers(
+    tmp_path: Path,
+) -> None:
+    """All six consumer modules behave consistently with core.par_regions without drift."""
     from wgsextract_cli.core import par_regions
 
     expected_builds = {
@@ -200,8 +251,7 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers() ->
         (2_394_411, 153_925_834),
     )
 
-    # Consumer 1: core/sample_ploidy.py (no local _CHRX_PAR_INTERVALS table).
-    assert not hasattr(sample_ploidy, "_CHRX_PAR_INTERVALS")
+    # Consumer 1: core/sample_ploidy.py
     for build in par_regions.ALIGNMENT_PAR_BUILDS:
         reg = par_regions.PAR_REGIONS[build]
         for pos in (reg.x_par1[0], reg.x_par1[1], reg.x_par2[0], reg.x_par2[1]):
@@ -215,6 +265,13 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers() ->
             )
             == 1
         )
+        split = sample_ploidy.split_chrx_interval_by_par(
+            "chrX", reg.x_par1[1] - 5, reg.x_par1[1] + 5, reg.x_length
+        )
+        assert split == [
+            (reg.x_par1[1] - 5, reg.x_par1[1], False),
+            (reg.x_par1[1] + 1, reg.x_par1[1] + 5, True),
+        ]
 
     # Consumer 2: core/microarray/raw_parse.py
     assert raw_parse.X_PAR_RANGES == {
@@ -224,23 +281,67 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers() ->
         "t2t": par_regions.PAR_REGIONS["T2T-CHM13v2.0"].x_pars,
     }
 
-    # Consumer 3: core/raw/dfasta_info.py (no local _X_PAR_INTERVALS table).
-    assert not hasattr(dfasta_info, "_X_PAR_INTERVALS")
-    grch38_pars = par_regions.x_par_intervals("hg38")
-    assert grch38_pars == par_regions.PAR_REGIONS["GRCh38"].x_pars
-    assert dfasta_info._outside_par(1, 3_000_000, grch38_pars) == [
-        (0, 10_000),
-        (2_781_479, 3_000_000),
-    ]
+    # Consumer 3: core/raw/dfasta_info.py — full public analyze_dfasta_file path
+    # selects canonical build-specific PAR boundaries itself.
+    # Slice chrX:2700000-2700099 lies inside GRCh38 PAR1 (<= 2,781,479) but
+    # outside GRCh37 PAR1 (> 2,699,520).
+    grch38_par1_dfna = tmp_path / "grch38_par1.dfna"
+    grch38_par1_dfna.write_text(
+        ">chrX:2700000-2700099 [LN=100] [reference=GRCh38]\n" + ("R" * 100) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    grch37_nonpar_dfna = tmp_path / "grch37_nonpar.dfna"
+    grch37_nonpar_dfna.write_text(
+        ">chrX:2700000-2700099 [LN=100] [reference=GRCh37]\n" + ("R" * 100) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert (
+        dfasta_info.analyze_dfasta_file(grch38_par1_dfna, detailed=True).inferred_sex
+        is None
+    )
+    assert (
+        dfasta_info.analyze_dfasta_file(grch37_nonpar_dfna, detailed=True).inferred_sex
+        == "Female (XX)"
+    )
 
-    # Consumer 4: core/microarray/templates.py (no local _X_PARS_GRCH37 table).
-    assert not hasattr(templates, "_X_PARS_GRCH37")
-    assert (
-        templates._haploid_letter("AA", "X", "154657830", True, build="NCBI36") == "AA"
+    # Straddling GRCh38's exact PAR1 boundary (2,781,479 | 2,781,480): het calls
+    # strictly inside PAR1 with homozygous non-PAR and called chrY infer Male (XY).
+    grch38_border_dfna = tmp_path / "grch38_border.dfna"
+    grch38_border_dfna.write_text(
+        ">chrX:2781380-2781579 [LN=200] [reference=GRCh38]\n"
+        + ("R" * 100)
+        + ("A" * 100)
+        + "\n"
+        + ">chrY:1000000-1000099 [LN=100]\n"
+        + ("A" * 100)
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     assert (
-        templates._haploid_letter("AA", "X", "154657830", True, build="GRCh37") == "A"
+        dfasta_info.analyze_dfasta_file(grch38_border_dfna, detailed=True).inferred_sex
+        == "Male (XY)"
     )
+
+    # Consumer 4: core/microarray/templates.py — public convert_to_vendor_format
+    # uses NCBI36 PAR2 for 23andMe_V2 (diploid) and GRCh37 non-PAR for 23andMe_V3 (haploid).
+    probe = (("rs17653586", 154_657_830, "AA"),)
+    v2_kit, v2_out = _write_minimal_vendor_template(
+        tmp_path / "v2", "23andMe_V2", probe
+    )
+    v3_kit, v3_out = _write_minimal_vendor_template(
+        tmp_path / "v3", "23andMe_V3", probe
+    )
+    templates.convert_to_vendor_format(
+        "23andMe_V2", str(v2_kit), str(v2_out), str(tmp_path / "v2")
+    )
+    templates.convert_to_vendor_format(
+        "23andMe_V3", str(v3_kit), str(v3_out), str(tmp_path / "v3")
+    )
+    assert _parse_emitted_genotypes(v2_out)["rs17653586"] == "AA"
+    assert _parse_emitted_genotypes(v3_out)["rs17653586"] == "A"
 
     # Consumer 5: core/sex_inference.py
     for build in par_regions.ALIGNMENT_PAR_BUILDS:
@@ -249,7 +350,8 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers() ->
         assert sex_inference.nonpar_bounds("X", reg.x_length) == reg.x_nonpar_0based
         assert sex_inference.nonpar_bounds("Y", reg.y_length) == reg.y_nonpar_0based
 
-    # Consumer 6: core/ref_library/processing.py (derived bcftools templates).
+    # Consumer 6: core/ref_library/processing.py — public install_ploidy_files
+    # emits rules matching par_regions.bcftools_ploidy_x_haploid_bounds.
     assert par_regions.bcftools_ploidy_x_haploid_bounds("GRCh37") == (
         60_000,
         2_699_521,
@@ -260,7 +362,24 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers() ->
         2_781_480,
         155_701_381,
     )
-    assert "chrX 1 60000 M 1" in processing._PLOIDY_TEMPLATES["GRCh37"]
-    assert "chrX 2699521 154931043 M 1" in processing._PLOIDY_TEMPLATES["GRCh37"]
-    assert "chrX 1 9999 M 1" in processing._PLOIDY_TEMPLATES["GRCh38"]
-    assert "chrX 2781480 155701381 M 1" in processing._PLOIDY_TEMPLATES["GRCh38"]
+    ploidy_dir = tmp_path / "ploidy_ref"
+    ploidy_dir.mkdir()
+    assert processing.install_ploidy_files(str(ploidy_dir)) is True
+    hg19_rules = {
+        tuple(line.split())
+        for line in (ploidy_dir / "ploidy_hg19.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    }
+    hg38_rules = {
+        tuple(line.split())
+        for line in (ploidy_dir / "ploidy_hg38.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    }
+    assert ("chrX", "1", "60000", "M", "1") in hg19_rules
+    assert ("chrX", "2699521", "154931043", "M", "1") in hg19_rules
+    assert ("chrX", "1", "9999", "M", "1") in hg38_rules
+    assert ("chrX", "2781480", "155701381", "M", "1") in hg38_rules
