@@ -2062,7 +2062,7 @@ def test_nested_custom_jobs_dir_inside_canonical_jobs_store_migrates_in_pass1(
 
 
 def test_pending_cohort_repair_retained_on_corrupt_cohort_and_unreadable_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """#2767: pending_cohort_repairs must NOT be discarded when a cohort JSON
     fails to parse or a referenced result file cannot be read during repair."""
@@ -2145,25 +2145,19 @@ def test_pending_cohort_repair_retained_on_corrupt_cohort_and_unreadable_target(
         marker_after_corrupt["pending_cohort_repairs"][resolved_a][old_sha] == new_sha
     )
 
-    # 3b. Restore valid cohort JSON, but make referenced target_manifest unreadable during repair -> pending must remain.
+    # 3b. Restore valid cohort JSON, but make referenced target_manifest temporarily unavailable -> pending must remain.
     cohort_file.write_text(valid_cohort_text, encoding="utf-8")
-    from wgsextract_cli.core import _command_migration_rewrite as rewrite_mod
-
-    real_checked = rewrite_mod._file_sha256_checked
-
-    def _fail_target(path: Path) -> tuple[str | None, bool]:
-        if path.resolve() == target_manifest.resolve():
-            return None, True
-        return real_checked(path)
-
-    with monkeypatch.context() as mp:
-        mp.setattr(rewrite_mod, "_file_sha256_checked", _fail_target)
+    stashed_manifest = root_b / "sample.result.json.stashed"
+    target_manifest.rename(stashed_manifest)
+    try:
         run_unreadable = ensure_migrated(
             state_dir=state_dir,
             jobs_dir=jobs_dir,
             extra_roots=(root_a,),
             include_ambient_roots=False,
         )
+    finally:
+        stashed_manifest.rename(target_manifest)
     assert run_unreadable is not None
     assert run_unreadable.skipped >= 1
     marker_after_unreadable = json.loads(
