@@ -10,6 +10,7 @@
   import { remoteAccessText as rt, signInText } from "./remote-access-strings.ts";
   import Setup from "./Setup.svelte";
   import { settingsText as t } from "./strings.ts";
+  import type { UpdateResult } from "./updates.ts";
 
   let {
     route,
@@ -22,7 +23,8 @@
     saveTheme,
     linkNames,
     saveLinkNames,
-    showAbout,
+    update,
+    checkUpdate,
     recovered,
     canAdd = false,
     remoteSignOut,
@@ -37,7 +39,8 @@
     saveTheme: (theme: Theme) => void;
     linkNames: boolean;
     saveLinkNames: (next: boolean) => void;
-    showAbout: () => void;
+    update?: UpdateResult;
+    checkUpdate?: () => void;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
     remoteSignOut?: RemoteSignOutControl;
@@ -102,7 +105,8 @@
         changeTheme={saveTheme}
         {linkNames}
         changeLinkNames={saveLinkNames}
-        {showAbout}
+        {update}
+        {checkUpdate}
         focusNetwork={route === "settings/network"}
       />
     {/key}

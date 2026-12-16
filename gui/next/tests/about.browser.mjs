@@ -169,56 +169,56 @@ describe("about", { concurrency: 2 }, () => {
     if (errors.length > 1) throw new globalThis.AggregateError(errors, "About suite teardown failed");
   });
 
-  test("#2204/#2652: About dialog shows local app, bundle and CLI versions, copies them and opens the static project link on click", async () => {
-    await withAboutPage({ docsStatus: 200 }, async ({ page, url, outbound, openedLinks }) => {
-      await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
-      const aboutSection = page.getByRole("region", { name: "About" });
-      await aboutSection.getByRole("button", { name: "Open About" }).click();
+  test("#2204/#2652: About section inline in Settings shows versions, computer name, copies versions and opens static project link on click", async () => {
+    await withAboutPage(
+      { docsStatus: 200, settings: { hostName: "Lab desktop" } },
+      async ({ page, url, outbound, openedLinks }) => {
+        await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+        const aboutSection = page.getByRole("region", { name: "About" });
+        await aboutSection.waitFor();
+        assert.equal(await aboutSection.getByRole("button", { name: "Open About" }).count(), 0);
+        assert.deepEqual(openedLinks, [], "Viewing About must never open the project link automatically");
+        assert.deepEqual(outbound, [], "Versions must come from local sources only");
 
-      const dialog = page.getByRole("dialog", { name: "About WGS Extract" });
-      await dialog.waitFor();
-      assert.deepEqual(openedLinks, [], "Opening About must never open the project link automatically");
-      assert.deepEqual(outbound, [], "Versions must come from local sources only");
+        const list = aboutSection.locator("dl.about-versions");
+        await list.getByText("App version", { exact: true }).waitFor();
+        await list.getByText("Bundle version", { exact: true }).waitFor();
+        await list.getByText("CLI version", { exact: true }).waitFor();
+        await list.getByText("Computer name", { exact: true }).waitFor();
+        assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0", "0.14.0", "0.14.1", "Lab desktop"]);
 
-      const list = dialog.locator("dl.about-versions");
-      await list.getByText("App version", { exact: true }).waitFor();
-      await list.getByText("Bundle version", { exact: true }).waitFor();
-      await list.getByText("CLI version", { exact: true }).waitFor();
-      assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0", "0.14.0", "0.14.1"]);
+        // Copy versions copies bug-report block and announces success.
+        await aboutSection.getByRole("button", { name: "Copy versions" }).click();
+        await aboutSection.getByRole("status").filter({ hasText: "Versions copied." }).waitFor();
+        assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
+          "App version: 0.14.0\nBundle version: 0.14.0\nCLI version: 0.14.1",
+        ]);
 
-      // Copy versions copies bug-report block and announces success.
-      await dialog.getByRole("button", { name: "Copy versions" }).click();
-      await dialog.getByRole("status").filter({ hasText: "Versions copied." }).waitFor();
-      assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
-        "App version: 0.14.0\nBundle version: 0.14.0\nCLI version: 0.14.1",
-      ]);
+        // Clipboard failures are announced cleanly without crashing.
+        await page.evaluate(() => {
+          globalThis.__clipboardShouldFail = true;
+        });
+        await aboutSection.getByRole("button", { name: "Copy versions" }).click();
+        await aboutSection.getByRole("alert").filter({ hasText: "Could not copy versions." }).waitFor();
 
-      // Clipboard failures are announced cleanly without crashing.
-      await page.evaluate(() => {
-        globalThis.__clipboardShouldFail = true;
-      });
-      await dialog.getByRole("button", { name: "Copy versions" }).click();
-      await dialog.getByRole("alert").filter({ hasText: "Could not copy versions." }).waitFor();
-
-      // Static repository button renders without an eager external href, ignores synthetic clicks,
-      // and calls /api/docs/open on a trusted user click without CLI network blocking.
-      const repoButton = dialog.getByRole("button", { name: repoURL });
-      assert.equal(await repoButton.getAttribute("href"), null);
-      await repoButton.evaluate((element) => element.click());
-      assert.deepEqual(openedLinks, [], "Synthetic click must not open external links");
-      await repoButton.click();
-      assert.deepEqual(openedLinks, [{ url: repoURL }]);
-      assert.equal(
-        await dialog
-          .getByRole("status")
-          .filter({ hasText: /Public links are blocked/ })
-          .count(),
-        0
-      );
-      await dialog.getByRole("button", { name: "Done" }).click();
-      await page.locator("dialog.about-dialog").waitFor({ state: "detached" });
-      assert.deepEqual(outbound, []);
-    });
+        // Static repository button renders without an eager external href, ignores synthetic clicks,
+        // and calls /api/docs/open on a trusted user click without CLI network blocking.
+        const repoButton = aboutSection.getByRole("button", { name: repoURL });
+        assert.equal(await repoButton.getAttribute("href"), null);
+        await repoButton.evaluate((element) => element.click());
+        assert.deepEqual(openedLinks, [], "Synthetic click must not open external links");
+        await repoButton.click();
+        assert.deepEqual(openedLinks, [{ url: repoURL }]);
+        assert.equal(
+          await aboutSection
+            .getByRole("status")
+            .filter({ hasText: /Public links are blocked/ })
+            .count(),
+          0
+        );
+        assert.deepEqual(outbound, []);
+      }
+    );
   });
 
   test("#2204: About dialog shows localized labels and fallbacks when CLI version is unavailable", async () => {

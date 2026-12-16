@@ -675,11 +675,6 @@
 "library.tags.optional" = "Optionnel"  # i18n-source-hash:0c6c4102
 "library.tags.preInstalled" = "Préinstallé"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recommandé"  # i18n-source-hash:9ef93755
-"next.access.phone.intro" = "Parcourez votre bibliothèque et consultez ou téléchargez des résultats depuis un téléphone, une tablette ou un autre ordinateur sur votre réseau, tandis que cet ordinateur conserve vos fichiers."  # i18n-source-hash:1b08e686
-"next.access.phone.openSettings" = "Ouvrir l’accès à distance dans les paramètres"  # i18n-source-hash:8fce922a
-"next.access.phone.signInBody" = "Activez l’accès à distance dans les paramètres pour définir un mot de passe et vous connecter depuis un téléphone, une tablette ou un autre ordinateur. Les appareils connectés peuvent parcourir votre bibliothèque et consulter ou télécharger des résultats ; le lancement d’analyses, la modification des paramètres et la suppression de fichiers restent sur cet ordinateur."  # i18n-source-hash:eb2e25ee
-"next.access.phone.signInTitle" = "Se connecter depuis d’autres appareils"  # i18n-source-hash:d322b255
-"next.access.phone.title" = "Accès au téléphone"  # i18n-source-hash:6b243276
 "next.access.viewer.add" = "Ajouter des fichiers"  # i18n-source-hash:c06342c8
 "next.access.viewer.annotations" = "Avis d'annotation facultatifs"  # i18n-source-hash:101a0149
 "next.access.viewer.back" = "Retour au visionneur de génomes"  # i18n-source-hash:b1cd79e7
@@ -4560,6 +4555,7 @@
 "next.settings.copiedReport" = "Le rapport a été copié."  # i18n-source-hash:fc55ea20
 "next.settings.copyFailed" = "Impossible d'accéder au presse-papiers. Sélectionnez et copiez le texte du rapport à la place."  # i18n-source-hash:7a9320be
 "next.settings.copyReport" = "Copier le rapport"  # i18n-source-hash:4ed2589d
+"next.settings.copyReportText" = "Copier le texte du rapport"  # i18n-source-hash:aa134982
 "next.settings.demo" = "Les paramètres de bureau et les vérifications d'outils locales sont disponibles uniquement dans l'application installée."  # i18n-source-hash:bf872179
 "next.settings.detected.with" = "Connexion actuelle : Complète"  # i18n-source-hash:20e95efb
 "next.settings.detected.without" = "Connexion actuelle : Faibles données"  # i18n-source-hash:2ffb25fa
@@ -4604,7 +4600,7 @@
 "next.settings.noRoots" = "Pas de dossiers supplémentaires"  # i18n-source-hash:afb2036a
 "next.settings.offline" = "Les opérations par défaut restent hors ligne."  # i18n-source-hash:248355d1
 "next.settings.openBundle" = "Ouvrir le dossier de données de l’application"  # i18n-source-hash:608a0dd1
-"next.settings.openBundleError" = "Impossible d’ouvrir le dossier de données de l’application dans votre gestionnaire de fichiers."  # i18n-source-hash:e8812607
+"next.settings.openBundleError" = "Impossible d’ouvrir le dossier de données de l’application dans votre gestionnaire de fichiers. Ouvrez-le directement sur l’ordinateur exécutant WGS Extract."  # i18n-source-hash:b5842e58
 "next.settings.openViewer" = "Visionneur de génome ouvert"  # i18n-source-hash:8d64097b
 "next.settings.optional" = "Optionnel"  # i18n-source-hash:0c6c4102
 "next.settings.optionalFound" = "%{found} sur %{total} programmes facultatifs trouvés."  # i18n-source-hash:2df111d1
@@ -4671,6 +4667,14 @@
 "next.settings.removeRootHelp" = "Ce won=t supprimer tous les fichiers. L'accès intégré ou l'accès via un autre dossier autorisé n'est pas affecté."  # i18n-source-hash:a94cc513
 "next.settings.removeRootLabel" = "Supprimer l'accès à %{folder}"  # i18n-source-hash:7295e801
 "next.settings.report" = "Rapport de problème"  # i18n-source-hash:e91718c2
+"next.settings.reportOpenDraftLink" = "Ouvrir le brouillon sur GitHub"  # i18n-source-hash:ca94e12a
+"next.settings.reportOpenExpired" = "Cet aperçu du rapport a expiré avant d’être ouvert. Actualisez le rapport pour créer un nouveau brouillon, ou copiez le texte du rapport et ouvrez GitHub manuellement."  # i18n-source-hash:924dc3c6
+"next.settings.reportOpenFallback" = "Impossible d’ouvrir le brouillon automatiquement. Copiez le texte du rapport et ouvrez manuellement un nouveau ticket GitHub."  # i18n-source-hash:a333e9a7
+"next.settings.reportOpenHostFailed" = "Impossible de lancer un navigateur sur cet ordinateur. Copiez le texte du rapport et ouvrez directement la page de création de ticket GitHub."  # i18n-source-hash:e8cbab42
+"next.settings.reportOpenNetworkBlocked" = "Les paramètres réseau bloquent actuellement l’ouverture de GitHub. Modifiez les paramètres réseau pour autoriser les liens externes, ou copiez le texte du rapport ci-dessous."  # i18n-source-hash:0a101f34
+"next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
+"next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
+"next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca
 "next.settings.restartSettings" = "Redémarrer WGS Extract avant d'utiliser ces paramètres pour de nouveaux jobs."  # i18n-source-hash:cdf1b38c
@@ -4750,7 +4754,7 @@
 "next.shell.aboutVersion" = "Version %{version}"  # i18n-ignore
 "next.shell.aboutVersionUnavailable" = "Non disponible"  # i18n-source-hash:d1a17af1
 "next.shell.aboutVersionsCopied" = "Versions copiées."  # i18n-source-hash:63ad8622
-"next.shell.aboutVersionsCopyFailed" = "Impossible de copier les versions."  # i18n-source-hash:867f2b16
+"next.shell.aboutVersionsCopyFailed" = "Impossible de copier les versions. Sélectionnez et copiez plutôt les informations de version."  # i18n-source-hash:04b33b0b
 "next.shell.actions" = "Actions"  # i18n-ignore
 "next.shell.add" = "Ajouter des fichiers"  # i18n-source-hash:c06342c8
 "next.shell.addCount.one" = "Ajouter un fichier"  # i18n-source-hash:4881d011
@@ -4973,6 +4977,7 @@
 "next.shell.removePersonHelp" = "%{name} n'apparaîtra plus dans les gens. Leurs fichiers seront non assignés. Les fichiers génomiques et les résultats ne seront pas supprimés."  # i18n-source-hash:77836a15
 "next.shell.removePersonTitle" = "Enlevez cette personne de la bibliothèque ?"  # i18n-source-hash:df0e2682
 "next.shell.repairDetails" = "Un index permet aux outils de lire une région à la fois. Certains fichiers ont également besoin d'une référence exacte."  # i18n-source-hash:b91cd074
+"next.shell.reportIssue" = "Signaler un problème"  # i18n-source-hash:6e2c7123
 "next.shell.restoreFile" = "Restaurer le fichier"  # i18n-source-hash:7aabe413
 "next.shell.restoreFileHelp" = "Le fichier apparaîtra à nouveau dans la bibliothèque. Rien n'est copié ou déplacé."  # i18n-source-hash:4a9d9ea8
 "next.shell.restoreFileTitle" = "Restaurer ce fichier à la bibliothèque ?"  # i18n-source-hash:3aa4581d
@@ -6116,8 +6121,8 @@
 "next.ui.routes.privacy.no-silent-sample-data-upload" = "Pas de téléchargement silencieux de données d'échantillon."  # i18n-source-hash:1df9dba5
 "next.ui.routes.privacy.only-if-you-choose-a-download" = "Seulement si vous choisissez un téléchargement"  # i18n-source-hash:716afe9c
 "next.ui.routes.privacy.only-when-you-choose-a-download" = "Seulement lorsque vous choisissez un téléchargement"  # i18n-source-hash:cc1260cb
-"next.ui.routes.privacy.page-explains-the-planned-safeguards-pairing" = "explique comment activer la connexion à distance dans les paramètres."  # i18n-source-hash:34e39be7
-"next.ui.routes.privacy.phone-access" = "Accès au téléphone"  # i18n-source-hash:6b243276
+"next.ui.routes.privacy.page-explains-the-planned-safeguards-pairing" = "dans les paramètres explique comment activer la connexion à distance."  # i18n-source-hash:ba94018c
+"next.ui.routes.privacy.phone-access" = "Accès à distance"  # i18n-source-hash:d78a6045
 "next.ui.routes.privacy.processing" = "traitement"  # i18n-source-hash:6dd8429c
 "next.ui.routes.privacy.public-data-downloads-tell-a-provider" = "Les téléchargements de données publiques indiquent à un fournisseur quelle référence vous avez demandée. Le partage d'informations issues du génome est un choix distinct et explicite."  # i18n-source-hash:da9a5c06
 "next.ui.routes.privacy.public-data-provider" = "Fournisseur de données publiques"  # i18n-source-hash:7de9d2a5

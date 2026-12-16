@@ -714,7 +714,8 @@
         {saveTheme}
         {linkNames}
         {saveLinkNames}
-        {showAbout}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
         recovered={afterSetup}
         canAdd={canEdit}
         {remoteSignOut}

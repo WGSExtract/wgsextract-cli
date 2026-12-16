@@ -153,11 +153,7 @@ export function resolveAppRoute(input: {
       ? "wide"
       : refSection === "genomes" || refSection === "data" || toolSettings
         ? "inventory"
-        : parsed.settings ||
-            parsed.jobsRoute ||
-            adding ||
-            (parsed.task && narrowTasks.has(parsed.task.id)) ||
-            parsed.access === "phone"
+        : parsed.settings || parsed.jobsRoute || adding || (parsed.task && narrowTasks.has(parsed.task.id))
           ? "narrow"
           : "standard";
   let back: { label: string; href: string } | undefined;

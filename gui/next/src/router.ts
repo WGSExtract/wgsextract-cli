@@ -406,7 +406,7 @@ export interface ParsedRoute {
   jobSlug?: string;
   statesRoute: boolean;
   jobsRoute: boolean;
-  access: "viewer" | "phone" | null;
+  access: "viewer" | null;
   settings: boolean;
 }
 
@@ -438,7 +438,7 @@ export function parseRoute(route: string): ParsedRoute {
     head === "jobs" && segments.length === 2 && second && /^[A-Za-z0-9-]+$/.test(second) ? second : undefined;
   const statesRoute = path === "states";
   const jobsRoute = path === "jobs" || jobSlug !== undefined || statesRoute;
-  const access = path === "viewer" || path === "phone" ? path : null;
+  const access = path === "viewer" ? path : null;
   const settings = path === "setup" || path === "settings" || path === "settings/network";
 
   return {
@@ -535,6 +535,7 @@ export function installRouter(listener: RouteListener): () => void {
     event.preventDefault();
     const dest = `${url.pathname}${url.search}${url.hash}`;
     if (dest !== `${currentPath()}${location.hash}`) navigate(dest);
+    else if (url.hash) emitRouteChange(false, history.state);
   };
   window.addEventListener("popstate", handlePopState);
   document.addEventListener("click", handleClick);

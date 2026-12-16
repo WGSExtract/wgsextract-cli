@@ -158,7 +158,7 @@
     )}
     <a class="v2-link" href={toolTaskHref("region")}>{message("next.ui.routes.privacy.region-or-gene")}</a>
     {message("next.ui.routes.privacy.to-make-a-smaller-local-file")}
-    <a class="v2-link" href="/next/phone">{message("next.ui.routes.privacy.phone-access")}</a>
+    <a class="v2-link" href="/next/settings">{message("next.ui.routes.privacy.phone-access")}</a>
     {message("next.ui.routes.privacy.page-explains-the-planned-safeguards-pairing")}
   </p>
   <h2>{message("next.ui.routes.privacy.key-terms")}</h2>

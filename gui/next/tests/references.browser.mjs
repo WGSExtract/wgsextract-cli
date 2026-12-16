@@ -909,8 +909,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       );
       assert.equal(
         await nav
-          .getByRole("link", { name: "Phone access", exact: true })
-          .locator('svg.lucide-smartphone[aria-hidden="true"]')
+          .getByRole("link", { name: "Report issue", exact: true })
+          .locator('svg.lucide-bug[aria-hidden="true"]')
           .count(),
         1
       );

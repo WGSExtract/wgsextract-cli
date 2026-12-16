@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ScanLine, Smartphone } from "@lucide/svelte";
+  import { ScanLine } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
@@ -28,7 +28,7 @@
     unassigned: GenomeFile[];
     open?: OpenViewer;
   } = $props();
-  const { viewer, phone } = accessText;
+  const { viewer } = accessText;
   const { remote } = desktopLocation();
   let remoteOpening = $state(false);
   const launchDisabled = $derived(remoteOpening && !remote());
@@ -112,20 +112,6 @@
       <p>{viewer.read}</p>
       <p>{viewer.controls}</p>
     </section>
-  {:else}
-    <header class="heading">
-      <div>
-        <h1 class="heading-title"><Smartphone size={18} aria-hidden="true" />{phone.title}</h1>
-        <p>{phone.intro}</p>
-      </div>
-    </header>
-    <aside class="notice">
-      <Smartphone size={18} aria-hidden="true" />
-      <div><strong>{phone.signInTitle}</strong><span>{phone.signInBody}</span></div>
-    </aside>
-    <p class="access-action">
-      <a class="ui-button" href="/next/settings">{phone.openSettings}</a>
-    </p>
   {/if}
 </div>
 
@@ -136,19 +122,8 @@
   .access-page p {
     max-width: none;
   }
-  .access-action {
-    margin-block: 16px 0;
-  }
   .heading {
     flex-wrap: wrap;
-  }
-  .heading-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .heading-title :global(svg) {
-    flex: none;
   }
   .access-notes {
     margin-block: var(--section-gap);
