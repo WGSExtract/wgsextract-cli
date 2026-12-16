@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -198,7 +199,7 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
-	includeUnlisted, herr := parseV1LibraryQuery(r)
+	includeUnlisted, staleOK, herr := parseV1LibraryQuery(r)
 	if herr != nil {
 		writeHTTPError(w, herr, true)
 		return true
@@ -209,13 +210,13 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		jobEpoch = ws.nativeJobs.FinishedGeneration()
 	}
 
-	snap, err := lib.Snapshot(r.Context(), library.SnapshotOptions{
+	snap, stale, err := lib.SnapshotWithStale(r.Context(), library.SnapshotOptions{
 		IncludeUnlisted: includeUnlisted,
 		RedactRemote:    false,
 		JobEpoch:        jobEpoch,
 		CoverageLookup:  s.libraryCoverageLookup(ws),
 		LineageLookup:   s.libraryLineageLookup(ws),
-	})
+	}, staleOK)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return true
@@ -244,7 +245,7 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
-	writeLibraryResponse(w, r, snap, includeUnlisted, false)
+	writeLibraryResponse(w, r, snap, includeUnlisted, false, stale)
 	return true
 }
 
@@ -926,12 +927,9 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 	if lib == nil {
 		return false
 	}
-	if r.URL.RawQuery != "" {
-		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusBadRequest,
-			Message: "This route does not accept query parameters.",
-			Code:    "usage",
-		}, false)
+	staleOK, herr := parseNextLibraryQuery(r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
 		return true
 	}
 
@@ -943,13 +941,13 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		jobEpoch = ws.nativeJobs.FinishedGeneration()
 	}
 
-	snap, err := lib.Snapshot(r.Context(), library.SnapshotOptions{
+	snap, stale, err := lib.SnapshotWithStale(r.Context(), library.SnapshotOptions{
 		IncludeUnlisted: false,
 		RedactRemote:    redactRemote,
 		JobEpoch:        jobEpoch,
 		CoverageLookup:  s.libraryCoverageLookup(ws),
 		LineageLookup:   s.libraryLineageLookup(ws),
-	})
+	}, staleOK)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return true
@@ -978,20 +976,71 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		return true
 	}
 
-	writeLibraryResponse(w, r, snap, false, redactRemote)
+	writeLibraryResponse(w, r, snap, false, redactRemote, stale)
 	return true
 }
 
-func parseV1LibraryQuery(r *http.Request) (bool, *auth.HTTPError) {
+func parseV1LibraryQuery(r *http.Request) (bool, bool, *auth.HTTPError) {
+	if r.URL.RawQuery == "" {
+		return false, false, nil
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return false, false, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "Expected optional include_unlisted=1 and/or stale_ok=1.",
+			Code:    "usage",
+		}
+	}
+	var includeUnlisted, staleOK bool
+	for key, vals := range q {
+		switch key {
+		case "include_unlisted":
+			if len(vals) != 1 || vals[0] != "1" {
+				return false, false, &auth.HTTPError{
+					Status:  http.StatusBadRequest,
+					Message: "Expected optional include_unlisted=1 and/or stale_ok=1.",
+					Code:    "usage",
+				}
+			}
+			includeUnlisted = true
+		case "stale_ok":
+			if len(vals) != 1 || vals[0] != "1" {
+				return false, false, &auth.HTTPError{
+					Status:  http.StatusBadRequest,
+					Message: "Expected optional include_unlisted=1 and/or stale_ok=1.",
+					Code:    "usage",
+				}
+			}
+			staleOK = true
+		default:
+			return false, false, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Message: "Expected optional include_unlisted=1 and/or stale_ok=1.",
+				Code:    "usage",
+			}
+		}
+	}
+	return includeUnlisted, staleOK, nil
+}
+
+func parseNextLibraryQuery(r *http.Request) (bool, *auth.HTTPError) {
 	if r.URL.RawQuery == "" {
 		return false, nil
 	}
-	q := r.URL.Query()
-	vals, ok := q["include_unlisted"]
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return false, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Message: "Expected stale_ok=1 or no query.",
+			Code:    "usage",
+		}
+	}
+	vals, ok := q["stale_ok"]
 	if !ok || len(q) != 1 || len(vals) != 1 || vals[0] != "1" {
 		return false, &auth.HTTPError{
 			Status:  http.StatusBadRequest,
-			Message: "Expected include_unlisted=1 or no query.",
+			Message: "Expected stale_ok=1 or no query.",
 			Code:    "usage",
 		}
 	}
@@ -1032,8 +1081,11 @@ func ifNoneMatchMatches(headerVal, etag string) bool {
 	return false
 }
 
-func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.Library, includeUnlisted, redactRemote bool) {
+func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.Library, includeUnlisted, redactRemote, stale bool) {
 	w.Header().Set("Cache-Control", "no-store")
+	if stale {
+		w.Header().Set("X-WGSE-Library-Stale", "1")
+	}
 	body, err := json.Marshal(snap)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

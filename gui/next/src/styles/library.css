@@ -1,3 +1,8 @@
+.library-refreshing {
+  margin: 0 0 var(--sp-2);
+  color: var(--c-text-3);
+  font-size: var(--fs-sm);
+}
 .library-notice {
   flex-wrap: wrap;
   align-items: center;

@@ -657,11 +657,13 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
 		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); werr != nil {
-			s.cache.invalidate()
+			_ = s.invalidateCacheDurable()
 			return nil, werr
 		}
 	}
-	s.cache.invalidate()
+	if ierr := s.invalidateCacheDurable(); ierr != nil {
+		return nil, ierr
+	}
 
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {

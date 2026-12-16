@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readLibrary } from "../src/library.ts";
+
+function withMockBrowser(fetchImpl: typeof globalThis.fetch, fn: () => Promise<void>) {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevDocument = (globalThis as { document?: unknown }).document;
+  const prevLocation = (globalThis as { location?: unknown }).location;
+  const prevFetch = globalThis.fetch;
+
+  (globalThis as { window?: unknown }).window = { __GFC_API_TOKEN__: "test-token" };
+  (globalThis as { document?: unknown }).document = { querySelector: () => null };
+  (globalThis as { location?: unknown }).location = { origin: "http://127.0.0.1:48120" };
+  globalThis.fetch = fetchImpl;
+
+  return fn().finally(() => {
+    (globalThis as { window?: unknown }).window = prevWindow;
+    (globalThis as { document?: unknown }).document = prevDocument;
+    (globalThis as { location?: unknown }).location = prevLocation;
+    globalThis.fetch = prevFetch;
+  });
+}
+
+function jsonResponse(body: unknown, init: { status?: number; headers?: Record<string, string> } = {}) {
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+  });
+}
+
+function requestPath(input: string | URL | Request): string {
+  if (input instanceof URL) return input.pathname + input.search;
+  if (typeof input === "string") return input;
+  const parsed = new URL(input.url);
+  return parsed.pathname + parsed.search;
+}
+
+test("#2738: readLibrary sends stale_ok=1, reports X-WGSE-Library-Stale, and skips /v1/disks on Stage 1", async () => {
+  const seen: string[] = [];
+  const controller = new AbortController();
+
+  await withMockBrowser(
+    (input) => {
+      const url = requestPath(input);
+      seen.push(url);
+      if (url === "/v1/library?include_unlisted=1&stale_ok=1") {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              version: "v1-stale",
+              people: [{ id: "a".repeat(32), name: "Alice", files: [] }],
+              unassigned: [],
+              unlisted: [],
+            },
+            { headers: { "X-WGSE-Library-Stale": "1" } }
+          )
+        );
+      }
+      if (url === "/v1/library?include_unlisted=1") {
+        return Promise.resolve(
+          jsonResponse({
+            version: "v2-fresh",
+            people: [
+              { id: "a".repeat(32), name: "Alice", files: [] },
+              { id: "b".repeat(32), name: "Bob", files: [] },
+            ],
+            unassigned: [],
+            unlisted: [],
+          })
+        );
+      }
+      if (url === "/v1/disks") {
+        return Promise.resolve(
+          jsonResponse({
+            disks: [{ id: "d1", name: "Data", free_bytes: 20e9, reserved_bytes: 0, known_reserved_bytes: 0 }],
+          })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    },
+    async () => {
+      const stage1 = await readLibrary(controller.signal, true, false, { staleOk: true });
+      assert.ok(stage1);
+      assert.equal(stage1.stale, true);
+      assert.equal(stage1.version, "v1-stale");
+      assert.equal(stage1.people.length, 1);
+      assert.deepEqual(stage1.disks, []);
+      assert.deepEqual(seen, ["/v1/library?include_unlisted=1&stale_ok=1"]);
+
+      const stage2 = await readLibrary(controller.signal, true, false, { staleOk: false });
+      assert.ok(stage2);
+      assert.equal(stage2.stale, false);
+      assert.equal(stage2.version, "v2-fresh");
+      assert.equal(stage2.people.length, 2);
+      assert.equal(stage2.disks.length, 1);
+      assert.deepEqual(seen, [
+        "/v1/library?include_unlisted=1&stale_ok=1",
+        "/v1/library?include_unlisted=1",
+        "/v1/disks",
+      ]);
+    }
+  );
+  controller.abort();
+});
+
+test("#2738: readLibrary falls back cleanly when stale_ok=1 is unsupported (400/404) and supports remote stale_ok=1", async () => {
+  const seen: string[] = [];
+  const controller = new AbortController();
+
+  await withMockBrowser(
+    (input) => {
+      const url = requestPath(input);
+      seen.push(url);
+      if (url === "/v1/library?include_unlisted=1&stale_ok=1") {
+        return Promise.resolve(new Response(null, { status: 400 }));
+      }
+      if (url === "/v1/library?include_unlisted=1") {
+        return Promise.resolve(jsonResponse({ version: "fallback", people: [], unassigned: [], unlisted: [] }));
+      }
+      if (url === "/v1/disks") {
+        return Promise.resolve(jsonResponse({ disks: [] }));
+      }
+      if (url === "/api/next/library?stale_ok=1") {
+        return Promise.resolve(
+          jsonResponse(
+            { version: "remote-stale", people: [{ id: "c".repeat(32), name: "Carol", files: [] }], unassigned: [] },
+            { headers: { "X-WGSE-Library-Stale": "1" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    },
+    async () => {
+      const desktop = await readLibrary(controller.signal, true, false, { staleOk: true });
+      assert.ok(desktop);
+      assert.equal(desktop.stale, false);
+      assert.equal(desktop.version, "fallback");
+
+      const remote = await readLibrary(controller.signal, false, true, { staleOk: true });
+      assert.ok(remote);
+      assert.equal(remote.stale, true);
+      assert.equal(remote.version, "remote-stale");
+      assert.equal(remote.people[0]?.name, "Carol");
+
+      assert.deepEqual(seen, [
+        "/v1/library?include_unlisted=1&stale_ok=1",
+        "/v1/library?include_unlisted=1",
+        "/v1/disks",
+        "/api/next/library?stale_ok=1",
+      ]);
+    }
+  );
+  controller.abort();
+});
