@@ -28,6 +28,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.file_origin import extract_alignment_origin
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
@@ -184,6 +185,18 @@ def _fast_metrics(
     # would have told us is unknown, not zero or single-end.
     unread = sample.reads == 0
     sequencer = determine_sequencer(first_qname, header)
+    resolved_sequencer = None if unread and sequencer == "Unknown" else sequencer
+    resolved_insert = None if unread or unaligned else sample.avg_tlen
+    file_origin = extract_alignment_origin(
+        header,
+        first_qname=first_qname,
+        sequencer=resolved_sequencer,
+        filename=input_p,
+        ref_model_str=ref_model_str,
+        avg_read_len=None if unread else avg_len,
+        is_paired=None if unread else sample.is_paired,
+        avg_insert_size=resolved_insert,
+    )
 
     return {
         "filename": Path(input_p).name,
@@ -202,12 +215,13 @@ def _fast_metrics(
         "std_read_len": None if unread else sample.std_len,
         "is_paired": None if unread else sample.is_paired,
         # Unaligned reads have no template length to measure.
-        "avg_insert_size": None if unread or unaligned else sample.avg_tlen,
+        "avg_insert_size": resolved_insert,
         "std_insert_size": None if unread or unaligned else sample.std_tlen,
         "read_lengths": long_read_lengths(sample)
         if not unread and is_long_read_library(avg_len, header, first_qname)
         else None,
-        "sequencer": None if unread and sequencer == "Unknown" else sequencer,
+        "sequencer": resolved_sequencer,
+        "file_origin": file_origin,
         "read_sample_error": sample.error if unread else None,
         "first_qname": first_qname,
         "alignment_health": {}
@@ -314,9 +328,19 @@ def _current_cached_metrics(
     ):
         logging.debug(f"Ignoring cache {json_cache}: it has no read-length QC")
         data = {}
-    # Likewise the sequencer, from the cached first read name and the header.
+    # Likewise the sequencer and origin metadata, from the cached read name and header.
     if data.get("avg_read_len"):
         data["sequencer"] = determine_sequencer(data.get("first_qname"), header)
+        data["file_origin"] = extract_alignment_origin(
+            header,
+            first_qname=data.get("first_qname"),
+            sequencer=data.get("sequencer"),
+            filename=input_file,
+            ref_model_str=model_description,
+            avg_read_len=data.get("avg_read_len"),
+            is_paired=data.get("is_paired"),
+            avg_insert_size=None if unaligned else data.get("avg_insert_size"),
+        )
     # Single-end caches written before insert size fell back to read length
     # stored 0 bp (SD=0 bp); refresh them from the cached read-length stats.
     if (
@@ -372,6 +396,8 @@ def _unaligned_info(
     # The cache migrations above fill these for aligned reads (a single-end
     # insert size from the read length); unaligned reads have none.
     data.update(avg_insert_size=None, std_insert_size=None, alignment_health={})
+    if isinstance(data.get("file_origin"), dict):
+        data["file_origin"].pop("insert_size", None)
     if ignored_tables:
         logging.warning(
             f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "

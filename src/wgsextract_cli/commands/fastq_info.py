@@ -28,6 +28,7 @@ from wgsextract_cli.core.fastq_reads import (
     read_origin,
     sample_fastqs,
 )
+from wgsextract_cli.core.file_origin import extract_fastq_origin
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import verify_paths_exist
@@ -145,6 +146,10 @@ def _render(data: dict[str, Any]) -> str:
         lines.append(f"Sequencer:         {data['sequencer']}")
     if data.get("platform"):
         lines.append(f"Platform:          {data['platform']}")
+    origin = data.get("file_origin") or {}
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        lines.append(f"Lab / Center:      {origin['lab']}{lab_note}")
     if data.get("median_read_length") is not None:
         lines.append(
             f"Read length:       {data['median_read_length']:,.0f} bp median "
@@ -187,9 +192,25 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     for e in entries:
         del e["_bases"]
     size_bytes = sum(e["size_bytes"] for e in entries)
+    platform_info = _platform(source)
+    layout = _layout(files, interleaved_input)
+    paired: bool | None = (
+        True
+        if interleaved_input or layout.startswith("paired")
+        else False
+        if layout == "single-end"
+        else None
+    )
+    runs = sorted({e["run"] for e in entries if e["run"]})
+    mean_lengths = [
+        e["mean_read_length"] for e in entries if e.get("mean_read_length") is not None
+    ]
+    read_length = platform_info.get("median_read_length") or (
+        sum(mean_lengths) / len(mean_lengths) if mean_lengths else None
+    )
     data: dict[str, Any] = {
         "sample": files[0].family,
-        "layout": _layout(files, interleaved_input),
+        "layout": layout,
         "interleaved": interleaved_input,
         "files": entries,
         "size_bytes": size_bytes,
@@ -199,7 +220,15 @@ def run_fastq_info(params: FastqInfoParams) -> None:
         "estimated": any(e["estimated"] is not False for e in entries),
         "bases": round(bases) if bases else None,
         "human_depth": round(bases / _HUMAN_GENOME_BASES, 2) if bases else None,
-        **_platform(source),
+        **platform_info,
+        "file_origin": extract_fastq_origin(
+            source,
+            sequencer=platform_info.get("sequencer"),
+            platform=platform_info.get("platform"),
+            read_length=read_length,
+            paired=paired,
+            runs=runs,
+        ),
     }
     result.set_details(data)
     result.add_metrics(

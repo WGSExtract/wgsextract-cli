@@ -95,6 +95,7 @@ type jobResultSnapshot struct {
 	Outputs    []jobFileRecord `json:"outputs,omitempty"`
 	Manifest   string          `json:"manifest,omitempty"`
 	Metrics    map[string]any  `json:"metrics,omitempty"`
+	Details    map[string]any  `json:"details,omitempty"`
 	Provenance any             `json:"provenance,omitempty"`
 }
 

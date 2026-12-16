@@ -7,7 +7,7 @@ import { readSavedResults, type SavedResult, type SavedResultSummary } from "./s
 
 export type { SavedResult };
 
-const ops = new Set([
+export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   ...conversions.map(({ op }) => op),
   "ancestry/admixture",
   "lineage/y",
@@ -16,9 +16,20 @@ const ops = new Set([
   "consensus/dfasta",
 ]);
 
+export const fileOriginOps: ReadonlySet<string> = new SvelteSet([
+  "info",
+  "fastq/info",
+  "vcf/info",
+  "info/calculate-coverage",
+  "info/coverage-sample",
+]);
+
 export function resultRevision(jobs: readonly SavedResultSummary[]) {
   return jobs
-    .filter(({ op, status }) => (ops.has(op) || op === hirisplexOp) && status === "succeeded")
+    .filter(
+      ({ op, status }) =>
+        (guidedResultOps.has(op) || fileOriginOps.has(op) || op === hirisplexOp) && status === "succeeded"
+    )
     .map(({ id }) => id)
     .sort()
     .join(",");
@@ -55,7 +66,7 @@ export function useSavedResults(
   getSources: () => string[],
   getRevision: () => string,
   enabled: () => boolean,
-  operations: ReadonlySet<string> = ops
+  operations: ReadonlySet<string> = guidedResultOps
 ) {
   const store = sharedJobsStore();
   const queries = new SvelteMap<string, Query>();

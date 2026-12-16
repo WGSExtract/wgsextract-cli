@@ -668,19 +668,32 @@ var nativeGuidedReportOps = map[string]struct{}{
 	"lineage/mt":          {},
 }
 
+var nativeGuidedInspectionOps = map[string]struct{}{
+	"info":                    {},
+	"fastq/info":              {},
+	"vcf/info":                {},
+	"info/calculate-coverage": {},
+	"info/coverage-sample":    {},
+}
+
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture":  {},
-	"extract/hirisplex-s": {},
-	"lineage/y":           {},
-	"lineage/mt":          {},
-	"bam/to-cram":         {},
-	"bam/to-bam":          {},
-	"reads/sort":          {},
-	"bam/unalign":         {},
-	"bam/to-ubam":         {},
-	"reads/subset":        {},
-	"reads/extract":       {},
-	"consensus/dfasta":    {},
+	"ancestry/admixture":      {},
+	"extract/hirisplex-s":     {},
+	"lineage/y":               {},
+	"lineage/mt":              {},
+	"bam/to-cram":             {},
+	"bam/to-bam":              {},
+	"reads/sort":              {},
+	"bam/unalign":             {},
+	"bam/to-ubam":             {},
+	"reads/subset":            {},
+	"reads/extract":           {},
+	"consensus/dfasta":        {},
+	"info":                    {},
+	"fastq/info":              {},
+	"vcf/info":                {},
+	"info/calculate-coverage": {},
+	"info/coverage-sample":    {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
@@ -935,8 +948,16 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			multisample = ms
 		}
 	}
-	if guidedSelectsSample(job) || (hasMultisample && multisample) {
+	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
+	if guidedSelectsSample(job) || (job.Op != "vcf/info" && hasMultisample && multisample) {
 		return false
+	}
+	if job.Op == "info/calculate-coverage" || job.Op == "info/coverage-sample" {
+		for _, key := range []string{"region", "by", "wes", "bins", "status"} {
+			if isTruthyParam(job.Params[key]) {
+				return false
+			}
+		}
 	}
 	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
 		if r, _ := job.Params["region"].(string); r != "" {
@@ -952,6 +973,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 	}
 	inputFields := []string{"input"}
+	if job.Op == "vcf/info" {
+		if v, _ := job.Params["vcf_input"].(string); v != "" {
+			inputFields = []string{"vcf_input"}
+		}
+	}
 	if job.Op == "bam/to-ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
 			if r2, _ := job.Params["r2"].(string); r2 != "" {
@@ -979,11 +1005,22 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			matchedSource = true
 		}
 	}
+	if !matchedSource && job.Op == "fastq/info" {
+		for _, rec := range job.Result.Inputs {
+			chk := checkJobFileRecordWithExact(rec, roots, exactAllowed, true)
+			if chk.state == "available" && !chk.onlineOnly && sameCanonicalPath(chk.resolved, resolvedSource) {
+				resolvedInputs = append(resolvedInputs, chk.resolved)
+				matchedSource = true
+				break
+			}
+		}
+	}
 	if !matchedSource {
 		return false
 	}
-	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false.
-	if !(hasMultisample && !multisample) {
+	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
+	// except for vcf/info which inspects any VCF/gVCF/BCF file directly.
+	if job.Op != "vcf/info" && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
 				return false
@@ -1021,6 +1058,9 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		if !matchedRec {
 			return false
 		}
+	}
+	if isInspectionOp {
+		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	foundOutput := false
 	for _, outRec := range job.Result.Outputs {

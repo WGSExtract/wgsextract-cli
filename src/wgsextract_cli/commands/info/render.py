@@ -217,6 +217,12 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_platforms']:<28}Mixed: {', '.join(data['platforms'])}"
         )
+    origin = data.get("file_origin") or {}
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        output_lines.append(f"{'Lab / Center':<28}{origin['lab']}{lab_note}")
+    if origin.get("aligner"):
+        output_lines.append(f"{'Aligner':<28}{origin['aligner']}")
     output_lines.extend(_health_lines(data.get("alignment_health") or {}))
 
     fstats = data.get("file_stats", {})

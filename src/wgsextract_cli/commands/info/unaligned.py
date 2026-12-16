@@ -92,6 +92,10 @@ def render_unaligned(data: Mapping[str, Any], detailed: bool) -> str:
         lines.append(
             f"{LOG_MESSAGES['info_platforms']:<28}Mixed: {', '.join(data['platforms'])}"
         )
+    origin = data.get("file_origin") or {}
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        lines.append(f"{'Lab / Center':<28}{origin['lab']}{lab_note}")
     fstats = data.get("file_stats", {})
     lines.append(file_stats_line(fstats))
     if fstats.get("version"):
