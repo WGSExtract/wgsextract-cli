@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
@@ -22,15 +22,11 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_htslib, sam_to_bam
-from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core import utils as cli_utils
-from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
@@ -150,127 +146,6 @@ def _sorted_sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
     return str(bam_path)
 
 
-def _resolve_cacheable_tool(tool_name: str) -> Path | None:
-    configured = get_tool_path(tool_name)
-    if not configured or not cacheable_tool(configured):
-        return None
-    try:
-        return Path(configured).resolve()
-    except OSError:
-        return None
-
-
-def _matches_real_tool(exe: str, expected: Path | None, env: Any = None) -> bool:
-    if expected is None:
-        return False
-    path_env = env.get("PATH") if isinstance(env, Mapping) else None
-    try:
-        candidate = (
-            shutil.which(exe, path=path_env)
-            if os.sep not in exe and "/" not in exe
-            else exe
-        )
-        return bool(candidate and Path(candidate).resolve() == expected)
-    except OSError:
-        return False
-
-
-def _run_pysam_samtools_query(
-    cmd: list[str], expected_samtools: Path | None, env: Any = None
-) -> tuple[int, str, str] | None:
-    pysam_mod = _get_pysam()
-    if (
-        pysam_mod is None
-        or len(cmd) < 3
-        or not _matches_real_tool(cmd[0], expected_samtools, env)
-    ):
-        return None
-    args = cmd[1:]
-    if args[0] == "view" and args[1] == "-H":
-        ref: str | None = None
-        if len(args) == 3:
-            target = args[2]
-        elif len(args) == 5 and args[2] == "-T":
-            ref, target = args[3], args[4]
-        else:
-            return None
-        if target == "-" or not Path(target).is_file():
-            return None
-        mode = "rc" if target.lower().endswith(".cram") else "rb"
-        with _SAMTOOLS_LOCK:
-            prev = pysam_mod.set_verbosity(0)
-            try:
-                kwargs: dict[str, Any] = {"check_sq": False}
-                if ref is not None and mode == "rc":
-                    kwargs["reference_filename"] = ref
-                with pysam_mod.AlignmentFile(target, mode, **kwargs) as af:
-                    return (0, str(af.header), "")
-            except (OSError, ValueError):
-                return None
-            finally:
-                pysam_mod.set_verbosity(prev)
-    if args[0] == "head" and len(args) >= 6 and args[1:4] == ["-h", "0", "-n"]:
-        if not args[4].isdigit():
-            return None
-        limit = int(args[4])
-        ref = None
-        if len(args) == 6:
-            target = args[5]
-        elif len(args) == 8 and args[5] == "--reference":
-            ref, target = args[6], args[7]
-        else:
-            return None
-        if target == "-" or not Path(target).is_file():
-            return None
-        mode = "rc" if target.lower().endswith(".cram") else "rb"
-        with _SAMTOOLS_LOCK:
-            prev = pysam_mod.set_verbosity(0)
-            try:
-                kwargs = {"check_sq": False}
-                if ref is not None and mode == "rc":
-                    kwargs["reference_filename"] = ref
-                with pysam_mod.AlignmentFile(target, mode, **kwargs) as af:
-                    lines: list[str] = []
-                    for i, rec in enumerate(af.fetch(until_eof=True)):
-                        if i >= limit:
-                            break
-                        lines.append(f"{rec.to_string()}\n")
-                return (0, "".join(lines), "")
-            except (OSError, ValueError):
-                return None
-            finally:
-                pysam_mod.set_verbosity(prev)
-    if args[0] == "idxstats" and (
-        len(args) == 2 or (len(args) == 4 and args[1] == "-@")
-    ):
-        target = args[-1]
-        if (
-            target == "-"
-            or not target.lower().endswith(".bam")
-            or not Path(target).is_file()
-            or not (
-                Path(f"{target}.bai").is_file()
-                or Path(target).with_suffix(".bai").is_file()
-            )
-        ):
-            return None
-        with _SAMTOOLS_LOCK:
-            prev = pysam_mod.set_verbosity(0)
-            try:
-                with pysam_mod.AlignmentFile(target, "rb") as af:
-                    lines = [
-                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
-                        for s in af.get_index_statistics()
-                    ]
-                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
-                return (0, "".join(lines), "")
-            except (OSError, ValueError):
-                return None
-            finally:
-                pysam_mod.set_verbosity(prev)
-    return None
-
-
 def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
     """Copy a cached sample workspace into a private writable directory."""
     dst_dir.mkdir(parents=True, exist_ok=True)
@@ -285,87 +160,6 @@ def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
             continue
         shutil.copy2(item, target)
     return dst_dir
-
-
-@pytest.fixture(autouse=True)
-def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    if _get_pysam() is None:
-        return
-    from tests.fast_htslib_queries import install_fast_htslib_queries
-
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [
-            proc
-            for proc in processes
-            if not isinstance(proc, _CompletedProcess)
-            and isinstance(getattr(proc, "pid", None), int)
-            and not isinstance(proc.pid, bool)
-            and proc.pid > 0
-        ]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(cli_utils, "terminate_trees", _safe_terminate)
-    expected_samtools = _resolve_cacheable_tool("samtools")
-    expected_bcftools = _resolve_cacheable_tool("bcftools")
-    base_spawn = process_registry.ProcessRegistry.spawn
-    install_fast_htslib_queries(monkeypatch)
-    htslib_spawn = process_registry.ProcessRegistry.spawn
-
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        cwd = kwargs.get("cwd")
-        stdin = kwargs.get("stdin")
-        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
-        if same_cwd and stdin in (None, subprocess.DEVNULL):
-            result = _run_pysam_samtools_query(
-                cmd_list, expected_samtools, kwargs.get("env")
-            )
-            if result is not None:
-                code, stdout_text, stderr_text = result
-                text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                stdout_target = kwargs.get("stdout")
-                stderr_target = kwargs.get("stderr")
-                if stderr_target == subprocess.STDOUT:
-                    stdout_text += stderr_text
-                    stderr_text = ""
-                    stderr_target = None
-                out_stream, out_data = _deliver_stream(
-                    stdout_target, stdout_text, text=text, fallback_stream=None
-                )
-                err_stream, err_data = _deliver_stream(
-                    stderr_target, stderr_text, text=text, fallback_stream=None
-                )
-                return _CompletedProcess(
-                    cmd_list,
-                    code,
-                    out_stream,
-                    err_stream,
-                    stdout_data=out_data,
-                    stderr_data=err_data,
-                )
-        # Never intercept fake bcftools shims installed by _faulty_bcftools.
-        if (
-            cmd_list
-            and Path(cmd_list[0]).stem.lower() == "bcftools"
-            and not _matches_real_tool(
-                cmd_list[0], expected_bcftools, kwargs.get("env")
-            )
-        ):
-            return base_spawn(self, name, cmd, factory=factory, **kwargs)
-        return htslib_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 def run_wgsextract(*argv: str) -> None:
@@ -770,7 +564,14 @@ def _private_match_input(
 ) -> tuple[str, str]:
     src_dir, alignment_name, ref_path = entry
     private = _materialize_sample_dir(src_dir, dest_dir)
-    return str(private / alignment_name), str(ref_path)
+    private_ref = private / ref_path.name
+    if not private_ref.is_file():
+        shutil.copy2(ref_path, private_ref)
+    ref_fai = Path(f"{ref_path}.fai")
+    private_fai = Path(f"{private_ref}.fai")
+    if ref_fai.is_file() and not private_fai.is_file():
+        shutil.copy2(ref_fai, private_fai)
+    return str(private / alignment_name), str(private_ref)
 
 
 @pytest.fixture
@@ -895,8 +696,10 @@ def test_parallel_calls_match_serial_body_and_headers(
 _QUAL_ALPHABET = "".join(chr(33 + q) for q in range(15, 41))
 
 
-@pytest.fixture(scope="module")
-def deep_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+@pytest.fixture
+def deep_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
     """Two contigs covered by 300 reads, so bcftools subsamples their sites."""
 
     def _build(root: Path) -> None:
@@ -920,10 +723,11 @@ def deep_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
                 )
         _sorted_sam_to_bam(lines, root / "sample.bam")
 
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory), "deep calls", ".ready", _build
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "deep calls")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 def _bodies(
@@ -1020,41 +824,48 @@ def _deep_patches(
     return _sorted_sam_to_bam(lines, root / "sample.bam"), str(ref)
 
 
-@pytest.fixture(scope="module")
-def deep_patches_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    root = _build_session_dir(
+@pytest.fixture
+def deep_patches_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "deep patches",
         ".ready",
         lambda d: _deep_patches(d),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "deep patches")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def two_sample_deep_patches(
+    tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str]:
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "two-sample deep",
         ".ready",
         lambda d: _deep_patches(d, samples=2),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "two-sample deep")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def _long_reads_deep_patches(
+    tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str]:
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "long-reads deep",
         ".ready",
         lambda d: _deep_patches(d, long_reads=True),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "long-reads deep")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 @needs_htslib
@@ -1110,8 +921,10 @@ def test_several_samples_are_called_in_one_stream(
     assert "contigs with" not in caplog.text
 
 
-@pytest.fixture(scope="module")
-def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+@pytest.fixture
+def decoy_heavy(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
     """A large contig, 40 small read-bearing contigs (two with 300-read deep
     patches) and 3,000 empty 1 kb decoys, like hs38DH's header."""
 
@@ -1162,10 +975,11 @@ def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
                 )
         _sorted_sam_to_bam(lines, root / "sample.bam")
 
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory), "decoy-calls", ".ready", _build
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "decoy-calls")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 @needs_htslib

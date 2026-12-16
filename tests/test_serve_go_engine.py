@@ -957,19 +957,23 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         if sys.platform != "win32":
             assert mcp_discovery.stat().st_mode & 0o777 == 0o600
 
-        # Launch second MCP session concurrently while running mcp1's HTTP checks.
+        # Launch second MCP session concurrently with its own private home and
+        # --allow root, sharing only the configured discovery state directory.
+        mcp2_dir = tmp_path / "mcp2"
+        mcp2_work = mcp2_dir / "allowed"
+        mcp2_work.mkdir(parents=True)
         mcp2 = _spawn_serve(
             config,
             [
                 "--mcp-transport",
                 "http",
                 "--allow",
-                str(work),
+                str(mcp2_work),
                 "--port",
                 "0",
                 "--ready-json",
             ],
-            tmp_path=tmp_path,
+            tmp_path=mcp2_dir,
             binary=wgsextractd_binary,
         )
 
@@ -1013,14 +1017,12 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         assert mcp_discovery.is_file()
         assert json.loads(mcp_discovery.read_text(encoding="utf-8")) == info2
 
-        _signal_stop_serve(mcp2)
-        _signal_stop_serve(http_proc)
-        assert mcp2.wait(timeout=15) == 0
-        assert http_proc.wait(timeout=15) == 0
+        assert _stop_serve_gracefully(mcp2) == 0
         assert not mcp_discovery.exists()
 
         # Persistent HTTP job history was never altered by MCP sessions.
         assert record_file.read_text(encoding="utf-8") == original_record
+        assert _stop_serve_gracefully(http_proc) == 0
     finally:
         for proc in (mcp1, mcp2, http_proc):
             if proc is not None and proc.poll() is None:
