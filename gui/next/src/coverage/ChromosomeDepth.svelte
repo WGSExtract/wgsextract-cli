@@ -94,8 +94,9 @@
     const margin = 8;
     const gap = 8;
     const viewportWidth = document.documentElement.clientWidth;
-    const barHeight =
-      Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0;
+    const barHeight = __WGSE_DEV_BUILD__
+      ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
+      : 0;
     const visibleBottom = window.innerHeight - barHeight;
     const plotRect = plotScroll?.getBoundingClientRect();
 

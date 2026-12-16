@@ -388,7 +388,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("heading", { name: "Alice", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
       assert.equal(new URL(page.url()).pathname, `/next/people/alice-${slugFor("alice")}`);
       assert.equal(new URL(page.url()).hash, "");
-      await page.getByText("alice.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
+      await page.getByRole("listitem").getByText("alice.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
       await assertMainFits(page);
       await page.setViewportSize({ width: 1280, height: 900 });
       const wideLayout = await page.locator(".person-body").evaluate((el) => {
