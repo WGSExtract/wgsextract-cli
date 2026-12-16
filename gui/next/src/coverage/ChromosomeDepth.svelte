@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
   import { ChevronUp } from "@lucide/svelte";
   import { message } from "../locale.ts";
   import { chromosomeDepthScale, formatDepth, formatPercent, type CoverageSummary } from "./model.ts";
   import "./tables.css";
 
   let { summary, compact = false }: { summary: CoverageSummary; compact?: boolean } = $props();
+  const instanceId = $props.id();
+  const tooltipId = `${instanceId}-tooltip`;
   const { nuclear, mitochondrial, ceiling } = $derived(chromosomeDepthScale(summary.chromosomes));
   const hasDepth = $derived(nuclear.length > 0 || mitochondrial.length > 0);
   const hasClipped = $derived(nuclear.some(({ clipped }) => clipped));
@@ -14,10 +17,295 @@
   const mean = $derived(summary.mean_depth);
   const meanLine = $derived(summary.scope === "whole_file" && mean && mean > 0 && mean < ceiling ? mean / ceiling : 0);
 
+  type ActiveMode = "hover" | "focus" | "pin";
+
+  const HOVER_LEAVE_GRACE_MS = 150;
+
+  let plotScroll = $state<HTMLDivElement>();
+  let plotEl = $state<HTMLDivElement>();
+  let tooltipEl = $state<HTMLDivElement>();
+  let activeBar = $state<string | null>(null);
+  let activeMode = $state<ActiveMode | null>(null);
+  let hoveredBar: string | null = null;
+  let tooltipHovered = false;
+  let dismissedHoverBar: string | null = null;
+  let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pointerDownBar: string | null = null;
+  let pointerDownType: string | null = null;
+
+  const columnElements = new SvelteMap<string, HTMLButtonElement>();
+  const activeRow = $derived(activeBar ? nuclear.find((row) => row.name === activeBar) : undefined);
+
   function barLabel(name: string, depth: number, clipped: boolean) {
     const values = { chromosome: name, depth: formatDepth(depth, sampledDepth) ?? "" };
     return message(clipped ? "next.coverage.clippedBar" : "next.coverage.depthBar", values);
   }
+
+  function clearLeaveTimer() {
+    if (leaveTimer !== null) {
+      clearTimeout(leaveTimer);
+      leaveTimer = null;
+    }
+  }
+
+  function hideTooltip(dismissCurrentHover = false) {
+    clearLeaveTimer();
+    if (dismissCurrentHover && hoveredBar) {
+      dismissedHoverBar = hoveredBar;
+    }
+    tooltipHovered = false;
+    activeBar = null;
+    activeMode = null;
+  }
+
+  function scheduleHoverClose(barName: string) {
+    clearLeaveTimer();
+    leaveTimer = setTimeout(() => {
+      leaveTimer = null;
+      if (!tooltipHovered && hoveredBar !== barName && activeMode === "hover" && activeBar === barName) {
+        activeBar = null;
+        activeMode = null;
+      }
+    }, HOVER_LEAVE_GRACE_MS);
+  }
+
+  function registerColumn(node: HTMLButtonElement, name: string) {
+    let current = name;
+    columnElements.set(current, node);
+    return {
+      update(next: string) {
+        if (next !== current) {
+          if (columnElements.get(current) === node) columnElements.delete(current);
+          current = next;
+          columnElements.set(current, node);
+        }
+      },
+      destroy() {
+        if (columnElements.get(current) === node) columnElements.delete(current);
+      },
+    };
+  }
+
+  function positionTooltip() {
+    if (!activeRow || !tooltipEl) return;
+    const anchor = columnElements.get(activeRow.name);
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const margin = 8;
+    const gap = 8;
+    const viewportWidth = document.documentElement.clientWidth;
+    const barHeight =
+      Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0;
+    const visibleBottom = window.innerHeight - barHeight;
+    const plotRect = plotScroll?.getBoundingClientRect();
+
+    const intersectsViewport =
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.right > 0 &&
+      rect.left < viewportWidth &&
+      rect.bottom > 0 &&
+      rect.top < visibleBottom;
+    const intersectsPlot = plotRect
+      ? rect.right > plotRect.left &&
+        rect.left < plotRect.right &&
+        rect.bottom > plotRect.top &&
+        rect.top < plotRect.bottom
+      : true;
+
+    if (!intersectsViewport || !intersectsPlot) {
+      hideTooltip();
+      return;
+    }
+
+    const viewportMaxWidth = Math.max(0, viewportWidth - margin * 2);
+    const plotAvailableWidth = plotRect
+      ? Math.max(0, Math.min(plotRect.right, viewportWidth - margin) - Math.max(plotRect.left, margin))
+      : viewportMaxWidth;
+    const maxInline = plotAvailableWidth >= 140 ? Math.min(viewportMaxWidth, plotAvailableWidth) : viewportMaxWidth;
+    const maxBlock = Math.max(0, visibleBottom - margin * 2);
+    tooltipEl.style.maxInlineSize = `min(32ch, ${maxInline}px)`;
+    tooltipEl.style.maxBlockSize = `${maxBlock}px`;
+
+    const { offsetWidth, offsetHeight } = tooltipEl;
+    const viewportMinLeft = margin;
+    const viewportMaxLeft = Math.max(margin, viewportWidth - offsetWidth - margin);
+    let minLeft = viewportMinLeft;
+    let maxLeft = viewportMaxLeft;
+    if (plotRect) {
+      const plotMinLeft = Math.max(viewportMinLeft, plotRect.left);
+      const plotMaxLeft = Math.min(viewportMaxLeft, plotRect.right - offsetWidth);
+      if (plotMinLeft <= plotMaxLeft) {
+        minLeft = plotMinLeft;
+        maxLeft = plotMaxLeft;
+      }
+    }
+    const idealLeft = rect.left + rect.width / 2 - offsetWidth / 2;
+    let left = Math.max(minLeft, Math.min(idealLeft, maxLeft));
+
+    const minTop = margin;
+    const maxTop = Math.max(margin, visibleBottom - offsetHeight - margin);
+    const aboveTop = rect.top - offsetHeight - gap;
+    const belowTop = rect.bottom + gap;
+    let top: number;
+    if (aboveTop >= minTop) {
+      top = Math.min(aboveTop, maxTop);
+    } else if (belowTop <= maxTop) {
+      top = Math.max(minTop, belowTop);
+    } else {
+      const sideTop = Math.max(minTop, Math.min(rect.top + rect.height / 2 - offsetHeight / 2, maxTop));
+      const leftSide = rect.left - offsetWidth - gap;
+      const rightSide = rect.right + gap;
+      if (leftSide >= viewportMinLeft) {
+        left = Math.min(leftSide, viewportMaxLeft);
+        top = sideTop;
+      } else if (rightSide <= viewportMaxLeft) {
+        left = Math.max(viewportMinLeft, rightSide);
+        top = sideTop;
+      } else {
+        top = Math.max(minTop, Math.min(belowTop, maxTop));
+      }
+    }
+
+    tooltipEl.style.left = `${left}px`;
+    tooltipEl.style.top = `${top}px`;
+  }
+
+  function handlePointerEnter(name: string, event: PointerEvent) {
+    if (event.pointerType === "touch") return;
+    clearLeaveTimer();
+    hoveredBar = name;
+    if (dismissedHoverBar === name) return;
+    dismissedHoverBar = null;
+    activeBar = name;
+    activeMode = "hover";
+  }
+
+  function handlePointerLeave(name: string, event: PointerEvent) {
+    if (event.pointerType === "touch") return;
+    if (hoveredBar === name) hoveredBar = null;
+    if (dismissedHoverBar === name) dismissedHoverBar = null;
+    if (activeMode === "hover" && activeBar === name) {
+      scheduleHoverClose(name);
+    }
+  }
+
+  function handleTooltipPointerEnter(event: PointerEvent) {
+    if (event.pointerType === "touch") return;
+    clearLeaveTimer();
+    tooltipHovered = true;
+  }
+
+  function handleTooltipPointerLeave(event: PointerEvent) {
+    if (event.pointerType === "touch") return;
+    tooltipHovered = false;
+    if (activeMode === "hover" && activeBar) {
+      scheduleHoverClose(activeBar);
+    }
+  }
+
+  function handlePointerDown(name: string, event: PointerEvent) {
+    pointerDownBar = name;
+    pointerDownType = event.pointerType;
+  }
+
+  function handlePointerCancel(name: string) {
+    if (pointerDownBar === name) {
+      pointerDownBar = null;
+      pointerDownType = null;
+    }
+  }
+
+  function handleClick(name: string) {
+    const viaPointer = pointerDownBar === name ? pointerDownType : null;
+    pointerDownBar = null;
+    pointerDownType = null;
+
+    if (viaPointer === null) {
+      // Keyboard activation (Enter or Space on native button): toggle focus tooltip.
+      if (activeBar === name) {
+        hideTooltip(true);
+      } else {
+        clearLeaveTimer();
+        activeBar = name;
+        activeMode = "focus";
+      }
+      return;
+    }
+
+    // Pointer click or touch tap: toggle pinned state; latest deliberate input wins over stale hover.
+    if (activeBar === name && activeMode === "pin") {
+      hideTooltip(true);
+    } else {
+      clearLeaveTimer();
+      activeBar = name;
+      activeMode = "pin";
+      if (hoveredBar && hoveredBar !== name) {
+        dismissedHoverBar = hoveredBar;
+      }
+    }
+  }
+
+  function handleFocus(name: string) {
+    if (pointerDownBar === name) return;
+    clearLeaveTimer();
+    activeBar = name;
+    activeMode = "focus";
+  }
+
+  function handleBlur(name: string) {
+    if (pointerDownBar === name) {
+      pointerDownBar = null;
+      pointerDownType = null;
+    }
+    if (activeBar === name && activeMode === "focus") {
+      hideTooltip();
+    }
+  }
+
+  function handleKeyDown() {
+    pointerDownBar = null;
+    pointerDownType = null;
+  }
+
+  $effect(() => {
+    return () => {
+      clearLeaveTimer();
+    };
+  });
+
+  $effect(() => {
+    if (!activeRow || !tooltipEl) return;
+    positionTooltip();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        hideTooltip(true);
+      }
+    }
+    function onOutsidePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Element && plotEl?.contains(target) && target.closest(".depth-column")) {
+        return;
+      }
+      if (target instanceof Node && tooltipEl?.contains(target)) {
+        return;
+      }
+      pointerDownBar = null;
+      pointerDownType = null;
+      hideTooltip();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onOutsidePointerDown, true);
+    window.addEventListener("resize", positionTooltip);
+    window.addEventListener("scroll", positionTooltip, true);
+    return () => {
+      clearLeaveTimer();
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      window.removeEventListener("resize", positionTooltip);
+      window.removeEventListener("scroll", positionTooltip, true);
+    };
+  });
 </script>
 
 {#if summary.chromosomes.length}
@@ -36,23 +324,70 @@
               role="region"
               aria-label={message("next.coverage.nuclear")}
               tabindex="0"
+              bind:this={plotScroll}
             >
-              <div class="depth-plot">
+              <div class="depth-plot" bind:this={plotEl}>
                 {#if meanLine}
                   <div class="mean-line" style:--mean-fraction={meanLine}></div>
                 {/if}
                 {#each nuclear as row (row.name)}
                   {@const label = barLabel(row.name, row.depth, row.clipped)}
-                  <div class="depth-column" role="img" aria-label={label} title={label}>
-                    <div class="track">
+                  {@const active = activeRow?.name === row.name}
+                  <button
+                    type="button"
+                    class="depth-column"
+                    aria-label={label}
+                    aria-describedby={active ? tooltipId : undefined}
+                    data-active={active ? "true" : undefined}
+                    use:registerColumn={row.name}
+                    onpointerenter={(event) => handlePointerEnter(row.name, event)}
+                    onpointerleave={(event) => handlePointerLeave(row.name, event)}
+                    onpointerdown={(event) => handlePointerDown(row.name, event)}
+                    onpointercancel={() => handlePointerCancel(row.name)}
+                    onclick={() => handleClick(row.name)}
+                    onfocus={() => handleFocus(row.name)}
+                    onblur={() => handleBlur(row.name)}
+                    onkeydown={handleKeyDown}
+                  >
+                    <span class="track" aria-hidden="true">
                       <span class="depth-bar" style:height={`${row.fraction * 100}%`}></span>
                       {#if row.clipped}<ChevronUp class="clip-mark" size={16} aria-hidden="true" />{/if}
-                    </div>
+                    </span>
                     <span class="chromosome" aria-hidden="true">{row.name.replace(/^chr/i, "")}</span>
-                  </div>
+                  </button>
                 {/each}
               </div>
             </div>
+            {#if activeRow}
+              <div
+                class="bar-tooltip"
+                role="tooltip"
+                id={tooltipId}
+                bind:this={tooltipEl}
+                onpointerenter={handleTooltipPointerEnter}
+                onpointerleave={handleTooltipPointerLeave}
+              >
+                <div class="bar-tooltip-title">{activeRow.name}</div>
+                <dl class="bar-tooltip-metrics">
+                  <div class="bar-tooltip-row">
+                    <dt>{message("next.coverage.meanDepth")}</dt>
+                    <dd>{formatDepth(activeRow.depth, sampledDepth)}</dd>
+                  </div>
+                  {#if activeRow.breadth_pct !== undefined}
+                    <div class="bar-tooltip-row">
+                      <dt>{message("next.coverage.breadth")}</dt>
+                      <dd>{formatPercent(activeRow.breadth_pct, sampledBreadth)}</dd>
+                    </div>
+                  {/if}
+                </dl>
+                {#if activeRow.clipped}
+                  <div class="bar-tooltip-note">
+                    <ChevronUp size={16} aria-hidden="true" />
+                    <span>{message("next.coverage.clippedKey")}</span>
+                  </div>
+                {/if}
+              </div>
+            {/if}
             {#if meanLine || hasClipped}
               <div class="plot-legend">
                 {#if meanLine}<span>
@@ -174,7 +509,27 @@
     flex: 1 0 1rem;
     max-inline-size: 3rem;
     inline-size: 1rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     text-align: center;
+    cursor: pointer;
+    border-radius: var(--r-xs);
+    outline-offset: 1px;
+    appearance: none;
+  }
+  @media (pointer: coarse) {
+    .depth-column {
+      flex: 1 0 var(--touch-target);
+      min-inline-size: var(--touch-target);
+      inline-size: var(--touch-target);
+      max-inline-size: max(3rem, var(--touch-target));
+    }
+  }
+  .depth-column[data-active="true"] {
+    background: var(--c-primary-soft);
   }
   .track {
     position: relative;
@@ -187,6 +542,9 @@
     inline-size: 100%;
     border-radius: 3px 3px 0 0;
     background: var(--c-text-3);
+  }
+  .depth-column[data-active="true"] .depth-bar {
+    background: var(--c-primary);
   }
   .track :global(.clip-mark) {
     position: absolute;
@@ -202,6 +560,72 @@
     white-space: nowrap;
     font-size: 11px;
     color: var(--c-text-2);
+  }
+  .depth-column[data-active="true"] .chromosome {
+    color: var(--c-text);
+    font-weight: 600;
+  }
+  .bar-tooltip {
+    position: fixed;
+    z-index: 20;
+    inline-size: max-content;
+    max-inline-size: min(32ch, calc(100vw - 16px));
+    max-block-size: calc(100dvh - var(--dev-build-bar-height, 0px) - 16px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--v2-r);
+    background: var(--c-surface);
+    color: var(--c-text);
+    box-shadow: var(--shadow-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+    pointer-events: auto;
+  }
+  .bar-tooltip-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--c-text);
+    margin-block-end: 3px;
+    overflow-wrap: anywhere;
+  }
+  .bar-tooltip-metrics {
+    margin: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .bar-tooltip-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    min-inline-size: 0;
+  }
+  .bar-tooltip-row dt {
+    color: var(--c-text-2);
+    overflow-wrap: break-word;
+  }
+  .bar-tooltip-row dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--c-text);
+    white-space: nowrap;
+  }
+  .bar-tooltip-note {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-inline-size: 0;
+    margin-block-start: 4px;
+    padding-block-start: 4px;
+    border-block-start: 1px solid var(--c-border);
+    color: var(--c-text-2);
+    overflow-wrap: break-word;
+  }
+  .bar-tooltip-note :global(svg) {
+    flex-shrink: 0;
   }
   .plot-legend,
   .plot-legend span {
