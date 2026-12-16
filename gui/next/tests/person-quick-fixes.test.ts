@@ -4,16 +4,11 @@ import { analyses, analysisPeople } from "../src/batch/analyses.ts";
 import { JobRequestError } from "../src/jobs/api.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
-import {
-  fixReviewRepairs,
-  indexRepair,
-  resolveLiveFixes,
-  showReviewAddIndex,
-  staleIndexRebuildRepair,
-  verifyIndexRepair,
-} from "../src/routes/library/repair-plan.ts";
+import * as repairPlan from "../src/routes/library/repair-plan.ts";
+import { fixReviewRepairs, indexRepair, showReviewAddIndex } from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
 import { ApiError, type Estimate } from "../src/tools/api.ts";
+import * as inlineRepair from "../src/tools/inline-repair.ts";
 import {
   activeRepair,
   canInlineRepair,
@@ -22,13 +17,10 @@ import {
   inlineRepairQueuedMessage,
   isInPlaceRepair,
   isOnlineOnlyRefusal,
-  isVerifyIndexRepair,
   rememberActiveRepair,
   repairKey,
   reserveActiveRepair,
   submitRepairOnce,
-  verifyRepairFor,
-  verifyRepairOutcome,
   waitForRepairJob,
 } from "../src/tools/inline-repair.ts";
 import { downloadTarget } from "../src/tools/public-data.ts";
@@ -628,6 +620,14 @@ test("waitForRepairJob reports queued and running statuses via onStatus before r
 });
 
 test("verifyIndexRepair offers fast verification only for stale indexes across BAM, CRAM, VCF, gVCF, and BCF", async () => {
+  const { resolveLiveFixes, staleIndexRebuildRepair, verifyIndexRepair } = repairPlan;
+  const { isVerifyIndexRepair, verifyRepairFor, verifyRepairOutcome } = inlineRepair;
+  assert.equal(typeof verifyIndexRepair, "function");
+  assert.equal(typeof staleIndexRebuildRepair, "function");
+  assert.equal(typeof resolveLiveFixes, "function");
+  assert.equal(typeof isVerifyIndexRepair, "function");
+  assert.equal(typeof verifyRepairFor, "function");
+  assert.equal(typeof verifyRepairOutcome, "function");
   const staleVcf = makeFile({
     tag: "VCF",
     location: "/fixture/sample.vcf.gz",

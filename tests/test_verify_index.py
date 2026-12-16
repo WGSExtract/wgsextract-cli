@@ -1298,3 +1298,57 @@ def test_2764_multi_thousand_bgzf_offsets_validate_under_default_budget(
     assert outcome.inconclusive is False
     assert outcome.timestamp_refreshed is True
     assert tbi.stat().st_mtime_ns >= vcfgz.stat().st_mtime_ns
+
+
+def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows CRT os.fstat returns st_dev=0, st_ino=0 while lstat returns NTFS IDs."""
+    from wgsextract_cli.core import verify_index
+
+    main = tmp_path / "sample.bam"
+    index = tmp_path / "sample.bam.bai"
+    main.write_bytes(b"bam-bytes")
+    index.write_bytes(b"bai-bytes")
+
+    real_fstat = os.fstat
+
+    def _win_crt_fstat(fd: int) -> os.stat_result:
+        st = real_fstat(fd)
+        return os.stat_result(
+            (
+                st.st_mode,
+                0,  # st_ino == 0 on Windows CRT fstat
+                0,  # st_dev == 0 on Windows CRT fstat
+                st.st_nlink,
+                st.st_uid,
+                st.st_gid,
+                st.st_size,
+                int(st.st_atime),
+                int(st.st_mtime),
+                int(st.st_ctime),
+            )
+        )
+
+    monkeypatch.setattr(os, "fstat", _win_crt_fstat)
+    with verify_index._pinned_pair(main, index) as (
+        main_fd,
+        main_id,
+        index_fd,
+        index_id,
+        err,
+    ):
+        assert err is None
+        assert main_fd is not None and main_id is not None
+        assert index_fd is not None and index_id is not None
+        assert main_id.dev == 0 and main_id.ino == 0
+        assert verify_index._identities_unchanged(
+            main, main_fd, main_id, index, index_fd, index_id
+        )
+        # Replacing the directory entry still gets caught via the lstat NTFS ID.
+        replacement = tmp_path / "replacement.bam.bai"
+        replacement.write_bytes(b"bai-bytes")
+        replacement.replace(index)
+        assert not verify_index._identities_unchanged(
+            main, main_fd, main_id, index, index_fd, index_id
+        )

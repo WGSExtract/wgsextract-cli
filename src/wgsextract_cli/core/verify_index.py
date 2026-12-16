@@ -95,9 +95,12 @@ class _FileIdentity:
     mtime_ns: int
     ctime_ns: int
     atime_ns: int
+    lstat_id: _FileIdentity | None = None
 
     @classmethod
-    def from_stat(cls, st: os.stat_result) -> _FileIdentity:
+    def from_stat(
+        cls, st: os.stat_result, *, lstat_id: _FileIdentity | None = None
+    ) -> _FileIdentity:
         return cls(
             dev=st.st_dev,
             ino=st.st_ino,
@@ -105,6 +108,7 @@ class _FileIdentity:
             mtime_ns=st.st_mtime_ns,
             ctime_ns=st.st_ctime_ns,
             atime_ns=st.st_atime_ns,
+            lstat_id=lstat_id,
         )
 
     def same_version(self, other: _FileIdentity) -> bool:
@@ -115,6 +119,22 @@ class _FileIdentity:
             and self.mtime_ns == other.mtime_ns
             and self.ctime_ns == other.ctime_ns
         )
+
+    def same_path_version(self, path_now: _FileIdentity) -> bool:
+        """Compare against a fresh ``path.lstat()`` identity.
+
+        On Windows, ``os.fstat(fd)`` uses the CRT and reports ``st_dev == 0``,
+        ``st_ino == 0``, and coarse timestamps, whereas ``path.lstat()`` uses
+        Win32 metadata with real NTFS volume/file IDs and 100ns timestamps.
+        When ``fstat`` lacks device/inode identity, compare against the
+        ``lstat()`` snapshot captured while holding the open FD; on POSIX,
+        require both the FD and path snapshots to match.
+        """
+        if self.dev == 0 and self.ino == 0 and self.lstat_id is not None:
+            return self.lstat_id.same_version(path_now)
+        if self.lstat_id is not None and not self.lstat_id.same_version(path_now):
+            return False
+        return self.same_version(path_now)
 
 
 def _pick_sample_indices(count: int) -> list[int]:
@@ -218,7 +238,34 @@ def _open_regular_nofollow(
                 None,
                 f"{path.name} has multiple hard links and cannot be safely verified in place.",
             )
-        return fd, _FileIdentity.from_stat(st), None
+        post_linfo = path.lstat()
+        if not stat.S_ISREG(post_linfo.st_mode):
+            os.close(fd)
+            return (
+                None,
+                None,
+                f"{path.name} is a symbolic link or not a regular file.",
+            )
+        if require_single_link and post_linfo.st_nlink != 1:
+            os.close(fd)
+            return (
+                None,
+                None,
+                f"{path.name} has multiple hard links and cannot be safely verified in place.",
+            )
+        lstat_before = _FileIdentity.from_stat(linfo)
+        lstat_after = _FileIdentity.from_stat(post_linfo)
+        fd_id = _FileIdentity.from_stat(st, lstat_id=lstat_after)
+        if not lstat_before.same_version(lstat_after) or not fd_id.same_path_version(
+            lstat_after
+        ):
+            os.close(fd)
+            return (
+                None,
+                None,
+                f"{path.name} changed while opening for verification.",
+            )
+        return fd, fd_id, None
     except OSError as exc:
         os.close(fd)
         return None, None, f"Could not inspect {path.name}: {exc}"
@@ -285,9 +332,9 @@ def _identities_unchanged(
     index_path_now = _FileIdentity.from_stat(index_path_st)
     return (
         main_id.same_version(main_fd_now)
-        and main_id.same_version(main_path_now)
+        and main_id.same_path_version(main_path_now)
         and index_id.same_version(index_fd_now)
-        and index_id.same_version(index_path_now)
+        and index_id.same_path_version(index_path_now)
     )
 
 

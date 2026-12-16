@@ -414,7 +414,7 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
     ws_finish = next(ev for ev in ws_events if ev.get("event") == "result")
     ws_result = ws_finish["result"]
     assert isinstance(ws_result, dict)
-    assert str(ws_ref) in json.dumps(ws_result)
+    assert json.dumps(str(ws_ref)) in json.dumps(ws_result)
 
     # 2b. Default discovery in worker.py (config=None): non-conflicting legacy
     #     settings still layer underneath workspace config.
@@ -428,7 +428,7 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
         }
     )
     layered_finish = next(ev for ev in layered_events if ev.get("event") == "result")
-    assert str(legacy_ref) in json.dumps(layered_finish["result"])
+    assert json.dumps(str(legacy_ref)) in json.dumps(layered_finish["result"])
 
     # 2c. Explicit --config in worker.py isolates strictly to that file.
     explicit_events = _run_worker_request(
@@ -440,8 +440,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
         }
     )
     explicit_finish = next(ev for ev in explicit_events if ev.get("event") == "result")
-    assert str(explicit_ref) in json.dumps(explicit_finish["result"])
-    assert str(legacy_ref) not in json.dumps(explicit_finish["result"])
+    assert json.dumps(str(explicit_ref)) in json.dumps(explicit_finish["result"])
+    assert json.dumps(str(legacy_ref)) not in json.dumps(explicit_finish["result"])
 
     # 2d. Explicit --config without reference_library must NOT inherit legacy_ref.
     explicit_empty = tmp_path / "explicit-empty.toml"
@@ -455,7 +455,7 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
         }
     )
     empty_finish = next(ev for ev in empty_events if ev.get("event") == "result")
-    assert str(legacy_ref) not in json.dumps(empty_finish["result"])
+    assert json.dumps(str(legacy_ref)) not in json.dumps(empty_finish["result"])
 
 
 def test_2764_dev_only_workspace_location_discovered_without_explicit_flags(
