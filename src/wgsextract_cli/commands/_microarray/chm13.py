@@ -137,11 +137,12 @@ def _aadr_root(lib: ReferenceLibrary) -> str | None:
 
 
 def _marker_ids(
-    catalogue: CHM13Catalogue, lib: ReferenceLibrary
+    catalogue: CHM13Catalogue, lib: ReferenceLibrary, *, include_aadr: bool = True
 ) -> dict[tuple[str, int], str]:
     """Marker IDs for the site map's GRCh37 source sites, from the reference
-    bootstrap's GRCh37 all-sites target and the AADR 1240K panel (#2609).
-    A map site neither names is left out of the run."""
+    bootstrap's GRCh37 all-sites target and, when an AADR panel is requested,
+    the AADR 1240K panel (#2609). A map site neither names is left out of the
+    run."""
     import gzip
 
     all_sites = all_sites_target(lib.root, "GRCh37", None)
@@ -156,7 +157,7 @@ def _marker_ids(
             chrom, pos, rsid = line.rstrip("\n").split("\t", 2)
             markers[(canonical_chromosome(chrom), int(pos))] = rsid
     aadr_root = _aadr_root(lib)
-    if aadr_ho_1240k_path(aadr_root).is_file():
+    if include_aadr and aadr_ho_1240k_path(aadr_root).is_file():
         for aadr_marker in aadr_markers("1240k", aadr_root):
             markers.setdefault(
                 (
@@ -334,10 +335,11 @@ def run_chm13(
             get_bam_header(str(params.input), ref_fasta), catalogue, names
         )
     aadr_root = _aadr_root(lib)
-    if any(aadr_panel(fmt_key) for fmt_key in params.formats.split(",")):
+    needs_aadr = any(aadr_panel(fmt_key) for fmt_key in params.formats.split(","))
+    if needs_aadr:
         require_aadr_ho_1240k(aadr_root)
     roots = _template_search_roots(ref_fasta, lib)
-    markers = _marker_ids(catalogue, lib)
+    markers = _marker_ids(catalogue, lib, include_aadr=needs_aadr)
     manifest_ids, marker_rejections = manifest_exclusions(indel_bindings or {})
     rejected_ids = manifest_ids | set(catalogue.non_snv_ids)
     marker_rejections.update(
@@ -349,7 +351,7 @@ def run_chm13(
         for key, marker in markers.items():
             if marker in rejected_ids:
                 marker_rejections.setdefault(key, "unsupported_indel_marker")
-        if aadr_ho_1240k_path(aadr_root).is_file():
+        if needs_aadr and aadr_ho_1240k_path(aadr_root).is_file():
             for aadr_marker in aadr_markers("1240k", aadr_root):
                 if aadr_marker.snp_id in rejected_ids:
                     marker_rejections.setdefault(
