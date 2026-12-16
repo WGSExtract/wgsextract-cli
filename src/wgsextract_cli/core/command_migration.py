@@ -12,10 +12,12 @@ understand current command paths and op names.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import logging
 import os
+import sys
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -323,11 +325,20 @@ def _append_local_root(
     target.append(Path(os.path.expanduser(os.fspath(raw))))
 
 
+def _resolve_jobs_dir(resolved_state: Path, jobs_dir: Path | None) -> Path:
+    if jobs_dir is not None:
+        return Path(os.path.expanduser(os.fspath(jobs_dir)))
+    return resolved_state / "server" / "jobs"
+
+
 def _default_targets(
     *,
     library: Path | None = None,
     extra_roots: Sequence[Path] = (),
     state_dir: Path | None = None,
+    jobs_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    include_ambient_roots: bool = True,
     warn_network_explicit: bool = False,
 ) -> tuple[list[Path], list[Path], list[Path], Path]:
     from wgsextract_cli.core.config import (
@@ -349,7 +360,7 @@ def _default_targets(
         )
     elif explicit_lib := configured_mygenomes_library():
         _append_local_root(configured_roots, explicit_lib)
-    elif fallback_lib := mygenomes_library():
+    elif include_ambient_roots and (fallback_lib := mygenomes_library()):
         _append_local_root(optional_roots, fallback_lib)
 
     if outdir := settings.get("output_directory"):
@@ -367,19 +378,51 @@ def _default_targets(
             configured_roots, extra, warn_on_network=warn_network_explicit
         )
 
-    try:
-        workspace = users_workspace()
-        if not _is_network_root(workspace) and workspace.is_dir():
-            optional_roots.append(workspace)
-    except OSError as exc:
-        logging.warning(
-            "Skipping inaccessible users workspace during migration: %s", exc
-        )
+    if workspace_dir is not None:
+        if not _is_network_root(workspace_dir):
+            expanded_ws = Path(os.path.expanduser(os.fspath(workspace_dir)))
+            try:
+                if expanded_ws.is_dir():
+                    optional_roots.append(expanded_ws)
+            except OSError as exc:
+                logging.warning(
+                    "Skipping inaccessible workspace %s during migration: %s",
+                    workspace_dir,
+                    exc,
+                )
+        elif warn_network_explicit:
+            logging.warning(
+                "Skipping network/device path during command-name migration: %s",
+                os.fspath(workspace_dir),
+            )
+    elif include_ambient_roots:
+        try:
+            workspace = users_workspace()
+            if not _is_network_root(workspace) and workspace.is_dir():
+                optional_roots.append(workspace)
+        except OSError as exc:
+            logging.warning(
+                "Skipping inaccessible users workspace during migration: %s", exc
+            )
 
     resolved_state = state_dir or state_directory()
-    jobs_dir = resolved_state / "server" / "jobs"
+    resolved_jobs_dir = _resolve_jobs_dir(resolved_state, jobs_dir)
+    if jobs_dir is not None and _is_network_root(jobs_dir):
+        if warn_network_explicit:
+            logging.warning(
+                "Skipping network/device path during command-name migration: %s",
+                os.fspath(jobs_dir),
+            )
+    else:
+        _append_local_root(optional_roots, resolved_jobs_dir)
+    default_jobs_dir = resolved_state / "server" / "jobs"
+    if (
+        include_ambient_roots
+        and jobs_dir is not None
+        and default_jobs_dir != resolved_jobs_dir
+    ):
+        _append_local_root(optional_roots, default_jobs_dir)
     for candidate in (
-        jobs_dir,
         resolved_state / "last-run.json",
         resolved_state / "last-failed-run.json",
     ):
@@ -389,7 +432,7 @@ def _default_targets(
     for key in ("reference_library", "reference_genome_library", "temp_directory"):
         if value := settings.get(key):
             _append_local_root(excludes, str(value))
-    return configured_roots, optional_roots, excludes, jobs_dir
+    return configured_roots, optional_roots, excludes, resolved_jobs_dir
 
 
 def marker_path(state_dir: Path | None = None) -> Path:
@@ -809,6 +852,9 @@ def _is_migration_current_lock_free(
     *,
     extra_roots: Sequence[Path],
     state_dir: Path | None,
+    jobs_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    include_ambient_roots: bool = True,
 ) -> bool:
     """Lock-free startup check: True when the marker is already at
     ``MIGRATION_VERSION``, no active rewrite pass, journal or previously
@@ -861,11 +907,22 @@ def _is_migration_current_lock_free(
     # Optional state/workspace roots: skip stat when already recorded; if not
     # recorded yet, only trigger locked migration when they now exist on disk.
     resolved_state = state_dir or state_directory()
-    for candidate in (
-        resolved_state / "server" / "jobs",
-        resolved_state / "last-run.json",
-        resolved_state / "last-failed-run.json",
+    resolved_jobs_dir = _resolve_jobs_dir(resolved_state, jobs_dir)
+    state_candidates: list[Path] = [resolved_jobs_dir]
+    default_jobs_dir = resolved_state / "server" / "jobs"
+    if (
+        include_ambient_roots
+        and jobs_dir is not None
+        and default_jobs_dir != resolved_jobs_dir
     ):
+        state_candidates.append(default_jobs_dir)
+    state_candidates.extend(
+        (
+            resolved_state / "last-run.json",
+            resolved_state / "last-failed-run.json",
+        )
+    )
+    for candidate in state_candidates:
         if _is_network_root(candidate):
             continue
         if _is_root_recorded(candidate, migrated_roots, checked_root_targets):
@@ -877,17 +934,28 @@ def _is_migration_current_lock_free(
         except OSError:
             continue
 
-    try:
-        workspace = users_workspace()
-        if not _is_network_root(workspace) and not _is_root_recorded(
-            workspace, migrated_roots, checked_root_targets
+    if workspace_dir is not None:
+        if not _is_network_root(workspace_dir) and not _is_root_recorded(
+            workspace_dir, migrated_roots, checked_root_targets
         ):
-            if workspace.is_dir():
-                return False
-    except OSError:
-        pass
+            expanded_ws = Path(os.path.expanduser(os.fspath(workspace_dir)))
+            try:
+                if expanded_ws.is_dir():
+                    return False
+            except OSError:
+                pass
+    elif include_ambient_roots:
+        try:
+            workspace = users_workspace()
+            if not _is_network_root(workspace) and not _is_root_recorded(
+                workspace, migrated_roots, checked_root_targets
+            ):
+                if workspace.is_dir():
+                    return False
+        except OSError:
+            pass
 
-    if not explicit_lib:
+    if include_ambient_roots and not explicit_lib:
         fallback_lib = mygenomes_library()
         if fallback_lib and not _is_network_root(fallback_lib):
             if not _is_root_recorded(
@@ -909,6 +977,9 @@ def _run_migration_locked(
     library: Path | None,
     extra_roots: Sequence[Path],
     state_dir: Path | None,
+    jobs_dir: Path | None,
+    workspace_dir: Path | None,
+    include_ambient_roots: bool,
     incremental: bool,
 ) -> MigrationSummary | None:
     existing = _read_marker(marker)
@@ -927,20 +998,23 @@ def _run_migration_locked(
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
     prior_digests = {**_marker_digests(existing), **journal_digests}
 
-    configured_roots, optional_roots, excludes, jobs_dir = _default_targets(
+    configured_roots, optional_roots, excludes, resolved_jobs_dir = _default_targets(
         library=library,
         extra_roots=extra_roots,
         state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        workspace_dir=workspace_dir,
+        include_ambient_roots=include_ambient_roots,
         warn_network_explicit=not incremental,
     )
-    jobs_resolved = _resolve_root(jobs_dir, _resolved_excludes(excludes))
+    jobs_resolved = _resolve_root(resolved_jobs_dir, _resolved_excludes(excludes))
     needs_jobs = jobs_resolved is not None and not (
         incremental
         and existing is not None
         and str(jobs_resolved) in effective_already_migrated
     )
 
-    other_excludes = [*excludes, jobs_dir]
+    other_excludes = [*excludes, resolved_jobs_dir]
     targets, missing_roots = _partition_targets(
         configured_roots,
         optional_roots,
@@ -964,7 +1038,7 @@ def _run_migration_locked(
             migrated_roots=already_migrated,
             roots=(*configured_roots, *optional_roots),
             excludes=resolved_other_excludes,
-            jobs_dir=jobs_dir,
+            jobs_dir=resolved_jobs_dir,
             jobs_resolved=jobs_resolved,
         )
         if refreshed_targets != prior_checked_targets:
@@ -994,7 +1068,7 @@ def _run_migration_locked(
 
     if needs_jobs and jobs_resolved is not None:
         jobs_summary, jobs_digests, skipped_root = _migrate_jobs_pass(
-            jobs_dir=jobs_dir,
+            jobs_dir=resolved_jobs_dir,
             jobs_resolved=jobs_resolved,
             excludes=excludes,
             prior_digests=prior_digests,
@@ -1058,7 +1132,7 @@ def _run_migration_locked(
         migrated_roots=all_migrated,
         roots=(*configured_roots, *optional_roots),
         excludes=resolved_other_excludes,
-        jobs_dir=jobs_dir,
+        jobs_dir=resolved_jobs_dir,
         jobs_resolved=jobs_resolved,
     )
     if _write_marker(
@@ -1082,6 +1156,9 @@ def _run_migration(
     library: Path | None,
     extra_roots: Sequence[Path],
     state_dir: Path | None,
+    jobs_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    include_ambient_roots: bool = True,
     incremental: bool,
     lock_timeout: float | None = None,
 ) -> MigrationSummary | None:
@@ -1092,7 +1169,12 @@ def _run_migration(
         incremental
         and library is None
         and _is_migration_current_lock_free(
-            marker, extra_roots=extra_roots, state_dir=state_dir
+            marker,
+            extra_roots=extra_roots,
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            workspace_dir=workspace_dir,
+            include_ambient_roots=include_ambient_roots,
         )
     ):
         return None
@@ -1131,6 +1213,9 @@ def _run_migration(
             library=library,
             extra_roots=extra_roots,
             state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            workspace_dir=workspace_dir,
+            include_ambient_roots=include_ambient_roots,
             incremental=incremental,
         )
 
@@ -1139,6 +1224,9 @@ def ensure_migrated(
     *,
     extra_roots: Sequence[Path] = (),
     state_dir: Path | None = None,
+    jobs_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    include_ambient_roots: bool = True,
     lock_timeout: float | None = None,
 ) -> MigrationSummary | None:
     """Run one-time on-disk migration for any roots not yet recorded in the marker."""
@@ -1146,6 +1234,9 @@ def ensure_migrated(
         library=None,
         extra_roots=extra_roots,
         state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        workspace_dir=workspace_dir,
+        include_ambient_roots=include_ambient_roots,
         incremental=True,
         lock_timeout=lock_timeout,
     )
@@ -1156,6 +1247,9 @@ def migrate_workspace(
     *,
     library: Path | None = None,
     state_dir: Path | None = None,
+    jobs_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    include_ambient_roots: bool = True,
     lock_timeout: float | None = None,
 ) -> MigrationSummary:
     """Explicitly migrate manifests and saved job records (for scripts/CLI)."""
@@ -1163,8 +1257,91 @@ def migrate_workspace(
         library=library,
         extra_roots=extra_paths,
         state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        workspace_dir=workspace_dir,
+        include_ambient_roots=include_ambient_roots,
         incremental=False,
         lock_timeout=lock_timeout,
     )
     assert summary is not None
     return summary
+
+
+def _build_cli_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m wgsextract_cli.core.command_migration",
+        description="Run idempotent on-disk command/op name migration.",
+    )
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        default=None,
+        help="Directory holding command-migration.json and migration locks.",
+    )
+    parser.add_argument(
+        "--jobs-dir",
+        type=Path,
+        default=None,
+        help="Explicit jobs directory to lock via owner.guard and migrate.",
+    )
+    parser.add_argument(
+        "--workspace-dir",
+        type=Path,
+        default=None,
+        help="Explicit workspace directory to migrate instead of ambient users_workspace().",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Explicit config.toml path to load without ambient user config fallback.",
+    )
+    parser.add_argument(
+        "--extra-root",
+        action="append",
+        dest="extra_roots",
+        type=Path,
+        default=[],
+        help="Additional root directory to scan and migrate (repeatable).",
+    )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        help="Only migrate explicitly specified/configured roots; skip ambient defaults.",
+    )
+    return parser
+
+
+def _cli_main(argv: Sequence[str] | None = None) -> int:
+    from wgsextract_cli.core._context_state import ConfigState
+    from wgsextract_cli.core.config import scoped_config
+    from wgsextract_cli.core.execution_context import bound
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    args = _build_cli_parser().parse_args(list(argv) if argv is not None else None)
+
+    config_ctx: contextlib.AbstractContextManager[object]
+    if args.config is not None:
+        config_ctx = scoped_config(args.config)
+    elif args.isolated:
+        config_ctx = bound(config=ConfigState(path=None, values={}, loaded=True))
+    else:
+        config_ctx = contextlib.nullcontext()
+
+    try:
+        with config_ctx:
+            ensure_migrated(
+                extra_roots=tuple(args.extra_roots),
+                state_dir=args.state_dir,
+                jobs_dir=args.jobs_dir,
+                workspace_dir=args.workspace_dir,
+                include_ambient_roots=not args.isolated,
+            )
+    except (WGSExtractError, OSError) as exc:
+        print(f"command_migration: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_cli_main())

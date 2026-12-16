@@ -6,7 +6,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -500,3 +502,240 @@ def test_library_migrate_skips_startup_auto_migration_of_configured_library(
         "library facts"
     )
     assert json.loads(manifest_a.read_text(encoding="utf-8"))["command"] == legacy_cmd
+
+
+def test_go_daemon_expected_migration_version_matches_python() -> None:
+    """Go daemon's fast-path migration version and marker schema must stay in lockstep with Python."""
+    repo_root = Path(__file__).resolve().parent.parent
+    go_file = repo_root / "daemon" / "internal" / "jobs" / "migration.go"
+    source = go_file.read_text(encoding="utf-8")
+
+    version_match = re.search(r"ExpectedMigrationVersion\s*=\s*(\d+)", source)
+    assert version_match is not None, f"ExpectedMigrationVersion not found in {go_file}"
+    assert int(version_match.group(1)) == command_migration.MIGRATION_VERSION
+
+    schema_match = re.search(r'MigrationMarkerSchema\s*=\s*"([^"]+)"', source)
+    assert schema_match is not None, f"MigrationMarkerSchema not found in {go_file}"
+    assert schema_match.group(1) == command_migration.MARKER_SCHEMA
+
+    filename_match = re.search(r'MigrationMarkerFilename\s*=\s*"([^"]+)"', source)
+    assert filename_match is not None, f"MigrationMarkerFilename not found in {go_file}"
+    assert filename_match.group(1) == command_migration.MARKER_FILENAME
+
+
+def test_ensure_migrated_custom_jobs_dir_rewrites_v015_records_and_respects_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2767: ensure_migrated with explicit jobs_dir locks owner.guard, rewrites
+    pre-v0.16.0 saved job records, and isolates command-migration.json in state_dir."""
+    ws = tmp_path / "workspace"
+    state_dir = ws / "server"
+    jobs_dir = state_dir / "jobs"
+    jobs_dir.mkdir(parents=True)
+
+    unrelated_ws = tmp_path / "unrelated_workspace"
+    unrelated_ws.mkdir()
+    unrelated_manifest = unrelated_ws / "untouched.manifest.json"
+    unrelated_manifest.write_text(
+        json.dumps(_manifest("info coverage-sample")), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace", lambda: unrelated_ws
+    )
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    legacy_records = {
+        "cov-sample.json": {
+            **_job_doc("cov-sample", "info/coverage-sample", "info coverage-sample"),
+            "params": {"input": "/tmp/sample.bam", "outdir": "/tmp/out"},
+        },
+        "cov-full.json": {
+            **_job_doc(
+                "cov-full", "info/calculate-coverage", "info calculate-coverage"
+            ),
+            "params": {"input": "/tmp/sample.bam", "outdir": "/tmp/out"},
+        },
+        "detect-sex.json": _job_doc(
+            "detect-sex", "sample/detect-sex", "sample detect-sex"
+        ),
+        "vcf-info.json": {
+            **_job_doc("vcf-info", "vcf/info", "vcf info"),
+            "params": {"vcf_input": "/tmp/sample.vcf.gz", "outdir": "/tmp/out"},
+        },
+        "fastq-info.json": _job_doc("fastq-info", "fastq/info", "fastq info"),
+        "raw-info.json": _job_doc("raw-info", "raw/info", "raw info"),
+        "info-bam.json": _job_doc("info-bam", "info", "info"),
+    }
+    for name, doc in legacy_records.items():
+        (jobs_dir / name).write_text(json.dumps(doc), encoding="utf-8")
+
+    # While owner.guard is held, custom jobs_dir must be skipped safely.
+    with exclusive_lock(jobs_dir / "owner", timeout=0):
+        locked_summary = ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        assert locked_summary is not None
+        assert locked_summary.skipped_roots == (str(jobs_dir.resolve()),)
+        assert (
+            json.loads((jobs_dir / "cov-sample.json").read_text(encoding="utf-8"))["op"]
+            == "info/coverage-sample"
+        )
+
+    # Once unlocked, custom jobs_dir is rewritten and recorded in state_dir/command-migration.json.
+    summary = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert summary is not None
+    assert summary.rewritten == len(legacy_records)
+    assert summary.skipped_roots == ()
+
+    cov_sample = json.loads((jobs_dir / "cov-sample.json").read_text(encoding="utf-8"))
+    assert cov_sample["op"] == "qc/coverage"
+    assert cov_sample["params"]["quick"] is True
+    assert cov_sample["result"]["command"] == "qc coverage"
+
+    cov_full = json.loads((jobs_dir / "cov-full.json").read_text(encoding="utf-8"))
+    assert cov_full["op"] == "qc/coverage"
+    assert "quick" not in cov_full["params"]
+    assert cov_full["result"]["command"] == "qc coverage"
+
+    detect_sex = json.loads((jobs_dir / "detect-sex.json").read_text(encoding="utf-8"))
+    assert detect_sex["op"] == "library/facts/detect-sex"
+    assert detect_sex["result"]["command"] == "library facts detect-sex"
+
+    vcf_info = json.loads((jobs_dir / "vcf-info.json").read_text(encoding="utf-8"))
+    assert vcf_info["op"] == "inspect"
+    assert vcf_info["params"]["input"] == "/tmp/sample.vcf.gz"
+    assert "outdir" not in vcf_info["params"]
+    assert vcf_info["result"]["command"] == "inspect"
+
+    for inspect_file in ("fastq-info.json", "raw-info.json", "info-bam.json"):
+        doc = json.loads((jobs_dir / inspect_file).read_text(encoding="utf-8"))
+        assert doc["op"] == "inspect"
+        assert doc["result"]["command"] == "inspect"
+
+    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert str(jobs_dir.resolve()) in marker_doc["migrated_roots"]
+
+    # Ambient unrelated workspace was NOT touched because include_ambient_roots=False.
+    assert (
+        json.loads(unrelated_manifest.read_text(encoding="utf-8"))["command"]
+        == "info coverage-sample"
+    )
+
+    # Subsequent call hits the lock-free fast path.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
+
+def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_dir(
+    tmp_path: Path,
+) -> None:
+    """#2767: `python -m wgsextract_cli.core.command_migration` migrates custom jobs_dir
+    and explicit --config roots without clobbering unrelated config or workspaces."""
+    ws = tmp_path / "ws"
+    state_dir = ws / "server"
+    jobs_dir = state_dir / "jobs"
+    jobs_dir.mkdir(parents=True)
+    configured_out = tmp_path / "configured_out"
+    configured_out.mkdir()
+    extra_dir = tmp_path / "extra_dir"
+    extra_dir.mkdir()
+    unrelated_out = tmp_path / "unrelated_out"
+    unrelated_out.mkdir()
+
+    job_file = jobs_dir / "20260301-000001-cov001.json"
+    job_file.write_text(
+        json.dumps(
+            {
+                **_job_doc(
+                    "20260301-000001-cov001",
+                    "info/coverage-sample",
+                    "info coverage-sample",
+                ),
+                "params": {"input": "/tmp/sample.bam", "outdir": str(configured_out)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg_manifest = configured_out / "cfg.manifest.json"
+    cfg_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    extra_manifest = extra_dir / "extra.manifest.json"
+    extra_manifest.write_text(
+        json.dumps(_manifest("sample detect-sex")), encoding="utf-8"
+    )
+    unrelated_manifest = unrelated_out / "unrelated.manifest.json"
+    unrelated_manifest.write_text(
+        json.dumps(_manifest("info coverage-sample")), encoding="utf-8"
+    )
+
+    explicit_cfg = ws / "config.toml"
+    explicit_cfg.write_text(
+        f'output_directory = "{configured_out.as_posix()}"\n', encoding="utf-8"
+    )
+    ambient_cfg_dir = tmp_path / "xdg_config" / "wgsextract"
+    ambient_cfg_dir.mkdir(parents=True)
+    (ambient_cfg_dir / "config.toml").write_text(
+        f'output_directory = "{unrelated_out.as_posix()}"\n', encoding="utf-8"
+    )
+
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg_config"),
+        "HOME": str(tmp_path / "fake_home"),
+    }
+    cmd = [
+        sys.executable,
+        "-m",
+        "wgsextract_cli.core.command_migration",
+        "--state-dir",
+        str(state_dir),
+        "--jobs-dir",
+        str(jobs_dir),
+        "--workspace-dir",
+        str(ws),
+        "--config",
+        str(explicit_cfg),
+        "--extra-root",
+        str(extra_dir),
+        "--isolated",
+    ]
+    first = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    assert first.returncode == 0, first.stderr
+
+    migrated_job = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated_job["op"] == "qc/coverage"
+    assert migrated_job["params"]["quick"] is True
+    assert migrated_job["result"]["command"] == "qc coverage"
+    assert (
+        json.loads(cfg_manifest.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+    assert (
+        json.loads(extra_manifest.read_text(encoding="utf-8"))["command"]
+        == "library facts detect-sex"
+    )
+    # Explicit --config must not fall back to or merge ambient user config.
+    assert (
+        json.loads(unrelated_manifest.read_text(encoding="utf-8"))["command"]
+        == "info coverage-sample"
+    )
+    assert (state_dir / MARKER_FILENAME).is_file()
+
+    # Second run is idempotent and exits 0 cleanly.
+    second = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    assert second.returncode == 0, second.stderr

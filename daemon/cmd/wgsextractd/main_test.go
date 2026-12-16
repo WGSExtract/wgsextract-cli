@@ -690,3 +690,228 @@ func TestReadServerBoolFromConfigRefusesFlatKeyFallback(t *testing.T) {
 		t.Fatalf("[server].allow_reference_removal = true must enable reference removal")
 	}
 }
+
+func findMigrationPythonForMainTest(t *testing.T) string {
+	t.Helper()
+	if envPy := strings.TrimSpace(os.Getenv("WGSE_PYTHON")); envPy != "" {
+		return envPy
+	}
+	if py := findRepoPythonForCLI(t); py != "" {
+		return py
+	}
+	t.Skip("wgsextract_cli Python environment not available on PATH or .pixi")
+	return ""
+}
+
+func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("# test workspace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bamPath := filepath.Join(ws, "sample.bam")
+	legacyJobID := "20260301-120000-cov001"
+	legacyJob := map[string]any{
+		"schema":   jobs.RecordSchema,
+		"id":       legacyJobID,
+		"op":       "info/coverage-sample",
+		"kind":     "job",
+		"params":   map[string]any{"input": bamPath, "outdir": ws},
+		"status":   "succeeded",
+		"created":  "2026-03-01T12:00:00+00:00",
+		"finished": "2026-03-01T12:01:00+00:00",
+		"result": map[string]any{
+			"schema":    "wgsextract.result/1",
+			"command":   "info coverage-sample",
+			"status":    "ok",
+			"exit_code": 0,
+			"inputs": []map[string]any{
+				{
+					"role":        "input",
+					"kind":        "bam",
+					"path":        bamPath,
+					"exists":      true,
+					"size_bytes":  4096,
+					"mtime":       "2026-03-01T11:00:00+00:00",
+					"fingerprint": "wgse-fp1:" + strings.Repeat("b", 64),
+				},
+			},
+			"outputs":   []any{},
+			"metrics":   map[string]any{"ard_mapped": 29.5, "reads_mapped_pct": 98.7},
+			"warnings":  []any{},
+			"resources": []any{},
+		},
+	}
+	rawJob, err := json.MarshalIndent(legacyJob, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobsDir, legacyJobID+".json"), append(rawJob, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(t.TempDir(), "migrate.port")
+	token := strings.Repeat("R", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--workspace-dir", ws,
+			"--config-file", cfgFile,
+			"--python", pyExec,
+		})
+	}()
+
+	port := waitForPortFile(t, portFile, errCh)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/jobs/"+legacyJobID+"?full=1", nil)
+	req.Header.Set(auth.APITokenHeader, token)
+	req.Header.Set("X-WGSE-Job-Inputs", "1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/jobs/%s: %v", legacyJobID, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/jobs/%s status = %d: %s", legacyJobID, resp.StatusCode, string(body))
+	}
+
+	var got struct {
+		Op     string         `json:"op"`
+		Params map[string]any `json:"params"`
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode job response: %v (%s)", err, string(body))
+	}
+	if got.Op != jobs.CoverageOp {
+		t.Fatalf("expected migrated op %q, got %q (body=%s)", jobs.CoverageOp, got.Op, string(body))
+	}
+	if cmd, _ := got.Result["command"].(string); cmd != "qc coverage" {
+		t.Fatalf("expected migrated result.command='qc coverage', got %#v", got.Result["command"])
+	}
+
+	// Verify on-disk record was rewritten with params.quick=true and extracts a valid coverage receipt.
+	diskRec, err := jobs.ReadRecord(filepath.Join(jobsDir, legacyJobID+".json"))
+	if err != nil {
+		t.Fatalf("ReadRecord %s: %v", legacyJobID, err)
+	}
+	if diskRec.Op != jobs.CoverageOp {
+		t.Fatalf("on-disk op = %q, want %q", diskRec.Op, jobs.CoverageOp)
+	}
+	if quick, _ := diskRec.Params["quick"].(bool); !quick {
+		t.Fatalf("expected on-disk params.quick=true, got %#v", diskRec.Params)
+	}
+	if receipt := jobs.ExtractCoverageReceipt(diskRec, 0, false); receipt == nil || !receipt.Summary.Sampled || receipt.Summary.MeanDepth == nil || *receipt.Summary.MeanDepth != 29.5 {
+		t.Fatalf("expected valid sampled coverage receipt from migrated on-disk record, got %+v", receipt)
+	}
+
+	// Marker must be isolated in <workspace>/server/command-migration.json.
+	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err != nil {
+		t.Fatalf("expected migration marker in workspace server dir: %v", err)
+	}
+
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for runServe exit")
+	}
+}
+
+func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("# test workspace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyJobID := "20260301-120001-cov002"
+	jobFile := filepath.Join(jobsDir, legacyJobID+".json")
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":"info/coverage-sample","kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, filepath.Join(ws, "sample.bam"))
+	if err := os.WriteFile(jobFile, []byte(legacyRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(t.TempDir(), "ro-mcp.port")
+	token := strings.Repeat("S", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--mcp",
+			"--workspace-dir", ws,
+			"--config-file", cfgFile,
+			"--python", pyExec,
+		})
+	}()
+
+	port := waitForPortFile(t, portFile, errCh)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for read-only MCP runServe exit")
+	}
+
+	after, err := os.ReadFile(jobFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(after), `"info/coverage-sample"`) {
+		t.Fatalf("read-only MCP must not migrate job record: %s", string(after))
+	}
+	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("read-only MCP must not write command-migration.json")
+	}
+}
