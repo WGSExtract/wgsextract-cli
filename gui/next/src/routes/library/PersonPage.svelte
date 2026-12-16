@@ -7,7 +7,7 @@
   import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { fileOriginOps, guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
+  import { guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
@@ -36,27 +36,22 @@
     isAlignment,
     isDfasta,
     isGeneratedFile,
-    isMicroarray,
     isVariant,
     toolFileHref,
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonCoverage from "./PersonCoverage.svelte";
-  import PersonFileOrigin from "./PersonFileOrigin.svelte";
   import PersonJobFailure from "./PersonJobFailure.svelte";
-  import PersonMicroarrayStats from "./PersonMicroarrayStats.svelte";
   import PersonPhotoCropDialog from "./PersonPhotoCropDialog.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
   import StorageBreakdown from "./StorageBreakdown.svelte";
-  import { isInspectableFile } from "./file-origin.ts";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
-  import { parentPath, readGroups } from "./read-pairs.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -154,21 +149,6 @@
       (file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)
     )
   );
-  const originGroups = $derived(
-    readGroups(
-      files.filter((file) => !copies.has(file.id) && isInspectableFile(file)),
-      (file) => (file.tag === "FASTQ" ? (file.path ? parentPath(file.path) : (file.folder ?? "")) : undefined)
-    )
-  );
-  const originFiles = $derived(originGroups.map((group) => group.files[0]));
-  const originLabels = $derived(new Map(originGroups.map((group) => [group.files[0].id, group.name])));
-  const allSavedSources = $derived([
-    ...new Set([
-      ...savedSources,
-      ...originFiles.filter((file) => file.status === "ready" && file.path && localPath(file.path)),
-    ]),
-  ]);
-  const allSavedOps = new Set([...guidedResultOps, ...fileOriginOps]);
   const sources = $derived(
     files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file))
   );
@@ -180,10 +160,10 @@
       .join("|")
   );
   const history = useSavedResults(
-    () => (remote() ? [] : allSavedSources.flatMap(({ path }) => (path ? [path] : []))),
+    () => (remote() ? [] : savedSources.flatMap(({ path }) => (path ? [path] : []))),
     () => `${historyRevision}|${savedSourceRevision}`,
     () => installed && !remote(),
-    allSavedOps
+    guidedResultOps
   );
   const calc = createPersonCalcRunner({
     person: () => person,
@@ -251,25 +231,6 @@
     coverageHeading?.focus({ preventScroll: true });
     coverageHeading?.scrollIntoView({ block: "start" });
   }
-  const microarrayFiles = $derived(
-    person.files
-      .filter((file) => isMicroarray(file) && !copies.has(file.id) && file.status !== "being_made")
-      .sort(
-        (left, right) =>
-          Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
-          Number(Boolean(fileIssue(left))) - Number(Boolean(fileIssue(right)))
-      )
-  );
-  let microarraySelection = $state<{ person: string; file: string }>();
-  const usableMicroarrayFiles = $derived(microarrayFiles.filter((file) => file.status === "ready" && !fileIssue(file)));
-  const microarrayFile = $derived(
-    (microarraySelection?.person === person.id && microarrayFiles.find(({ id }) => id === microarraySelection?.file)) ||
-      usableMicroarrayFiles[0] ||
-      microarrayFiles[0]
-  );
-  function selectMicroarray(file: string) {
-    microarraySelection = { person: person.id, file };
-  }
   const microarrayRowAction = $derived.by((): MicroarrayStatsRowAction | undefined =>
     installed && !remote()
       ? {
@@ -279,30 +240,10 @@
           origin: (owner?: Person) => ({ surface: "person", people: [owner?.name ?? person.name] }),
           expectedPersonId: (owner?: Person) => owner?.id ?? person.id,
           latestJob: (file: GenomeFile) => latestMicroarrayStatsJob(file, saved),
-          onSelect: (fileId: string) => selectMicroarray(fileId),
           onSubmitted,
-          showProgressFor: (file: GenomeFile) => microarrayFile?.id !== file.id,
         }
       : undefined
   );
-  let originSelection = $state<{ person: string; file: string }>();
-  const originFile = $derived(
-    (originSelection?.person === person.id && originFiles.find(({ id }) => id === originSelection?.file)) ||
-      (alignment && originFiles.includes(alignment) ? alignment : undefined) ||
-      originFiles.find((file) => file.status === "ready") ||
-      originFiles[0]
-  );
-  const originLookup = $derived(
-    !remote() && originFile?.status === "ready" && originFile.path && localPath(originFile.path)
-      ? history.forSource(originFile.path)
-      : undefined
-  );
-  const originResults = $derived(
-    originLookup?.state === "ready" ? originLookup.jobs.filter((job) => fileOriginOps.has(job.op)) : []
-  );
-  function selectOriginFile(file: string) {
-    originSelection = { person: person.id, file };
-  }
   const olderAlignments = $derived(
     sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
   );
@@ -687,38 +628,11 @@
         file={coverageFile}
         select={selectCoverage}
         {installed}
+        linkFile
         {calc}
         {api}
         {onSubmitted}
         bind:heading={coverageHeading}
-      />
-    {/if}
-    {#if microarrayFile}
-      <PersonMicroarrayStats
-        {person}
-        files={microarrayFiles}
-        file={microarrayFile}
-        select={selectMicroarray}
-        {saved}
-        {installed}
-        {calc}
-        {api}
-        {onSubmitted}
-      />
-    {/if}
-    {#if originFile}
-      <PersonFileOrigin
-        {person}
-        files={originFiles}
-        file={originFile}
-        labels={originLabels}
-        select={selectOriginFile}
-        results={originResults}
-        loading={originLookup?.state === "checking"}
-        {installed}
-        {calc}
-        {api}
-        {onSubmitted}
       />
     {/if}
     <section class="person-section">

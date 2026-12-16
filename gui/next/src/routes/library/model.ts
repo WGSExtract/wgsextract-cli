@@ -14,6 +14,10 @@ export type PersonRef = Pick<Person, "id" | "name"> | string;
 export type FileRef = Pick<GenomeFile, "id" | "name"> | string;
 
 export const personHref = (person: PersonRef) => routeHref(`people/${encodeURIComponent(personLinkSlug(person))}`);
+export const fileHref = (person: PersonRef | undefined, file: FileRef) =>
+  person
+    ? routeHref(`people/${encodeURIComponent(personLinkSlug(person))}/files/${encodeURIComponent(fileLinkSlug(file))}`)
+    : routeHref(`files/${encodeURIComponent(fileLinkSlug(file))}`);
 export const addHref = (person: PersonRef) => routeHref(`add/${encodeURIComponent(personLinkSlug(person))}`);
 export const assignHref = (file: FileRef) => routeHref(`add/file/${encodeURIComponent(fileLinkSlug(file))}`);
 export const referenceHref = (code: string) => routeHref("references/genomes", new URLSearchParams({ genome: code }));

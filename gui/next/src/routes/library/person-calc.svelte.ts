@@ -5,6 +5,7 @@ import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import type { JobsStore } from "../../jobs/store.svelte.ts";
 import type { Person } from "../../library.ts";
 import { message } from "../../locale.ts";
+import type { Params } from "../../tools/schema.ts";
 import { ApiError, estimate, newJobId, start, type Estimate } from "../../tools/api.ts";
 import {
   calcLaunchKey,
@@ -123,7 +124,12 @@ export function createPersonCalcRunner(options: {
     op: PersonCalcOp,
     scopeKey: string,
     inputPath: string,
-    launchOptions?: { onlineOnly?: OnlineOnlyApproval; expectedPersonId?: string; origin?: SubmissionOrigin }
+    launchOptions?: {
+      onlineOnly?: OnlineOnlyApproval;
+      expectedPersonId?: string;
+      origin?: SubmissionOrigin;
+      extraParams?: Params;
+    }
   ): Promise<void> {
     if (launchOptions?.expectedPersonId && options.person?.()?.id !== launchOptions.expectedPersonId) return;
     const store = options.jobs();
@@ -139,7 +145,7 @@ export function createPersonCalcRunner(options: {
       launchOptions?.origin ??
       (personName ? { surface: "person" as const, people: [personName] } : { surface: "library" as const });
     const jobId = nextCalcJobId(existing, newJobId);
-    const params = personCalcParams(op, inputPath);
+    const params = personCalcParams(op, inputPath, launchOptions?.extraParams);
     const inputName = inputPath.trim().split(/[/\\]/).at(-1) || inputPath.trim();
     let checkedPlan: Estimate | undefined;
 

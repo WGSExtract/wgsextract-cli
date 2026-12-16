@@ -6,7 +6,8 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { formatNumber, message } from "../../locale.ts";
   import { extractMicroarrayStatsSummary, latestMicroarrayStatsJob } from "./microarray-stats.ts";
-  import { buildName, onlineOnlyReason, toolFileHref } from "./model.ts";
+  import { buildName, onlineOnlyReason } from "./model.ts";
+  import { toolTaskHref } from "../../tasks/routes.ts";
   import { canCalculateMicroarrayStats } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
@@ -18,6 +19,7 @@
     select,
     saved = [],
     installed = false,
+    showSource = true,
     calc,
     api,
     onSubmitted,
@@ -25,10 +27,11 @@
   }: {
     files: GenomeFile[];
     file: GenomeFile;
-    person: Person;
+    person?: Person;
     select: (id: string) => void;
     saved?: { file: GenomeFile; job: SavedResult }[];
     installed?: boolean;
+    showSource?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
@@ -36,9 +39,9 @@
   } = $props();
 
   const { remote } = desktopLocation();
-  const optionsHref = $derived(toolFileHref("chip-info", person, [file]));
+  const optionsHref = $derived(toolTaskHref("chip-info", { person, file }));
   const canLaunch = $derived(Boolean(calc && canCalculateMicroarrayStats(file, installed, remote())));
-  const scopeKey = $derived(`${person.id}:${file.id}`);
+  const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
   const calcState = $derived(calc ? calc.stateFor("info/chip", scopeKey, file.path) : undefined);
   const onlineOnlyMessage = $derived(onlineOnlyReason([file]));
   const latestJob = $derived(latestMicroarrayStatsJob(file, saved));
@@ -70,6 +73,15 @@
         value: formatNumber(summary.callRate, { style: "percent", maximumFractionDigits: 1 }),
       });
     }
+    if (summary?.zygosity !== undefined) {
+      items.push({
+        key: "zygosity",
+        label: message("next.microarrayStats.zygosity"),
+        value: message("next.microarrayStats.zygosityValue", {
+          percent: formatNumber(summary.zygosity, { style: "percent", maximumFractionDigits: 1 }),
+        }),
+      });
+    }
     if (summary?.sex) {
       items.push({ key: "sex", label: message("next.microarrayStats.sex"), value: summary.sex });
     }
@@ -84,8 +96,8 @@
   });
 
   function boundStatsCallbacks(boundScopeKey: string, boundSource: string | undefined) {
-    const launchPersonId = person.id;
-    const launchPersonName = person.name;
+    const launchPersonId = person?.id;
+    const launchPersonName = person?.name;
     return {
       onStarted: (id: string) => calc?.trackSubmitted("info/chip", boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
@@ -93,7 +105,7 @@
         void calc?.launch("info/chip", boundScopeKey, boundSource, {
           onlineOnly,
           expectedPersonId: launchPersonId,
-          origin: { surface: "person", people: [launchPersonName] },
+          origin: launchPersonName ? { surface: "person", people: [launchPersonName] } : { surface: "library" },
         });
       },
     };
@@ -107,17 +119,19 @@
     </h2>
   </div>
   <div class="sheet sheet-pad microarray-stats">
-    {#if files.length > 1}
-      <div class="microarray-stats-source">
-        <label for="microarray-stats-file">{message("next.microarrayStats.source")}</label>
-        <select id="microarray-stats-file" value={file.id} onchange={(event) => select(event.currentTarget.value)}>
-          {#each files as source (source.id)}
-            <option value={source.id}>{source.name}</option>
-          {/each}
-        </select>
-      </div>
-    {:else}
-      <p class="microarray-stats-file">{file.name}</p>
+    {#if showSource}
+      {#if files.length > 1}
+        <div class="microarray-stats-source">
+          <label for="microarray-stats-file">{message("next.microarrayStats.source")}</label>
+          <select id="microarray-stats-file" value={file.id} onchange={(event) => select(event.currentTarget.value)}>
+            {#each files as source (source.id)}
+              <option value={source.id}>{source.name}</option>
+            {/each}
+          </select>
+        </div>
+      {:else}
+        <p class="microarray-stats-file">{file.name}</p>
+      {/if}
     {/if}
     <div class="microarray-stats-actions">
       {#if canLaunch && file.path}
@@ -156,7 +170,7 @@
     {/if}
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
       {@const handlers = boundStatsCallbacks(scopeKey, file.path)}
-      {#key `${person.id}:info/chip:${file.id}:${file.path ?? ""}`}
+      {#key `${person?.id ?? "unassigned"}:info/chip:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
           op="info/chip"
           starting={calcState.starting}

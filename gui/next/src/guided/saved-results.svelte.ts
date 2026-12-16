@@ -20,6 +20,43 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
 
 export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["info", "fastq/info", "vcf/info", "qc/coverage"]);
 
+export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
+  ...guidedResultOps,
+  ...fileOriginOps,
+  hirisplexOp,
+  "raw/info",
+  "bam/identify",
+  "qc/fastqc",
+  "qc/fastp",
+  "qc/vcf",
+  "qc/contamination",
+  "lineage/y-str",
+  "lineage/y-private",
+  "ancestry/relate",
+  "ancestry/roh",
+  "report",
+  "report-delta",
+  "health/pgs",
+  "health/pharmacogenomics",
+  "health/paralogs",
+  "health/target-cnv",
+  "health/panel/check",
+  "call/all",
+  "call/small",
+  "call/mt",
+  "call/y",
+  "reads/align",
+  "reads/realign",
+  "vcf/export",
+  "vcf/compare",
+  "microarray",
+  "microarray/compare",
+  "microarray/liftover",
+  "microarray/merge",
+  "sign/create",
+  "sign/verify",
+]);
+
 const FASTQ_PATH_RE = /\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/i;
 
 function isFastqPath(raw: string): boolean {
@@ -119,13 +156,13 @@ export function useSavedResults(
     // fastq/info receipt exists, since sibling R2 may not be listed in inputs.paths)
     // uses the authoritative daemon /v1/jobs?source=... lookup.
     let candidateSources: Record<string, true> | undefined;
-    let hasFastqInfoCandidate = false;
+    let hasFastqCandidate = false;
     let uncertainJobPath = false;
     if (jobsKey !== "incomplete") {
       const entries = JSON.parse(jobsKey) as CandidateJobEntry[];
       candidateSources = Object.create(null) as Record<string, true>;
       for (const [, op, pathsForJob] of entries) {
-        if (op === "fastq/info") hasFastqInfoCandidate = true;
+        if (op === "fastq/info" || op === "qc/fastqc") hasFastqCandidate = true;
         if (!pathsForJob.length) continue;
         for (const p of pathsForJob) {
           const key = normalizedSourceKey(p);
@@ -143,7 +180,7 @@ export function useSavedResults(
     const toFetch: string[] = [];
     for (const source of sources) {
       const key = normalizedSourceKey(source);
-      const allowFastqSibling = hasFastqInfoCandidate && isFastqPath(source);
+      const allowFastqSibling = hasFastqCandidate && isFastqPath(source);
       if (candidateSources && key !== null && !candidateSources[key] && !allowFastqSibling) {
         update(source, { state: "ready", jobs: [] });
         continue;

@@ -38,6 +38,7 @@ export interface MicroarrayStatsSummary {
   buildAssumed?: boolean;
   markers?: number;
   callRate?: number;
+  zygosity?: number;
   sex?: string;
   htmlOutput?: { path: string; role?: string; label?: string; size_bytes?: number | null };
 }
@@ -101,6 +102,23 @@ export function extractMicroarrayStatsSummary(job: ChipStatsJob): MicroarrayStat
     markers !== undefined && markers > 0 && nocalls !== undefined && nocalls <= markers
       ? (markers - nocalls) / markers
       : undefined;
+  const hetPct =
+    typeof totals?.heterozygous_pct === "number" &&
+    Number.isFinite(totals.heterozygous_pct) &&
+    totals.heterozygous_pct >= 0 &&
+    totals.heterozygous_pct <= 100
+      ? totals.heterozygous_pct / 100
+      : undefined;
+  const hetCount = nonNegativeInteger(totals?.heterozygous);
+  const calledCount =
+    nonNegativeInteger(totals?.called) ??
+    (markers !== undefined && nocalls !== undefined && nocalls <= markers ? markers - nocalls : undefined);
+  const zygosity =
+    hetPct !== undefined
+      ? hetPct
+      : hetCount !== undefined && calledCount !== undefined && calledCount > 0 && hetCount <= calledCount
+        ? hetCount / calledCount
+        : undefined;
   const sex = nonEmptyString(metrics?.inferred_sex) ?? nonEmptyString(details?.inferred_sex);
   const htmlOutput = outputs.find((output) => output.role === "raw_info_html");
 
@@ -110,6 +128,7 @@ export function extractMicroarrayStatsSummary(job: ChipStatsJob): MicroarrayStat
     ...(buildAssumed ? { buildAssumed: true } : {}),
     ...(markers !== undefined ? { markers } : {}),
     ...(callRate !== undefined ? { callRate } : {}),
+    ...(zygosity !== undefined ? { zygosity } : {}),
     ...(sex ? { sex } : {}),
     ...(htmlOutput ? { htmlOutput } : {}),
   };

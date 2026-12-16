@@ -693,6 +693,9 @@ var nativeGuidedOperations = map[string]struct{}{
 	"info":                {},
 	"fastq/info":          {},
 	"vcf/info":            {},
+	"raw/info":            {},
+	"qc/fastqc":           {},
+	"qc/vcf":              {},
 	"qc/coverage":         {},
 }
 
@@ -965,7 +968,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	}
 	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
 	_, isCoverageOp := nativeGuidedCoverageOps[job.Op]
-	if guidedSelectsSample(job) || (job.Op != "vcf/info" && hasMultisample && multisample) {
+	isVcfDirectOp := job.Op == "vcf/info" || job.Op == "qc/vcf"
+	if guidedSelectsSample(job) || (!isVcfDirectOp && hasMultisample && multisample) {
+		return false
+	}
+	if job.Op == "qc/vcf" && isTruthyParam(job.Params["extra_vcf"]) {
 		return false
 	}
 	if isCoverageOp {
@@ -1037,9 +1044,24 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	inputFields := []string{"input"}
-	if job.Op == "vcf/info" {
+	if job.Op == "vcf/info" || job.Op == "qc/vcf" {
 		if v, _ := job.Params["vcf_input"].(string); v != "" {
 			inputFields = []string{"vcf_input"}
+		}
+	}
+	if job.Op == "qc/fastqc" {
+		if inp, _ := job.Params["input"].(string); inp != "" {
+			if r2, _ := job.Params["r2"].(string); r2 != "" {
+				inputFields = []string{"input", "r2"}
+			} else {
+				inputFields = []string{"input"}
+			}
+		} else if r1, _ := job.Params["r1"].(string); r1 != "" {
+			if r2, _ := job.Params["r2"].(string); r2 != "" {
+				inputFields = []string{"r1", "r2"}
+			} else {
+				inputFields = []string{"r1"}
+			}
 		}
 	}
 	if job.Op == "reads/convert" && job.Params["to"] == "ubam" {
@@ -1073,8 +1095,8 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return false
 	}
 	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
-	// except for vcf/info which inspects any VCF/gVCF/BCF file directly.
-	if job.Op != "vcf/info" && !(hasMultisample && !multisample) {
+	// except for direct VCF inspection/QC ops (vcf/info, qc/vcf) which inspect any VCF/gVCF/BCF file directly.
+	if !isVcfDirectOp && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
 				return false
@@ -1131,11 +1153,17 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		foundOutput = true
 	}
-	// Detailed info/chip with --no-html records structured metrics/details without
-	// writing an HTML file; accept it once input verification passed (while still
-	// verifying every output above whenever outputs were recorded).
-	if !foundOutput && job.Op == "info/chip" && len(job.Result.Outputs) == 0 {
-		return true
+	// Detailed info/chip with --no-html and header-only raw/info (detailed: false)
+	// record structured metrics/details without writing output files; accept once
+	// input verification passed (while still verifying every output above whenever
+	// outputs were recorded).
+	if !foundOutput && len(job.Result.Outputs) == 0 {
+		if job.Op == "info/chip" {
+			return true
+		}
+		if job.Op == "raw/info" {
+			return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
+		}
 	}
 	return foundOutput
 }
