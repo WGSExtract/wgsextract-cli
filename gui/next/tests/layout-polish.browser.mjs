@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { availableParallelism } from "node:os";
 import test, { after, before, describe } from "node:test";
-import { assertMainFits, HEALTH_ACKNOWLEDGED_KEY, launchBrowser } from "./browser.mjs";
+import { assertMainFits, HEALTH_ACKNOWLEDGED_KEY, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const SUITE_CONCURRENCY = Math.min(4, Math.max(2, availableParallelism()));
@@ -156,6 +156,25 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     const actionsHeader = table.locator("thead th").last();
     const headerAlign = await actionsHeader.evaluate((el) => globalThis.getComputedStyle(el).textAlign);
     assert.ok(isEndAligned(headerAlign), `Expected Actions header right-aligned, got ${headerAlign}`);
+
+    // Program column gets the lion's share (>50% of table width) and is wider than Actions.
+    const colMetrics = await table.evaluate((tbl) => {
+      const tableWidth = tbl.getBoundingClientRect().width;
+      const ths = [...tbl.querySelectorAll("thead th")];
+      return {
+        tableWidth,
+        programWidth: ths[0]?.getBoundingClientRect().width ?? 0,
+        actionsWidth: ths[3]?.getBoundingClientRect().width ?? 0,
+      };
+    });
+    assert.ok(
+      colMetrics.programWidth > colMetrics.tableWidth * 0.5,
+      `Expected Program column (${colMetrics.programWidth}px) > 50% of table (${colMetrics.tableWidth}px)`
+    );
+    assert.ok(
+      colMetrics.programWidth > colMetrics.actionsWidth,
+      `Expected Program column (${colMetrics.programWidth}px) wider than Actions (${colMetrics.actionsWidth}px)`
+    );
 
     // Check right-alignment of both Check again and Install buttons inside their cells.
     const actionCells = table.locator("tbody td[data-actions]");
@@ -647,7 +666,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     }
   });
 
-  test("Standard-width notices stay full-width while capping paragraph prose at 76ch", async (t) => {
+  test("Standard-width notices and Person summary paragraphs fill their container width without 76ch chop", async (t) => {
     const page = await openPage(t, { viewport: { width: 1600, height: 900 } });
     await page.addInitScript((key) => globalThis.localStorage.removeItem(key), HEALTH_ACKNOWLEDGED_KEY);
     await page.goto(`${sharedUrl}/next/tasks`, { waitUntil: "domcontentloaded" });
@@ -663,9 +682,11 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
             (Number.parseFloat(pageStyle.paddingLeft) || 0) -
             (Number.parseFloat(pageStyle.paddingRight) || 0)
           : 0;
+      const body = p?.parentElement;
       return {
         pageInnerWidth,
         noticeWidth: el.getBoundingClientRect().width,
+        bodyWidth: body?.getBoundingClientRect().width ?? 0,
         pWidth: p?.getBoundingClientRect().width ?? 0,
         pMaxWidth: p ? globalThis.getComputedStyle(p).maxWidth : "",
       };
@@ -675,11 +696,260 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       Math.abs(metrics.pageInnerWidth - metrics.noticeWidth) <= 10,
       `Expected .notice container (${metrics.noticeWidth}px) to remain full-width (${metrics.pageInnerWidth}px)`
     );
-    assert.notEqual(metrics.pMaxWidth, "none", "Expected .notice p on standard page to retain 76ch prose cap");
+    assert.equal(metrics.pMaxWidth, "none", "Expected .notice p to fill container without global 76ch cap");
     assert.ok(
-      metrics.pWidth > 0 && metrics.pWidth < 760,
-      `Expected .notice p (${metrics.pWidth}px) to remain comfortably capped on 1600px viewport`
+      Math.abs(metrics.bodyWidth - metrics.pWidth) <= 10,
+      `Expected .notice p (${metrics.pWidth}px) to match notice body (${metrics.bodyWidth}px)`
     );
+    await assertMainFits(page);
+
+    // Person page section.summary > p.empty fills its container width on 1920px rather than clamping to ~660px.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const personId = "d".repeat(32);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({
+        json: {
+          version: "1",
+          people: [
+            {
+              id: personId,
+              name: "Ada Lovelace",
+              files: [
+                {
+                  id: "e".repeat(64),
+                  name: "ada-kit.txt",
+                  location: "/fixtures/ada-kit.txt",
+                  kind: "RAW",
+                  build: "GRCh37",
+                  size_bytes: 18_000_000,
+                  status: "ready",
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.goto(`${sharedUrl}/next/people/${slugFor(personId)}`, { waitUntil: "domcontentloaded" });
+    const emptyLineage = page.locator("section.summary > p.empty");
+    await emptyLineage.waitFor();
+    const summaryMetrics = await emptyLineage.evaluate((p) => {
+      const section = p.closest("section.summary");
+      return {
+        sectionWidth: Math.round(section?.getBoundingClientRect().width ?? 0),
+        pWidth: Math.round(p.getBoundingClientRect().width),
+        pMaxWidth: globalThis.getComputedStyle(p).maxWidth,
+      };
+    });
+    assert.equal(summaryMetrics.pMaxWidth, "none", "Expected section.summary > p.empty to have max-width: none");
+    assert.ok(
+      summaryMetrics.pWidth > 760,
+      `Expected section.summary > p.empty (${summaryMetrics.pWidth}px) not to clamp at ~660px`
+    );
+    assert.ok(
+      Math.abs(summaryMetrics.sectionWidth - summaryMetrics.pWidth) <= 10,
+      `Expected section.summary > p.empty (${summaryMetrics.pWidth}px) to match section width (${summaryMetrics.sectionWidth}px)`
+    );
+    await assertMainFits(page);
+  });
+
+  test("Genome viewer How to read it renders as a full-width two-column card on 1920px and stacks cleanly on 390px", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1920, height: 1080 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const file = {
+      id: "a".repeat(64),
+      name: "sample.cram",
+      location: "/fixtures/sample.cram",
+      kind: "CRAM",
+      build: "GRCh38",
+      size_bytes: 2_000_000,
+      status: "ready",
+    };
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { version: "1", people: [], unassigned: [file] } })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/api/manifest", (route) =>
+      route.fulfill({
+        json: {
+          localizationCode: "en",
+          labels: {
+            layoutDirection: "ltr",
+            viewerStrings: {
+              snapshot: "Snapshot",
+              nextOverlays: "Extra tracks",
+              nextOverlayHelp: "Add BED tracks",
+              nextApplyOverlays: "Apply",
+              nextClearOverlays: "Clear",
+            },
+          },
+        },
+      })
+    );
+    await page.route("**/api/viewer/open-context", (route) =>
+      route.fulfill({
+        json: {
+          id: "viewer-session-1",
+          locus: "chr1:1-1000",
+          files: {
+            reference: { name: "hs38.fa.gz", fastaUrl: "/viewer/ref", indexUrl: "/viewer/ref.fai" },
+            tracks: [{ name: "sample.cram", format: "cram", url: "/viewer/track", indexUrl: "/viewer/track.crai" }],
+          },
+        },
+      })
+    );
+    await page.route("**/viewer/context", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body>viewer</body></html>" })
+    );
+    await page.route("**/api/viewer/close", (route) => route.fulfill({ json: { ok: true } }));
+
+    await page.goto(`${sharedUrl}/next/viewer`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Open sample.cram in genome viewer" }).click(); // locator-guard: dynamic — fixture filename
+    const guide = page.locator("section.viewer-guide");
+    await guide.waitFor();
+
+    const desktopMetrics = await page.evaluate(() => {
+      const canvas = document.querySelector("iframe.viewer-canvas");
+      const section = document.querySelector("section.viewer-guide");
+      const paragraphs = section ? [...section.querySelectorAll("p")] : [];
+      return {
+        hasSheet: section?.classList.contains("sheet") && section?.classList.contains("sheet-pad"),
+        canvasWidth: canvas?.getBoundingClientRect().width ?? 0,
+        guideWidth: section?.getBoundingClientRect().width ?? 0,
+        paragraphs: paragraphs.map((p) => {
+          const rect = p.getBoundingClientRect();
+          return {
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            width: Math.round(rect.width),
+            maxWidth: globalThis.getComputedStyle(p).maxWidth,
+          };
+        }),
+      };
+    });
+
+    assert.equal(desktopMetrics.hasSheet, true, "section.viewer-guide must be styled as a .sheet.sheet-pad card");
+    assert.ok(
+      desktopMetrics.canvasWidth > 1400,
+      `Expected wide viewer canvas > 1400px, got ${desktopMetrics.canvasWidth}`
+    );
+    assert.ok(
+      Math.abs(desktopMetrics.canvasWidth - desktopMetrics.guideWidth) <= 6,
+      `Expected viewer-guide (${desktopMetrics.guideWidth}px) to match canvas width (${desktopMetrics.canvasWidth}px)`
+    );
+    assert.equal(desktopMetrics.paragraphs.length, 2);
+    for (const para of desktopMetrics.paragraphs) {
+      assert.equal(para.maxWidth, "none", "viewer-guide paragraphs must not be capped at 76ch");
+      assert.ok(para.width > 600, `Expected wide two-column paragraph > 600px on 1920px viewport, got ${para.width}px`);
+    }
+    assert.ok(
+      Math.abs(desktopMetrics.paragraphs[0].y - desktopMetrics.paragraphs[1].y) <= 4,
+      `Expected two-column desktop guide layout: ${JSON.stringify(desktopMetrics.paragraphs)}`
+    );
+    assert.ok(
+      desktopMetrics.paragraphs[1].x > desktopMetrics.paragraphs[0].x + 400,
+      `Expected second column right of first column: ${JSON.stringify(desktopMetrics.paragraphs)}`
+    );
+    await assertMainFits(page);
+
+    // 390px mobile stacks cleanly to 1 column without horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileMetrics = await guide.locator("p").evaluateAll((ps) =>
+      ps.map((p) => {
+        const rect = p.getBoundingClientRect();
+        return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width) };
+      })
+    );
+    assert.equal(mobileMetrics.length, 2);
+    assert.ok(
+      mobileMetrics[1].y > mobileMetrics[0].y + 20,
+      `Expected viewer-guide paragraphs to stack vertically at 390px: ${JSON.stringify(mobileMetrics)}`
+    );
+    await assertMainFits(page);
+  });
+
+  test("Microarray sticky action bar stays compact (<=76px) with zero horizontal overflow at 1920px, 1440px and 390px", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1920, height: 1080 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const person = {
+      id: "b".repeat(32),
+      name: "Ada Lovelace",
+      files: [
+        {
+          id: "c".repeat(64),
+          name: "ada.bam",
+          location: "/fixtures/ada.bam",
+          kind: "BAM",
+          build: "GRCh38",
+          size_bytes: 3_000_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { version: "1", people: [person], unassigned: [] } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          estimated_seconds: 120,
+          output_bytes: 45_000_000,
+        },
+      })
+    );
+
+    await page.goto(`${sharedUrl}/next/task/microarray`, { waitUntil: "domcontentloaded" });
+    const bar = page.locator(".guided-action.sticky-actions");
+    await bar.waitFor();
+
+    for (const viewport of [
+      { width: 1920, height: 1080 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const metrics = await page.evaluate(() => {
+        const main = document.querySelector("main");
+        const sticky = document.querySelector(".guided-action.sticky-actions");
+        return {
+          docScrollWidth: document.documentElement.scrollWidth,
+          innerWidth: globalThis.innerWidth,
+          mainScrollWidth: main?.scrollWidth ?? 0,
+          mainClientWidth: main?.clientWidth ?? 0,
+          barHeight: Math.round(sticky?.getBoundingClientRect().height ?? 0),
+        };
+      });
+      assert.ok(
+        metrics.docScrollWidth <= metrics.innerWidth,
+        `Document overflow at ${viewport.width}px: scrollWidth=${metrics.docScrollWidth} innerWidth=${metrics.innerWidth}`
+      );
+      assert.ok(
+        metrics.mainScrollWidth <= metrics.mainClientWidth,
+        `Main overflow at ${viewport.width}px: scrollWidth=${metrics.mainScrollWidth} clientWidth=${metrics.mainClientWidth}`
+      );
+      assert.ok(
+        metrics.barHeight > 0 && metrics.barHeight <= 76,
+        `Expected compact sticky bar <= 76px at ${viewport.width}px, got ${metrics.barHeight}px`
+      );
+      await assertMainFits(page);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
     await assertMainFits(page);
   });
 });

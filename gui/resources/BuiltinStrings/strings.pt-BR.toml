@@ -4199,6 +4199,7 @@
 "next.references.gnomad41" = "v4.1 (GRCh38, transmite ~900 GB)"  # i18n-source-hash:2814b3fd
 "next.references.gnomad41Note" = "O gnomAD v4.1 transmite cerca de 900 GB de VCFs públicos conjuntos para uma tabela compacta de frequências alélicas GRCh38 e pode levar horas."  # i18n-source-hash:27a8bed2
 "next.references.goodFor" = "Bom para"  # i18n-source-hash:cc14b8c8
+"next.references.identifyReference" = "Identificar referência"  # i18n-source-hash:639e3a65
 "next.references.impact" = "O recurso local será removido de %{folder}. Trabalhos que o utilizam podem precisar de uma nova instalação."  # i18n-source-hash:3c64ccfb
 "next.references.inUse" = "Não foi possível remover esta referência. Verifique se a biblioteca não mudou, se não há tarefas na fila ou em execução e se esta não é a referência ativa. Depois, atualize."  # i18n-source-hash:6355a783
 "next.references.incomplete" = "Instalação ou download parcial."  # i18n-source-hash:8502c76d
@@ -4206,6 +4207,7 @@
 "next.references.indexAction" = "Construir índices"  # i18n-source-hash:1f0a8c6f
 "next.references.indexes" = "Índices"  # i18n-source-hash:f642ee19
 "next.references.indexing" = "Compilação do índice em andamento"  # i18n-source-hash:66cd3e45
+"next.references.inspectFile" = "Inspecionar arquivo"  # i18n-source-hash:57d4a65a
 "next.references.install" = "Instalar %{name}…"  # i18n-source-hash:14ab738f
 "next.references.installAction" = "Instalar…"  # i18n-source-hash:752d82d2
 "next.references.installed" = "Instalado"  # i18n-source-hash:7bb4405c
@@ -4277,17 +4279,21 @@
 "next.references.or" = "ou"  # i18n-source-hash:1758356d
 "next.references.partialActive" = "Outro download de referência está em Jobs. Verifique lá antes de retomar."  # i18n-source-hash:ce7375aa
 "next.references.publicExamples" = "Dados de exemplo públicos"  # i18n-source-hash:aacda030
+"next.references.realignAction" = "Realinhar"  # i18n-source-hash:39f654b7
 "next.references.referenceNames.GRCh37-" = "Conjunto primário GRCh37"  # i18n-source-hash:348dd2f4
 "next.references.referenceNames.GRCh38-" = "Conjunto primário GRCh38"  # i18n-source-hash:7b95b6da
 "next.references.referenceNames.T2Tv20" = "T2T-CHM13 v2.0"  # i18n-ignore
 "next.references.referenceNames.T2Tv20u" = "T2T-CHM13 v2.0 (Y não mascarado)"  # i18n-source-hash:65242641
 "next.references.referenceNames.hs37-" = "humano_ g1k_ v37"  # i18n-source-hash:72466a60
+"next.references.referenceUses.GRCh37-" = "Montagem primária GRCh37 do GENCODE."  # i18n-source-hash:c9e53fd1
+"next.references.referenceUses.GRCh38-" = "Montagem primária GRCh38 do GENCODE."  # i18n-source-hash:60af03e7
 "next.references.referenceUses.T2Tv20" = "Referência completa, incluindo Y, usada para alinhamento de longa leitura."  # i18n-source-hash:e4a8c3c3
 "next.references.referenceUses.T2Tv20u" = "Referência completa, incluindo Y, sem mascaramento de PAR no Y."  # i18n-source-hash:5e08a573
 "next.references.referenceUses.hg19" = "UCSC GRCh37 com mitocôndrias Yoruba; usado por arquivos Dante adiantados."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 com mitocôndrias rCRS; utilizado por YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, incluindo arquivos do YSEQ."  # i18n-source-hash:a93e8f6c
 "next.references.referenceUses.hs37" = "Alinhamentos 1000 Genomas mais antigos sem iscas."  # i18n-source-hash:51d6cf15
+"next.references.referenceUses.hs37-" = "GRCh37 do 1000 Genomes sem sequências decoy; usado pela tellmeGen."  # i18n-source-hash:c7578c79
 "next.references.referenceUses.hs37d5" = "GRCh37 com iscas; usado por alguns arquivos Dante."  # i18n-source-hash:79f5ef5b
 "next.references.referenceUses.hs38" = "GRCh38 sem contíguos alternativos; usado por alguns arquivos Nebula."  # i18n-source-hash:5e376ec3
 "next.references.referenceUses.hs38DH" = "1000 Genomas alinhamentos de alta cobertura e antigos fluxos de trabalho DNA."  # i18n-source-hash:d9812e29
@@ -4317,6 +4323,7 @@
 "next.references.setupHelp" = "Crie as pastas abaixo e, em seguida, escolha uma referência para baixar. Criar pastas não usa a rede."  # i18n-source-hash:a181892b
 "next.references.shared" = "Compartilhado"  # i18n-source-hash:50d0d8dd
 "next.references.showFiles" = "Arquivos"  # i18n-source-hash:6ce6c512
+"next.references.showPaths" = "Mostrar caminhos"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Tamanho"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Desconhecida"  # i18n-source-hash:bc7819b3
 "next.references.species" = "Espécie"  # i18n-source-hash:83a72388
@@ -4345,6 +4352,9 @@
 "next.references.unindexed" = "Precisa de índice"  # i18n-source-hash:640d8259
 "next.references.unknownBuild" = "Compilação não identificada"  # i18n-source-hash:552e396c
 "next.references.unknownTransferSize" = "Desconhecido. Nenhuma solicitação de tamanho foi enviada para a fonte."  # i18n-source-hash:59b025a4
+"next.references.unmatchedCramHint" = "Arquivos CRAM exigem a sequência de referência exata usada no alinhamento. Identifique a assinatura do cabeçalho ou realinhe para um genoma do catálogo."  # i18n-source-hash:c6859f13
+"next.references.unmatchedGenericHint" = "Nenhum modelo de referência exato foi registrado para este arquivo. Inspecione-o ou realinhe para um genoma do catálogo."  # i18n-source-hash:94e31a58
+"next.references.unmatchedReportedHint" = "Esta referência informada não está no catálogo local. Identifique a assinatura de referência do arquivo ou realinhe para um genoma do catálogo."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Arquivos sem correspondência exata no catálogo"  # i18n-source-hash:9c939163
 "next.references.update" = "Atualizar %{name}…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Atualizar…"  # i18n-source-hash:24997a12

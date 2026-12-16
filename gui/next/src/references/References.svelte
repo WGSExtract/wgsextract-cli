@@ -96,7 +96,7 @@
   const byFile = $derived(referenceCatalog(inventory?.listing.genomes ?? []));
   const local = $derived(new Map(inventory?.status.genomes.map((row) => [row.name, row]) ?? []));
   const needed = $derived(referenceUsage(people, unassigned, inventory?.listing.genomes ?? [], local));
-  const unmatched = $derived(unmatchedReferences(people, unassigned, needed));
+  const unmatched = $derived(unmatchedReferences(people, unassigned, needed, inventory?.listing.genomes ?? [], local));
   const genomeRows = $derived(inventory ? buildGenomeRows(inventory, needed, store.snapshot, requested) : []);
   const dataRows = $derived(inventory ? buildDataRows(inventory, store.snapshot) : []);
   const inlineTransferIds = $derived(

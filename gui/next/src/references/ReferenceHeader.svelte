@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { Database, Folder } from "@lucide/svelte";
   import StateSpinner from "../components/StateSpinner.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import type { Inventory } from "./api.ts";
   import type { ReferenceSection } from "./routes.ts";
@@ -33,6 +34,7 @@
     actions?: Snippet;
   } = $props();
 
+  const { remote } = desktopLocation();
   const folderLabel = $derived(section === "genomes" ? t.genomeRoot : t.dataRoot);
   const folderPath = $derived(
     section === "genomes"
@@ -72,17 +74,27 @@
 </div>
 
 {#if !demo && section !== "examples" && inventory}
-  {#if folderPath}
+  {#if folderPath && !remote()}
     <div class="folder-strip" aria-label={t.locations}>
-      <Folder size={16} aria-hidden="true" />
-      <div class="folder-paths">
-        <span class="folder-label">{folderLabel}:</span>
-        <code>{folderPath}</code>
-        {#if secondaryPath}
-          <span class="folder-secondary">({t.dataRoot}: <code>{secondaryPath}</code>)</span>
-        {/if}
-      </div>
-      <a class="ui-button" data-size="small" href="/next/settings">{t.chooseFolder}</a>
+      <a class="ui-button" data-size="small" href="/next/settings">
+        <Folder size={16} aria-hidden="true" />
+        <span>{t.chooseFolder}</span>
+      </a>
+      <details class="folder-paths-disclosure">
+        <summary>{t.showPaths}</summary>
+        <dl class="folder-paths-list">
+          <div>
+            <dt>{folderLabel}</dt>
+            <dd><code>{folderPath}</code></dd>
+          </div>
+          {#if secondaryPath}
+            <div>
+              <dt>{t.dataRoot}</dt>
+              <dd><code>{secondaryPath}</code></dd>
+            </div>
+          {/if}
+        </dl>
+      </details>
     </div>
   {/if}
 
@@ -132,34 +144,58 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 10px;
+    gap: 8px 14px;
     margin-block-end: var(--sp-3);
     color: var(--c-text-2);
     font-size: var(--fs-sm);
   }
   .folder-strip :global(svg) {
     flex: none;
-    color: var(--c-text-3);
   }
-  .folder-paths {
-    flex: 1 1 16rem;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-  }
-  .folder-label {
-    font-weight: 600;
-    color: var(--c-text);
-    margin-inline-end: 4px;
-  }
-  .folder-strip code {
+  .folder-paths-disclosure {
     font-size: var(--fs-xs);
     color: var(--c-text-2);
   }
-  .folder-secondary {
-    display: inline-block;
-    margin-inline-start: 6px;
+  .folder-paths-disclosure[open] {
+    flex: 1 0 100%;
+  }
+  .folder-paths-disclosure > summary {
+    cursor: pointer;
+    color: var(--c-text-2);
+    font-weight: 500;
+    user-select: none;
+  }
+  .folder-paths-disclosure > summary:hover {
+    color: var(--c-text);
+  }
+  .folder-paths-list {
+    display: grid;
+    gap: 6px;
+    margin: 8px 0 0;
+    padding: 8px 12px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--v2-r);
+    background: var(--c-surface);
+  }
+  .folder-paths-list > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    min-inline-size: 0;
+  }
+  .folder-paths-list dt {
+    font-weight: 600;
+    color: var(--c-text);
+  }
+  .folder-paths-list dd {
+    margin: 0;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .folder-paths-list code {
     font-size: var(--fs-xs);
-    color: var(--c-text-3);
+    color: var(--c-text-2);
   }
   .folder-notice {
     padding: 12px 14px;
