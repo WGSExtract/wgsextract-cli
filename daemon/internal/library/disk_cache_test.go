@@ -357,6 +357,61 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		}
 	})
 
+	t.Run("DanglingSymlinkProtectedRootRefused", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		realBase := realTempDir(t)
+		aliasParent := realTempDir(t)
+		danglingTarget := filepath.Join(realBase, "future")
+		danglingAlias := filepath.Join(aliasParent, "dangling_root")
+		if err := os.Symlink(danglingTarget, danglingAlias); err != nil {
+			t.Fatalf("symlink danglingAlias: %v", err)
+		}
+
+		// Protected root is a dangling symlink directly to not-yet-existing real/future.
+		// Cache path real/future/cache MUST be refused with real/future remaining absent.
+		cacheInsideTarget := filepath.Join(danglingTarget, "cache")
+		if fd, err := openSafeCacheDir(cacheInsideTarget, []string{danglingAlias}, true); err == nil {
+			_ = fd.Close()
+			t.Fatal("openSafeCacheDir must refuse creating cache inside dangling-symlink protected root")
+		}
+		if _, err := os.Stat(danglingTarget); !os.IsNotExist(err) {
+			t.Fatalf("openSafeCacheDir created directory inside dangling-symlink protected root: stat err=%v", err)
+		}
+
+		svc := NewService(Options{
+			AllowedRoots: []string{root, danglingAlias},
+			CacheDir:     cacheInsideTarget,
+		})
+		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		_ = svc.Close()
+
+		if _, err := os.Stat(danglingTarget); !os.IsNotExist(err) {
+			t.Fatalf("Service created directory inside dangling-symlink protected root: stat err=%v", err)
+		}
+
+		// Symlink loop on a protected root must fail closed (refuse cache creation).
+		loopA := filepath.Join(aliasParent, "loop_a")
+		loopB := filepath.Join(aliasParent, "loop_b")
+		if err := os.Symlink(loopB, loopA); err != nil {
+			t.Fatalf("symlink loopA: %v", err)
+		}
+		if err := os.Symlink(loopA, loopB); err != nil {
+			t.Fatalf("symlink loopB: %v", err)
+		}
+		unrelatedCache := filepath.Join(realTempDir(t), "loop_fail_closed")
+		if fd, err := openSafeCacheDir(unrelatedCache, []string{loopA}, true); err == nil {
+			_ = fd.Close()
+			t.Fatal("openSafeCacheDir must fail closed when protected root contains a symlink loop")
+		}
+		if _, err := os.Stat(unrelatedCache); !os.IsNotExist(err) {
+			t.Fatalf("openSafeCacheDir created dir despite symlink loop in protected root: stat err=%v", err)
+		}
+	})
+
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {
 		nestedCacheDir := filepath.Join(root, "state_inside_root")
 		if err := os.MkdirAll(nestedCacheDir, 0o700); err != nil {

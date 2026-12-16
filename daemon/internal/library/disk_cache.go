@@ -153,7 +153,7 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 		canonCache = mapDarwinSystemRootAlias(filepath.Clean(absCache))
 	}
 	for _, spec := range resolveProtectedRootSpecs(protected) {
-		if spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath) {
+		if spec.uncertain || (spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath)) {
 			return "", nil, false
 		}
 	}
@@ -161,13 +161,72 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 }
 
 // protectedRootSpec captures both existing protected roots (verified via os.SameFile) and
-// initially non-existent protected roots (deepest existing ancestor verified via os.SameFile
-// plus its cleaned non-existent suffix and canonical path projection).
+// initially non-existent protected roots (including dangling symlinks resolved through their
+// target projection), failing closed via uncertain when containment cannot be established.
 type protectedRootSpec struct {
 	existingInfo    os.FileInfo
 	ancestorInfo    os.FileInfo
 	pendingSegments []string
 	canonicalPath   string
+	uncertain       bool
+}
+
+// expandSymlinksIncludingDangling walks path components from the volume root using os.Lstat
+// and os.Readlink so both existing and dangling symlinks (e.g., alias -> real/future where
+// real/future does not exist yet) project onto their real target path. Returns ok=false on
+// symlink loops, unreadable symlink targets, or unexpected stat errors so callers fail closed.
+func expandSymlinksIncludingDangling(cleanAbs string) (string, bool) {
+	const maxSymlinkHops = 40
+	cur := mapDarwinSystemRootAlias(filepath.Clean(cleanAbs))
+	hops := 0
+	for {
+		vol := filepath.VolumeName(cur)
+		volRoot := vol + string(os.PathSeparator)
+		rest := strings.TrimPrefix(cur, volRoot)
+		if rest == "" {
+			return cur, true
+		}
+		segs := strings.Split(filepath.ToSlash(rest), "/")
+		prefix := volRoot
+		expanded := false
+		for i, seg := range segs {
+			if seg == "" || seg == "." {
+				continue
+			}
+			next := filepath.Join(prefix, seg)
+			lfi, err := os.Lstat(next)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return filepath.Clean(filepath.Join(append([]string{prefix}, segs[i:]...)...)), true
+				}
+				return "", false
+			}
+			if lfi.Mode()&os.ModeSymlink != 0 {
+				hops++
+				if hops > maxSymlinkHops {
+					return "", false
+				}
+				target, rerr := os.Readlink(next)
+				if rerr != nil {
+					return "", false
+				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(prefix, target)
+				}
+				rem := segs[i+1:]
+				if len(rem) > 0 {
+					target = filepath.Join(append([]string{target}, rem...)...)
+				}
+				cur = mapDarwinSystemRootAlias(filepath.Clean(target))
+				expanded = true
+				break
+			}
+			prefix = next
+		}
+		if !expanded {
+			return prefix, true
+		}
+	}
 }
 
 func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
@@ -181,11 +240,17 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		}
 		absR, err := filepath.Abs(raw)
 		if err != nil {
+			specs = append(specs, protectedRootSpec{uncertain: true})
 			continue
 		}
 		cleanR := mapDarwinSystemRootAlias(filepath.Clean(absR))
+		expandedR, ok := expandSymlinksIncludingDangling(cleanR)
+		if !ok {
+			specs = append(specs, protectedRootSpec{uncertain: true})
+			continue
+		}
 		var revPending []string
-		cur := cleanR
+		cur := expandedR
 		var foundFI os.FileInfo
 		for {
 			if fi, serr := os.Stat(cur); serr == nil {
@@ -200,7 +265,7 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 			cur = parent
 		}
 		if foundFI == nil {
-			specs = append(specs, protectedRootSpec{canonicalPath: cleanR})
+			specs = append(specs, protectedRootSpec{canonicalPath: expandedR})
 			continue
 		}
 		canonCur := cur
@@ -239,6 +304,9 @@ func handleMatchesAnySpec(dirFD *os.File, curPath string, specs []protectedRootS
 	}
 	cleanCur := filepath.Clean(curPath)
 	for _, spec := range specs {
+		if spec.uncertain {
+			return true
+		}
 		if spec.existingInfo != nil && os.SameFile(fi, spec.existingInfo) {
 			return true
 		}
@@ -262,6 +330,9 @@ func prospectiveChildBlocked(parentFD *os.File, parentPath, childSeg string, spe
 	}
 	prospective := filepath.Clean(filepath.Join(parentPath, childSeg))
 	for _, spec := range specs {
+		if spec.uncertain {
+			return true
+		}
 		if spec.existingInfo != nil && os.SameFile(parentFI, spec.existingInfo) {
 			return true
 		}
