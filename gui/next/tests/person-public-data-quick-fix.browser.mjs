@@ -1653,3 +1653,173 @@ test(
     assert.equal(indexStarts.length, 0);
   }
 );
+
+test(
+  "Stale index offers Verify index + Rebuild index inline and in Review fix, clears warning on valid verify, and highlights Rebuild on failed verify",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15_000);
+
+    let vcfStale = true;
+    let jobs = [];
+    const started = [];
+    const missingVcfId = "3".repeat(64);
+    const missingVcfPath = "/fixture/missing.vcf.gz";
+    const staleCramId = "4".repeat(64);
+    const staleCramPath = "/fixture/corrupt_stale.cram";
+
+    await setupRoutes(page, {
+      people: () => [
+        {
+          id: ladanId,
+          name: "Ladan Sample",
+          files: [
+            {
+              id: staleVcfId,
+              name: "significant_cnv_ladan.vcf.gz",
+              location: staleVcfPath,
+              kind: "VCF",
+              size_bytes: 120_000,
+              status: vcfStale ? "needs_fix" : "ready",
+              readiness: {
+                index: vcfStale ? "stale" : "present",
+                ...(vcfStale
+                  ? { repairs: [{ op: "vcf/index", path: staleVcfPath, params: { input: staleVcfPath } }] }
+                  : {}),
+              },
+            },
+            {
+              id: staleCramId,
+              name: "corrupt_stale.cram",
+              location: staleCramPath,
+              kind: "CRAM",
+              size_bytes: 2_000_000,
+              status: "needs_fix",
+              readiness: {
+                index: "stale",
+                coordinate_sorted: true,
+                repairs: [{ op: "reads/index", path: staleCramPath, params: { input: staleCramPath } }],
+              },
+            },
+            {
+              id: missingVcfId,
+              name: "missing.vcf.gz",
+              location: missingVcfPath,
+              kind: "VCF",
+              size_bytes: 90_000,
+              status: "needs_fix",
+              readiness: {
+                index: "missing",
+                repairs: [{ op: "vcf/index", path: missingVcfPath, params: { input: missingVcfPath } }],
+              },
+            },
+          ],
+        },
+      ],
+      getJobs: () => jobs,
+      getSaved: () => [],
+      onEstimate: () => ({
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+        uncertainty: [],
+      }),
+      onStart: (op, body, request) => {
+        const id = request.headers()["x-wgse-job-id"] || `verify-job-${started.length + 1}`;
+        started.push({ op, body, id });
+        if (op === "vcf/index" && body.verify === true) {
+          vcfStale = false;
+          jobs = [
+            ...jobs,
+            { id, op, status: "succeeded", created: "2026-12-15T10:00:00Z", finished: "2026-12-15T10:00:01Z" },
+          ];
+          return { status: 202, json: { id } };
+        }
+        if (op === "reads/index" && body.verify === true) {
+          jobs = [
+            ...jobs,
+            {
+              id,
+              op,
+              status: "failed",
+              error: {
+                message:
+                  "Index verification failed for corrupt_stale.cram: CRAM index points past the end of the CRAM file.",
+              },
+              created: "2026-12-15T10:00:02Z",
+              finished: "2026-12-15T10:00:03Z",
+            },
+          ];
+          return { status: 202, json: { id } };
+        }
+        jobs = [...jobs, { id, op, status: "queued", created: "2026-12-15T10:00:04Z" }];
+        return { status: 202, json: { id } };
+      },
+      onDownload: () => ({ status: 500, json: {} }),
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(ladanId)}`);
+    await page.getByRole("heading", { level: 1, name: "Ladan Sample" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // 1. Missing index file row must NOT offer Verify index!
+    const missingRow = page.locator(".source-files > li", { hasText: "missing.vcf.gz" });
+    await missingRow.getByText("Needs index", { exact: true }).waitFor();
+    assert.equal(await missingRow.getByRole("button", { name: "Verify index", exact: true }).count(), 0);
+
+    // 2. Stale VCF row offers Verify index (primary) + Rebuild index + explanatory hint.
+    const staleVcfRow = page.locator(".source-files > li", { hasText: "significant_cnv_ladan.vcf.gz" });
+    await staleVcfRow.getByText("Index is older than file", { exact: true }).waitFor();
+    await staleVcfRow
+      .getByText(
+        "Copying or moving files can change timestamps even when the index still matches. Verify tests the existing index in ~1 second before rebuilding.",
+        { exact: true }
+      )
+      .waitFor();
+    const verifyVcfBtn = staleVcfRow.getByRole("button", { name: "Verify index", exact: true });
+    assert.equal(await verifyVcfBtn.getAttribute("data-kind"), "primary");
+    await staleVcfRow.getByRole("button", { name: "Rebuild index", exact: true }).waitFor();
+
+    // Clicking Verify index on valid stale VCF refreshes Library and clears stale-index warning!
+    await verifyVcfBtn.click();
+    await staleVcfRow.getByText("Ready", { exact: true }).waitFor();
+    assert.equal(await staleVcfRow.getByText("Index is older than file", { exact: true }).count(), 0);
+    assert.deepEqual(started[0]?.op, "vcf/index");
+    assert.deepEqual(started[0]?.body, { input: staleVcfPath, verify: true });
+
+    // 3. Failed Verify index on corrupt stale CRAM surfaces diagnostic message and highlights Rebuild index!
+    const staleCramRow = page.locator(".source-files > li", { hasText: "corrupt_stale.cram" });
+    const verifyCramBtn = staleCramRow.getByRole("button", { name: "Verify index", exact: true });
+    await verifyCramBtn.click();
+    await staleCramRow
+      .getByText("Index verification failed for corrupt_stale.cram: CRAM index points past the end of the CRAM file.") // locator-guard: dynamic — fixture error message from mock verify failure
+      .waitFor();
+    const rebuildCramBtn = staleCramRow.getByRole("button", { name: "Rebuild index", exact: true });
+    assert.equal(await rebuildCramBtn.getAttribute("data-kind"), "primary");
+    await rebuildCramBtn.click();
+    await staleCramRow.getByText("Index job submitted.").waitFor();
+    const indexStarts = started.filter(({ op }) => op === "vcf/index" || op === "reads/index");
+    assert.deepEqual(indexStarts[0]?.op, "vcf/index");
+    assert.deepEqual(indexStarts[0]?.body, { input: staleVcfPath, verify: true });
+    assert.deepEqual(indexStarts[1]?.op, "reads/index");
+    assert.deepEqual(indexStarts[1]?.body, { input: staleCramPath, verify: true });
+    assert.deepEqual(indexStarts[2]?.op, "reads/index");
+    assert.deepEqual(indexStarts[2]?.body, { input: staleCramPath });
+
+    // 4. Review fix also offers Verify index alongside Rebuild index… for stale CRAM, and NOT for missing VCF!
+    await page.locator(".person-notice").getByRole("button", { name: "Review fix", exact: true }).click();
+    const fixDialog = page.getByRole("dialog", { name: "Review fix" });
+    await fixDialog.waitFor();
+    const fixCramRow = fixDialog.locator("li", { hasText: "corrupt_stale.cram" });
+    await fixCramRow.getByRole("button", { name: "Verify index", exact: true }).waitFor();
+    await fixCramRow.getByRole("button", { name: "Rebuild index…", exact: true }).waitFor();
+    const fixMissingRow = fixDialog.locator("li", { hasText: "missing.vcf.gz" });
+    assert.equal(await fixMissingRow.getByRole("button", { name: "Verify index", exact: true }).count(), 0);
+  }
+);

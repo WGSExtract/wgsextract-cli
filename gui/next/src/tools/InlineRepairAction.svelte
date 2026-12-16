@@ -17,6 +17,8 @@
     inlineRepairQueuedMessage,
     isInPlaceRepair,
     isOnlineOnlyRefusal,
+    isVerifyIndexRepair,
+    repairJobError,
     repairKey,
     repairOnlineOnlyFromEstimate,
     submitRepairOnce,
@@ -34,6 +36,7 @@
     primary = false,
     onSubmitted,
     onRepaired,
+    onFailed,
     onPendingChange,
     onInteractionChange,
   }: {
@@ -45,6 +48,7 @@
     primary?: boolean;
     onSubmitted?: (id: string) => void;
     onRepaired?: () => void;
+    onFailed?: (detail?: string) => void;
     onPendingChange?: (pending: boolean) => void;
     onInteractionChange?: (active: boolean) => void;
   } = $props();
@@ -73,6 +77,7 @@
   const label = $derived(inlineRepairLabel(repair, code));
   const fallbackName = $derived(repair.path.split(/[/\\]/).at(-1) || repair.path);
   const isIndex = $derived(repair.op === "reads/index" || repair.op === "vcf/index");
+  const isVerify = $derived(isVerifyIndexRepair(repair));
   const displayedJobId = $derived(activeJobId || completedJobId);
   const isActive = $derived(busy || watching || Boolean(activeJobId) || Boolean(pendingOnlineOnly));
 
@@ -111,10 +116,14 @@
 
   async function watchRepair(id: string, forKey: string) {
     setWatching(true);
+    let terminalError = "";
     try {
       const outcome = await waitForRepairJob(id, scope.signal, api, 600, {
         onStatus: (status) => {
           if (status === "running" || status === "queued") jobStatus = status;
+        },
+        onTerminal: (job) => {
+          terminalError = repairJobError(job) ?? "";
         },
         onTransientError: () => {
           noticeKind = "alert";
@@ -144,9 +153,13 @@
           notice = message("next.ui.tools.toolRunStrip.done");
         }
       } else {
+        const failureText =
+          terminalError ||
+          message(isVerify ? "next.library.repair.verifyFailed" : "next.library.repair.runFinishedFailed");
         completedJobId = id;
         noticeKind = "alert";
-        notice = message("next.library.repair.runFinishedFailed");
+        notice = failureText;
+        onFailed?.(failureText);
       }
     } catch {
       if (scope.signal.aborted) return;

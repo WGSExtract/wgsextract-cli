@@ -996,6 +996,7 @@
               jobs={jobs.jobs}
               api={installed ? jobsApi : undefined}
               onSubmitted={watchLibraryJob}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {rail}
               jobProgress={jobs.progress}
               {progress}
@@ -1030,6 +1031,7 @@
     {#if fixes}<FixReview
         files={fixes}
         canEdit={installed && canEdit}
+        api={installed ? jobsApi : undefined}
         close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}

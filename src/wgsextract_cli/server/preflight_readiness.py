@@ -433,8 +433,10 @@ def _check_one(
             None,
             {},
         )
-    if name in {"reads/index", "vcf/index"} and (
-        blocker := index_access_problem(path, kind, guard)
+    if (
+        name in {"reads/index", "vcf/index"}
+        and not values.get("verify")
+        and (blocker := index_access_problem(path, kind, guard))
     ):
         return (
             [

@@ -357,6 +357,43 @@ def run_index(params: ReadsIndexParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = _require_input(params)
+    if params.verify:
+        from wgsextract_cli.core.verify_index import verify_alignment_index
+
+        source = Path(input_path)
+        outcome = verify_alignment_index(source, touch=params.touch)
+        metrics: dict[str, str | int | float | bool | None] = {
+            "index_valid": outcome.valid,
+            "contigs_sampled": outcome.contigs_sampled,
+            "timestamp_refreshed": outcome.timestamp_refreshed,
+        }
+        if outcome.index_path is not None:
+            metrics["index_path"] = str(outcome.index_path)
+        if outcome.reason:
+            metrics["reason"] = outcome.reason
+        current_result().add_metrics(**metrics)
+        if not outcome.valid:
+            raise WGSExtractError(
+                f"Index verification failed for {source.name}: {outcome.reason}"
+            )
+        assert outcome.index_path is not None
+        if outcome.timestamp_refreshed:
+            human_output(
+                f"Verified {source.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid and "
+                "timestamp refreshed."
+            )
+        elif outcome.reason:
+            human_output(
+                f"Verified {source.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): {outcome.reason}"
+            )
+        else:
+            human_output(
+                f"Verified {source.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid."
+            )
+        return
     _refuse_unaligned(input_path, None, _UNALIGNED_NO_COORDINATES.format("index"))
 
     print_warning("GenBAMIndex")

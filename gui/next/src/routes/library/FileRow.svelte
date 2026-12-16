@@ -8,7 +8,8 @@
   import { fileTagIcon } from "../../icons/wgse-icons.ts";
   import { formatPercent } from "../../coverage/model.ts";
   import { taskHref, toolTaskHref } from "../../tasks/routes.ts";
-  import { active, type Job, type OnlineOnlyApproval } from "../../jobs/api.ts";
+  import { active, type Job, type JobsApi, type OnlineOnlyApproval } from "../../jobs/api.ts";
+  import FailureNotice from "../../jobs/FailureNotice.svelte";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { bytes, jobHref, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
@@ -24,6 +25,8 @@
   import type { LibraryManage } from "./metadata-text.ts";
   import { extractMicroarrayStatsSummary, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { canCalculateMicroarrayStats } from "./person-calc.ts";
+  import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
+  import { staleIndexRebuildRepair, verifyIndexRepair } from "./repair-plan.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
   import type { ReadGroup } from "./read-pairs.ts";
   import {
@@ -59,6 +62,9 @@
     onManageError,
     toggleOrigin,
     moveFile,
+    api,
+    onRepairSubmitted,
+    refreshLibrary,
   }: {
     group: ReadGroup<GenomeFile>;
     copy?: GenomeFile;
@@ -79,6 +85,9 @@
     onManageError?: (message: string) => void;
     toggleOrigin?: (file: GenomeFile) => void;
     moveFile?: (file: GenomeFile) => void;
+    api?: JobsApi;
+    onRepairSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
   } = $props();
 
   const file = $derived(group.files[0]);
@@ -184,6 +193,34 @@
   const chipShowProgress = $derived(
     !microarrayStats?.showProgressFor || microarrayStats.showProgressFor(file, chipCalcState?.job)
   );
+  const staleVerifyRepair = $derived(!pending && !onlineOnly ? verifyIndexRepair(file) : undefined);
+  const staleRebuildRepair = $derived(!pending && !onlineOnly ? staleIndexRebuildRepair(file) : undefined);
+  const canQuickVerify = $derived(Boolean(installed && !remote() && staleVerifyRepair));
+  const staleRepairOrigin = $derived(
+    person ? { surface: "library" as const, people: [person.name] } : { surface: "library" as const }
+  );
+  let verifyFailure = $state("");
+  let verifyPassed = $state(false);
+  let verifyTrackedKey = "";
+
+  $effect(() => {
+    const nextKey = `${file.id}:${file.readiness?.index ?? ""}:${file.generation ?? ""}`;
+    if (nextKey !== verifyTrackedKey) {
+      verifyTrackedKey = nextKey;
+      verifyFailure = "";
+      verifyPassed = false;
+    }
+  });
+
+  function handleStaleVerifySucceeded() {
+    verifyFailure = "";
+    verifyPassed = true;
+    refreshLibrary?.();
+  }
+
+  function handleStaleVerifyFailed(detail?: string) {
+    verifyFailure = detail || message("next.library.repair.verifyFailed");
+  }
 
   function launchMicroarrayStats() {
     if (!microarrayStats || !chipScopeKey || !file.path) return;
@@ -376,6 +413,43 @@
       {/if}
     </div>
   </div>
+  {#if canQuickVerify && staleVerifyRepair}
+    <div class="file-stale-repair">
+      {#if verifyPassed}
+        <p class="file-stale-status" role="status">{message("next.library.repair.verifyValid")}</p>
+      {:else}
+        {#if verifyFailure}
+          <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
+        {:else}
+          <p class="file-stale-hint">{message("next.library.repair.staleIndexHint")}</p>
+        {/if}
+        <div class="file-stale-actions">
+          {#if !verifyFailure}
+            <InlineRepairAction
+              repair={staleVerifyRepair}
+              {api}
+              origin={staleRepairOrigin}
+              primary
+              onSubmitted={onRepairSubmitted}
+              onRepaired={handleStaleVerifySucceeded}
+              onFailed={handleStaleVerifyFailed}
+            />
+          {/if}
+          {#if staleRebuildRepair}
+            <InlineRepairAction
+              repair={staleRebuildRepair}
+              code="index_stale"
+              {api}
+              origin={staleRepairOrigin}
+              primary={Boolean(verifyFailure)}
+              onSubmitted={onRepairSubmitted}
+              onRepaired={refreshLibrary}
+            />
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if canCalcMicroarrayStats && chipCalcState && (chipCalcState.starting || chipCalcState.jobId || chipCalcState.error)}
     {@const handlers = boundMicroarrayCallbacks(chipScopeKey, file.path)}
     {#key `${chipScopeKey}:info/chip:${file.id}:${file.path ?? ""}`}
@@ -537,6 +611,25 @@
   }
   .file-actions:empty {
     display: none;
+  }
+  .file-stale-repair {
+    display: grid;
+    gap: var(--sp-2);
+    padding-block-start: var(--sp-2);
+    border-top: 1px dashed var(--c-border);
+  }
+  .file-stale-hint,
+  .file-stale-status {
+    margin: 0;
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
+  }
+  .file-stale-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
   progress {
     inline-size: 6rem;

@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
+  import type { JobsApi } from "../../jobs/api.ts";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
@@ -12,11 +13,12 @@
   import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
   import { canInlineRepair, repairKey } from "../../tools/inline-repair.ts";
   import { fileIssue, isAlignment, isVariant } from "./model.ts";
-  import { fixReviewRepairs, possibleSources, showReviewAddIndex } from "./repair-plan.ts";
+  import { fixReviewRepairs, possibleSources, showReviewAddIndex, verifyIndexRepair } from "./repair-plan.ts";
 
   let {
     files,
     canEdit,
+    api,
     close,
     submitted,
     unlist,
@@ -27,6 +29,7 @@
   }: {
     files: GenomeFile[];
     canEdit: boolean;
+    api?: JobsApi;
     close: () => void;
     submitted: (id: string) => void;
     unlist?: (file: GenomeFile) => void;
@@ -39,6 +42,18 @@
   let hide: GenomeFile | undefined;
   const checking = new SvelteSet<string>();
   const diagnoses = new SvelteMap<string, Partial<Diagnostic>>();
+  const verifyFailures = new SvelteMap<string, string>();
+  const verifyPassed = new SvelteSet<string>();
+
+  function handleVerifySucceeded(fileId: string) {
+    verifyFailures.delete(fileId);
+    verifyPassed.add(fileId);
+    checked();
+  }
+
+  function handleVerifyFailed(fileId: string, detail?: string) {
+    verifyFailures.set(fileId, detail || message("next.library.repair.verifyFailed"));
+  }
 
   async function checkVariants(signal: AbortSignal) {
     const pending = files.filter((file) => file.location && file.readiness?.variant_check_pending);
@@ -88,6 +103,9 @@
         {@const fileOwner = owner(file.id)}
         {@const sources = possibleSources(file, fileOwner)}
         {@const showAddIndex = showReviewAddIndex(file)}
+        {@const verifyRepair = verifyIndexRepair(file)}
+        {@const verifyFailure = verifyFailures.get(file.id)}
+        {@const verifySucceeded = verifyPassed.has(file.id)}
         {@const directRepairs = fixReviewRepairs(file)}
         {@const repairOrigin = fileOwner
           ? { surface: "library" as const, people: [fileOwner] }
@@ -100,12 +118,22 @@
           (isAlignment(file) || isVariant(file))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <FailureNotice
-            inline
-            diagnostic={diagnoses.get(file.id) ?? {
-              message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
-            }}
-          />
+          {#if verifySucceeded}
+            <p class="verify-status" role="status">{message("next.library.repair.verifyValid")}</p>
+          {:else}
+            <FailureNotice
+              inline
+              diagnostic={diagnoses.get(file.id) ?? {
+                message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
+              }}
+            />
+            {#if verifyRepair && !verifyFailure}
+              <p class="verify-hint">{message("next.library.repair.staleIndexHint")}</p>
+            {/if}
+            {#if verifyFailure}
+              <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
+            {/if}
+          {/if}
           {#if checking.has(file.id)}<p role="status">
               {message("next.ui.routes.fixReview.checking-the-last-record-locally")}
             </p>{/if}
@@ -135,8 +163,19 @@
                   </a>
                 {/if}
               {/each}
-              {#if showAddIndex}
-                <AddIndex {file} onSubmitted={submitted} />
+              {#if verifyRepair && !verifySucceeded && !verifyFailure}
+                <InlineRepairAction
+                  repair={verifyRepair}
+                  {api}
+                  origin={repairOrigin}
+                  primary
+                  onSubmitted={submitted}
+                  onRepaired={() => handleVerifySucceeded(file.id)}
+                  onFailed={(detail: string | undefined) => handleVerifyFailed(file.id, detail)}
+                />
+              {/if}
+              {#if showAddIndex && !verifySucceeded}
+                <AddIndex {file} primary={Boolean(verifyFailure)} onSubmitted={submitted} />
               {/if}
               {#if file.readiness?.fastq_uncompressed}
                 <a
@@ -201,6 +240,12 @@
   }
   p {
     margin: 4px 0 8px;
+  }
+  .verify-hint,
+  .verify-status {
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
   }
   .fix-actions {
     display: flex;
