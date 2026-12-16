@@ -6021,9 +6021,7 @@
 "next.ui.routes.personSex.determining-sample-sex" = "Probengeschlecht wird bestimmt…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.sample-sex" = "Geschlecht der Probe:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Geschlechtsbeweis durch Datei"  # i18n-source-hash:66b31bd2
-"next.ui.routes.personSources.a-kit-checks-a-fixed-set" = "Ein Microarray prüft eine feste Auswahl an Markern. Sequenzierung liest DNA-Abschnitte über das gesamte Genom hinweg."  # i18n-source-hash:055d3dcf
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Eine fehlende Seite ist nicht dasselbe wie ein Referenzaufruf. Verwenden Sie die Anrufe, wo vorhanden; Konvertieren, Neuausrichten und Aufrufen von Varianten aus Lesevorgängen erfordert ein BAM oder CRAM."  # i18n-source-hash:b139d9ba
-"next.ui.routes.personSources.microarrays-versus-sequencing" = "Microarrays versus Sequenzierung"  # i18n-source-hash:a4efbfc9
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Nach dem Fix"  # i18n-source-hash:2d21c560

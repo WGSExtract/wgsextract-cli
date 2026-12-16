@@ -994,6 +994,8 @@
               {unlisted}
               {files}
               jobs={jobs.jobs}
+              api={installed ? jobsApi : undefined}
+              onSubmitted={watchLibraryJob}
               {rail}
               jobProgress={jobs.progress}
               {progress}

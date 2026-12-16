@@ -1,8 +1,23 @@
 import type { SavedResult } from "../../guided/saved-results.svelte.ts";
+import type { Job, JobsApi } from "../../jobs/api.ts";
+import type { SubmissionOrigin } from "../../jobs/origin.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import { isRecord } from "../../json.ts";
-import type { GenomeFile } from "../../library.ts";
+import type { GenomeFile, Person } from "../../library.ts";
 import { buildName } from "./model.ts";
+import type { PersonCalcRunner } from "./person-calc.svelte.ts";
+
+export interface MicroarrayStatsRowAction {
+  readonly calc: PersonCalcRunner;
+  readonly api?: JobsApi;
+  readonly scopeKey: (file: GenomeFile, person?: Person) => string;
+  readonly origin: (person?: Person) => SubmissionOrigin;
+  readonly expectedPersonId?: (person?: Person) => string | undefined;
+  readonly latestJob?: (file: GenomeFile) => ChipStatsJob | undefined;
+  readonly onSelect?: (fileId: string) => void;
+  readonly onSubmitted?: (id: string) => void;
+  readonly showProgressFor?: (file: GenomeFile, job?: Job) => boolean;
+}
 
 export type ChipStatsJob = {
   id: string;

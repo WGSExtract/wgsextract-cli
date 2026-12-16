@@ -122,6 +122,7 @@ export function bestAdmixtureSource(sources: readonly GenomeFile[], preferred?: 
 }
 
 export function calcLaunchKey(op: PersonCalcOp, scopeKey: string, inputPath?: string): string {
+  if (PER_FILE_OPS.has(op) && inputPath) return `${op}:${pathKey(inputPath)}`;
   return inputPath ? `${op}:${scopeKey}:${pathKey(inputPath)}` : `${op}:${scopeKey}`;
 }
 
