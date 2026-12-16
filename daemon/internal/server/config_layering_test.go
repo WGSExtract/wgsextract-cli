@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1254,4 +1255,140 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func Test2764RemoteAccessStateDiscoveryAndExplicitConfigIsolation(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fastCrypto := fastTestPasswordCrypto()
+	legacyHash, err := fastCrypto.HashPassword("legacy-remote-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsHash, err := fastCrypto.HashPassword("workspace-remote-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitHash, err := fastCrypto.HashPassword("explicit-remote-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	legacyTOML := fmt.Sprintf("[server]\nremote_port = 9443\nallowed_hosts = [\"legacy.example.test\"]\n\n[remote_access]\nenabled = true\npassword_hash = %q\n", legacyHash)
+	if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default discovery mode (ConfigFilePath == ""): reads layered legacy + workspace remote state.
+	srv1, err := New(Config{
+		APIToken:          testDesktopToken,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv1.Close()
+
+	state, err := srv1.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("discovery loadRemoteAccessState failed: %v", err)
+	}
+	if !state.Enabled || state.PasswordHash != legacyHash || state.RemotePort != 9443 || len(state.AllowedHosts) != 1 || state.AllowedHosts[0] != "legacy.example.test" {
+		t.Fatalf("discovery loadRemoteAccessState = %+v, want legacy layered settings", state)
+	}
+
+	// 2. Writing remote access in discovery mode persists to workspace config.toml and survives restart.
+	if err := srv1.writeRemoteAccessState(true, wsHash); err != nil {
+		t.Fatalf("discovery writeRemoteAccessState failed: %v", err)
+	}
+	srv2, err := New(Config{
+		APIToken:          testDesktopToken,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+
+	restartedState, err := srv2.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("restarted discovery loadRemoteAccessState failed: %v", err)
+	}
+	if !restartedState.Enabled || restartedState.PasswordHash != wsHash || restartedState.RemotePort != 9443 {
+		t.Fatalf("restarted discovery state = %+v, want workspace password_hash + inherited remote_port=9443", restartedState)
+	}
+
+	// Disabling in workspace overrides legacy enabled=true even after restart.
+	if err := srv2.writeRemoteAccessState(false, ""); err != nil {
+		t.Fatalf("discovery disable writeRemoteAccessState failed: %v", err)
+	}
+	disabledState, err := srv2.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("disabled discovery loadRemoteAccessState failed: %v", err)
+	}
+	if disabledState.Enabled || disabledState.PasswordHash != "" {
+		t.Fatalf("disabled discovery state = %+v, want Enabled=false and empty PasswordHash", disabledState)
+	}
+
+	// 3. Explicit --config-file mode isolates strictly to the explicit file (never reads legacy/workspace).
+	explicitCfg := filepath.Join(t.TempDir(), "explicit.toml")
+	if err := os.WriteFile(explicitCfg, []byte("keep_awake = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	explicitSrv, err := New(Config{
+		APIToken:           testDesktopToken,
+		ConfigFilePath:     explicitCfg,
+		ExplicitConfigFile: true,
+		DetectNetworkCost:  func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer explicitSrv.Close()
+
+	isolatedState, err := explicitSrv.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("explicit loadRemoteAccessState failed: %v", err)
+	}
+	if isolatedState.Enabled || isolatedState.PasswordHash != "" || isolatedState.RemotePort != 0 || len(isolatedState.AllowedHosts) != 0 {
+		t.Fatalf("explicit mode leaked legacy/workspace remote settings: %+v", isolatedState)
+	}
+	if err := explicitSrv.writeRemoteAccessState(true, explicitHash); err != nil {
+		t.Fatalf("explicit writeRemoteAccessState failed: %v", err)
+	}
+	explicitLoaded, err := explicitSrv.loadRemoteAccessState()
+	if err != nil {
+		t.Fatalf("explicit reload failed: %v", err)
+	}
+	if !explicitLoaded.Enabled || explicitLoaded.PasswordHash != explicitHash {
+		t.Fatalf("explicit reload = %+v, want explicitHash", explicitLoaded)
+	}
+	// Workspace config must remain untouched by explicit write.
+	wsAfterExplicit, err := auth.ReadRemoteAccessConfig(wsCfg)
+	if err != nil || wsAfterExplicit.Enabled {
+		t.Fatalf("workspace config should remain disabled after explicit write, got %+v err=%v", wsAfterExplicit, err)
+	}
+
+	// 4. Fail closed on malformed TOML in an active layer (load & write both return error).
+	if err := os.WriteFile(wsCfg, []byte("[remote_access\nenabled = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv2.loadRemoteAccessState(); err == nil {
+		t.Fatal("expected loadRemoteAccessState to fail closed on malformed workspace config.toml")
+	}
+	if err := srv2.writeRemoteAccessState(true, wsHash); err == nil {
+		t.Fatal("expected writeRemoteAccessState to fail closed on malformed workspace config.toml")
+	}
 }

@@ -1061,7 +1061,15 @@ def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
     def refused_link(src, dst):
         raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
 
+    saw_primary_replace = False
+
     def failing_index_replace(source, target):
+        nonlocal saw_primary_replace
+        assert Path(source) != bam
+        if Path(target) == bam and not Path(source).name.endswith(".previous"):
+            saw_primary_replace = True
+            assert bam.is_file()
+            assert bam.read_bytes() == original_bam
         if Path(target) == bai and Path(source).suffix == ".bai":
             if ".previous-" not in Path(source).name:
                 raise OSError("index publish failed")
@@ -1073,6 +1081,7 @@ def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
         alignment_output._ensure_read_group_sample(
             str(bam), "NA12878", str(tmp_path / "ref.fa")
         )
+    assert saw_primary_replace
     assert bam.read_bytes() == original_bam
     assert bai.read_bytes() == original_bai
     assert set(tmp_path.iterdir()) == {bam, bai}

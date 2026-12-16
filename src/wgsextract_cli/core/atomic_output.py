@@ -108,7 +108,6 @@ def atomic_output(
     publishing_indexes: list[tuple[Path, Path]] = []
     published: set[Path] = set()
     previous = Path(f"{staged}.previous")
-    backing_up_primary = False
     publishing_primary = False
     replaced = False
     indexes = _indexes(final) if retire_indexes else []
@@ -150,7 +149,6 @@ def atomic_output(
                         continue
                     if stat.S_ISREG(info.st_mode):
                         _preserve_output_permissions(old, new, info)
-            rename_backup_primary = False
             if written and final.is_file():
                 try:
                     os.link(final, previous)
@@ -163,7 +161,12 @@ def atomic_output(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
                     else:
-                        rename_backup_primary = True
+                        if private_dir is None:
+                            private_dir = tempfile.TemporaryDirectory(
+                                dir=final.parent, prefix=".wgse_stage_"
+                            )
+                            previous = Path(private_dir.name) / previous.name
+                        shutil.copy2(final, previous)
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
@@ -174,9 +177,6 @@ def atomic_output(
             # unindexed but never an index beside data it does not describe.
             if before_replace is not None:
                 before_replace()
-            if rename_backup_primary:
-                backing_up_primary = True
-                os.replace(final, previous)
             publishing_primary = True
             os.replace(staged, final)
             replaced = True
@@ -191,11 +191,10 @@ def atomic_output(
             primary_moved = publishing_primary and (
                 replaced or not os.path.lexists(staged)
             )
-            primary_backed_up = backing_up_primary and os.path.lexists(previous)
             for staged_index, final_index in reversed(publishing_indexes):
                 if final_index in published or not os.path.lexists(staged_index):
                     final_index.unlink(missing_ok=True)
-            if (primary_moved or primary_backed_up) and os.path.lexists(previous):
+            if primary_moved and os.path.lexists(previous):
                 os.replace(previous, final)
             elif primary_moved:
                 # The old data is gone, so its indexes would describe the new.

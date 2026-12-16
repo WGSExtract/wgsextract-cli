@@ -18,18 +18,44 @@ func (s *Server) isRemoteAccessSuppressed() bool {
 	return s.sessions.IsSuppressed()
 }
 
+func (s *Server) useInMemoryRemote() bool {
+	return s.cfg.ConfigFilePath == "" && (s.cfg.RemotePasswordHash != "" || s.cfg.RemotePort != 0)
+}
+
 func (s *Server) loadRemoteAccessState() (auth.RemoteAccessConfig, error) {
-	if s.cfg.ConfigFilePath != "" {
-		return auth.ReadRemoteAccessConfig(s.cfg.ConfigFilePath)
+	if s.useInMemoryRemote() {
+		s.inMemoryRemoteMu.RLock()
+		defer s.inMemoryRemoteMu.RUnlock()
+		return s.inMemoryRemote, nil
 	}
-	s.inMemoryRemoteMu.RLock()
-	defer s.inMemoryRemoteMu.RUnlock()
-	return s.inMemoryRemote, nil
+	target := s.activeConfigFilePath()
+	if target == "" {
+		s.inMemoryRemoteMu.RLock()
+		defer s.inMemoryRemoteMu.RUnlock()
+		return s.inMemoryRemote, nil
+	}
+	doc, err := s.readEffectiveConfigTOMLDoc(target)
+	if err != nil {
+		return auth.RemoteAccessConfig{}, err
+	}
+	return auth.RemoteAccessConfigFromDoc(doc), nil
 }
 
 func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error {
-	if s.cfg.ConfigFilePath != "" {
-		return auth.WriteRemoteAccessConfig(s.cfg.ConfigFilePath, enabled, passwordHash)
+	if s.useInMemoryRemote() {
+		s.inMemoryRemoteMu.Lock()
+		s.inMemoryRemote.Enabled = enabled
+		if enabled {
+			s.inMemoryRemote.PasswordHash = passwordHash
+		} else {
+			s.inMemoryRemote.PasswordHash = ""
+		}
+		s.inMemoryRemoteMu.Unlock()
+		return nil
+	}
+	target := s.activeConfigFilePath()
+	if target != "" {
+		return auth.WriteRemoteAccessConfig(target, enabled, passwordHash)
 	}
 	s.inMemoryRemoteMu.Lock()
 	s.inMemoryRemote.Enabled = enabled

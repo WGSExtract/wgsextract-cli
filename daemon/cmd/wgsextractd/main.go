@@ -346,6 +346,7 @@ func runServe(args []string) error {
 
 	explicitCfgPath := strings.TrimSpace(*configFile)
 	explicitConfig := explicitCfgPath != ""
+	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
 	var resolvedPyExec string
 	if *pythonBin != "" {
 		pyExec := *pythonBin
@@ -360,7 +361,7 @@ func runServe(args []string) error {
 	}
 	effectiveDoc, effectiveCfgPath, cfgErr := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
 		ExplicitConfigFile: explicitCfgPath,
-		WorkspaceDir:       *workspaceDir,
+		WorkspaceDir:       startupWorkspaceDir,
 		PythonExecutable:   resolvedPyExec,
 		AppSupportDir:      *appSupportDir,
 		RepoResourcesDir:   *resourcesDir,
@@ -455,7 +456,7 @@ func runServe(args []string) error {
 		if effectiveCfgPath != "" {
 			cfgDir = filepath.Dir(effectiveCfgPath)
 		}
-		jobAllowed = server.MergeAllowedRoots(nativeAllowed, server.ConfiguredDataRootsFromDoc(effectiveDoc, cfgDir, *workspaceDir))
+		jobAllowed = server.MergeAllowedRoots(nativeAllowed, server.ConfiguredDataRootsFromDoc(effectiveDoc, cfgDir, startupWorkspaceDir))
 	}
 
 	if *nativeJobs || *mcpEnabled {
@@ -506,7 +507,7 @@ func runServe(args []string) error {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              resolvedJobsDir,
 				ConfigPath:           explicitCfgPath,
-				WorkspaceDir:         *workspaceDir,
+				WorkspaceDir:         startupWorkspaceDir,
 				DefaultOutdir:        defaultOutdir,
 				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
@@ -548,7 +549,7 @@ func runServe(args []string) error {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              mcpTempDir,
 				ConfigPath:           explicitCfgPath,
-				WorkspaceDir:         *workspaceDir,
+				WorkspaceDir:         startupWorkspaceDir,
 				DefaultOutdir:        defaultOutdir,
 				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
@@ -695,6 +696,14 @@ func runServe(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return httpSrv.Shutdown(ctx)
+}
+
+func resolveStartupWorkspaceDir(explicitConfig bool, workspaceFlag, appSupportDir string) string {
+	wsDir := strings.TrimSpace(workspaceFlag)
+	if !explicitConfig && wsDir == "" {
+		wsDir = server.DefaultUsersWorkspaceDir(appSupportDir)
+	}
+	return wsDir
 }
 
 func stringFromConfigDoc(doc map[string]any, key string) string {

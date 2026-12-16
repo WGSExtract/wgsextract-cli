@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -1235,3 +1236,65 @@ def test_cram_header_budget_cap_and_eof_distinction(tmp_path: Path) -> None:
         assert any(len(c.landmarks) == 24 for c in many_containers.values())
     finally:
         os.close(mfd)
+
+
+def _bgzf_block(payload: bytes) -> bytes:
+    comp = zlib.compressobj(level=1, method=zlib.DEFLATED, wbits=-15)
+    body = comp.compress(payload) + comp.flush()
+    bsize = 18 + len(body) + 8 - 1
+    header = struct.pack(
+        "<4sIBBHBBHH",
+        b"\x1f\x8b\x08\x04",
+        0,
+        0,
+        255,
+        6,
+        66,
+        67,
+        2,
+        bsize,
+    )
+    trailer = struct.pack("<II", zlib.crc32(payload) & 0xFFFFFFFF, len(payload))
+    return header + body + trailer
+
+
+def test_2764_multi_thousand_bgzf_offsets_validate_under_default_budget(
+    tmp_path: Path,
+) -> None:
+    """Indexes with > 4,096 distinct BGZF offsets validate under the default budget,
+    while an explicit low max_bgzf_offsets still returns inconclusive=True."""
+    block_count = 5_000
+    vcfgz = tmp_path / "many_blocks.vcf.gz"
+    header = (
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={(block_count + 2) * 16384}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    ).encode("ascii")
+    chunks = [_bgzf_block(header)]
+    for i in range(block_count):
+        pos = i * 16384 + 1
+        chunks.append(
+            _bgzf_block(f"chr1\t{pos}\t.\tA\tG\t50\tPASS\t.\n".encode("ascii"))
+        )
+    chunks.append(_bgzf_block(b""))  # BGZF EOF marker
+    vcfgz.write_bytes(b"".join(chunks))
+
+    subprocess.run(["bcftools", "index", "-t", str(vcfgz)], check=True)
+    tbi = Path(f"{vcfgz}.tbi")
+    stale_ns = _make_stale(vcfgz, tbi)
+
+    # Explicit low budget still triggers inconclusive=True without touching mtime.
+    capped = verify_variant_index(
+        vcfgz, compression="bgzf", touch=True, max_bgzf_offsets=4096
+    )
+    assert capped.inconclusive is True
+    assert capped.valid is None
+    assert capped.timestamp_refreshed is False
+    assert tbi.stat().st_mtime_ns == stale_ns
+
+    # Default budget (500,000) validates all 5,000+ distinct BGZF offsets cleanly.
+    outcome = verify_variant_index(vcfgz, compression="bgzf", touch=True)
+    assert outcome.valid is True
+    assert outcome.inconclusive is False
+    assert outcome.timestamp_refreshed is True
+    assert tbi.stat().st_mtime_ns >= vcfgz.stat().st_mtime_ns

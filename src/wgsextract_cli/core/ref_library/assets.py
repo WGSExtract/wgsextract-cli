@@ -826,11 +826,47 @@ def input_stem(path: PathInput) -> str:
     return Path(name).stem
 
 
+def _parse_positive_int(token: str) -> int | None:
+    if not token.isascii() or not token.isdigit():
+        return None
+    value = int(token)
+    return value if value >= 1 else None
+
+
+def _is_valid_ploidy_row(line: str) -> bool:
+    fields = line.split()
+    if len(fields) != 5:
+        return False
+    _chrom, start, end, _sex, ploidy = fields
+    if start == "*":
+        start_pos: int | None = None
+    else:
+        start_pos = _parse_positive_int(start)
+        if start_pos is None:
+            return False
+    if end == "*":
+        end_pos: int | None = None
+    else:
+        end_pos = _parse_positive_int(end)
+        if end_pos is None:
+            return False
+    if start_pos is not None and end_pos is not None and start_pos > end_pos:
+        return False
+    return ploidy.isascii() and ploidy.isdigit()
+
+
 def has_ploidy_content(text: str) -> bool:
-    """Whether ``text`` holds at least one non-comment ploidy line."""
-    return any(
-        line.strip() and not line.lstrip().startswith("#") for line in text.splitlines()
-    )
+    """Whether ``text`` holds at least one valid bcftools 5-field ploidy row
+    and no malformed data rows."""
+    has_rows = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not _is_valid_ploidy_row(line):
+            return False
+        has_rows = True
+    return has_rows
 
 
 def _ploidy_file_state(path: PathInput) -> Literal["local", "placeholder", "missing"]:

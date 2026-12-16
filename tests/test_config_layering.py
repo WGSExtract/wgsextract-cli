@@ -456,3 +456,49 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
     )
     empty_finish = next(ev for ev in empty_events if ev.get("event") == "result")
     assert str(legacy_ref) not in json.dumps(empty_finish["result"])
+
+
+def test_2764_dev_only_workspace_location_discovered_without_explicit_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Go and Python must agree on a dev-only WGSExtract-gui-dev workspace record."""
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    monkeypatch.delenv("WGSEXTRACT_GUI_APP_DATA", raising=False)
+    monkeypatch.delenv("WGSEXTRACT_GUI_APP_DATA_NAME", raising=False)
+    if sys.platform == "win32":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(
+        "platformdirs.user_data_dir", lambda app, **kwargs: str(tmp_path / app)
+    )
+
+    std_app = tmp_path / "WGSExtract-gui"
+    dev_app = tmp_path / "WGSExtract-gui-dev"
+    legacy_app = tmp_path / "dev.guiforcli.web.embed.wgsextract"
+    std_ws = tmp_path / "std-workspace"
+    dev_ws = tmp_path / "dev-workspace"
+    legacy_ws = tmp_path / "legacy-app-workspace"
+    for directory in (std_app, dev_app, legacy_app, std_ws, dev_ws, legacy_ws):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    (legacy_app / "settings.json").write_text(
+        json.dumps({"usersWorkspaces": {"wgs-extract": str(legacy_ws)}}),
+        encoding="utf-8",
+    )
+    (dev_app / "settings.json").write_text(
+        json.dumps({"usersWorkspaces": {"wgs-extract": str(dev_ws)}}),
+        encoding="utf-8",
+    )
+
+    # Dev-only record (no WGSExtract-gui/settings.json) wins over legacy app dir.
+    assert users_workspace() == dev_ws
+    config.set_config_path(None)
+    assert config.get_config_path() == dev_ws / "config.toml"
+
+    # Standard WGSExtract-gui record still takes precedence over WGSExtract-gui-dev.
+    (std_app / "settings.json").write_text(
+        json.dumps({"usersWorkspaces": {"wgs-extract": str(std_ws)}}),
+        encoding="utf-8",
+    )
+    assert users_workspace() == std_ws
+    assert config.get_config_path() == std_ws / "config.toml"

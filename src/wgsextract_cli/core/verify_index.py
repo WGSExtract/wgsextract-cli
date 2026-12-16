@@ -55,7 +55,10 @@ _MAX_CRAI_ROWS = 2_000_000
 _MAX_CRAM_CONTAINERS = 50_000
 _MAX_CRAM_HEADER_BYTES = 256 << 10
 _MAX_CRAM_LANDMARKS = 65_536
-_MAX_BGZF_OFFSET_CHECKS = 4096
+_MAX_BGZF_OFFSET_CHECKS = 500_000
+_OS_PREAD = getattr(os, "pread", None)
+_UNPACK_U16 = struct.Struct("<H").unpack_from
+_UNPACK_U32 = struct.Struct("<I").unpack_from
 _PROBE_RECORD_LIMIT = 10
 _INDEPENDENT_SAMPLE_LIMIT = 10
 _NEAR_END_WINDOW = 5_000_000
@@ -290,9 +293,8 @@ def _identities_unchanged(
 
 def _pread_all(fd: int, offset: int, size: int) -> bytes:
     """Read up to ``size`` bytes at ``offset`` from ``fd`` without mutating seek."""
-    pread = getattr(os, "pread", None)
-    if callable(pread):
-        return bytes(pread(fd, size, offset))
+    if _OS_PREAD is not None:
+        return bytes(_OS_PREAD(fd, size, offset))
     os.lseek(fd, offset, os.SEEK_SET)
     return os.read(fd, size)
 
@@ -302,48 +304,68 @@ def _read_bgzf_isize(main_fd: int, offset: int, main_size: int) -> int | None:
     if offset < 0 or offset + 28 > main_size:
         return None
     try:
-        hdr = _pread_all(main_fd, offset, min(64, main_size - offset))
+        hdr = _pread_all(main_fd, offset, 28)
     except OSError:
         return None
-    if len(hdr) < 18 or hdr[:4] != b"\x1f\x8b\x08\x04":
+    if len(hdr) < 28 or hdr[:4] != b"\x1f\x8b\x08\x04":
         return None
-    xlen = struct.unpack_from("<H", hdr, 10)[0]
+    xlen = _UNPACK_U16(hdr, 10)[0]
     if 12 + xlen + 8 > main_size - offset:
         return None
-    if 12 + xlen > len(hdr):
-        try:
-            hdr = _pread_all(main_fd, offset, 12 + xlen)
-        except OSError:
-            return None
-        if len(hdr) < 12 + xlen:
-            return None
-    pos = 12
-    bsize: int | None = None
-    while pos + 4 <= 12 + xlen:
-        si1 = hdr[pos]
-        si2 = hdr[pos + 1]
-        slen = struct.unpack_from("<H", hdr, pos + 2)[0]
-        if pos + 4 + slen > 12 + xlen:
-            return None
-        if si1 == 66 and si2 == 67 and slen == 2:  # 'B', 'C'
-            bsize = struct.unpack_from("<H", hdr, pos + 4)[0]
-            break
-        pos += 4 + slen
+    if xlen == 6 and hdr[12] == 66 and hdr[13] == 67 and hdr[14] == 2 and hdr[15] == 0:
+        bsize: int | None = _UNPACK_U16(hdr, 16)[0]
+    else:
+        if 12 + xlen > len(hdr):
+            try:
+                hdr = _pread_all(main_fd, offset, 12 + xlen)
+            except OSError:
+                return None
+            if len(hdr) < 12 + xlen:
+                return None
+        pos = 12
+        bsize = None
+        while pos + 4 <= 12 + xlen:
+            si1 = hdr[pos]
+            si2 = hdr[pos + 1]
+            slen = _UNPACK_U16(hdr, pos + 2)[0]
+            if pos + 4 + slen > 12 + xlen:
+                return None
+            if si1 == 66 and si2 == 67 and slen == 2:  # 'B', 'C'
+                bsize = _UNPACK_U16(hdr, pos + 4)[0]
+                break
+            pos += 4 + slen
     if bsize is None:
         return None
     block_len = bsize + 1
     if block_len < 12 + xlen + 8 or offset + block_len > main_size:
         return None
-    try:
-        tail = _pread_all(main_fd, offset + block_len - 4, 4)
-    except OSError:
-        return None
-    if len(tail) != 4:
-        return None
-    isize = struct.unpack("<I", tail)[0]
+    if block_len <= len(hdr):
+        isize = _UNPACK_U32(hdr, block_len - 4)[0]
+    else:
+        try:
+            tail = _pread_all(main_fd, offset + block_len - 4, 4)
+        except OSError:
+            return None
+        if len(tail) != 4:
+            return None
+        isize = _UNPACK_U32(tail, 0)[0]
     if isize > 65536:
         return None
     return int(isize)
+
+
+def _validate_bgzf_offsets(
+    main_fd: int, main_size: int, offsets: set[int]
+) -> dict[int, int] | None:
+    """Validate every distinct BGZF block offset in ascending file order and
+    return ``{offset: isize}``, or ``None`` if any block header is invalid."""
+    isize_by_offset: dict[int, int] = {}
+    for offset in sorted(offsets):
+        isize = _read_bgzf_isize(main_fd, offset, main_size)
+        if isize is None:
+            return None
+        isize_by_offset[offset] = isize
+    return isize_by_offset
 
 
 def _read_bounded_fd(
@@ -648,16 +670,13 @@ def _inspect_binary_index(
         )
 
     # Validate EVERY referenced BGZF block header and cache its uncompressed ISIZE.
-    isize_by_offset: dict[int, int] = {}
-    for offset in sorted(all_bgzf_offsets):
-        isize = _read_bgzf_isize(main_fd, offset, main_size)
-        if isize is None:
-            return (
-                "invalid",
-                None,
-                "Index offset does not point to a valid BGZF block in the file.",
-            )
-        isize_by_offset[offset] = isize
+    isize_by_offset = _validate_bgzf_offsets(main_fd, main_size, all_bgzf_offsets)
+    if isize_by_offset is None:
+        return (
+            "invalid",
+            None,
+            "Index offset does not point to a valid BGZF block in the file.",
+        )
 
     # Validate low 16-bit uncompressed offsets against each BGZF block's actual ISIZE.
     for voff in start_voffs:

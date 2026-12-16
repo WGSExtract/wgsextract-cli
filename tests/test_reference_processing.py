@@ -668,9 +668,10 @@ def _ploidy_rules(path: Path) -> list[list[str]]:
 
 @needs_tools("bcftools")
 def test_ploidy_files_make_male_x_haploid_and_keep_existing(tmp_path):
-    (tmp_path / "ploidy_hg19.txt").write_text("custom\n", encoding="utf-8")
+    custom_rules = "chrX 10001 2781479 M 2\n* * * M 2\n"
+    (tmp_path / "ploidy_hg19.txt").write_text(custom_rules, encoding="utf-8")
     assert rp.install_ploidy_files(str(tmp_path))
-    assert (tmp_path / "ploidy_hg19.txt").read_text(encoding="utf-8") == "custom\n"
+    assert (tmp_path / "ploidy_hg19.txt").read_text(encoding="utf-8") == custom_rules
     rules = _ploidy_rules(tmp_path / "ploidy_hg38.txt")
     assert ["X", "2781480"] == rules[1][:2] and rules[1][3:] == ["M", "1"]
     assert ["*", "*", "*", "M", "2"] in rules
@@ -761,7 +762,7 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
     monkeypatch.setattr(rp, "run_command", no_bcftools)
 
     hg19 = tmp_path / "ploidy_hg19.txt"
-    hg19.write_text("custom ploidy\n", encoding="utf-8")
+    hg19.write_text("* * * M 2\n", encoding="utf-8")
     original_inode = hg19.stat().st_ino
     use_chmod = os.name == "posix" and os.geteuid() != 0
     if use_chmod:
@@ -782,7 +783,7 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
             scoped.setattr(Path, "read_text", denied_read_text)
             assert not rp.install_ploidy_files(str(tmp_path))
 
-    assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
+    assert hg19.read_text(encoding="utf-8") == "* * * M 2\n"
     assert hg19.stat().st_ino == original_inode
     assert (tmp_path / "ploidy_hg38.txt").read_text(
         encoding="utf-8"
@@ -799,7 +800,7 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
         finally:
             if use_chmod:
                 hg19.chmod(0o644)
-        assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
+        assert hg19.read_text(encoding="utf-8") == "* * * M 2\n"
         assert hg19.stat().st_ino == original_inode
 
         hg19.write_bytes(b"")
@@ -866,6 +867,49 @@ def test_ploidy_files_cover_chr_named_references(tmp_path):
     for build in ("hg19", "hg38"):
         chroms = {r[0] for r in _ploidy_rules(tmp_path / f"ploidy_{build}.txt")}
         assert {"chrX", "chrY", "chrM"} <= chroms
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("* * * M 2\n", True),
+        ("chrX 10001 2781479 M 2\n", True),
+        ("# comment\nY 1 57227415 F 0\n* * * * 2\n", True),
+        ("X 1 60000 M\n", False),  # truncated 4-field row
+        ("X 1 60000 M 1\nX 2699521 154931043 M\n", False),  # valid row + truncated row
+        ("X 1 60000 M two\n", False),  # non-integer ploidy
+        ("X 1 60000 M -1\n", False),  # negative ploidy
+        ("chrX 2781479 10001 M 2\n", False),  # inverted coordinates
+        ("chrX 0 2781479 M 2\n", False),  # zero FROM coordinate
+        ("chrX 1 100 M 2 extra\n", False),  # too many fields
+        ("# only comments\n\n", False),
+    ],
+)
+def test_2764_has_ploidy_content_validates_bcftools_five_field_rows(
+    content: str, expected: bool
+) -> None:
+    from wgsextract_cli.core.ref_library.assets import has_ploidy_content
+
+    assert has_ploidy_content(content) is expected
+
+
+def test_2764_install_ploidy_files_regenerates_truncated_ploidy_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg38 = tmp_path / "ploidy_hg38.txt"
+    hg19.write_text("X 1 60000 M\n", encoding="utf-8")
+    custom_hg38 = "chrX 10001 2781479 M 2\n* * * M 2\n"
+    hg38.write_text(custom_hg38, encoding="utf-8")
+
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
+    assert hg38.read_text(encoding="utf-8") == custom_hg38
 
 
 # --- gnomAD -------------------------------------------------------------------

@@ -700,6 +700,9 @@ func New(cfg Config) (*Server, error) {
 					mcpConfigPath = cfg.ConfigFilePath
 				} else {
 					mcpWorkspaceDir = cfg.WorkspaceDir
+					if mcpWorkspaceDir == "" {
+						mcpWorkspaceDir = s.activeWorkspaceDir()
+					}
 				}
 				mcpOpts = jobs.ManagerOptions{
 					JobsDir:      tmpDir,
