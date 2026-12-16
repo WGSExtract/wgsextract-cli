@@ -75,9 +75,7 @@ _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
 # from its header or name.
 _BASE_ARGS_OPERATIONS = frozenset(
     {
-        "bam/to-bam",
-        "bam/to-cram",
-        "bam/unalign",
+        "reads/convert",
         "reads/sort",
         "reads/subset",
         "reads/extract",

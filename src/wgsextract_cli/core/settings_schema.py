@@ -434,7 +434,7 @@ class Settings:
     mimalloc: str | None = setting(
         None,
         "Apple Silicon: `call small`/`call small --variants indel` run bcftools with WGS Extract's "
-        "wgse-mimalloc allocator. Native Windows: `bam to-cram --cram-version 3.1` "
+        "wgse-mimalloc allocator. Native Windows: `reads convert --to cram --cram-version 3.1` "
         "with a local reference uses the matching samtools-mimalloc encoder. "
         "Only validated installed variants run (auto, default), or never (off)",
         choices=AUTO_OFF,

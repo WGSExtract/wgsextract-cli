@@ -30,7 +30,6 @@ GENOME_COMMANDS = frozenset(
     {
         "analyze comprehensive",
         "ancestry admixture",
-        "bam to-cram",
         "consensus mt",
         "call mt",
         "call y",
@@ -221,6 +220,8 @@ def _given_path(args: argparse.Namespace, dest: str) -> str | None:
 
 def _needs_genome(command: str, args: argparse.Namespace, input_path: str) -> str:
     """Why ``command`` needs the input's reference genome, or ''."""
+    if command == "reads convert" and getattr(args, "to", None) == "cram":
+        return command
     if command == "extract region":
         formats = str(getattr(args, "formats", "") or "").lower()
         if getattr(args, "ybrowse", False) or "fasta" in formats or "vcf" in formats:

@@ -63,6 +63,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   CRAM: "next.data.recipe.cram",
   fasta: "next.data.recipe.fasta",
   fastq: "next.data.recipe.fastq",
+  ubam: "next.data.convert.unaligned-bam",
   vcf: "next.data.recipe.vcf",
   gvcf: "next.data.choice.gvcf",
   tsv: "next.data.recipe.tsv",

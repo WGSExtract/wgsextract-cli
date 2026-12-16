@@ -296,6 +296,8 @@ def _run_command(
 
     command = str(getattr(args, "_command", None) or result.command or "")
     cls = command_params(command)
+    if cls is not None:
+        cls.prepare_cli_args(args, explicit_dests)
     # --genome fills in the input; preflight failures keep the snapshot.
     if (
         hasattr(args, "outdir")
@@ -326,6 +328,12 @@ def _run_command(
     if not private:
         result.provenance.params = params_from_args(args)
     for dest in () if private else INPUT_ARGS:
+        if (
+            result.command == "reads convert"
+            and getattr(args, "to", None) == "fastq"
+            and dest in {"r1", "r2"}
+        ):
+            continue
         role = input_role(result.command, dest)
         value = getattr(args, dest, None)
         if isinstance(value, str) and value and Path(value).expanduser().exists():

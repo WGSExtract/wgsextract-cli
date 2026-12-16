@@ -1489,7 +1489,6 @@
 "next.data.file-catalog.reference-n-counts" = "Referenz N Zähler"  # i18n-source-hash:7d972407
 "next.data.file-catalog.remove-variant-index" = "Variantenindex entfernen"  # i18n-source-hash:dd27a426
 "next.data.file-catalog.split-fastq-file" = "Split FASTQ Datei"  # i18n-source-hash:aebf1c1d
-"next.data.recipe.a-bare-name-goes-in-the" = "Ein nackter Name geht in den Ausgabeordner."  # i18n-source-hash:832c5dfb
 "next.data.recipe.a-fastq-from-the-sample" = "A FASTQ aus der Probe"  # i18n-source-hash:2831604d
 "next.data.recipe.a-gvcf-adds-reference-evidence-and" = "Ein gVCF fügt Referenznachweise hinzu und ersetzt die separaten SNP und Indel VCFs."  # i18n-source-hash:7a6885a0
 "next.data.recipe.a-model-of-how-missense-changes" = "Ein Modell, wie Missense-Veränderungen Proteine beeinflussen können."  # i18n-source-hash:17c20bec
@@ -1607,7 +1606,6 @@
 "next.data.recipe.choose-a-tsv-path-to-override" = "Wählen Sie eine TSV-Datei, um das integrierte Exon-Modell zu überschreiben. Lassen Sie das Feld leer, um den Standard für diesen Build zu verwenden."  # i18n-source-hash:03630c36
 "next.data.recipe.choose-a-vcf-or-gvcf-if" = "Wählen Sie ein VCF oder gVCF. Wenn es mehr als ein Sample enthält, geben Sie unten den genauen Sample-Namen ein."  # i18n-source-hash:3088b87d
 "next.data.recipe.choose-a-wgs-extract-panel-file" = "Wählen Sie eine WGS Extract-Paneldatei, die die zu verwendenden Gene enthält."  # i18n-source-hash:4597adbf
-"next.data.recipe.choose-an-aligned-bam-or-cram" = "Wählen Sie ein ausgerichtetes BAM oder CRAM, anstatt FASTQ Reads auszuwählen."  # i18n-source-hash:3c326c3d
 "next.data.recipe.choose-an-alphamissense-vcf-for-this" = "Wählen Sie ein AlphaMissense VCF für diesen Referenz-Build."  # i18n-source-hash:bd93592b
 "next.data.recipe.choose-an-indexed-vcf-or-a" = "Wählen Sie eine indizierte VCF oder eine tabellarische Annotationsdatei auf der gleichen Referenz."  # i18n-source-hash:9648f8d5
 "next.data.recipe.choose-an-installed-fasta-or-browse" = "Wählen Sie ein installiertes FASTA oder durchsuchen Sie einen erlaubten Ordner."  # i18n-source-hash:4aeed310
@@ -1922,8 +1920,6 @@
 "next.data.recipe.raw-phase-unphased-n" = "Als N maskieren (ungelesen)"  # i18n-source-hash:5c6727cc
 "next.data.recipe.read" = "Lesen Sie 1"  # i18n-source-hash:70396473
 "next.data.recipe.read-2" = "Lesen Sie 2"  # i18n-source-hash:649b071a
-"next.data.recipe.read-fastq-filename" = "Lesen Sie 1 FASTQ Dateiname"  # i18n-source-hash:430d6d74
-"next.data.recipe.read-fastq-filename-2" = "Lesen Sie 2 FASTQ Dateiname"  # i18n-source-hash:d5d37a8c
 "next.data.recipe.read-group-library-name" = "Name der Lesegruppenbibliothek"  # i18n-source-hash:22fb96c2
 "next.data.recipe.realigned-bam-or-cram" = "Neu ausgerichtetes BAM oder CRAM"  # i18n-source-hash:fc85928c
 "next.data.recipe.realigning-once-to-the-build-your" = "Wenn Sie einmal auf den Build umstellen, den Ihre nachgelagerten Tools erwarten, können Sie die gleichen Koordinaten während einer Analyse verwenden."  # i18n-source-hash:3b98e695
@@ -2137,18 +2133,9 @@
 "next.data.run.bam-sort.action" = "Sortierung und Index"  # i18n-source-hash:2cafb60d
 "next.data.run.bam-sort.lesson" = "Ordnung und ein Index koordinieren lassen Tools einzelne Regionen effizient öffnen."  # i18n-source-hash:d908c195
 "next.data.run.bam-sort.output" = "Sortierte Ausrichtung und Index"  # i18n-source-hash:a9dd863e
-"next.data.run.bam-to-bam.action" = "Machen Sie BAM"  # i18n-source-hash:de67de40
-"next.data.run.bam-to-bam.lesson" = "Konvertieren, ohne den Genomaufbau zu verändern. Die Dekodierung von CRAM benötigt möglicherweise seine ursprüngliche Referenz."  # i18n-source-hash:5738e39b
-"next.data.run.bam-to-bam.output" = "BAM und Index"  # i18n-source-hash:6d541519
 "next.data.run.bam-to-cram.action" = "Machen Sie CRAM"  # i18n-source-hash:322e7d19
 "next.data.run.bam-to-cram.lesson" = "CRAM verwendet einen Verweis auf komprimierte ausgerichtete Lesewerte."  # i18n-source-hash:f5196677
 "next.data.run.bam-to-cram.output" = "CRAM und Index"  # i18n-source-hash:61936e4e
-"next.data.run.bam-to-ubam.action" = "Unaligned BAM machen"  # i18n-source-hash:7577e187
-"next.data.run.bam-to-ubam.lesson" = "Ein nicht ausgerichtetes BAM speichert Lesewerte und Qualitäten ohne deren Abbildungskoordinaten."  # i18n-source-hash:df0ae7b5
-"next.data.run.bam-to-ubam.output" = "Nicht ausgerichtetes BAM"  # i18n-source-hash:ab636ed3
-"next.data.run.bam-unalign.action" = "Extrakt FASTQ"  # i18n-source-hash:a60a6a50
-"next.data.run.bam-unalign.lesson" = "FASTQ speichert Lesewerte und Qualitäten anstelle von Koordinaten. Wählen Sie eine Teilmenge nur, wenn Sie nicht alle Lesewerte benötigen."  # i18n-source-hash:60377c01
-"next.data.run.bam-unalign.output" = "FASTQ liest sich"  # i18n-source-hash:2948ecc4
 "next.data.run.bam-unindex.action" = "Entfernt den Ausrichtungsindex"  # i18n-source-hash:5b60f43b
 "next.data.run.bam-unindex.lesson" = "Das Entfernen eines Index ändert die gelesenen Datensätze nicht, aber viele Tools müssen den Index neu erstellen."  # i18n-source-hash:aa41c524
 "next.data.run.bam-unindex.output" = "Indexentfernung"  # i18n-source-hash:83250408

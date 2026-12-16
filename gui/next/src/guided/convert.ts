@@ -19,7 +19,9 @@ export function acceptsConversionSource(path: string) {
 
 export const conversions = [
   {
-    op: "bam/to-cram",
+    id: "cram",
+    op: "reads/convert",
+    to: "cram",
     get label() {
       return message("next.data.convert.cram");
     },
@@ -29,7 +31,9 @@ export const conversions = [
     for: "BAM",
   },
   {
-    op: "bam/to-bam",
+    id: "bam",
+    op: "reads/convert",
+    to: "bam",
     get label() {
       return message("next.data.convert.bam");
     },
@@ -39,7 +43,9 @@ export const conversions = [
     for: "CRAM",
   },
   {
+    id: "sort",
     op: "reads/sort",
+    to: undefined,
     get label() {
       return message("next.data.convert.sorted-bam");
     },
@@ -49,7 +55,9 @@ export const conversions = [
     for: "BAM",
   },
   {
-    op: "bam/unalign",
+    id: "fastq",
+    op: "reads/convert",
+    to: "fastq",
     get label() {
       return message("next.data.convert.fastq");
     },
@@ -59,7 +67,9 @@ export const conversions = [
     for: "both",
   },
   {
-    op: "bam/to-ubam",
+    id: "ubam",
+    op: "reads/convert",
+    to: "ubam",
     get label() {
       return message("next.data.convert.unaligned-bam");
     },
@@ -69,7 +79,9 @@ export const conversions = [
     for: "both",
   },
   {
+    id: "subset",
     op: "reads/subset",
+    to: undefined,
     get label() {
       return message("next.data.convert.subset-reads");
     },
@@ -80,11 +92,14 @@ export const conversions = [
   },
 ] as const;
 
-export type Conversion = (typeof conversions)[number]["op"];
+export type ConversionItem = (typeof conversions)[number];
+export type ConversionId = ConversionItem["id"];
+export type Conversion = ConversionItem["op"];
+export type ConvertFormat = NonNullable<ConversionItem["to"]>;
 export type ConversionParameters = Parameters & { input: string; outdir?: string };
 
 export function conversionChoices(input: string) {
-  if (acceptsFastq(input)) return conversions.filter(({ op }) => op === "bam/to-ubam");
+  if (acceptsFastq(input)) return conversions.filter(({ id }) => id === "ubam");
   const kind = alignmentKind(input);
   return kind ? conversions.filter((choice) => choice.for === "both" || choice.for === kind) : [];
 }
@@ -99,20 +114,23 @@ export function validPercent(percent?: number) {
 
 export function convertRequest(options: {
   input: string;
-  op?: Conversion;
+  choice?: ConversionItem | ConversionId;
   reference?: string;
   outdir?: string;
   version?: string;
   percent?: number;
   threads?: number;
 }): ConversionParameters | undefined {
-  const { input, op, reference, outdir, version, percent, threads } = options;
-  if (!op || !validPath(input) || !conversionChoices(input).some((choice) => choice.op === op)) return;
+  const { input, reference, outdir, version, percent, threads } = options;
+  const target =
+    typeof options.choice === "string" ? conversions.find((item) => item.id === options.choice) : options.choice;
+  if (!target || !validPath(input) || !conversionChoices(input).some((choice) => choice.id === target.id)) return;
   if ([reference, outdir].some((value) => value && !validPath(value))) return;
   const params: ConversionParameters = { input, network: "off" };
-  if (reference) params.ref = reference;
+  if (target.to) params.to = target.to;
+  if (reference && !(target.id === "ubam" && acceptsFastq(input))) params.ref = reference;
   if (outdir) params.outdir = outdir;
-  if (op === "bam/to-cram" && version) {
+  if (target.id === "cram" && version) {
     if (!["2.1", "3.0", "3.1"].includes(version)) return;
     params.cram_version = version;
   }
@@ -120,7 +138,7 @@ export function convertRequest(options: {
     if (!Number.isSafeInteger(threads) || threads < 1) return;
     params.threads = threads;
   }
-  if (op === "reads/subset") {
+  if (target.id === "subset") {
     if (percent === undefined || !validPercent(percent)) return;
     params.fraction = percent / 100;
   }

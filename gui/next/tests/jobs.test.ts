@@ -232,7 +232,7 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
 test("#2101: older retained job links are still available past the former 50-job cutoff", () => {
   const jobs: Job[] = Array.from({ length: 60 }, (_, index) => ({
     id: `job-${index}`,
-    op: "bam/to-cram",
+    op: "reads/convert",
     status: "succeeded",
     created: "2026-01-01",
     finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),

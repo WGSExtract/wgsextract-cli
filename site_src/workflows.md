@@ -247,7 +247,7 @@ Creates `.bai` or `.crai` random-access indexes. Keep indexes beside the primary
 ::: card
 ### Compress to CRAM
 ```
-wgsextract --input sample_sorted.bam --ref /refs/hs38.fa bam to-cram
+wgsextract --input sample_sorted.bam --ref /refs/hs38.fa reads convert --to cram
 ```
 Smaller storage if the reference is preserved. Record the reference path, build, and checksum when possible.
 :::

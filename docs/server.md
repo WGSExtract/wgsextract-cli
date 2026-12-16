@@ -1134,9 +1134,9 @@ The verification job reports `result.details.verification`:
 
 | Conversion | What the server verifies | Can remove source? |
 | --- | --- | --- |
-| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must byte-match a fresh sambamba or samtools rebuild and have no competing sidecar. | Yes, only if all checks pass. |
-| `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
-| `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
+| Whole BAM → CRAM or CRAM → BAM (`reads/convert` with `to="cram"` or `to="bam"`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must byte-match a fresh sambamba or samtools rebuild and have no competing sidecar. | Yes, only if all checks pass. |
+| `reads/convert` with `to="fastq"` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
+| `reads/convert` with `to="ubam"` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
 | `reads/subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
 
 An equivalent job reports `status: "equivalent"`, `removable: true`, the

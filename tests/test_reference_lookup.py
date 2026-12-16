@@ -199,7 +199,18 @@ def test_cli_cram_without_its_reference_fails_without_asking_a_server(
     monkeypatch.setenv("REF_PATH", _server_url(reference_server))
 
     with pytest.raises(SystemExit) as exit_:
-        main(["bam", "to-bam", "-i", str(orphan_cram), "-o", str(tmp_path / "out")])
+        main(
+            [
+                "reads",
+                "convert",
+                "--to",
+                "bam",
+                "-i",
+                str(orphan_cram),
+                "-o",
+                str(tmp_path / "out"),
+            ]
+        )
 
     assert exit_.value.code == 1
     assert "Unable to fetch reference" in capfd.readouterr().err
@@ -212,8 +223,9 @@ def test_api_cram_without_its_reference_fails_without_asking_a_server(
 ):
     monkeypatch.setenv("REF_PATH", _server_url(reference_server))
 
-    result = api.bam.to_bam(
-        api.BamToBamParams(input=orphan_cram, outdir=tmp_path / "out"), check=False
+    result = api.reads.convert(
+        api.ReadsConvertParams(to="bam", input=orphan_cram, outdir=tmp_path / "out"),
+        check=False,
     )
 
     assert result.exit_code == 1
@@ -308,7 +320,7 @@ def test_a_local_reference_cache_in_ref_path_still_decodes(
     monkeypatch.setenv("REF_PATH", f"{remote}{os.pathsep}{cache}/%s")
 
     out = tmp_path / "out"
-    main(["bam", "to-bam", "-i", str(orphan_cram), "-o", str(out)])
+    main(["reads", "convert", "--to", "bam", "-i", str(orphan_cram), "-o", str(out)])
 
     view = run_command(
         [get_tool_path("samtools"), "view", "-c", str(out / "reads.bam")],

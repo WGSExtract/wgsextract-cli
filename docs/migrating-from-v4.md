@@ -68,7 +68,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
 | Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
 | Header (view, save) | BAM / CRAM: Analyze & Report: Header | `bam identify --header` | Save the printed header from the CLI |
-| Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `bam to-cram`, `bam to-bam` | |
+| Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `reads convert --to cram`, `reads convert --to bam` | |
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `reads realign` | |
 | Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `reads subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
 | Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
@@ -80,7 +80,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y` | Yleaf 4.1.6-derived engine; trees selectable |
 | mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt` | Haplogrep 3, not 2.4.0 |
 | Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `reads extract --region unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
-| Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `bam unalign` | |
+| Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `reads convert --to fastq` | |
 | Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `reads align` | Also BWA-MEM2 and pbmm2; platform checks |
 | fastp; FastQC (+MultiQC) | FASTQ: Analyze & Report: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
 | Whole-genome SNP VCF | BAM / CRAM: Extract & Transform: BCFTools | `call small` | Sex-aware ploidy |

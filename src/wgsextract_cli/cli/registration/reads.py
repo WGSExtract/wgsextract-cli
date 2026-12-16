@@ -8,6 +8,7 @@ from wgsextract_cli.api._specs.reads import (
     ReadsAlignParams,
     ReadsArchiveParams,
     ReadsBasecallParams,
+    ReadsConvertParams,
     ReadsIndexParams,
     ReadsMergeParams,
     ReadsRealignParams,
@@ -36,6 +37,7 @@ cmd_realign = command_handler(
 cmd_basecall = command_handler(
     "wgsextract_cli.commands.basecall", "run_basecall", ReadsBasecallParams
 )
+cmd_convert = command_handler("wgsextract_cli.commands.bam", "cmd_convert")
 cmd_sort = command_handler("wgsextract_cli.commands.bam", "cmd_sort")
 cmd_unsort = command_handler("wgsextract_cli.commands.bam", "cmd_unsort")
 cmd_index = command_handler("wgsextract_cli.commands.bam", "cmd_index")
@@ -64,6 +66,13 @@ def register(
             cmd_basecall,
             READS_HELP["cmd_basecall"],
             READS_HELP["cmd_basecall"],
+        ),
+        (
+            "convert",
+            ReadsConvertParams,
+            cmd_convert,
+            READS_HELP["cmd_convert"],
+            None,
         ),
         ("sort", ReadsSortParams, cmd_sort, BAM_HELP["cmd_sort"], None),
         ("unsort", ReadsUnsortParams, cmd_unsort, BAM_HELP["cmd_unsort"], None),

@@ -42,10 +42,10 @@ func TestNeedsPreGeneratedJobIDForIsolatedOpsAndSurfaces(t *testing.T) {
 		}
 	}
 
-	if !jobs.NeedsPreGeneratedJobID("bam/to-cram", &jobs.JobOrigin{Surface: "person"}) {
+	if !jobs.NeedsPreGeneratedJobID("reads/convert", &jobs.JobOrigin{Surface: "person"}) {
 		t.Fatal("expected person surface to pre-generate job ID")
 	}
-	if !jobs.NeedsPreGeneratedJobID("bam/to-cram", &jobs.JobOrigin{Surface: "guided"}) {
+	if !jobs.NeedsPreGeneratedJobID("reads/convert", &jobs.JobOrigin{Surface: "guided"}) {
 		t.Fatal("expected guided surface to pre-generate job ID")
 	}
 	if jobs.NeedsPreGeneratedJobID("sign/create", &jobs.JobOrigin{Surface: "api"}) {

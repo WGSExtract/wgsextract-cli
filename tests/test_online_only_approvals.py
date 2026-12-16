@@ -568,8 +568,8 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     disclosed, selected = run_approved_job(
         tmp_path,
         monkeypatch,
-        "bam/to-cram",
-        {"input": str(bam), "outdir": str(tmp_path / "out")},
+        "reads/convert",
+        {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")},
         select,
     )
 
@@ -923,7 +923,7 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An online-only BAM's header can't be read at admission, so the FASTA
-    bam to-cram's worker selects for it is unknown: the 409 names every
+    reads convert --to cram's worker selects for it is unknown: the 409 names every
     online-only FASTA it may use, and an approval covers them."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -939,10 +939,10 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, bam, fasta)
     attempts = _forbid_reads(monkeypatch, {bam, fasta})
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     submission = manager.prepare_submission(
-        find("bam/to-cram"), params, PathGuard([tmp_path])
+        find("reads/convert"), params, PathGuard([tmp_path])
     )
 
     assert submission.online_only == (bam, fasta)
@@ -1999,9 +1999,9 @@ def test_2629_gene_operations_disclose_and_guard_online_only_gene_map(
     cases: tuple[tuple[str, dict[str, Any]], ...] = (
         ("reads/subset", {"input": str(bam), "outdir": str(outdir), "fraction": 1.0, "gene": "BRCA1"}),
         ("reads/extract", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/to-cram", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/to-bam", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/unalign", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "cram", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "bam", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "fastq", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
         ("reads/sort", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
     )  # fmt: skip
 

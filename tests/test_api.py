@@ -1053,15 +1053,17 @@ def test_bam_sort_region_and_to_ubam(fake_data, tmp_path):
     contigs = {line.split("\t")[2] for line in _samtools_view(str(sorted_bam))}
     assert contigs == {"chrM"}
 
-    ubam = api.bam.to_ubam(
-        api.BamToUbamParams(input=sorted_bam, outdir=tmp_path / "u", sample="S1")
+    ubam = api.reads.convert(
+        api.ReadsConvertParams(
+            to="ubam", input=sorted_bam, outdir=tmp_path / "u", sample="S1"
+        )
     )
     assert_valid(ubam)
     out = Path(next(o.path for o in ubam.outputs if o.role == "unaligned_bam"))
     records = _samtools_view(str(out))
     assert records and all(line.split("\t")[2] == "*" for line in records)
     with pytest.raises(api.UsageError, match="--input .* or --r1"):
-        api.BamToUbamParams()
+        api.ReadsConvertParams(to="ubam")
 
 
 def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):

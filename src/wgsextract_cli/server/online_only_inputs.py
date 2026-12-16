@@ -412,7 +412,12 @@ def online_only_input_entries(
     )
     with scope:
         for field in fields:
-            if not field.spec.path or field.name in skipped:
+            ubam_fastq_input = (
+                op_name == "reads/convert"
+                and getattr(params, "to", None) == "ubam"
+                and field.name in {"r1", "r2"}
+            )
+            if (not field.spec.path and not ubam_fastq_input) or field.name in skipped:
                 continue
             value = getattr(params, field.name)
             paths = value if isinstance(value, tuple) else (value,)
@@ -615,7 +620,11 @@ def online_only_input_entries(
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
                     if (
-                        (kind == "bam" and op_name == "bam/to-bam")
+                        (
+                            kind == "bam"
+                            and op_name == "reads/convert"
+                            and getattr(params, "to", None) == "bam"
+                        )
                         or (
                             op_name in {"reads/realign", "sample/detect-sex"}
                             and kind != "cram"

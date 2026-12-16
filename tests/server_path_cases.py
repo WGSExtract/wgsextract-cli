@@ -27,7 +27,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
     # The library defaults to one outside the allowed folders.
     "example-genome/download": {"target_root": _DATA},
-    "bam/to-ubam": {"input": _FILE},
+    "reads/convert": {"to": "cram", "input": _FILE},
     # Each needs one thing to do.
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
     "reads/split": {"input": _FILE, "split_pairs": True},
@@ -77,8 +77,8 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
 _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("reads/basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
     ("reads/basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
-    ("bam/to-ubam", "r1"): {"input": None, "r1": _FILE},
-    ("bam/to-ubam", "r2"): {"input": None, "r1": _FILE},
+    ("reads/convert", "r1"): {"to": "ubam", "input": None, "r1": _FILE},
+    ("reads/convert", "r2"): {"to": "ubam", "input": None, "r1": _FILE},
     ("methylation/regions", "phase_blocks"): {
         "input": _DATA + r"\haplotagged.bam",
         "partition_hp": True,

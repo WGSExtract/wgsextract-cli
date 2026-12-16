@@ -54,7 +54,7 @@ wgsextract --input sample.bam --outdir out/sample reads sort
 wgsextract --input out/sample/sample_sorted.bam reads index
 
 # Convert BAM to CRAM for storage
-wgsextract --input sample.bam --ref /refs/hs38.fa bam to-cram
+wgsextract --input sample.bam --ref /refs/hs38.fa reads convert --to cram
 
 # Generate consumer microarray-style outputs
 wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2

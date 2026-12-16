@@ -3,21 +3,11 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
-from wgsextract_cli.api._specs.bam import (
-    BamIdentifyParams,
-    BamToBamParams,
-    BamToCramParams,
-    BamToUbamParams,
-    BamUnalignParams,
-)
+from wgsextract_cli.api._specs.bam import BamIdentifyParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.bam import CLI_HELP
 
 cmd_identify = command_handler("wgsextract_cli.commands.bam", "cmd_identify")
-cmd_to_ubam = command_handler("wgsextract_cli.commands._bam_ubam", "cmd_to_ubam")
-cmd_tobam = command_handler("wgsextract_cli.commands.bam", "cmd_tobam")
-cmd_tocram = command_handler("wgsextract_cli.commands.bam", "cmd_tocram")
-cmd_unalign = command_handler("wgsextract_cli.commands.bam", "cmd_unalign")
 
 
 def register(
@@ -26,13 +16,8 @@ def register(
 ) -> None:
     parser = subparsers.add_parser("bam", help=CLI_HELP["cmd_bam_mgmt"])
     bam_subs = parser.add_subparsers(dest="bam_cmd", required=True)
-    for name, cls, func, help_key in (
-        ("to-cram", BamToCramParams, cmd_tocram, "cmd_to-cram"),
-        ("to-bam", BamToBamParams, cmd_tobam, "cmd_to-bam"),
-        ("unalign", BamUnalignParams, cmd_unalign, "cmd_unalign"),
-        ("identify", BamIdentifyParams, cmd_identify, "cmd_bam-identify"),
-        ("to-ubam", BamToUbamParams, cmd_to_ubam, "cmd_bam-to-ubam"),
-    ):
-        sub = bam_subs.add_parser(name, parents=[base_parser], help=CLI_HELP[help_key])
-        add_arguments(sub, cls)
-        sub.set_defaults(func=func)
+    sub = bam_subs.add_parser(
+        "identify", parents=[base_parser], help=CLI_HELP["cmd_bam-identify"]
+    )
+    add_arguments(sub, BamIdentifyParams)
+    sub.set_defaults(func=cmd_identify)

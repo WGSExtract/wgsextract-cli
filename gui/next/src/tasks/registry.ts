@@ -370,7 +370,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "check",
       kinds: ["BAM", "FASTQ"],
       page: "tools",
-      parts: [{ tool: "convert-format", ops: ["bam/to-cram"] }, { tool: "fastq-archive" }],
+      parts: [{ tool: "convert-format", ops: ["reads/convert"] }, { tool: "fastq-archive" }],
       aliases: "compress cram archive smaller",
     },
     "next.tasks.saveSpace.name",

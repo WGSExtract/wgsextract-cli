@@ -97,11 +97,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "example-genome list": _n(INSTANT),
         "example-genome download": _n(DOWNLOAD),
         # bam
-        "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),
-        "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
-        "bam unalign": _n(HOURS, *_SAM, optional="bcftools"),
         "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
-        "bam to-ubam": _n(HOURS, *_SAM, optional="bcftools"),
         # fastq
         "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
         "fastq merge": _n(HOURS, "bgzip"),
@@ -331,6 +327,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
+        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),

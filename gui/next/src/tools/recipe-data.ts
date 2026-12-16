@@ -374,10 +374,21 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "next.data.recipe.the-smaller-panel-is-faster-but"
     )
   ),
-  "bam/to-cram": recipe(
+  "reads/convert": recipe(
     "next.data.run.bam-to-cram.action",
     "next.data.run.bam-to-cram.output",
     "next.data.run.bam-to-cram.lesson",
+    segments(
+      "to",
+      "next.ui.guided.convert.convert-to",
+      [
+        choice("cram", "next.data.convert.cram"),
+        choice("bam", "next.data.convert.bam"),
+        choice("fastq", "next.data.convert.fastq"),
+        choice("ubam", "next.data.convert.unaligned-bam"),
+      ],
+      "next.data.run.bam-to-cram.lesson"
+    ),
     segments(
       "cram_version",
       "next.data.recipe.cram-version",
@@ -385,32 +396,12 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "next.data.recipe.version-is-the-compatibility-default"
     ),
     ref,
-    region,
-    "gene"
-  ),
-  "bam/to-bam": recipe(
-    "next.data.run.bam-to-bam.action",
-    "next.data.run.bam-to-bam.output",
-    "next.data.run.bam-to-bam.lesson",
-    ref,
-    region,
-    "gene"
-  ),
-  "bam/to-ubam": recipe(
-    "next.data.run.bam-to-ubam.action",
-    "next.data.run.bam-to-ubam.output",
-    "next.data.run.bam-to-ubam.lesson",
     "r1",
     "r2",
+    "se",
     "sample",
     "library",
-    "platform"
-  ),
-  "bam/unalign": recipe(
-    "next.data.run.bam-unalign.action",
-    "next.data.run.bam-unalign.output",
-    "next.data.run.bam-unalign.lesson",
-    "se",
+    "platform",
     region,
     "gene"
   ),

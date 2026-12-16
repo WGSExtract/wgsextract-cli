@@ -356,8 +356,10 @@ class TestBamBasicsSmoke:
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
     def test_bam_to_cram(self):
         args = [
-            "bam",
-            "to-cram",
+            "reads",
+            "convert",
+            "--to",
+            "cram",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -382,8 +384,10 @@ class TestBamAdvancedSmoke:
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools missing")
     def test_bam_unalign(self):
         args = [
-            "bam",
-            "unalign",
+            "reads",
+            "convert",
+            "--to",
+            "fastq",
             "--input",
             self.fake_bam,
             "--outdir",

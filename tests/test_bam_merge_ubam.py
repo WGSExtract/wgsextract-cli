@@ -1,4 +1,4 @@
-"""reads merge and bam to-ubam on tiny synthetic BAMs."""
+"""reads merge and reads convert --to ubam on tiny synthetic BAMs."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
-from wgsextract_cli.commands.bam import cmd_merge
+from wgsextract_cli.commands._bam_ubam import read_group_from_name
+from wgsextract_cli.commands.bam import cmd_convert, cmd_merge
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -164,7 +164,7 @@ def _bam_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 _bam(cache_root / "b.bam", _pair("r2", "chr2", 100))
                 ubam_work = cache_root / "ubam_work"
                 ubam_work.mkdir(exist_ok=True)
-                cmd_to_ubam(_ubam_args(ubam_work, input=a_bam))
+                cmd_convert(_ubam_args(ubam_work, input=a_bam))
                 shutil.copy2(
                     ubam_work / "out" / "a_unaligned.bam",
                     cache_root / "s_unaligned.bam",
@@ -198,6 +198,7 @@ def test_read_group_from_name(qname, expected):
 
 def _ubam_args(tmp_path: Path, **kw) -> argparse.Namespace:
     args = argparse.Namespace(
+        to="ubam",
         input=None,
         r1=None,
         r2=None,
@@ -219,7 +220,7 @@ def test_to_ubam_strips_alignment_and_name_sorts(tmp_path):
     reads = _pair("r2", "chr1", 100) + _pair("r1", "chr2", 100)
     reads.insert(1, reads[0].replace("\t99\t", "\t2147\t"))  # supplementary
     bam = _bam(tmp_path / "s.bam", reads)
-    cmd_to_ubam(_ubam_args(tmp_path, input=bam))
+    cmd_convert(_ubam_args(tmp_path, input=bam))
 
     out = str(tmp_path / "out" / "s_unaligned.bam")
     header = _bam_header(out)
@@ -245,10 +246,10 @@ def test_to_ubam_adds_read_group_to_fastq(tmp_path):
     r2.write_text(f"@{name} 2:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n", encoding="utf-8")
     # --r1 overrides a configured default input (not given on the command line).
     configured = str(tmp_path / "configured.bam")
-    cmd_to_ubam(
+    cmd_convert(
         _ubam_args(
             tmp_path, r1=str(r1), r2=str(r2), sample="NA1", input=configured,
-            _explicit_dests={"r1", "r2", "sample"},
+            _explicit_dests={"to", "r1", "r2", "sample"},
         )
     )  # fmt: skip
 
@@ -264,16 +265,16 @@ def test_to_ubam_adds_read_group_to_fastq(tmp_path):
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("group", "command", "why"),
+    ("argv", "why"),
     [
-        ("reads", "sort", "no coordinates to sort by"),
-        ("reads", "index", "no coordinates to index"),
-        ("reads", "unsort", "read-name order already"),
-        ("bam", "to-ubam", "already"),
+        (("reads", "sort"), "no coordinates to sort by"),
+        (("reads", "index"), "no coordinates to index"),
+        (("reads", "unsort"), "read-name order already"),
+        (("reads", "convert", "--to", "ubam"), "already"),
     ],
 )
 def test_unaligned_bam_is_refused_where_only_an_aligned_one_makes_sense(
-    tmp_path, group, command, why, _bam_templates
+    tmp_path, argv, why, _bam_templates
 ):
     ubam_dir = tmp_path / "out"
     ubam_dir.mkdir()
@@ -281,7 +282,7 @@ def test_unaligned_bam_is_refused_where_only_an_aligned_one_makes_sense(
     shutil.copy2(_bam_templates / "s_unaligned.bam", ubam)
     out = tmp_path / "o"
     with pytest.raises(UsageError, match=rf"unaligned BAM \(uBAM\).*{why}"):
-        run_wgsextract(group, command, "--input", str(ubam), "--outdir", str(out))
+        run_wgsextract(*argv, "--input", str(ubam), "--outdir", str(out))
     assert not out.exists() or not any(out.iterdir())
     assert not Path(f"{ubam}.bai").exists()
 
@@ -423,15 +424,15 @@ def test_merge_1896_failed_publication_preserves_previous_generation(
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("group", "command", "alias"),
+    ("argv", "alias"),
     [
-        ("reads", "sort", "s_sorted.csi"),
-        ("bam", "to-ubam", "s_unaligned.bam"),
-        ("reads", "index", "s.bam.bai"),
+        (("reads", "sort"), "s_sorted.csi"),
+        (("reads", "convert", "--to", "ubam"), "s_unaligned.bam"),
+        (("reads", "index"), "s.bam.bai"),
     ],
 )
 def test_alignment_writers_1896_refuse_input_aliases(
-    tmp_path: Path, group: str, command: str, alias: str, _bam_templates: Path
+    tmp_path: Path, argv: tuple[str, ...], alias: str, _bam_templates: Path
 ) -> None:
     bam = tmp_path / "s.bam"
     shutil.copy2(_bam_templates / "a.bam", bam)
@@ -439,9 +440,9 @@ def test_alignment_writers_1896_refuse_input_aliases(
     out = tmp_path / alias
     out.hardlink_to(bam)
 
-    opts = ["--outdir", str(tmp_path)] if command != "index" else []
+    opts = ["--outdir", str(tmp_path)] if argv[1] != "index" else []
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
-        run_wgsextract(group, command, "--input", str(bam), *opts)
+        run_wgsextract(*argv, "--input", str(bam), *opts)
 
     assert out.samefile(bam)
     assert bam.read_bytes() == before

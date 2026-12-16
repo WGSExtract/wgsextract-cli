@@ -34,7 +34,7 @@ from .disk_volumes import (
 from .job_paths import output_folder
 from .path_guard import Operation, is_network_path
 
-_INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/compress"})
+_INLINE_OUTPUT = frozenset({"reads/index", "vcf/compress"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
 _ALIGNMENT_OPS = frozenset({"reads/align", "reads/realign"})
@@ -151,9 +151,9 @@ def _individual_plans(
         format_ = Path(paths[0]).suffix[1:].upper() if isinstance(paths[0], str) else ""
         if format_ not in {"BAM", "CRAM"}:
             return None
-    elif op.name == "bam/to-bam":
+    elif op.name == "reads/convert" and params.get("to") == "bam":
         name, format_, paths = "to-bam", "BAM", [params.get("input")]
-    elif op.name == "bam/to-cram":
+    elif op.name == "reads/convert" and params.get("to") == "cram":
         name, format_, paths = "to-cram", "CRAM", [params.get("input")]
     elif op.name in {"reads/align", "reads/realign"}:
         name = "align" if op.name == "reads/align" else "realign"
@@ -246,7 +246,10 @@ def estimate_job_disk(
 ) -> DiskPlan:
     if params.get("dry_run"):
         return DiskPlan({})
-    temp = None if op.name in _INLINE_OUTPUT else configured_temp_directory()
+    inline = op.name in _INLINE_OUTPUT or (
+        op.name == "reads/convert" and params.get("to") in {"bam", "cram"}
+    )
+    temp = None if inline else configured_temp_directory()
     if temp and is_network_path(temp):
         return DiskPlan({}, unknown_device=True)
     volumes = VolumeLookup()

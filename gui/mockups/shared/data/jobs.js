@@ -82,7 +82,7 @@
     },
     {
       id: "20261110-170211-0e44aa",
-      op: "bam/to-cram",
+      op: "reads/convert",
       title: "Convert to CRAM",
       icon: "convert",
       genome: "hg002",

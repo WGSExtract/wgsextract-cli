@@ -840,7 +840,7 @@ def test_cli_conflicting_align_options_exit_2(tmp_path, argv, _stub_inputs):
     [
         ["reads", "merge", "{bam}"],
         ["reads", "merge", "{bam}", "{bam}"],
-        ["bam", "to-ubam", "--r2", "{bam}"],
+        ["reads", "convert", "--to", "ubam", "--r2", "{bam}"],
         ["benchmark", "--coverage", "0"],
         ["qc", "fake-data", "--legacy-bam", "--full-size"],
     ],
@@ -942,7 +942,7 @@ def _record_count(path: str, ref: Path) -> int:
     "argv",
     [
         ["reads", "sort", "--input", "{a}"],
-        ["bam", "to-cram", "--input", "{a}"],
+        ["reads", "convert", "--to", "cram", "--input", "{a}"],
         ["reads", "unsort", "--input", "{a}"],
         ["reads", "merge", "{a}", "{b}", "--output", "merged.bam"],
     ],

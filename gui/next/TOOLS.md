@@ -62,7 +62,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-comprehensive.html`        | `analyze/comprehensive`                                                                                                                 | On server |
 | `tool-consensus.html`            | `consensus/apply`                                                                                                                       | On server |
 | `tool-contamination.html`        | `qc/contamination`                                                                                                                      | On server |
-| `tool-convert-format.html`       | `bam/to-cram`, `bam/to-bam`, `bam/to-ubam`, `bam/unalign`                                                                               | On server |
+| `tool-convert-format.html`       | `reads/convert`                                                                                                                         | On server |
 | `tool-coverage-sample.html`      | `info/coverage-sample`                                                                                                                  | On server |
 | `tool-coverage.html`             | `info/calculate-coverage`                                                                                                               | On server |
 | `tool-deepvariant.html`          | `call/small`                                                                                                                            | On server |

@@ -134,9 +134,7 @@ _INDEXED_ANNOTATION_COMMANDS = frozenset(cmd for cmd, _, _ in INDEXED_ANNOTATION
 
 _GENE_LOOKUP_COMMANDS = frozenset(
     {
-        "bam to-bam",
-        "bam to-cram",
-        "bam unalign",
+        "reads convert",
         "reads extract",
         "reads sort",
         "reads subset",

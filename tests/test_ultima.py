@@ -222,7 +222,16 @@ def test_to_ubam_keeps_flow_tags_in_read_orientation(tmp_path):
     from tests.cli_helpers import run_wgsextract
 
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:1000", _RG, _record(16)], tmp_path / "ug.bam")
-    run_wgsextract("bam", "to-ubam", "--input", bam, "--outdir", str(tmp_path / "o"))
+    run_wgsextract(
+        "reads",
+        "convert",
+        "--to",
+        "ubam",
+        "--input",
+        bam,
+        "--outdir",
+        str(tmp_path / "o"),
+    )
     (read,) = _samtools_reads(tmp_path / "o" / "ug_unaligned.bam")
     assert read.split("\t")[1] == "4"
     assert _tag(read, "tp") == "tp:B:c,2,1,0,0,0,0,0,-1,0,1"

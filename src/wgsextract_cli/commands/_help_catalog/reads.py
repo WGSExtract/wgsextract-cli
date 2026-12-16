@@ -25,6 +25,17 @@ ENTRIES: dict[str, CommandHelp] = {
         "--alignment sample_aligned.bam",
         "wgsextract reads basecall --input reads.pod5 --device cpu --model fast",
     ),
+    "reads convert": _h(
+        "With --to cram: <input stem>.cram (+ .crai); with --to bam: <input "
+        "stem>.bam (+ .bai); with --to fastq: <input stem>_R1.fastq.gz and "
+        "_R2.fastq.gz (or --r1/--r2 and --se); with --to ubam: <input "
+        "stem>_unaligned.bam.",
+        "wgsextract reads convert --to cram --input sample.bam --ref hs38.fa",
+        "wgsextract reads convert --to bam --input sample.cram",
+        "wgsextract reads convert --to fastq --input sample.cram",
+        "wgsextract reads convert --to ubam --r1 sample_R1.fastq.gz --r2 "
+        "sample_R2.fastq.gz --sample NA12878",
+    ),
     "reads sort": _h(
         "<input stem>_sorted.bam or .cram (+ index).",
         "wgsextract reads sort --input sample.bam",

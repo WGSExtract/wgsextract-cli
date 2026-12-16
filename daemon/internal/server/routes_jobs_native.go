@@ -686,11 +686,8 @@ var nativeGuidedOperations = map[string]struct{}{
 	"extract/hirisplex-s":     {},
 	"lineage/y":               {},
 	"lineage/mt":              {},
-	"bam/to-cram":             {},
-	"bam/to-bam":              {},
+	"reads/convert":           {},
 	"reads/sort":              {},
-	"bam/unalign":             {},
-	"bam/to-ubam":             {},
 	"reads/subset":            {},
 	"reads/extract":           {},
 	"consensus/dfasta":        {},
@@ -758,19 +755,34 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 	})
 
 	found := make([]map[string]any, 0)
-	seen := make(map[string]struct{}, len(nativeGuidedOperations))
+	seen := make(map[string]struct{}, len(nativeGuidedOperations)+3)
 	for _, summary := range candidates {
-		if _, dup := seen[summary.Op]; dup {
-			continue
+		if summary.Op != "reads/convert" {
+			if _, dup := seen[summary.Op]; dup {
+				continue
+			}
 		}
 		jobSnap, jerr := s.readJobSnapshotWithSnapshot(r.Context(), ws, summary.ID, true)
 		if jerr != nil || jobSnap == nil || jobSnap.Status != "succeeded" || jobSnap.Result == nil {
 			continue
 		}
+		dedupKey := summary.Op
+		if summary.Op == "reads/convert" {
+			to, _ := jobSnap.Params["to"].(string)
+			switch to {
+			case "cram", "bam", "fastq", "ubam":
+				dedupKey = summary.Op + ":" + to
+			default:
+				continue
+			}
+			if _, dup := seen[dedupKey]; dup {
+				continue
+			}
+		}
 		if !isGuidedSourceMatch(r.Context(), jobSnap, sourceCheck.resolved, roots, exactAllowed) {
 			continue
 		}
-		seen[summary.Op] = struct{}{}
+		seen[dedupKey] = struct{}{}
 		finished := jobSnap.Finished
 		if finished == "" {
 			finished = summary.Created
@@ -782,7 +794,7 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 			"created":  summary.Created,
 			"finished": finished,
 		})
-		if len(seen) == len(nativeGuidedOperations) {
+		if len(seen) == len(nativeGuidedOperations)+3 {
 			break
 		}
 	}
@@ -821,7 +833,7 @@ func guidedSelectsSample(job *jobSnapshot) bool {
 			return true
 		}
 	}
-	if isTruthyParam(job.Params["sample"]) && job.Op != "bam/to-ubam" {
+	if isTruthyParam(job.Params["sample"]) && !(job.Op == "reads/convert" && job.Params["to"] == "ubam") {
 		return true
 	}
 	return false
@@ -970,7 +982,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			}
 		}
 	}
-	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
+	if job.Op == "reads/convert" && (job.Params["to"] == "cram" || job.Params["to"] == "bam") {
 		if r, _ := job.Params["region"].(string); r != "" {
 			return false
 		}
@@ -1033,7 +1045,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			inputFields = []string{"vcf_input"}
 		}
 	}
-	if job.Op == "bam/to-ubam" {
+	if job.Op == "reads/convert" && job.Params["to"] == "ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
 			if r2, _ := job.Params["r2"].(string); r2 != "" {
 				inputFields = []string{"r1", "r2"}

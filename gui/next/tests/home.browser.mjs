@@ -3335,7 +3335,13 @@ test(
         ],
         jobs: [
           { id: "shared-export", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
-          { id: "shared-reads", op: "bam/unalign", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+          {
+            id: "shared-reads",
+            op: "reads/convert",
+            recipe_selector: "fastq",
+            status: "succeeded",
+            created: "2026-01-01T10:00:00Z",
+          },
         ],
       },
       "bob"

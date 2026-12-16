@@ -17,15 +17,16 @@ export const microarrayControls = [
   "aadr_sex",
 ] as const;
 
-export function conversionControls(op: string) {
+export function conversionControls(op: string, to?: string) {
   return [
     "input",
     "ref",
     "threads",
     "outdir",
-    ...(op === "bam/to-cram" ? ["cram_version"] : []),
+    ...(op === "reads/convert" ? ["to"] : []),
+    ...(op === "reads/convert" && to === "cram" ? ["cram_version"] : []),
     ...(op === "reads/subset" ? ["fraction"] : []),
-    ...(op === "bam/to-ubam" ? ["r1"] : []),
+    ...(op === "reads/convert" && to === "ubam" ? ["r1"] : []),
   ];
 }
 

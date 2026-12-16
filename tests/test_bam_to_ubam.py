@@ -1,4 +1,4 @@
-"""bam to-ubam: unaligned BAMs from BAM/CRAM/FASTQ read back with samtools."""
+"""reads convert --to ubam: unaligned BAMs from BAM/CRAM/FASTQ read back with samtools."""
 
 import gzip
 import logging
@@ -171,7 +171,16 @@ def _sorted_tags(reads):
 
 def test_bam_without_read_group_gets_one_from_read_names(tmp_path):
     bam = _aligned(tmp_path / "NA1.bam")
-    run_wgsextract("bam", "to-ubam", "--input", bam, "--outdir", str(tmp_path / "o"))
+    run_wgsextract(
+        "reads",
+        "convert",
+        "--to",
+        "ubam",
+        "--input",
+        bam,
+        "--outdir",
+        str(tmp_path / "o"),
+    )
     out = tmp_path / "o" / "NA1_unaligned.bam"
     header = _header(out)
     assert "@RG\tID:HABCDEFXX.2\tSM:NA1\tLB:lib1\tPU:HABCDEFXX.2\tPL:ILLUMINA" in header
@@ -184,7 +193,16 @@ def test_existing_read_groups_win_over_sample_and_platform(tmp_path, caplog):
     bam = _aligned(tmp_path / "NA1.bam", rg=True)
     with caplog.at_level(logging.WARNING):
         run_wgsextract(
-            "bam", "to-ubam", "--input", bam, "--sample", "other", "--platform", "ONT"
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--input",
+            bam,
+            "--sample",
+            "other",
+            "--platform",
+            "ONT",
         )
     out = tmp_path / "WGSEv6" / "NA1_unaligned.bam"
     assert "@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA" in _header(out)
@@ -197,8 +215,8 @@ def test_cram_input_needs_and_uses_its_reference(tmp_path):
     (tmp_path / "kit").mkdir()
     cram = _aligned(tmp_path / "kit" / "s.cram", ref=ref)
     run_wgsextract(
-        "bam", "to-ubam", "--input", cram, "--ref", str(ref), "--sample", "S9",
-        "--library", "L7",
+        "reads", "convert", "--to", "ubam", "--input", cram, "--ref", str(ref),
+        "--sample", "S9", "--library", "L7",
     )  # fmt: skip
     out = tmp_path / "kit" / "WGSEv6" / "s_unaligned.bam"
     header = _header(out)
@@ -206,8 +224,8 @@ def test_cram_input_needs_and_uses_its_reference(tmp_path):
     assert _sorted_tags(_reads(out)) == _sorted_tags(_expected_reads("HABCDEFXX.2"))
     with pytest.raises(WGSExtractError, match="--ref is required"):
         run_wgsextract(
-            "bam", "to-ubam", "--input", cram, "--ref", str(tmp_path / "none.fa"),
-            "--outdir", str(tmp_path / "o2"),
+            "reads", "convert", "--to", "ubam", "--input", cram,
+            "--ref", str(tmp_path / "none.fa"), "--outdir", str(tmp_path / "o2"),
         )  # fmt: skip
 
 
@@ -215,7 +233,9 @@ def test_single_end_gzipped_fastq_with_platform_override(tmp_path):
     fq = tmp_path / "HG002.read1.fastq.gz"
     with gzip.open(fq, "wt", encoding="utf-8") as f:
         f.write("@m1\nACGTA\n+\nIIIII\n@m0\nTTGCA\n+\n!!!!!\n")
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "PACBIO")
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--r1", str(fq), "--platform", "PACBIO"
+    )
     out = tmp_path / "WGSEv6" / "HG002_unaligned.bam"
     assert "@RG\tID:HG002\tSM:HG002\tLB:lib1\tPL:PACBIO" in _header(out)
     assert [r[:2] + r[9:] for r in _reads(out)] == [
@@ -228,7 +248,7 @@ def test_undetectable_platform_warns(tmp_path, caplog):
     fq = tmp_path / "x.fq"
     fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     assert "pass --platform" in caplog.text
     assert "@RG\tID:x\tSM:x\tLB:lib1\n" in _header(
         tmp_path / "WGSEv6" / "x_unaligned.bam"
@@ -259,7 +279,7 @@ def test_bad_inputs_are_rejected(tmp_path, argv, message):
     paths["fq"].write_text("@r\nA\n+\nI\n", encoding="utf-8")
     argv = [a.format(**paths) for a in argv]
     with pytest.raises(WGSExtractError, match=message):
-        run_wgsextract("bam", "to-ubam", *argv)
+        run_wgsextract("reads", "convert", "--to", "ubam", *argv)
 
 
 def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkeypatch):
@@ -267,7 +287,7 @@ def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkey
     fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: False)
     with pytest.raises(WGSExtractError, match="Insufficient free disk space"):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: True)
 
     def broken(stages, description=""):
@@ -278,7 +298,7 @@ def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkey
 
     monkeypatch.setattr(_bam_ubam, "run_pipeline", broken)
     with pytest.raises(WGSExtractError, match="Unaligned BAM creation failed"):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     # The run may leave its (empty) wgse/ output folder, but no file.
     assert [p.name for p in tmp_path.rglob("*") if p.is_file()] == ["x.fq"]
 
@@ -291,7 +311,7 @@ def test_pre_casava_illumina_name_gets_no_bogus_platform_unit():
 def test_uppercase_fastq_extension_is_stripped(tmp_path):
     fq = tmp_path / "NA1_R1.FASTQ.GZ"
     fq.write_bytes(gzip.compress(b"@read7\nACGT\n+\nIIII\n"))
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+    run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     assert (tmp_path / "WGSEv6" / "NA1_unaligned.bam").exists()
 
 
@@ -300,7 +320,7 @@ def test_bcl2fastq_read_one_suffix_is_not_the_sample_name(tmp_path):
     r2 = tmp_path / "Sample_S1_L001_R2_001.fastq"
     r1.write_text(f"@{_NAME.format(1)} 1:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
     r2.write_text(f"@{_NAME.format(1)} 2:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
-    run_wgsextract("bam", "to-ubam", "--r1", str(r1), "--r2", str(r2))
+    run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(r1), "--r2", str(r2))
     (out,) = (tmp_path / "WGSEv6").glob("*_unaligned.bam")
     assert "R1" not in out.name
     (rg,) = [h for h in _header(out).splitlines() if h[:3] == "@RG"]
@@ -310,5 +330,108 @@ def test_bcl2fastq_read_one_suffix_is_not_the_sample_name(tmp_path):
 def test_single_end_fastq_with_slash_one_names_stays_unpaired(tmp_path):
     fq = tmp_path / "se.fq"
     fq.write_text("@HWI-ST1234:8:1101:1000:2000#0/1\nACGT\n+\nIIII\n", encoding="utf-8")
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "ILLUMINA")
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--r1", str(fq), "--platform", "ILLUMINA"
+    )
     assert [r[1] for r in _reads(tmp_path / "WGSEv6" / "se_unaligned.bam")] == ["4"]
+
+
+def test_fastq_to_ubam_ignores_configured_input_and_ref_but_rejects_explicit(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.core.config import settings
+
+    fq = tmp_path / "NA1_R1.fastq.gz"
+    fq.write_bytes(gzip.compress(b"@read7\nACGT\n+\nIIII\n"))
+    configured_bam = tmp_path / "configured.bam"
+    configured_bam.write_bytes(gzip.compress(b"BAM\1"))
+    configured_ref = tmp_path / "configured.fa"
+    configured_ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+
+    monkeypatch.setitem(settings, "input_path", str(configured_bam))
+    monkeypatch.setitem(settings, "reference_fasta", str(configured_ref))
+    monkeypatch.setitem(settings, "mimalloc", "off")
+
+    run_wgsextract(
+        "reads",
+        "convert",
+        "--to",
+        "ubam",
+        "--r1",
+        str(fq),
+        "--platform",
+        "ILLUMINA",
+    )
+    assert (tmp_path / "WGSEv6" / "NA1_unaligned.bam").exists()
+
+    with pytest.raises(WGSExtractError, match="either --input"):
+        run_wgsextract(
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--input",
+            str(configured_bam),
+            "--r1",
+            str(fq),
+        )
+    with pytest.raises(WGSExtractError, match="--ref does not apply"):
+        run_wgsextract(
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--r1",
+            str(fq),
+            "--ref",
+            str(configured_ref),
+        )
+
+
+def test_reads_convert_rejects_format_incompatible_options_and_ignores_inapplicable_config(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.core.config import settings
+
+    bam = tmp_path / "a.bam"
+    fq = tmp_path / "r1.fq"
+    ref = tmp_path / "ref.fa"
+    for kwargs, pattern in (
+        ({"to": "bam", "input": bam, "cram_version": "3.1"}, "--cram-version"),
+        ({"to": "bam", "input": bam, "mimalloc": "off"}, "--mimalloc"),
+        ({"to": "cram", "input": bam, "memory": "2G"}, "--memory"),
+        ({"to": "bam", "input": bam, "memory": "2G"}, "--memory"),
+        ({"to": "cram", "input": bam, "r1": "r1.fq"}, "--r1"),
+        ({"to": "bam", "input": bam, "r2": "r2.fq"}, "--r2"),
+        ({"to": "cram", "input": bam, "se": "se.fq"}, "--se"),
+        ({"to": "ubam", "input": bam, "se": "se.fq"}, "--se"),
+        ({"to": "ubam", "input": bam, "region": "chr1"}, "--region"),
+        ({"to": "ubam", "input": bam, "gene": "BRCA1"}, "--gene"),
+        ({"to": "fastq", "input": bam, "sample": "S1"}, "--sample"),
+        ({"to": "cram", "input": bam, "library": "L1"}, "--library"),
+        ({"to": "bam", "input": bam, "platform": "ILLUMINA"}, "--platform"),
+        ({"to": "ubam", "r1": fq, "ref": ref}, "--ref does not apply"),
+    ):
+        with pytest.raises(api.UsageError, match=pattern):
+            api.ReadsConvertParams(**kwargs)
+
+    monkeypatch.setitem(settings, "reference_fasta", str(ref))
+    monkeypatch.setitem(settings, "memory_limit", "4G")
+    monkeypatch.setitem(settings, "mimalloc", "off")
+
+    ubam = with_config_defaults(api.ReadsConvertParams(to="ubam", r1=fq))
+    assert ubam.ref is None
+    assert ubam.mimalloc is None
+    assert ubam.memory == "4G"
+
+    to_bam = with_config_defaults(api.ReadsConvertParams(to="bam", input=bam))
+    assert to_bam.memory is None
+    assert to_bam.mimalloc is None
+    assert to_bam.ref == ref
+
+    to_cram = with_config_defaults(api.ReadsConvertParams(to="cram", input=bam))
+    assert to_cram.memory is None
+    assert to_cram.mimalloc == "off"
+    assert to_cram.ref == ref

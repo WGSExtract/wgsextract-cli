@@ -566,8 +566,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "to-ubam",
+              "reads",
+              "convert",
+              "--to",
+              "ubam",
               "--r1",
               "{{fastq_r1}}"
             ],

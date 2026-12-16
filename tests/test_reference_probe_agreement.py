@@ -478,7 +478,11 @@ def _admission_problems(
     if not touched:
         return []
     op = operations()[operation]
-    values = {"input": str(sample), **({"ref": str(ref)} if ref else {})}
+    values = {
+        "input": str(sample),
+        **({"to": "cram"} if operation == "reads/convert" else {}),
+        **({"ref": str(ref)} if ref else {}),
+    }
     params = with_config_defaults(params_from_json(op, values))
     with _preflight_bounds(layout.forbidden, listing=False):
         admission = online_only_input_entries(
@@ -528,7 +532,7 @@ def _seed_problems(
     guard = PathGuard([root])
     with _preflight_bounds(layout.forbidden):
         generic = local_reference(ref, bam, header, guard, operation="call/all")
-        base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
+        base = local_reference(ref, bam, header, guard, operation="reads/convert")
         y_mt = y_mt_reference(ref, header, guard, cram=True)
         cram = y_mt.cram_source(header)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
@@ -563,7 +567,7 @@ def _seed_problems(
         y_mt_source, y_mt_error = None, str(error)
     problems = [
         *_shared_problems(layout, generic, worker),
-        *_admission_problems(layout, root, bam, ref, "bam/to-cram", (worker, source)),
+        *_admission_problems(layout, root, bam, ref, "reads/convert", (worker, source)),
     ]
     if layout.ref_mode == "unconfigured" and source:
         problems.append(f"base_args() used the default library: {source}")

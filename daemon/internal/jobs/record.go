@@ -1163,6 +1163,12 @@ func recipeSelector(op string, params map[string]any) string {
 		if _, ok := readsExtractPresets[region]; ok {
 			return region
 		}
+	case "reads/convert":
+		to := strParam(params, "to")
+		switch to {
+		case "cram", "bam", "fastq", "ubam":
+			return to
+		}
 	case "call/small":
 		caller := strParam(params, "caller")
 		switch caller {

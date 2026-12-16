@@ -134,6 +134,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   target_root: "next.data.field.mygenomes-library",
   targets: "next.data.field.targets",
   threads: "next.data.field.threads",
+  to: "next.ui.guided.convert.convert-to",
   tool: "next.data.field.tool",
   trait: "next.data.field.trait",
   trio_errors: "next.data.recipe.count-trio-inheritance-errors",

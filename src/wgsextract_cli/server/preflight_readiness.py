@@ -91,8 +91,6 @@ from .transport import Diagnostic, RepairHint
 _CALLERS = CALLER_OPERATIONS | {"call/all"}
 _INDEX_IF_REGION = _CALLERS | {
     "reads/sort",
-    "bam/to-cram",
-    "bam/to-bam",
     "annotate/vep",
 }
 _ALIGNMENT_INDEX = frozenset(
@@ -107,8 +105,6 @@ _COORDINATE = (
     _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "annotate/vep"}
 )
 _REFERENCE = _CALLERS | {
-    "bam/to-bam",
-    "bam/to-cram",
     "microarray",
     "annotate/custom",
     "call/impute",
@@ -470,7 +466,8 @@ def _check_one(
     if alignment:
         build = assembly_of(lengths)
         if (
-            name == "bam/to-bam"
+            name == "reads/convert"
+            and values.get("to") == "bam"
             and lengths
             and alignment_sort_order(header) in {"unsorted", "queryname"}
         ):
@@ -537,7 +534,8 @@ def _check_one(
                 plain_vcf=bool(probe and probe.plain),
             )
         )
-    needs_reference = name in _REFERENCE and (
+    convert_to = values.get("to") if name == "reads/convert" else None
+    needs_reference = (name in _REFERENCE or convert_to in {"bam", "cram"}) and (
         alignment or name in {"annotate/custom", "call/impute", "annotate/vep"}
     )
     analysis_reference = (
@@ -730,7 +728,10 @@ def _index_diagnostics(
         or name in _ALIGNMENT_INDEX
         and not (name == "reads/extract" and values.get("region") == "unmapped")
         or (
-            name in _INDEX_IF_REGION
+            (
+                name in _INDEX_IF_REGION
+                or (name == "reads/convert" and values.get("to") in {"bam", "cram"})
+            )
             and bool(values.get("region") or values.get("gene"))
         )
     )
@@ -824,7 +825,8 @@ def _reference_diagnostics(
             )
         ]
     rows = []
-    if build is None and name in _REFERENCE:
+    convert_to = getattr(params, "to", None) if name == "reads/convert" else None
+    if build is None and (name in _REFERENCE or convert_to in {"bam", "cram"}):
         rows.append(
             diagnostic(
                 "assembly_unknown",
@@ -836,7 +838,7 @@ def _reference_diagnostics(
 
     specified = getattr(params, "input_ref" if name == "reads/realign" else "ref", None)
     if (
-        (kind == "bam" and name == "bam/to-bam")
+        (kind == "bam" and convert_to == "bam")
         or (name == "reads/realign" and kind != "cram")
         or (
             not alignment and name in {"annotate/custom", "annotate/vep", "call/impute"}
@@ -875,7 +877,8 @@ def _reference_diagnostics(
         if (
             required
             or kind == "cram"
-            or name in _CALLERS | {"bam/to-cram", "microarray"}
+            or name in _CALLERS | {"microarray"}
+            or convert_to == "cram"
             or (alignment and name == "annotate/vep")
         ):
             if unconfirmed is not None:

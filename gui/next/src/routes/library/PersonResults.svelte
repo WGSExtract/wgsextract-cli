@@ -37,8 +37,8 @@
     api?: JobsApi;
     openViewer?: OpenViewer;
   } = $props();
-  function title(job: Pick<Job, "op">) {
-    const format = conversions.find(({ op }) => job.op === op);
+  function title(job: Pick<Job, "op" | "recipe_selector">) {
+    const format = conversions.find(({ op, to }) => job.op === op && (!to || job.recipe_selector === to));
     return format ? `${format.label} conversion` : jobTitle(job);
   }
   function summary(job: SavedResult) {

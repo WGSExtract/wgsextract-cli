@@ -148,8 +148,9 @@ os.execv({real!r}, [{real!r}, *sys.argv[1:]])
 
 
 def _convert(genome: dict[str, Any], directory: Path, mode: str) -> tuple[str, str]:
-    result = api.bam.to_cram(
-        api.BamToCramParams(
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram",
             input=genome["bam"],
             ref=genome["ref"],
             outdir=directory,
@@ -353,8 +354,9 @@ def test_1123_unusable_windows_cram_allocator_keeps_exact_records(
     bodies = []
     for allocator in ("off", "auto"):
         directory = tmp_path / allocator
-        result = api.bam.to_cram(
-            api.BamToCramParams(
+        result = api.reads.convert(
+            api.ReadsConvertParams(
+                to="cram",
                 input=genome["bam"],
                 ref=genome["ref"],
                 outdir=directory,
@@ -373,8 +375,9 @@ def test_1123_unusable_windows_cram_allocator_keeps_exact_records(
 def test_1123_compatibility_cram_retains_system_allocator(
     genome: dict[str, Any], tmp_path: Path, no_remote_refs: None
 ) -> None:
-    result = api.bam.to_cram(
-        api.BamToCramParams(
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram",
             input=genome["bam"],
             ref=genome["ref"],
             outdir=tmp_path,
@@ -400,8 +403,9 @@ def test_1123_native_windows_cram_allocator_preserves_all_records(
     bodies = []
     for allocator in ("off", "auto"):
         directory = tmp_path / allocator
-        result = api.bam.to_cram(
-            api.BamToCramParams(
+        result = api.reads.convert(
+            api.ReadsConvertParams(
+                to="cram",
                 input=genome["bam"],
                 ref=genome["ref"],
                 outdir=directory,

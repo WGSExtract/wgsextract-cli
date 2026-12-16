@@ -262,8 +262,8 @@ BAM-to-CRAM pass with both files on disk.
 
 ## Other pipelines
 
-Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `bam to-bam`,
-`bam to-cram`, `call small`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
+Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `reads convert --to bam`,
+`reads convert --to cram`, `call small`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
 `call small --caller clair3` report estimates before starting their heavy pipelines. For example:
 
 ```text
@@ -426,7 +426,7 @@ sort fails with `couldn't allocate memory for bam_mem` and the aligner then dies
 of a broken pipe (#781). An explicit `--memory` can ask for more. Automatic
 memory budgets start at 25% of effective RAM (host RAM capped by the Linux
 cgroup v2 limit), divided across threads and rounded down. `reads align`, `reads realign`,
-`pet`, `reads sort` and `bam to-ubam` give each sort the smallest of:
+`pet`, `reads sort` and `reads convert --to ubam` give each sort the smallest of:
 
 - `--memory` per thread;
 - what its read files can fill: 96 bytes of records per byte of input (the

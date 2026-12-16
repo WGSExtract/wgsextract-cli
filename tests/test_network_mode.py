@@ -149,8 +149,10 @@ def test_1741_local_alignment_command_does_not_read_an_http_input(tmp_path):
     with serving(data=b"not a BAM") as http:
         rc, _, _ = run_cli_in_process(
             [
+                "reads",
+                "convert",
+                "--to",
                 "bam",
-                "to-bam",
                 "-i",
                 http.url_for("reads.bam"),
                 "-o",

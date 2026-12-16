@@ -273,7 +273,7 @@ def test_alternative_input_does_not_validate_unmounted_configured_bam(
     if command == "to-ubam":
         reads = tmp_path / "reads.fq"
         reads.write_text("@r1\nACGTACGT\n+\nIIIIIIII\n", encoding="utf-8")
-        argv = ["bam", "to-ubam", "--r1", str(reads), "--sample", "S"]
+        argv = ["reads", "convert", "--to", "ubam", "--r1", str(reads), "--sample", "S"]
     else:
         vcf = tmp_path / "calls.vcf"
         vcf.write_text(

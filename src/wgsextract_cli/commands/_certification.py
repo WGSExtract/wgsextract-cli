@@ -133,30 +133,10 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "bam": {
-        "bam to-cram": tested(
-            "2026-11-25",
-            "test_cram_reference.py",
-            "CRAM conversion and reference handling checked on fixtures.",
-        ),
-        "bam to-bam": tested(
-            "2026-11-25",
-            "test_bam_commands.py",
-            "BAM conversion checked on fixture alignments.",
-        ),
-        "bam unalign": tested(
-            "2026-11-25",
-            "test_bam_unalign_paths.py",
-            "FASTQ output checked on fixture alignments.",
-        ),
         "bam identify": tested(
             "2026-11-25",
             "test_bam_commands.py",
             "Build identification checked on fixture alignments.",
-        ),
-        "bam to-ubam": tested(
-            "2026-11-25",
-            "test_bam_to_ubam.py",
-            "Unmapped BAM conversion checked on fixture alignments.",
         ),
     },
     "fastq": {
@@ -807,6 +787,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "Dorado integration fixtures do not qualify basecalling accuracy.",
             f"{REPO}/blob/main/tests/test_basecall.py",
+        ),
+        "reads convert": tested(
+            "2026-11-25",
+            "test_bam_commands.py",
+            "CRAM, BAM, FASTQ and unaligned BAM conversions checked on fixture alignments and FASTQs.",
         ),
         "reads sort": tested(
             "2026-11-25",

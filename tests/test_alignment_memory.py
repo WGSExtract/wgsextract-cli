@@ -605,7 +605,9 @@ def test_1232_sub_mib_per_thread_budget_allows_collation_but_not_sort(tmp_path, 
     )
     ram(16 * MIB)
     options = {"input": input_bam, "outdir": tmp_path, "threads": 8, "memory": "auto"}
-    api.bam.unalign(api.BamUnalignParams(**options, r1="r1.fq", r2="r2.fq"))
+    api.reads.convert(
+        api.ReadsConvertParams(to="fastq", **options, r1="r1.fq", r2="r2.fq")
+    )
     assert (tmp_path / "r1.fq").read_text(encoding="utf-8").splitlines()[:2] == [
         "@pair",
         "A",

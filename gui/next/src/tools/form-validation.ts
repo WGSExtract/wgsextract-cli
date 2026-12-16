@@ -81,6 +81,13 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
   }
   drafts[name] = value;
   delete errors[name];
+  if (op === "reads/convert" && drafts.to === "ubam" && typeof value === "string" && value.trim()) {
+    const clear = name === "input" ? ["r1", "r2"] : name === "r1" ? ["input"] : [];
+    for (const fieldName of clear) {
+      drafts[fieldName] = "";
+      delete errors[fieldName];
+    }
+  }
   if (op === "reads/extract") {
     if (name === "literal_region") {
       delete errors.region;

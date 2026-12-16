@@ -318,6 +318,17 @@ class Params:
         write the same folder at once."""
         return iter(())
 
+    @classmethod
+    def prepare_cli_args(
+        cls, args: argparse.Namespace | Any, explicit_dests: Collection[str]
+    ) -> None:
+        """Clear inherited CLI config defaults that do not apply to the chosen mode."""
+        del args, explicit_dests
+
+    def ignored_config_fields(self) -> frozenset[str]:
+        """Config-backed fields that do not apply to this parameter selection."""
+        return frozenset()
+
     def preflight(self) -> None:
         """Refuse a run before anything is written, its output folder
         included, as the CLI does before dispatch (an opt-in not given)."""
@@ -486,11 +497,12 @@ def with_config_defaults(
 
     updates: dict[str, Any] = {}
     fields = param_fields(type(params))
+    skipped = set(keep) | set(params.ignored_config_fields())
     for item in fields:
         key = item.spec.config_key
         if (
             not key
-            or item.name in keep
+            or item.name in skipped
             or (only is not None and item.name not in only)
             or getattr(params, item.name) is not None
         ):
@@ -528,6 +540,9 @@ def from_namespace(cls: type[P], args: argparse.Namespace | Any) -> P:
     callers build keep working. A required field without a value raises the
     field's ``required_message`` as a usage error.
     """
+    explicit = getattr(args, "_explicit_dests", None)
+    if explicit is not None:
+        cls.prepare_cli_args(args, explicit)
     values: dict[str, Any] = {}
     for item in param_fields(cls):
         value = getattr(args, item.dest, None)
@@ -541,7 +556,6 @@ def from_namespace(cls: type[P], args: argparse.Namespace | Any) -> P:
             value = tuple(value)
         values[item.name] = value
     params = cls(**values)
-    explicit = getattr(args, "_explicit_dests", None)
     if explicit is not None:
         object.__setattr__(
             params,

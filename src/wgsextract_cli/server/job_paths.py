@@ -63,11 +63,8 @@ DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
 
 # Guided and person-page jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
-    "bam/to-cram": "convert",
-    "bam/to-bam": "convert",
+    "reads/convert": "convert",
     "reads/sort": "convert",
-    "bam/unalign": "convert",
-    "bam/to-ubam": "convert",
     "reads/subset": "convert",
     "ancestry/admixture": "ancestry",
     "ancestry/relate": "relate",

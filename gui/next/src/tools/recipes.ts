@@ -195,6 +195,9 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
     if (selector === "indel") return { variants: selector };
   }
   if (op === "qc/vcf" && (selector === "variantqc" || selector === "granite")) return { engine: selector };
+  if (op === "reads/convert" && selector && ["cram", "bam", "fastq", "ubam"].includes(selector)) {
+    return { to: selector };
+  }
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };

@@ -19,8 +19,8 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,
     AncestryRelateParams,
-    BamToCramParams,
     RawInfoParams,
+    ReadsConvertParams,
     RefDenseSaParams,
     RefIndexParams,
     RefStatusParams,
@@ -689,14 +689,14 @@ def test_verify_reference_fasta_refuses_sidecars_after_admission_hits_probe_boun
         json.dumps({"files": {"ref": "hidden/ref.fa.gz"}}).ljust(MAX_INDEX_BYTES + 1),
         encoding="utf-8",
     )
-    params = BamToCramParams(input=bam, ref=library)
+    params = ReadsConvertParams(to="cram", input=bam, ref=library)
     _offline(monkeypatch, *sidecars)
 
     with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
         attempts = _forbid_reads(patch, sidecars | {manifest})
         with online_only.local_reads_only():
             admission = job_paths.online_only_input_entries(
-                "bam/to-cram", params, params.to_dict(), None, references_only=True
+                "reads/convert", params, params.to_dict(), None, references_only=True
             )
         assert admission.unconfirmed_references == (manifest,)
         assert admission.entries == ()

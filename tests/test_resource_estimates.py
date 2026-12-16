@@ -530,8 +530,10 @@ def test_command_proceeds_when_advisory_estimation_fails(
 
     monkeypatch.setattr(bam, "estimate_resources", failed)
     outdir = tmp_path / "out"
-    result = api.bam.to_cram(
-        api.BamToCramParams(input=source, ref=ref, outdir=outdir, cram_version="3.1")
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram", input=source, ref=ref, outdir=outdir, cram_version="3.1"
+        )
     )
     assert result.status == "ok"
     assert (outdir / "tiny.cram").stat().st_size > 0
@@ -893,8 +895,8 @@ class Reported(Exception):
     ("module", "command", "operation"),
     [
         pytest.param(bam, bam.cmd_sort, "sort", marks=needs_tools("samtools")),
-        pytest.param(bam, bam.cmd_tocram, "to-cram", marks=needs_tools("samtools")),
-        pytest.param(bam, bam.cmd_tobam, "to-bam", marks=needs_tools("samtools")),
+        pytest.param(bam, bam.cmd_convert, "to-cram", marks=needs_tools("samtools")),
+        pytest.param(bam, bam.cmd_convert, "to-bam", marks=needs_tools("samtools")),
         pytest.param(basic, cmd_small, "snp", marks=needs_tools("samtools")),
         pytest.param(basic, cmd_small, "indel", marks=needs_tools("samtools")),
         (callers, cmd_small, "gatk"),
@@ -931,6 +933,11 @@ def test_commands_report_before_work(
     outdir = tmp_path / "out"
     outdir.mkdir()
     args = argparse.Namespace(
+        to="cram"
+        if operation == "to-cram"
+        else "bam"
+        if operation == "to-bam"
+        else None,
         input=str(source),
         region=None,
         gpu=False,

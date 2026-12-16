@@ -199,6 +199,10 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
+        ["bam", "to-cram", "--help"],
+        ["bam", "to-bam", "--help"],
+        ["bam", "unalign", "--help"],
+        ["bam", "to-ubam", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -211,6 +215,37 @@ def test_retired_cli_commands_are_rejected_without_aliases(
         cli_parser.parse_args(root, base, argv)
     assert exc.value.code == 2
     assert capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("old_cmd", "expected_to"),
+    [
+        ("bam to-cram", "cram"),
+        ("bam to-bam", "bam"),
+        ("bam unalign", "fastq"),
+        ("bam to-ubam", "ubam"),
+    ],
+)
+def test_reads_convert_migration_injects_to_selector_and_compact_recipe_selector(
+    tmp_path: Path, old_cmd: str, expected_to: str
+) -> None:
+    old_op = old_cmd.replace(" ", "/")
+    job_file = tmp_path / "conv-job.json"
+    job_file.write_text(
+        json.dumps(_job_doc("conv-job", old_op, old_cmd)),
+        encoding="utf-8",
+    )
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 1
+    migrated = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated["op"] == "reads/convert"
+    assert migrated["params"]["to"] == expected_to
+    assert migrated["result"]["command"] == "reads convert"
+
+    loaded = job_record.read_record(job_file)
+    assert loaded is not None
+    compact = loaded.view(full=False)
+    assert compact["recipe_selector"] == expected_to
 
 
 @pytest.mark.parametrize("old_op", sorted(RENAMED_OPS))
