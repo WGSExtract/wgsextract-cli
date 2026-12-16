@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { tick } from "svelte";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import {
     bytesPerMiB,
     desktop,
@@ -50,7 +51,7 @@
     if (focusNetwork || hashNetwork) {
       void tick().then(() => {
         const section = document.getElementById("network");
-        section?.scrollIntoView({ block: "start" });
+        scrollIntoScrollParent(section, { block: "start" });
         document.getElementById("network-title")?.focus({ preventScroll: true });
       });
     }
