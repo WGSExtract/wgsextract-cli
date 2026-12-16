@@ -64,8 +64,15 @@ func ParseRemoteAccessConfigTOML(text string) (RemoteAccessConfig, error) {
 			return RemoteAccessConfig{}, fmt.Errorf("parse config.toml: %w", err)
 		}
 	}
+	return RemoteAccessConfigFromDoc(doc), nil
+}
 
+// RemoteAccessConfigFromDoc extracts [remote_access] and [server] settings from an already-parsed TOML document.
+func RemoteAccessConfigFromDoc(doc map[string]any) RemoteAccessConfig {
 	var cfg RemoteAccessConfig
+	if len(doc) == 0 {
+		return cfg
+	}
 	if serverTable, ok := doc["server"].(map[string]any); ok {
 		if port, ok := extractPort(serverTable["remote_port"]); ok {
 			cfg.RemotePort = port
@@ -82,7 +89,7 @@ func ParseRemoteAccessConfigTOML(text string) (RemoteAccessConfig, error) {
 		}
 	}
 
-	return cfg, nil
+	return cfg
 }
 
 func extractPort(raw any) (int, bool) {

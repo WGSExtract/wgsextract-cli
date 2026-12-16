@@ -25,9 +25,10 @@ import (
 )
 
 const (
-	cliRuntimeProbeTimeout     = 5 * time.Second
 	cliRuntimeProbeNegativeTTL = 30 * time.Second
 )
+
+var cliRuntimeProbeTimeout = 5 * time.Second
 
 type cliRuntimeStatus struct {
 	Ready      bool
@@ -156,9 +157,29 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, pyPath, "-c", "import wgsextract_cli")
-	cmd.Env = jobs.PythonBridgeEnv(os.Environ(), pyPath)
-	runErr := cmd.Run()
+	res, startErr := jobs.RunHardenedPython(probeCtx, jobs.PythonRunOptions{
+		Executable: pyPath,
+		Args:       []string{"-c", "import wgsextract_cli"},
+	})
+	var runErr error
+	if startErr != nil {
+		runErr = startErr
+	} else if res != nil {
+		if res.WaitErr != nil {
+			runErr = res.WaitErr
+		} else if res.TerminateErr != nil {
+			runErr = res.TerminateErr
+		}
+	}
+
+	// Never cache client cancellation or probe timeout as either a positive or
+	// negative result (a timed-out probe that traps SIGTERM and exits 0 must not
+	// be cached as healthy).
+	if ctx.Err() != nil || probeCtx.Err() != nil ||
+		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return false
+	}
+
 	if runErr == nil {
 		s.cliRuntimeProbeMu.Lock()
 		s.cliRuntimeProbePath = pyPath
@@ -167,12 +188,6 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 		s.cliRuntimeProbeAt = time.Now()
 		s.cliRuntimeProbeMu.Unlock()
 		return true
-	}
-
-	// Never cache client cancellation or probe timeout as a permanent failure.
-	if ctx.Err() != nil || probeCtx.Err() != nil ||
-		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-		return false
 	}
 
 	s.cliRuntimeProbeMu.Lock()

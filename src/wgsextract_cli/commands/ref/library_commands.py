@@ -572,13 +572,11 @@ def run_gerp(params: RefGerpParams) -> None:
 
 
 def run_bootstrap(params: RefBootstrapParams) -> None:
-    from wgsextract_cli.core.config import save_config, settings
+    from wgsextract_cli.core.config import save_config
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.reference_processing import download_bootstrap
 
-    should_save_reflib = not current().server_job and not settings.get(
-        "reference_library"
-    )
+    should_save_reflib = params.save_config and not current().server_job
     reflib = _library(params.ref)
 
     logging.info("Starting reference library bootstrap...")

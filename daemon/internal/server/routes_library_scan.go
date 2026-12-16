@@ -9,10 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -381,6 +379,10 @@ func (cs *comparisonSlot) Close() {
 }
 
 func (cs *comparisonSlot) Run(ctx context.Context, pyExec string, payload []byte, comparisonID string) (map[string]any, *auth.HTTPError) {
+	return cs.RunWithRuntime(ctx, pyExec, nil, "", payload, comparisonID)
+}
+
+func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env []string, cwd string, payload []byte, comparisonID string) (map[string]any, *auth.HTTPError) {
 	cs.mu.Lock()
 	if cs.closing {
 		cs.mu.Unlock()
@@ -409,13 +411,15 @@ func (cs *comparisonSlot) Run(ctx context.Context, pyExec string, payload []byte
 		cs.mu.Unlock()
 	}()
 
-	cmd := exec.CommandContext(runCtx, pyExec, "-m", "wgsextract_cli.server.library_suggest")
-	cmd.Stdin = bytes.NewReader(payload)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &limitedWriter{w: &stdout, max: maxSuggestStdoutBytes}
-	cmd.Stderr = &limitedWriter{w: &stderr, max: 64 << 10}
-
-	err := cmd.Run()
+	res, startErr := jobs.RunHardenedPython(runCtx, jobs.PythonRunOptions{
+		Executable:     pyExec,
+		Args:           []string{"-m", "wgsextract_cli.server.library_suggest"},
+		Cwd:            cwd,
+		Env:            env,
+		Stdin:          payload,
+		MaxStdoutBytes: maxSuggestStdoutBytes,
+		MaxStderrBytes: 64 << 10,
+	})
 
 	cs.mu.Lock()
 	wasCancelled := cs.isCancelledLocked(comparisonID)
@@ -429,27 +433,10 @@ func (cs *comparisonSlot) Run(ctx context.Context, pyExec string, payload []byte
 	if errors.Is(runCtx.Err(), context.Canceled) {
 		return interruptedSuggestion("cancelled"), nil
 	}
-	if err != nil {
+	if startErr != nil || res == nil || res.WaitErr != nil || res.TerminateErr != nil || res.StdoutTruncated {
 		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "comparison_unavailable", Message: "The comparison did not finish."}
 	}
-	return validateSuggestReport(stdout.Bytes())
-}
-
-type limitedWriter struct {
-	w   *bytes.Buffer
-	max int
-}
-
-func (lw *limitedWriter) Write(p []byte) (int, error) {
-	if lw.w.Len() >= lw.max {
-		return len(p), nil
-	}
-	rem := lw.max - lw.w.Len()
-	if len(p) > rem {
-		lw.w.Write(p[:rem])
-		return len(p), nil
-	}
-	return lw.w.Write(p)
+	return validateSuggestReport(res.Stdout)
 }
 
 func validateSuggestReport(raw []byte) (map[string]any, *auth.HTTPError) {
@@ -759,9 +746,9 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	pyExec := pyEval.PythonExecutable()
+	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
 	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
-		return runDeepScanSubprocess(ws.ctx, pyExec, scanReq, cancelCh, onProgress)
+		return runDeepScanSubprocessWithRuntime(ws.ctx, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
 	})
 	if sherr != nil {
 		writeHTTPError(w, sherr, true)
@@ -778,68 +765,117 @@ func runDeepScanSubprocess(
 	cancelCh <-chan struct{},
 	onProgress func(map[string]any),
 ) (map[string]any, map[string]any, bool, map[string]string) {
+	return runDeepScanSubprocessWithRuntime(parentCtx, pyExec, nil, "", scanReq, cancelCh, onProgress)
+}
+
+func runDeepScanSubprocessWithRuntime(
+	parentCtx context.Context,
+	pyExec string,
+	pyEnv []string,
+	pyCwd string,
+	scanReq jobs.LibraryScanRequest,
+	cancelCh <-chan struct{},
+	onProgress func(map[string]any),
+) (map[string]any, map[string]any, bool, map[string]string) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, pyExec, "-m", jobs.PlanHelperModule, "--stream-scan")
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
-	}
-	cmd.Stderr = io.Discard
-
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
-	}
-
-	var stdinMu sync.Mutex
-	stdinClosed := false
-	sendCancel := func() {
-		stdinMu.Lock()
-		if !stdinClosed {
-			_, _ = stdin.Write([]byte("cancel\n"))
-			_ = stdin.Close()
-			stdinClosed = true
-		}
-		stdinMu.Unlock()
-	}
-
 	encoded, merr := json.Marshal(scanReq)
 	if merr != nil {
-		sendCancel()
-		_ = cmd.Wait()
 		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not encode scan request."}
 	}
 	encoded = append(encoded, '\n')
-	stdinMu.Lock()
-	_, werr := stdin.Write(encoded)
-	stdinMu.Unlock()
-	if werr != nil {
-		sendCancel()
-		_ = cmd.Wait()
+
+	proc, err := jobs.StartHardenedPython(ctx, jobs.PythonLaunchOptions{
+		Executable:    pyExec,
+		Args:          []string{"-m", jobs.PlanHelperModule, "--stream-scan"},
+		Cwd:           pyCwd,
+		Env:           pyEnv,
+		StdinPipe:     true,
+		CaptureStdout: true,
+	})
+	if err != nil {
+		if parentCtx.Err() != nil {
+			return nil, nil, true, nil
+		}
 		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
 	}
+	stdin := proc.Stdin()
+	stdout := proc.Stdout()
 
-	stopCancelWatch := make(chan struct{})
+	var (
+		closeStdinOnce  sync.Once
+		cancelReqOnce   sync.Once
+		cancelReqCh     = make(chan struct{})
+		stopStdinCh     = make(chan struct{})
+		stdinWriterDone = make(chan struct{})
+		stopCancelWatch = make(chan struct{})
+		cancelWatchDone = make(chan struct{})
+	)
+	interruptAndCloseStdin := func() {
+		closeStdinOnce.Do(func() {
+			if dl, ok := stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
+				_ = dl.SetWriteDeadline(time.Now())
+			}
+			_ = stdin.Close()
+		})
+	}
+	requestCancelStdin := func() {
+		cancelReqOnce.Do(func() {
+			close(cancelReqCh)
+		})
+	}
+
+	// Arm the cancelCh watcher and its 3-second fallback timer BEFORE writing the
+	// request to stdin so a helper that stops reading a full stdin pipe can never
+	// block cancellation or teardown.
 	go func() {
+		defer close(cancelWatchDone)
 		select {
 		case <-cancelCh:
-			sendCancel()
+			requestCancelStdin()
+			timer := time.NewTimer(3 * time.Second)
+			defer timer.Stop()
 			select {
 			case <-stopCancelWatch:
-			case <-time.After(3 * time.Second):
+			case <-ctx.Done():
+				interruptAndCloseStdin()
+			case <-timer.C:
 				cancel()
+				interruptAndCloseStdin()
 			}
+		case <-ctx.Done():
+			interruptAndCloseStdin()
 		case <-stopCancelWatch:
+		}
+	}()
+
+	// Write the scan request asynchronously so large requests (> OS pipe buffer)
+	// can never block cancelCh handling or stdout progress reading. If writing
+	// the request fails (for example a helper closed stdin while holding stdout
+	// open), propagate the error and cancel the subprocess immediately.
+	var (
+		stdinWriteErrMu sync.Mutex
+		stdinWriteErr   error
+	)
+	go func() {
+		defer close(stdinWriterDone)
+		defer interruptAndCloseStdin()
+		if _, werr := stdin.Write(encoded); werr != nil {
+			stdinWriteErrMu.Lock()
+			stdinWriteErr = werr
+			stdinWriteErrMu.Unlock()
+			cancel()
+			return
+		}
+		select {
+		case <-cancelReqCh:
+			_, _ = stdin.Write([]byte("cancel\n"))
+		case <-stopStdinCh:
+		case <-ctx.Done():
 		}
 	}()
 
@@ -944,27 +980,40 @@ func runDeepScanSubprocess(
 
 	scanErr := scanner.Err()
 	if scanErr != nil || !gotTerminal {
-		// Unblock and terminate child immediately on framing/oversized-line errors so
-		// cmd.Wait() can never hang with the child blocked writing to stdout.
-		sendCancel()
+		// Unblock and terminate child tree synchronously on framing/oversized-line
+		// errors so Wait() cannot reap early or hang with the child blocked on stdout.
+		requestCancelStdin()
 		cancel()
+		interruptAndCloseStdin()
+		_ = proc.Terminate()
 		_ = stdout.Close()
 	}
 
-	stdinMu.Lock()
-	if !stdinClosed {
-		_ = stdin.Close()
-		stdinClosed = true
-	}
-	stdinMu.Unlock()
-	_ = cmd.Wait()
+	close(stopStdinCh)
+	interruptAndCloseStdin()
+	<-stdinWriterDone
+	_ = proc.Wait()
 	close(stopCancelWatch)
+	<-cancelWatchDone
 
-	if scanErr != nil || !gotTerminal {
+	stdinWriteErrMu.Lock()
+	writeFailed := stdinWriteErr != nil
+	stdinWriteErrMu.Unlock()
+
+	if scanErr != nil || !gotTerminal || writeFailed {
 		select {
 		case <-cancelCh:
 			return nil, finalProgress, true, nil
 		default:
+			if parentCtx.Err() != nil {
+				return nil, finalProgress, true, nil
+			}
+			if writeFailed {
+				if errPayload != nil {
+					return nil, finalProgress, false, errPayload
+				}
+				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
+			}
 			return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
 		}
 	}
@@ -1419,7 +1468,8 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		"library_roots": lib.AllowedRoots(),
 		"browse_roots":  lib.BrowseRoots(),
 		"registry_path": lib.RegistryPath(),
-		"config_path":   s.activeConfigFilePath(),
+		"config_path":   s.explicitConfigFilePath(),
+		"workspace_dir": s.activeWorkspaceDir(),
 		"reference":     nil,
 	})
 	if err != nil {
@@ -1432,7 +1482,8 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	report, rherr := s.comparisonSlot.Run(callCtx, pyEval.PythonExecutable(), reqPayload, idStr)
+	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
+	report, rherr := s.comparisonSlot.RunWithRuntime(callCtx, pyExec, pyEnv, pyCwd, reqPayload, idStr)
 	if rherr != nil {
 		writeHTTPError(w, rherr, true)
 		return

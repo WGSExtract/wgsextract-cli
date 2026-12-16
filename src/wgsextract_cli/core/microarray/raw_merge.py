@@ -25,12 +25,14 @@ from wgsextract_cli.core.microarray.raw_parse import (
     build_key,
     is_par_raw_chrom,
     is_x_par,
+    known_build_for_par,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
 )
 from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
+from wgsextract_cli.core.par_regions import is_par_x
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 MIN_MERGE_FILES = 2
@@ -275,6 +277,7 @@ def _inspect_file_meta(
 ]:
     """Classify rows for one input file and collect per-file ploidy/PAR metadata."""
     build = parsed.build
+    par_build = known_build_for_par(parsed)
     strand_quirks = parsed.strand_quirks
     nocalls = 0
     par_explicit = 0
@@ -290,16 +293,19 @@ def _inspect_file_meta(
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
         if explicit_par:
+            par_status: bool | None = True
             out_chrom = "X"
             par_explicit += 1
-            in_par = True
-        elif norm_chrom == "X" and is_x_par(raw_chrom, pos, build):
-            out_chrom = "X"
-            par_lumped_x += 1
-            in_par = True
+        elif norm_chrom == "X":
+            par_status = is_par_x(pos, par_build)
+            if par_status is True:
+                out_chrom = "X"
+                par_lumped_x += 1
+            else:
+                out_chrom = "X"
         else:
+            par_status = False
             out_chrom = norm_chrom
-            in_par = False
 
         allele, is_nocall = normalize_genotype(raw_gt)
         if is_nocall:
@@ -314,7 +320,7 @@ def _inspect_file_meta(
                     normalized = normalize_strand_for_ref(allele, quirk)
                     if normalized != allele:
                         quirk_allele = normalized
-            if out_chrom == "X" and not in_par:
+            if out_chrom == "X" and par_status is False:
                 x_non_par_called += 1
                 if len(allele) == 1:
                     x_non_par_hap += 1
@@ -502,9 +508,7 @@ def merge_raw_files(
     # Reject inputs whose genome build was neither declared nor detected so a
     # headerless GRCh38/NCBI36 file is never silently merged as assumed GRCh37.
     unknown_build_files = [
-        pf.filename
-        for pf in parsed_files
-        if not pf.build or pf.build_source.startswith("assumed default")
+        pf.filename for pf in parsed_files if known_build_for_par(pf) is None
     ]
     if unknown_build_files:
         listing = ", ".join(unknown_build_files)
@@ -597,7 +601,7 @@ def merge_raw_files(
 
     def _site_compare_chrom(out_chrom: str, pos: int) -> str:
         if out_chrom == "X" and (
-            pos in explicit_par_positions or is_x_par("X", pos, merged_build)
+            pos in explicit_par_positions or is_x_par("X", pos, merged_build) is True
         ):
             return "XY"
         return out_chrom

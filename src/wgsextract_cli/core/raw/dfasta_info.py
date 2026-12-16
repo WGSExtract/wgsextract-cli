@@ -19,6 +19,7 @@ from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.online_only import fasta_body_read
 from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.par_regions import x_par_intervals
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -73,12 +74,6 @@ _DISPLAY_CODE_ORDER: tuple[str, ...] = (
     "-",
     "N",
 )
-# 1-based inclusive PAR1/PAR2 intervals on chrX by canonical build.
-_X_PAR_INTERVALS: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
-    "hg38": ((10_001, 2_781_479), (155_701_383, 156_030_895)),
-    "hg19": ((60_001, 2_699_520), (154_931_044, 155_260_560)),
-    "t2t": ((1, 2_394_410), (153_925_835, 154_259_566)),
-}
 _AUTOSOMES = frozenset(str(i) for i in range(1, 23))
 
 
@@ -439,7 +434,7 @@ def analyze_dfasta_file(
         {n: e.length for n, e in fai_main.items()} if idx_state == "present" else {}
     )
     provisional_build = infer_dfasta_build(meta, initial_lengths or None)
-    par_intervals = _X_PAR_INTERVALS.get(provisional_build or "")
+    par_intervals = x_par_intervals(provisional_build)
 
     code_counts: dict[str, int] = dict.fromkeys(_DISPLAY_CODE_ORDER, 0)
     accums: list[_ContigAccum] = []
@@ -521,7 +516,7 @@ def analyze_dfasta_file(
                             ) is not None:
                                 so_far[hdr.name] = x_ln
                             inferred_now = infer_dfasta_build(meta, so_far or None)
-                            par_intervals = _X_PAR_INTERVALS.get(inferred_now or "")
+                            par_intervals = x_par_intervals(inferred_now)
                 else:
                     stripped = raw_line.strip()
                     if not stripped:

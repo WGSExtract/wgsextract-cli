@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from os import fspath
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core._header_parsing import (
@@ -31,6 +31,7 @@ from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.metadata_io import (
@@ -823,6 +824,81 @@ def input_stem(path: PathInput) -> str:
         if name.lower().endswith(extension):
             return name[: -len(extension)]
     return Path(name).stem
+
+
+def _parse_positive_int(token: str) -> int | None:
+    if not token.isascii() or not token.isdigit():
+        return None
+    value = int(token)
+    return value if value >= 1 else None
+
+
+def _is_valid_ploidy_row(line: str) -> bool:
+    fields = line.split()
+    if len(fields) != 5:
+        return False
+    chrom, start, end, _sex, ploidy = fields
+    if not (ploidy.isascii() and ploidy.isdigit()):
+        return False
+    if (chrom, start, end) == ("*", "*", "*"):
+        return True
+    if chrom == "*":
+        return False
+    start_pos = _parse_positive_int(start)
+    end_pos = _parse_positive_int(end)
+    return start_pos is not None and end_pos is not None and start_pos <= end_pos
+
+
+def has_ploidy_content(text: str) -> bool:
+    """Whether ``text`` holds at least one valid bcftools 5-field ploidy row
+    and no malformed data rows."""
+    has_rows = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not _is_valid_ploidy_row(line):
+            return False
+        has_rows = True
+    return has_rows
+
+
+def _ploidy_file_state(path: PathInput) -> Literal["local", "placeholder", "missing"]:
+    """Classify a ploidy candidate without hydrating online-only placeholders."""
+    if not read_scope.may_follow(path):
+        return "missing"
+    file = Path(path)
+    try:
+        info = file.stat()
+    except OSError:
+        return "missing"
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        return "missing"
+    if not online_only.may_read(file) or is_cloud_offline_path(file):
+        return "placeholder"
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "missing"
+    return "local" if has_ploidy_content(text) else "missing"
+
+
+def is_installed_ploidy_file(path: PathInput) -> bool:
+    """Whether ``path`` is a readable, non-empty ploidy file within read scope."""
+    return _ploidy_file_state(path) != "missing"
+
+
+def first_installed_ploidy_file(paths: Iterable[PathInput]) -> str:
+    """Return the first validated local ploidy file, or else the first non-empty
+    online-only placeholder without hydrating it."""
+    placeholder = ""
+    for path in paths:
+        state = _ploidy_file_state(path)
+        if state == "local":
+            return fspath(path)
+        if state == "placeholder" and not placeholder:
+            placeholder = fspath(path)
+    return placeholder
 
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:

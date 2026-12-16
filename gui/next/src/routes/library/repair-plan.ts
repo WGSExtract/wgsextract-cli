@@ -60,6 +60,52 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   };
 }
 
+export function verifyIndexRepair(file: GenomeFile): RepairHint | undefined {
+  const facts = file.readiness;
+  const recipe = indexRecipes[file.tag as keyof typeof indexRecipes];
+  if (
+    facts?.index !== "stale" ||
+    !file.location ||
+    !recipe ||
+    facts.variant_problem ||
+    facts.index_blocker ||
+    facts.quick_compress ||
+    facts.quick_sort ||
+    facts.repairs?.some(({ op }) => op === "reads/sort") ||
+    (recipe.coordinate && facts.coordinate_sorted !== true)
+  ) {
+    return undefined;
+  }
+  return { op: recipe.op, path: file.location, params: { input: file.location, verify: true } };
+}
+
+export function staleIndexRebuildRepair(file: GenomeFile): RepairHint | undefined {
+  const verify = verifyIndexRepair(file);
+  if (!verify) return undefined;
+  const hint = file.readiness?.repairs?.find(({ op, path }) => path === verify.path && op === verify.op);
+  return { op: verify.op, path: verify.path, params: hint ? hint.params : { input: verify.path } };
+}
+
+export interface ReviewFixEntry {
+  file: GenomeFile;
+  syntheticMissing?: true;
+}
+
+export function resolveLiveFixes(
+  entries: readonly ReviewFixEntry[] | undefined,
+  files: readonly GenomeFile[]
+): GenomeFile[] | undefined {
+  if (!entries) return undefined;
+  return entries.map(({ file, syntheticMissing }) => {
+    const current = files.find((candidate) => candidate.id === file.id);
+    if (!current) return file;
+    if (syntheticMissing && current.readiness?.index !== "missing" && current.generation === file.generation) {
+      return file;
+    }
+    return current;
+  });
+}
+
 export function showReviewAddIndex(file: GenomeFile): boolean {
   const readiness = file.readiness;
   return Boolean(

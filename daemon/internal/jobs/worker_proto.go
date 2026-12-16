@@ -32,6 +32,7 @@ type WorkerRequest struct {
 	ApprovedDownloadPlan *string        `json:"approved_download_plan"`
 	ApprovedOnlineOnly   []string       `json:"approved_online_only"`
 	Config               *string        `json:"config"`
+	WorkspaceDir         *string        `json:"workspace_dir,omitempty"`
 	WorkingCopyOverrides map[string]any `json:"working_copy_overrides"`
 	Debug                bool           `json:"debug"`
 	Allowed              []string       `json:"allowed"`

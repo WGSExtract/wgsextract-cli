@@ -83,6 +83,8 @@ type LineageResult struct {
 	JobID           string
 	Op              string
 	Finished        string
+	FinishedNs      int64
+	FinishedSeq     uint64
 	OutputPath      string
 	OutputSize      *int64
 	SourcePaths     []string
@@ -109,11 +111,54 @@ type SnapshotOptions struct {
 	LineageLookup LineageLookupFunc
 }
 
+// scanEnrichmentMask identifies which optional enrichment passes were requested
+// for or applied to a Library snapshot.
+type scanEnrichmentMask uint8
+
+const (
+	enrichmentCoverage scanEnrichmentMask = 1 << iota
+	enrichmentSex
+	enrichmentLineage
+	enrichmentMaskAll = enrichmentCoverage | enrichmentSex | enrichmentLineage
+)
+
+func (o SnapshotOptions) enrichmentMask() scanEnrichmentMask {
+	var mask scanEnrichmentMask
+	if o.CoverageLookup != nil {
+		mask |= enrichmentCoverage
+	}
+	if o.SexLookup != nil {
+		mask |= enrichmentSex
+	}
+	if o.LineageLookup != nil {
+		mask |= enrichmentLineage
+	}
+	return mask
+}
+
+// satisfies reports whether a snapshot built with m contains every enrichment pass required by want.
+func (m scanEnrichmentMask) satisfies(want scanEnrichmentMask) bool {
+	return m&want == want
+}
+
 type inflightScanKey struct {
-	gen         uint64
-	jobEpoch    uint64
-	hasCoverage bool
-	hasLineage  bool
+	gen        uint64
+	jobEpoch   uint64
+	enrichment scanEnrichmentMask
+}
+
+func (k inflightScanKey) satisfies(want inflightScanKey) bool {
+	return k.gen == want.gen &&
+		k.jobEpoch == want.jobEpoch &&
+		k.enrichment.satisfies(want.enrichment)
+}
+
+func (s *Service) newInflightScanKey(snapOpts SnapshotOptions) inflightScanKey {
+	return inflightScanKey{
+		gen:        s.cache.currentGen(),
+		jobEpoch:   snapOpts.JobEpoch,
+		enrichment: snapOpts.enrichmentMask(),
+	}
 }
 
 type inflightScan struct {
@@ -163,6 +208,7 @@ type Service struct {
 	onPolicyLockAcquired func(op string)
 	onScanAndBuildStart  func()
 	onSingleflightJoin   func()
+	onSingleflightWait   func()
 }
 
 // NewService constructs a native Go library scanning service.
@@ -548,12 +594,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := inflightScanKey{
-			gen:         s.cache.currentGen(),
-			jobEpoch:    snapOpts.JobEpoch,
-			hasCoverage: snapOpts.CoverageLookup != nil,
-			hasLineage:  snapOpts.LineageLookup != nil,
-		}
+		key := s.newInflightScanKey(snapOpts)
 
 		var (
 			flight *inflightScan
@@ -562,7 +603,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		)
 		s.inflightMu.Lock()
 		if s.inflight != nil {
-			if s.inflight.key == key {
+			if s.inflight.key.satisfies(key) {
 				flight = s.inflight
 				joined = true
 			} else {
@@ -578,6 +619,9 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		s.inflightMu.Unlock()
 
 		if other != nil {
+			if s.onSingleflightWait != nil {
+				s.onSingleflightWait()
+			}
 			select {
 			case <-other.done:
 				continue
@@ -735,12 +779,7 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 }
 
 func (s *Service) triggerBackgroundRevalidation(snapOpts SnapshotOptions) {
-	key := inflightScanKey{
-		gen:         s.cache.currentGen(),
-		jobEpoch:    snapOpts.JobEpoch,
-		hasCoverage: snapOpts.CoverageLookup != nil,
-		hasLineage:  snapOpts.LineageLookup != nil,
-	}
+	key := s.newInflightScanKey(snapOpts)
 
 	s.inflightMu.Lock()
 	if s.bgClosed || s.inflight != nil || s.bgCtx.Err() != nil {
@@ -830,12 +869,15 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
 	curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 	wantDesktop := snapOpts.IncludeUnlisted
+	wantEnrichment := snapOpts.enrichmentMask()
 
 	var candidate *Library
 	s.cache.mu.Lock()
 	if s.cache.invalidationGen == startGen {
 		switch {
-		case s.cache.lastSnapshot != nil && sameSnapshotScope(s.cache.lastScope, curScope):
+		case s.cache.lastSnapshot != nil &&
+			s.cache.lastEnrichment.satisfies(wantEnrichment) &&
+			sameSnapshotScope(s.cache.lastScope, curScope):
 			if wantDesktop {
 				if s.cache.lastDesktopSnapshot != nil {
 					candidate = s.cache.lastDesktopSnapshot
@@ -843,7 +885,9 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 			} else {
 				candidate = s.cache.lastSnapshot
 			}
-		case s.cache.warmSnapshot != nil && sameSnapshotScope(s.cache.warmScope, curScope):
+		case s.cache.warmSnapshot != nil &&
+			s.cache.warmEnrichment.satisfies(wantEnrichment) &&
+			sameSnapshotScope(s.cache.warmScope, curScope):
 			if !wantDesktop || s.cache.warmHasDesktopSelections {
 				candidate = s.cache.warmSnapshot
 			}
@@ -981,13 +1025,14 @@ func (s *Service) loadFullSnapshotLocked(
 		verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
 		curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 
+		wantEnrichment := snapOpts.enrichmentMask()
+
 		s.cache.mu.Lock()
 		canFastCheck := s.cache.lastSnapshot != nil &&
 			s.cache.invalidationGen == startGen &&
 			s.cache.lastBuiltGen == startGen &&
 			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
-			(snapOpts.CoverageLookup == nil || s.cache.lastHasCoverage) &&
-			(snapOpts.SexLookup == nil || s.cache.lastHasSex) &&
+			s.cache.lastEnrichment.satisfies(wantEnrichment) &&
 			sameSnapshotScope(s.cache.lastScope, curScope)
 		s.cache.mu.Unlock()
 
@@ -1067,13 +1112,13 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.warmSnapshot = nil
 		s.cache.warmScope = snapshotScopeFingerprint{}
 		s.cache.warmHasDesktopSelections = false
+		s.cache.warmEnrichment = 0
 		s.cache.lastLocations = locs
 		s.cache.lastStamps = stamps
 		s.cache.lastExternalDeps = extDeps
 		s.cache.lastScope = curScope
 		s.cache.lastJobEpoch = snapOpts.JobEpoch
-		s.cache.lastHasCoverage = snapOpts.CoverageLookup != nil
-		s.cache.lastHasSex = snapOpts.SexLookup != nil
+		s.cache.lastEnrichment = wantEnrichment
 		s.cache.lastBuiltGen = startGen
 		cb := s.cache.markDirtyLocked()
 		s.cache.mu.Unlock()
@@ -1341,6 +1386,45 @@ func (s *Service) applySexEnrichment(
 	return nil
 }
 
+func parseLineageOrderTime(ns int64, ts string) (time.Time, bool) {
+	if ns != 0 {
+		return time.Unix(0, ns).UTC(), true
+	}
+	if ts == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+func lineageResultNewer(a, b LineageResult) bool {
+	aHasSeq := a.FinishedSeq > 0
+	bHasSeq := b.FinishedSeq > 0
+	if aHasSeq != bHasSeq {
+		return aHasSeq
+	}
+	if aHasSeq && a.FinishedSeq != b.FinishedSeq {
+		return a.FinishedSeq > b.FinishedSeq
+	}
+	at, aValid := parseLineageOrderTime(a.FinishedNs, a.Finished)
+	bt, bValid := parseLineageOrderTime(b.FinishedNs, b.Finished)
+	if aValid != bValid {
+		return aValid
+	}
+	if aValid {
+		if cmp := at.Compare(bt); cmp != 0 {
+			return cmp > 0
+		}
+	}
+	if a.Finished != b.Finished {
+		return a.Finished > b.Finished
+	}
+	return a.JobID > b.JobID
+}
+
 func (s *Service) applyLineageEnrichment(
 	ctx context.Context,
 	full *Library,
@@ -1404,7 +1488,7 @@ func (s *Service) applyLineageEnrichment(
 			}
 		}
 		prev, hasPrev := latest[out.ID]
-		if !hasPrev || res.Finished > prev.Finished || (res.Finished == prev.Finished && res.JobID > prev.JobID) {
+		if !hasPrev || lineageResultNewer(res, prev) {
 			latest[out.ID] = res
 		}
 	}

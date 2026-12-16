@@ -78,25 +78,29 @@ def render(guide: Path) -> str:
         "src/wgsextract_cli/core/settings_schema.py. -->",
         "",
         "WGS Extract reads its settings from config.toml: `wgsextract config` "
-        "prints where it is and every setting's value, and `--config PATH` "
-        "picks another file for one run. Command-line options override "
-        "settings for a run.",
+        "prints where it is and every setting's value, `wgsextract config "
+        "--show-origin` prints which file supplied each effective setting, and "
+        "`--config PATH` isolates reading and saving to a single file for one "
+        "run. Command-line options override settings for a run.",
         "",
         "config.toml lives in the users workspace, `~/wgs-extract` "
         "(`%USERPROFILE%\\wgs-extract` on Windows), beside the default My "
         "Genomes library (`mygenomes/`): the folders you manage and may want "
-        "on another disk. An install that "
-        "already keeps config.toml where earlier versions did (the per-user "
-        "config folder, `~/.config/wgsextract` on macOS) keeps using it. "
+        "on another disk. An install that has only a legacy config.toml where "
+        "earlier versions kept it (the per-user config folder, "
+        "`~/.config/wgsextract` on macOS) keeps reading and saving that file. "
         "Reference data, reference genomes and temporary files stay in the "
         "CLI's own data folder unless config.toml names other folders. The "
         "WGS Extract desktop app keeps its settings in the same folder, so "
         "the two share them.",
         "",
-        "If both a legacy CLI config and a users-workspace config exist, the "
-        "CLI keeps using the legacy file and warns with both paths. Use "
-        "`--config PATH` to select the other explicitly. Opening the desktop "
-        "app does not change this precedence or erase saved advanced settings.",
+        "If both a legacy per-user config and a users-workspace config exist, "
+        "the active legacy file layers underneath the users-workspace file "
+        "key-by-key (including nested tables): workspace settings take "
+        "precedence, non-conflicting legacy settings still apply, and saves "
+        "write to the users-workspace file. Use `wgsextract config "
+        "--show-origin` to inspect which file supplied each effective setting, "
+        "or pass `--config PATH` to read and save only that single file.",
         "",
         "Without output_directory, a command writes to a `WGSEv6/` folder beside "
         "its input from the lab (a BAM or CRAM, else FASTQs, else a VCF, else "
