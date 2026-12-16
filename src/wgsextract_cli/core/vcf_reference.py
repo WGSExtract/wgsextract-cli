@@ -375,7 +375,7 @@ def _match_rsids(
     counts: dict[str, int] = {"hg19": 0, "hg38": 0}
     tested: dict[str, int] = {"hg19": 0, "hg38": 0}
     sqlite_tested: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
-    tested_rsids: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
+    site_matches: dict[str, dict[int, bool]] = {"hg19": {}, "hg38": {}}
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
@@ -398,7 +398,7 @@ def _match_rsids(
                 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
                 try:
                     cur = conn.cursor()
-                    for site in rsid_sites:
+                    for idx, site in enumerate(rsid_sites):
                         assert site.rsid is not None
                         m = _RSID_RE.match(site.rsid)
                         if not m:
@@ -409,13 +409,14 @@ def _match_rsids(
                         ).fetchone()
                         if row is not None:
                             sqlite_tested[build].add(site.rsid)
-                            tested_rsids[build].add(site.rsid)
                             tested[build] += 1
-                            if (
+                            hit = (
                                 _canonical_chrom(str(row[0]))
                                 == _canonical_chrom(site.chrom)
                                 and int(row[1]) == site.pos
-                            ):
+                            )
+                            site_matches[build][idx] = hit
+                            if hit:
                                 counts[build] += 1
                 finally:
                     conn.close()
@@ -423,7 +424,7 @@ def _match_rsids(
                 logging.debug("dbSNP lookup skipped for %s", db_path, exc_info=True)
 
     # 2. Also check our compact bundled diagnostic rsID panel (works with zero downloads).
-    for site in rsid_sites:
+    for idx, site in enumerate(rsid_sites):
         assert site.rsid is not None
         diag = DIAGNOSTIC_RSIDS.get(site.rsid)
         if not diag:
@@ -432,12 +433,13 @@ def _match_rsids(
         for build, pos in positions.items():
             if site.rsid in sqlite_tested[build]:
                 continue
-            tested_rsids[build].add(site.rsid)
             tested[build] += 1
-            if (
+            hit = (
                 _canonical_chrom(site.chrom) == _canonical_chrom(diag_chrom)
                 and site.pos == pos
-            ):
+            )
+            site_matches[build][idx] = hit
+            if hit:
                 counts[build] += 1
 
     ranked = [
@@ -453,9 +455,12 @@ def _match_rsids(
         return None
     if require_competitor:
         other = "hg19" if build == "hg38" else "hg38"
-        if len(tested_rsids["hg38"] & tested_rsids["hg19"]) < 3 or tested[other] < 3:
+        shared = site_matches[build].keys() & site_matches[other].keys()
+        if len(shared) < 3:
             return None
-        if rate - (counts[other] / tested[other]) < 0.25:
+        shared_top = sum(site_matches[build][i] for i in shared) / len(shared)
+        shared_other = sum(site_matches[other][i] for i in shared) / len(shared)
+        if shared_top < 0.80 or shared_top - shared_other < 0.25:
             return None
     if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < 0.25:
         return None

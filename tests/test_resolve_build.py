@@ -723,6 +723,48 @@ def test_single_build_dbsnp_sqlite_does_not_guess_or_veto_override(
         )
     assert seen == ["hg19"]
 
+    # Asymmetric coverage across both dbSNP indexes: both builds match all 3
+    # shared rsIDs, while hg19 misses 1 extra site absent from hg38 (3/3 vs 3/4).
+    # Shared-site margin is 0.0 -> strict mode must return None.
+    asym_lib = tmp_path / "asym_lib"
+    asym_downloads = asym_lib / "downloads"
+    asym_downloads.mkdir(parents=True)
+    for build_name, rows in (
+        ("hg38", [(9_990_001, 101), (9_990_002, 102), (9_990_003, 103)]),
+        (
+            "hg19",
+            [
+                (9_990_001, 101),
+                (9_990_002, 102),
+                (9_990_003, 103),
+                (9_990_004, 999),  # mismatch on site absent from hg38
+            ],
+        ),
+    ):
+        db_conn = sqlite3.connect(
+            asym_downloads / f"dbsnp_common_{build_name}.rsid.sqlite"
+        )
+        try:
+            db_conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            db_conn.execute("CREATE TABLE chroms (cid INTEGER PRIMARY KEY, name TEXT)")
+            db_conn.execute(
+                "CREATE TABLE rsids (rsid INTEGER PRIMARY KEY, cid INTEGER, pos INTEGER)"
+            )
+            db_conn.execute("INSERT INTO chroms VALUES (1, 'Y')")
+            for rsid_num, pos in rows:
+                db_conn.execute("INSERT INTO rsids VALUES (?, 1, ?)", (rsid_num, pos))
+            db_conn.commit()
+        finally:
+            db_conn.close()
+
+    assert (
+        identify_vcf_reference(
+            vcf, ref_lib_dir=str(asym_lib), require_ref_competitor=True
+        ).build
+        is None
+    )
+    assert identify_vcf_reference(vcf, ref_lib_dir=str(asym_lib)).build == "hg38"
+
 
 def test_unsupported_recognized_signature_is_preserved_not_treated_as_unknown() -> None:
     """Recognized-but-unsupported dictionary signatures (e.g. THGv27) must trigger contradiction/unsupported errors."""
