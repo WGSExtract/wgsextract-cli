@@ -30,7 +30,6 @@ const DEFAULT_LOCK_TIMEOUT_MS = 300_000;
 const DEFAULT_LOCK_POLL_MS = 50;
 const DEFAULT_RELEASE_MAX_ATTEMPTS = 20;
 const DEFAULT_RELEASE_RETRY_DELAY_MS = 25;
-const RECLAIM_LOCK_STALE_MS = 2_000;
 const MIN_PROBABLE_PID = 2;
 const MAX_PROBABLE_PID = 0x7fffffff;
 const TRANSIENT_FS_ERROR_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
@@ -38,7 +37,7 @@ const ensuredDaemons = new Map();
 
 function sleepSync(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return;
-  Atomics.wait(sleepBuffer, 0, 0, Math.ceil(ms));
+  Atomics.wait(sleepBuffer, 0, 0, ms);
 }
 
 function isValidProbePid(pid) {
@@ -56,8 +55,8 @@ export function isConfirmedDeadPid(pid, { killImpl = (targetPid, signal) => proc
 }
 
 function validateLockOptions({ timeoutMs, pollMs }) {
-  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
-    throw new RangeError(`lockTimeoutMs must be a finite number >= 0 (received ${String(timeoutMs)})`);
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError(`lockTimeoutMs must be a finite number > 0 (received ${String(timeoutMs)})`);
   }
   if (typeof pollMs !== "number" || !Number.isFinite(pollMs) || pollMs <= 0) {
     throw new RangeError(`lockPollMs must be a finite number > 0 (received ${String(pollMs)})`);
@@ -199,6 +198,9 @@ export function releaseOwnedLock(
     unlinkSyncImpl = unlinkSync,
   } = {},
 ) {
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+    throw new RangeError(`maxAttempts must be a safe integer >= 1 (received ${String(maxAttempts)})`);
+  }
   for (let attempt = 1; ; attempt += 1) {
     let raw;
     try {
@@ -221,10 +223,24 @@ export function releaseOwnedLock(
     let parsed;
     try {
       parsed = JSON.parse(raw);
-    } catch {
-      return;
+    } catch (error) {
+      throw new Error(
+        `Failed to release wgsextractd build lock ${lockPath}: lock metadata is unreadable or corrupt (${error.message})`,
+        { cause: error },
+      );
     }
-    if (parsed?.token !== ownerToken) {
+    if (
+      !parsed
+      || typeof parsed !== "object"
+      || Array.isArray(parsed)
+      || typeof parsed.token !== "string"
+      || parsed.token.length === 0
+    ) {
+      throw new Error(
+        `Failed to release wgsextractd build lock ${lockPath}: lock metadata is unreadable or corrupt (expected JSON object with token)`,
+      );
+    }
+    if (parsed.token !== ownerToken) {
       return;
     }
 
@@ -260,26 +276,6 @@ function tryReclaimStaleLock(
   const reclaimAttempt = tryCreateLockFile(reclaimLockPath, reclaimPayload, { platform });
 
   if (!reclaimAttempt.acquired) {
-    if (reclaimAttempt.error?.code === "EEXIST") {
-      const reclaimOwner = readLockOwner(reclaimLockPath);
-      if (
-        isConfirmedStaleLock(reclaimOwner, { killImpl })
-        && Date.now() - reclaimOwner.mtimeMs >= RECLAIM_LOCK_STALE_MS
-      ) {
-        const rechecked = readLockOwner(reclaimLockPath);
-        if (
-          rechecked.state === "valid"
-          && rechecked.token === reclaimOwner.token
-          && isConfirmedDeadPid(rechecked.pid, { killImpl })
-        ) {
-          try {
-            unlinkWithRetry(reclaimLockPath);
-          } catch {
-            // Another waiter may have raced; fall through to retry loop.
-          }
-        }
-      }
-    }
     return false;
   }
 
@@ -327,10 +323,10 @@ function tryReclaimStaleLock(
   return acquiredMainLock;
 }
 
-function buildLockTimeoutError(lockPath, owner, timeoutMs) {
+function buildLockTimeoutError(lockPath, owner, timeoutMs, { reclaimLockPath, reclaimBlocked = false } = {}) {
   let detail = "";
   if (owner?.state === "valid") {
-    detail = ` (held by pid ${owner.pid})`;
+    detail = ` (held by pid ${owner.pid}${reclaimBlocked ? `; reclaim lock ${reclaimLockPath} is present` : ""})`;
   } else if (owner?.state === "indeterminate") {
     detail = owner.pid !== undefined
       ? ` (lock metadata has invalid/reserved pid ${String(owner.pid)})`
@@ -370,6 +366,7 @@ export function withBuildLock(
     }
 
     let owner = null;
+    let reclaimBlocked = false;
     if (attempt.error?.code === "EEXIST") {
       owner = readLockOwner(lockPath);
       if (owner.state === "missing" && Date.now() < deadline) {
@@ -388,17 +385,18 @@ export function withBuildLock(
           acquired = true;
           break;
         }
+        reclaimBlocked = existsSync(reclaimLockPath);
       }
     }
 
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) {
       if (attempt.error?.code === "EEXIST") {
-        throw buildLockTimeoutError(lockPath, owner, timeoutMs);
+        throw buildLockTimeoutError(lockPath, owner, timeoutMs, { reclaimLockPath, reclaimBlocked });
       }
       throw attempt.error;
     }
-    sleepSync(Math.max(1, Math.min(pollMs, remainingMs)));
+    sleepSync(Math.min(pollMs, remainingMs));
   }
 
   let result;
@@ -415,8 +413,14 @@ export function withBuildLock(
     releaseOwnedLock(lockPath, ownerToken, releaseOptions);
   } catch (releaseError) {
     if (bodyThrew) {
-      if (bodyError && typeof bodyError === "object" && !("lockReleaseError" in bodyError)) {
-        bodyError.lockReleaseError = releaseError;
+      if (typeof bodyError === "object" && bodyError !== null) {
+        try {
+          if (!("lockReleaseError" in bodyError)) {
+            bodyError.lockReleaseError = releaseError;
+          }
+        } catch {
+          // Preserve frozen/non-extensible bodyError without masking it with TypeError.
+        }
       }
       throw bodyError;
     }

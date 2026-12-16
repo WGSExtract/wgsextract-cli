@@ -573,7 +573,43 @@ test("#2766: releaseOwnedLock retries transient errors, ignores only ENOENT, and
     );
     assert.equal(exhaustedAttempts, 3);
 
-    // 5. withBuildLock surfaces release error when body succeeds, and preserves body error when body fails.
+    // 5. Rejects invalid maxAttempts values with RangeError.
+    for (const badMaxAttempts of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      0,
+      -1,
+      1.5,
+      "2",
+      null,
+    ]) {
+      assert.throws(
+        () => wgsextractdBin.releaseOwnedLock(lockPath, token, { maxAttempts: badMaxAttempts }),
+        RangeError,
+        `invalid maxAttempts ${String(badMaxAttempts)} must throw RangeError`,
+      );
+    }
+
+    // 6. Preserves corrupt/non-object lock files on release and throws a clear error.
+    for (const corruptContent of ["{not-valid-json", "null", "123", "[]", "{}"]) {
+      await writeFile(lockPath, corruptContent, "utf8");
+      let corruptUnlinkCalls = 0;
+      assert.throws(
+        () => wgsextractdBin.releaseOwnedLock(lockPath, token, {
+          maxAttempts: 2,
+          retryDelayMs: 1,
+          unlinkSyncImpl: () => { corruptUnlinkCalls += 1; },
+        }),
+        /Failed to release wgsextractd build lock.*unreadable or corrupt/,
+        `corrupt lock content ${corruptContent} must throw corrupt error`,
+      );
+      assert.equal(corruptUnlinkCalls, 0, `must never unlink corrupt lock (${corruptContent})`);
+      assert.equal(existsSync(lockPath), true, `corrupt lock file must be preserved (${corruptContent})`);
+      assert.equal(await readFile(lockPath, "utf8"), corruptContent);
+    }
+
+    // 7. withBuildLock surfaces release error when body succeeds, and preserves body error (including frozen errors) when body fails.
     const lockedPath = path.join(tempRoot, "body-ok.lock");
     assert.throws(
       () => wgsextractdBin.withBuildLock(lockedPath, () => "ok", {
@@ -602,6 +638,105 @@ test("#2766: releaseOwnedLock retries transient errors, ignores only ENOENT, and
         return true;
       },
     );
+    await rm(lockedPath, { force: true });
+
+    const frozenBodyError = Object.freeze(new Error("frozen build failed"));
+    assert.throws(
+      () => wgsextractdBin.withBuildLock(lockedPath, () => { throw frozenBodyError; }, {
+        releaseOptions: {
+          maxAttempts: 2,
+          retryDelayMs: 1,
+          unlinkSyncImpl: () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); },
+        },
+      }),
+      (error) => {
+        assert.equal(error, frozenBodyError, "frozen body error must not be masked by TypeError");
+        assert.equal(Object.isFrozen(error), true);
+        return true;
+      },
+    );
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("#2766: waiters never unlink an existing .reclaim lock and fail closed on timeout", async () => {
+  const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextractd-reclaim-orphan-"));
+  const sourceDir = path.join(tempRoot, "daemon-src");
+  const distDir = path.join(tempRoot, "dist");
+  const destPath = path.join(distDir, daemonBinaryName());
+  const lockPath = `${destPath}.lock`;
+  const reclaimLockPath = `${lockPath}.reclaim`;
+  mkdirSync(sourceDir, { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  await writeFile(path.join(sourceDir, "main.go"), "package main\n", "utf8");
+
+  const exitedChild = spawn(process.execPath, ["-e", "process.exit(0)"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  const deadPid = exitedChild.pid;
+  await new Promise((resolve, reject) => {
+    exitedChild.on("error", reject);
+    exitedChild.on("close", resolve);
+  });
+
+  const oldTime = new Date(Date.now() - 600_000);
+  const orphanReclaimContent = JSON.stringify({
+    pid: deadPid,
+    createdAt: oldTime.getTime(),
+    token: "dead-reclaim-owner",
+  });
+
+  const cases = [
+    {
+      label: "dead main lock with orphaned dead-PID .reclaim lock",
+      mainContent: JSON.stringify({ pid: deadPid, createdAt: oldTime.getTime(), token: "dead-main-owner" }),
+      expectedMessage: /reclaim lock .* is present/,
+    },
+    {
+      label: "live main lock with orphaned dead-PID .reclaim lock",
+      mainContent: JSON.stringify({ pid: process.pid, createdAt: oldTime.getTime(), token: "live-main-owner" }),
+      expectedMessage: new RegExp(`held by pid ${process.pid}`),
+    },
+  ];
+
+  try {
+    for (const testCase of cases) {
+      await writeFile(lockPath, testCase.mainContent, "utf8");
+      await writeFile(reclaimLockPath, orphanReclaimContent, "utf8");
+      await utimes(lockPath, oldTime, oldTime);
+      await utimes(reclaimLockPath, oldTime, oldTime);
+
+      let buildCalls = 0;
+      await withGuardedPath(tempRoot, () => {
+        assert.throws(
+          () => ensureWgsextractd({
+            destPath,
+            sourceDir,
+            lockTimeoutMs: 40,
+            lockPollMs: 10,
+            buildImpl: (outputPath) => {
+              buildCalls += 1;
+              writeFileSync(outputPath, "should-not-build", "utf8");
+              return outputPath;
+            },
+          }),
+          (error) => {
+            assert.match(error.message, /Timed out waiting for wgsextractd build lock/, testCase.label);
+            assert.match(error.message, testCase.expectedMessage, testCase.label);
+            return true;
+          },
+          testCase.label,
+        );
+      });
+
+      assert.equal(buildCalls, 0, `${testCase.label}: must not build while .reclaim blocks reclaim`);
+      assert.equal(existsSync(reclaimLockPath), true, `${testCase.label}: must NEVER unlink .reclaim`);
+      assert.equal(await readFile(reclaimLockPath, "utf8"), orphanReclaimContent, `${testCase.label}: .reclaim must stay intact`);
+      assert.equal(existsSync(lockPath), true, `${testCase.label}: main lock must stay intact`);
+      assert.equal(await readFile(lockPath, "utf8"), testCase.mainContent, `${testCase.label}: main lock content must stay intact`);
+    }
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -618,7 +753,7 @@ test("#2766: ensureWgsextractd validates lock durations and caps wait sleep to r
   await writeFile(path.join(sourceDir, "main.go"), "package main\n", "utf8");
 
   try {
-    for (const badTimeout of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, "100"]) {
+    for (const badTimeout of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -1, "100"]) {
       assert.throws(
         () => ensureWgsextractd({ destPath, sourceDir, lockTimeoutMs: badTimeout }),
         RangeError,
