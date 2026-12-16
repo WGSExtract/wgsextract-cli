@@ -40,6 +40,7 @@ the desktop backend; it retains the server token and proxies selected file range
 
 - Node.js 22 or newer.
 - Python 3.13 or newer for repository tooling ([uv](https://docs.astral.sh/uv/) recommended).
+- Go 1.27.0 or newer to build the `wgsextractd` daemon (provided automatically by `pixi install -e dev` in the root checkout, or install standalone Go from [go.dev/dl](https://go.dev/dl/)).
 - Rust/Cargo and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS to build the desktop app.
 
 `make setup` (Windows: `powershell -ExecutionPolicy Bypass -File .\make.ps1 setup`)
