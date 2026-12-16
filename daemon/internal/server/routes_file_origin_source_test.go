@@ -275,7 +275,7 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 		t.Fatal(err)
 	}
 
-	writeTrackedFile := func(name string, data []byte) (string, map[string]any) {
+	writeTrackedFile := func(name string, data []byte) (string, map[string]any, time.Time) {
 		p := filepath.Join(allowedDir, name)
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			t.Fatal(err)
@@ -295,22 +295,28 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 			"exists":         true,
 			"size_bytes":     st.Size(),
 			"mtime":          st.ModTime().UTC().Format(time.RFC3339Nano),
-		}
+		}, st.ModTime()
 	}
 
-	fq1Path, fq1Rec := writeTrackedFile("sample_R1.fastq.gz", []byte("r1-fastq-bytes"))
+	fq1Orig := []byte("r1-fastq-bytes")
+	fq2Orig := []byte("r2-fastq-bytes")
+	fastqcHTMLOrig := []byte("<html>fastqc</html>")
+	vcfStatsOrig := []byte("SN\t0\tnumber of records:\t100\n")
+	dfastaOrig := []byte(">chr1\nACGT\n")
+
+	fq1Path, fq1Rec, _ := writeTrackedFile("sample_R1.fastq.gz", fq1Orig)
 	fq1Rec["kind"] = "fastq"
-	fq2Path, fq2Rec := writeTrackedFile("sample_R2.fastq.gz", []byte("r2-fastq-bytes"))
+	fq2Path, fq2Rec, fq2Mtime := writeTrackedFile("sample_R2.fastq.gz", fq2Orig)
 	fq2Rec["kind"] = "fastq"
-	fastqcHTMLPath, fastqcHTMLRec := writeTrackedFile("sample_R1_fastqc.html", []byte("<html>fastqc</html>"))
+	fastqcHTMLPath, fastqcHTMLRec, fastqcHTMLMtime := writeTrackedFile("sample_R1_fastqc.html", fastqcHTMLOrig)
 
-	vcfPath, vcfRec := writeTrackedFile("sample.vcf.gz", []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"))
+	vcfPath, vcfRec, _ := writeTrackedFile("sample.vcf.gz", []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"))
 	vcfRec["kind"] = "vcf"
-	vcfStatsPath, vcfStatsRec := writeTrackedFile("sample.vcf.stats.txt", []byte("SN\t0\tnumber of records:\t100\n"))
+	vcfStatsPath, vcfStatsRec, vcfStatsMtime := writeTrackedFile("sample.vcf.stats.txt", vcfStatsOrig)
 
-	dfastaPath, dfastaRec := writeTrackedFile("sample.dfna.gz", []byte(">chr1\nACGT\n"))
+	dfastaPath, dfastaRec, dfastaMtime := writeTrackedFile("sample.dfna.gz", dfastaOrig)
 	dfastaRec["kind"] = "dfasta"
-	dfastaHTMLPath, dfastaHTMLRec := writeTrackedFile("sample_dfasta_info.html", []byte("<html>dfasta</html>"))
+	dfastaHTMLPath, dfastaHTMLRec, dfastaHTMLMtime := writeTrackedFile("sample_dfasta_info.html", []byte("<html>dfasta</html>"))
 
 	var mu sync.Mutex
 	resultsByTag := map[string]map[string]any{
@@ -434,7 +440,21 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 		return out
 	}
 
-	// 1. Paired qc/fastqc matches both R1 and R2; replacing R2 or output invalidates both.
+	overwriteSameLenAndMtime := func(path string, orig []byte, replacement []byte, mtime time.Time) {
+		t.Helper()
+		if len(orig) != len(replacement) {
+			t.Fatalf("test bug: expected same length (%d != %d)", len(orig), len(replacement))
+		}
+		if err := os.WriteFile(path, replacement, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Paired qc/fastqc matches both R1 and R2; replacing R2 with different same-length bytes
+	//    and restored mtime invalidates unchanged R1 via genuine WGSEFP1 content-fingerprint verification.
 	fastqcID := submitAndWait("qc/fastqc", map[string]any{"input": fq1Path, "r2": fq2Path, "_tag": "fastqc_paired"})
 	if got := queryOps(fq1Path); got["qc/fastqc"] != fastqcID {
 		t.Fatalf("expected qc/fastqc=%s for R1, got %v", fastqcID, got)
@@ -447,11 +467,18 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 	if got := queryOps(fq2Path); got["qc/fastqc"] != fastqcR1ID {
 		t.Fatalf("expected qc/fastqc (r1/r2)=%s for R2, got %v", fastqcR1ID, got)
 	}
-	if err := os.WriteFile(fastqcHTMLPath, []byte("<html>tampered</html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	overwriteSameLenAndMtime(fq2Path, fq2Orig, []byte("R2-FASTQ-BYTES"), fq2Mtime)
 	if got := queryOps(fq1Path); got["qc/fastqc"] != "" {
-		t.Fatalf("expected tampered FastQC output to invalidate lookup, got %v", got)
+		t.Fatalf("expected same-length/same-mtime R2 byte change to invalidate unchanged R1 via WGSEFP1, got %v", got)
+	}
+	// Restore R2 to verify receipt returns, then tamper output with same-length bytes + restored mtime.
+	overwriteSameLenAndMtime(fq2Path, fq2Orig, fq2Orig, fq2Mtime)
+	if got := queryOps(fq1Path); got["qc/fastqc"] != fastqcR1ID {
+		t.Fatalf("expected restored R2 to match qc/fastqc=%s, got %v", fastqcR1ID, got)
+	}
+	overwriteSameLenAndMtime(fastqcHTMLPath, fastqcHTMLOrig, []byte("<html>TAMPER</html>"), fastqcHTMLMtime)
+	if got := queryOps(fq1Path); got["qc/fastqc"] != "" {
+		t.Fatalf("expected same-length/same-mtime FastQC output change to invalidate lookup via WGSEFP1, got %v", got)
 	}
 
 	// 2. qc/vcf matches vcf_input and input on multi-sample VCFs, excludes extra_vcf runs, and rejects tampered outputs/inputs.
@@ -464,11 +491,9 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 	if got := queryOps(vcfPath); got["qc/vcf"] != vcfQcInputID {
 		t.Fatalf("expected qc/vcf (input param)=%s, got %v", vcfQcInputID, got)
 	}
-	if err := os.WriteFile(vcfStatsPath, []byte("tampered"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	overwriteSameLenAndMtime(vcfStatsPath, vcfStatsOrig, []byte("SN\t0\tnumber of records:\t999\n"), vcfStatsMtime)
 	if got := queryOps(vcfPath); got["qc/vcf"] != "" {
-		t.Fatalf("expected tampered qc/vcf output to invalidate lookup, got %v", got)
+		t.Fatalf("expected same-length/same-mtime qc/vcf output change to invalidate lookup via WGSEFP1, got %v", got)
 	}
 
 	// 3. Outputless raw/info (detailed: false) succeeds; detailed raw/info verifies its HTML output; modifying dFASTA invalidates both.
@@ -480,16 +505,12 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 	if got := queryOps(dfastaPath); got["raw/info"] != rawDetailedID {
 		t.Fatalf("expected detailed raw/info=%s, got %v", rawDetailedID, got)
 	}
-	if err := os.WriteFile(dfastaHTMLPath, []byte("<html>tampered</html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	overwriteSameLenAndMtime(dfastaHTMLPath, []byte("<html>dfasta</html>"), []byte("<html>TAMPER</html>"), dfastaHTMLMtime)
 	if got := queryOps(dfastaPath); got["raw/info"] != rawFastID {
-		t.Fatalf("expected tampered detailed HTML to fall back to intact outputless raw/info=%s, got %v", rawFastID, got)
+		t.Fatalf("expected same-length/same-mtime detailed HTML tamper to fall back to intact outputless raw/info=%s, got %v", rawFastID, got)
 	}
-	if err := os.WriteFile(dfastaPath, []byte(">chr1\nTTTT\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	overwriteSameLenAndMtime(dfastaPath, dfastaOrig, []byte(">chr1\nTTTT\n"), dfastaMtime)
 	if got := queryOps(dfastaPath); got["raw/info"] != "" {
-		t.Fatalf("expected modified dFASTA to invalidate all raw/info receipts, got %v", got)
+		t.Fatalf("expected same-length/same-mtime dFASTA byte change to invalidate all raw/info receipts via WGSEFP1, got %v", got)
 	}
 }

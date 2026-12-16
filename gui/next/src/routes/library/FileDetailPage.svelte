@@ -49,6 +49,7 @@
     isVariant,
     onlineOnlyReason,
     referenceIssue,
+    relativeFolder,
     sourceFolder,
   } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
@@ -97,7 +98,6 @@
   const isPaired = $derived(pairFiles.length > 1);
   const primaryPairFile = $derived(isPaired ? (pairFiles[0] ?? file) : file);
   const secondaryPairFile = $derived(isPaired ? pairFiles[1] : undefined);
-  const fastqcRole = $derived<"r1" | "r2">(isPaired && pairFiles[1]?.id === file.id ? "r2" : "r1");
   const displayName = $derived(isPaired && pairFiles[0]?.id === file.id ? (pairGroup?.name ?? file.name) : file.name);
   const copy = $derived(
     file.compressed_copy_id ? ownerFiles.find(({ id }) => id === file.compressed_copy_id) : undefined
@@ -108,7 +108,7 @@
   const kindIcon = $derived(fileTagIcon(file.tag));
   const formatBadge = $derived(fileFormatBadge(file.tag));
   const referenceBuild = $derived(buildReference(file));
-  const folder = $derived(sourceFolder(file));
+  const folder = $derived(remote() ? relativeFolder(file.folder) : sourceFolder(file));
   const totalBytes = $derived(pairFiles.reduce((sum, item) => sum + item.size_gb, 0) * 1e9);
 
   const pendingJob = $derived.by(() => {
@@ -510,7 +510,6 @@
       {file}
       primaryFile={primaryPairFile}
       mate={secondaryPairFile}
-      {fastqcRole}
       {person}
       results={savedJobs}
       loading={isHistoryChecking}
@@ -604,7 +603,7 @@
         {/if}
         <ul class="sheet sheet-rows file-results-list">
           {#each savedJobs as job (job.id)}
-            {@const snippet = savedResultSnippet(job, fastqcRole)}
+            {@const snippet = savedResultSnippet(job, file.path ?? file.location)}
             {@const yNote = yResultForceNote(job)}
             {@const yHistoric = historicYResultNotice(job, person, file)}
             <li class="sheet-row file-result-row">

@@ -443,6 +443,10 @@ describe("file-detail-page", { concurrency: 2 }, () => {
             const finished = "2026-12-14T09:30:00Z";
             if (op === "qc/fastqc") {
               const res = {
+                inputs: [
+                  { path: fastqR1Path, role: "input" },
+                  { path: fastqR2Path, role: "fastq_r2" },
+                ],
                 metrics: {
                   total_sequences: 1_250_000,
                   modules_pass: 9,
@@ -454,6 +458,13 @@ describe("file-detail-page", { concurrency: 2 }, () => {
                   r2_modules_fail: 0,
                 },
                 outputs: [{ path: "/fixture/mina/mina_R1_fastqc.html", role: "fastqc_html" }],
+              };
+              const summary = {
+                id,
+                op,
+                status: "succeeded",
+                finished,
+                params: { input: fastqR1Path, r2: fastqR2Path },
               };
               jobs = [
                 ...jobs,
@@ -468,8 +479,8 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               ];
               saved = [
                 ...saved,
-                { source: fastqR1Path, summary: { id, op, status: "succeeded", finished }, result: res },
-                { source: fastqR2Path, summary: { id, op, status: "succeeded", finished }, result: res },
+                { source: fastqR1Path, summary, result: res },
+                { source: fastqR2Path, summary, result: res },
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
@@ -729,7 +740,12 @@ describe("file-detail-page", { concurrency: 2 }, () => {
         }
       );
 
-      // B. Defense-in-depth remote guard test: path-bearing fixture + matching candidate job in /api/next/jobs.
+      // B. Defense-in-depth remote guard test:
+      //    Includes a READY path-bearing candidate file + matching succeeded job + running non-card job (JobProgress),
+      //    PLUS a separate needs_fix file, checking debounce settlement, zero /v1/jobs?source= calls, zero raw host paths
+      //    in visible text OR [title] tooltips, and no local edit/reveal/launch controls (including inside overflow menus).
+      const readyVcfId = "9".repeat(64);
+      const readySecretPath = "/fixture/secret/host-only/Ready_Secret.vcf.gz";
       const secretPath = "/fixture/secret/host-only/Mina_Secret.vcf.gz";
       const guardLookups = [];
       const pathBearingPeople = () => [
@@ -737,6 +753,16 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           id: personId,
           name: "Mina Private",
           files: [
+            {
+              id: readyVcfId,
+              name: "Ready_Secret.vcf.gz",
+              location: readySecretPath,
+              kind: "VCF",
+              size_bytes: 185_000_000,
+              status: "ready",
+              build: "GRCh38",
+              active_job: "88888888-8888-4888-8888-888888888888",
+            },
             {
               id: vcfId,
               name: "Mina_Secret.vcf.gz",
@@ -756,7 +782,16 @@ describe("file-detail-page", { concurrency: 2 }, () => {
         status: "succeeded",
         created: "2026-12-14T08:00:00Z",
         finished: "2026-12-14T08:01:00Z",
-        inputs: { paths: [secretPath] },
+        inputs: { paths: [readySecretPath] },
+      };
+      const runningNonCardJob = {
+        id: "88888888-8888-4888-8888-888888888888",
+        op: "annotate/vep",
+        status: "running",
+        created: "2026-12-14T09:00:00Z",
+        started: "2026-12-14T09:00:01Z",
+        inputs: { paths: [readySecretPath] },
+        progress: { stage: "annotating", fraction: 0.45, fraction_scope: "job" },
       };
 
       await withFileDetailApp(
@@ -764,41 +799,88 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           remote: true,
           useNamesInLinks: false,
           people: pathBearingPeople,
-          getJobs: () => [candidateJob],
-          getSaved: () => [{ source: secretPath, summary: candidateJob, result: { metrics: { records: 100 } } }],
+          getJobs: () => [candidateJob, runningNonCardJob],
+          getSaved: () => [{ source: readySecretPath, summary: candidateJob, result: { metrics: { records: 100 } } }],
           onSourceLookup: (src) => guardLookups.push(src),
           onStart: () => {
             throw new Error("Remote mode must never launch jobs");
           },
         },
         async (page, url) => {
-          await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(vcfId)}`, {
+          const jobsSettled = page.waitForResponse(
+            (candidate) =>
+              new URL(candidate.url()).pathname === "/api/next/jobs" && candidate.request().method() === "GET"
+          );
+          await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(readyVcfId)}`, {
             waitUntil: "domcontentloaded",
           });
-          await page.getByRole("heading", { level: 1, name: "Mina_Secret.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+          await jobsSettled;
+          await page.getByRole("heading", { level: 1, name: "Ready_Secret.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture ready filename
           await page
             .locator("#file-vcf-qc")
             .getByText("VCF quality checks are only available on the computer hosting your library.")
             .waitFor();
+          // Running non-card job renders JobProgress in #file-results-jobs.
+          await page.locator("#file-results-jobs progress").waitFor();
 
+          // Advance past the 250ms useSavedResults debounce window to prove zero source lookups fire.
+          await page.waitForTimeout(350);
           assert.equal(
             guardLookups.length,
             0,
-            "Remote guard must never issue /v1/jobs?source= even with path-bearing fixture"
+            "Remote guard must never issue /v1/jobs?source= even for a ready path-bearing candidate"
           );
-          const bodyText = await page.evaluate(() => globalThis.document.body.textContent ?? "");
+
+          // Neither visible text NOR any [title] attribute (including JobProgress tooltips) may leak raw host paths!
+          const domLeak = await page.evaluate(() => {
+            const text = globalThis.document.body.textContent ?? "";
+            const titles = Array.from(globalThis.document.querySelectorAll("[title]"))
+              .map((el) => el.getAttribute("title") ?? "")
+              .join("\n");
+            return { text, titles };
+          });
           assert.equal(
-            bodyText.includes("/fixture/secret/host-only"),
+            domLeak.text.includes("/fixture/secret/host-only"),
             false,
-            "Raw host path must never appear in remote DOM"
+            "Raw host path must not appear in DOM text"
           );
-          assert.equal(await page.getByRole("button", { name: "Review fix" }).count(), 0);
+          assert.equal(
+            domLeak.text.includes("host-only"),
+            false,
+            "Host folder name must not appear in remote DOM text"
+          );
+          assert.equal(
+            domLeak.titles.includes("/fixture/secret/host-only"),
+            false,
+            "Raw host path must not appear in any title tooltip"
+          );
+          assert.equal(
+            domLeak.titles.includes("host-only"),
+            false,
+            "Host folder name must not appear in any title tooltip"
+          );
+
+          // Open any overflow action menu if rendered and verify local reveal/delete/edit actions are absent.
+          const actionMenu = page.getByLabel("Actions for Ready_Secret.vcf.gz", { exact: true }); // locator-guard: dynamic — fixture ready filename
+          if ((await actionMenu.count()) > 0) {
+            await actionMenu.click();
+          }
           assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: /^Unlist/ }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Move to another person…" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Mark as generated" }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: "Mark as lab original" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Inspect file" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Check VCF stats" }).count(), 0);
           assert.equal(await page.getByRole("link", { name: "Options…" }).count(), 0);
+
+          // Also verify needs_fix file hides Review fix in remote mode.
+          await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(vcfId)}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await page.getByRole("heading", { level: 1, name: "Mina_Secret.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture needs_fix filename
+          assert.equal(await page.getByRole("button", { name: "Review fix" }).count(), 0);
+          assert.equal(guardLookups.length, 0);
         }
       );
     }

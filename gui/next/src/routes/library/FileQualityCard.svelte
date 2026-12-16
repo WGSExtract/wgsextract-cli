@@ -9,24 +9,22 @@
   import { toolTaskHref } from "../../tasks/routes.ts";
   import type { Params } from "../../tools/schema.ts";
   import {
+    canLaunchQualityCard,
     extractDfastaInfoSummary,
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
-    type FastqcRole,
+    type QualityCardKind,
   } from "./file-detail.ts";
-  import { fileIssue, onlineOnlyReason } from "./model.ts";
+  import { onlineOnlyReason } from "./model.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
-
-  type QualityCardKind = "fastqc" | "vcf" | "dfasta";
 
   let {
     kind,
     file,
     primaryFile,
     mate,
-    fastqcRole = "r1",
     person,
     results = [],
     loading = false,
@@ -39,7 +37,6 @@
     file: GenomeFile;
     primaryFile?: GenomeFile;
     mate?: GenomeFile;
-    fastqcRole?: FastqcRole;
     person?: Person;
     results?: SavedResult[];
     loading?: boolean;
@@ -94,19 +91,19 @@
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
-  const checkFiles = $derived(mate ? [inputFile, mate] : [inputFile]);
+  const checkFiles = $derived(kind === "fastqc" && mate ? [inputFile, mate] : [inputFile]);
   const onlineOnlyMessage = $derived(onlineOnlyReason(checkFiles));
   const canLaunch = $derived(
     Boolean(
       calc &&
-      installed &&
-      !remote() &&
-      file.status === "ready" &&
-      inputFile.status === "ready" &&
-      !fileIssue(inputFile) &&
-      !onlineOnlyMessage &&
-      inputFile.path &&
-      localPath(inputFile.path)
+      canLaunchQualityCard({
+        kind,
+        file,
+        inputFile,
+        mate,
+        installed,
+        remote: remote(),
+      })
     )
   );
   const extraParams = $derived<Params | undefined>(
@@ -119,7 +116,7 @@
     if (!latestJob) return { facts: [] as readonly (readonly [string, string])[], hasReport: false };
     const rows: [string, string][] = [];
     if (kind === "fastqc") {
-      const summary = extractFastqcSummary(latestJob, fastqcRole);
+      const summary = extractFastqcSummary(latestJob, file.path ?? file.location);
       if (summary.totalSequences !== undefined) {
         rows.push([message("next.fileDetail.fastqQcReads"), formatNumber(summary.totalSequences)]);
       }

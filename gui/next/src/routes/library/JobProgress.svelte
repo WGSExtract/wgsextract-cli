@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { fraction, type Job } from "../../jobs/api.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
@@ -25,6 +26,7 @@
     showProgress?: boolean;
     disconnected?: boolean;
   } = $props();
+  const { remote } = desktopLocation();
   const jobsStore = sharedJobsStore();
   const isDisconnected = $derived(disconnected ?? jobsStore?.disconnected ?? false);
   const progressClaims = getProgressClaims();
@@ -74,7 +76,9 @@
       />{/if}
     <strong>{subject ? subjectTitle(job, subject) : jobTitle(job, person)}</strong>
   </span>
-  {#if inputs}<small class="mini-inputs" title={paths.join("\n") || undefined}>{inputs}</small>{/if}
+  {#if inputs}<small class="mini-inputs" title={remote() ? undefined : paths.join("\n") || undefined}>
+      {inputs}
+    </small>{/if}
   {#if job.status === "running" && !job.cancel_requested && showProgress}
     <progress aria-label={text.jobProgress} max="1" {value}></progress>
     <small>{summary}</small>

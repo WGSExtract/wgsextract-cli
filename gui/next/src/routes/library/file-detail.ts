@@ -1,4 +1,5 @@
 import { ancestryRows, lineageOptions, percent } from "../../guided/ancestry.ts";
+import { localPath } from "../../guided/operations.ts";
 import { outputName, type ResultLookup, type SavedResult } from "../../guided/saved-results.svelte.ts";
 import { active, userJobs, type Job } from "../../jobs/api.ts";
 import { jobTitle } from "../../jobs/details.ts";
@@ -10,10 +11,11 @@ import { text } from "../../strings.ts";
 import type glossary from "../learn/content/glossary.json";
 import { extractFileOrigin, formatLabValue } from "./file-origin.ts";
 import { extractMicroarrayStatsSummary } from "./microarray-stats.ts";
-import { buildName, lineageEvidence } from "./model.ts";
+import { buildName, fileIssue, lineageEvidence, onlineOnlyReason } from "./model.ts";
 
 export type GlossaryTerm = keyof typeof glossary;
 export type FastqcRole = "r1" | "r2";
+export type QualityCardKind = "fastqc" | "vcf" | "dfasta";
 
 export interface FormatBadge {
   label: string;
@@ -65,16 +67,43 @@ export interface FastqcSummary {
   hasReport: boolean;
 }
 
-export function extractFastqcSummary(job: Pick<SavedResult, "result">, role: FastqcRole = "r1"): FastqcSummary {
+/** Determine whether `filePath` was the primary input (`r1`) or paired read 2 (`r2`)
+ *  from the saved FastQC receipt's own input roles and parameters — never from
+ *  current library pairing (which may have changed after unlisting or moving a mate). */
+export function resolveFastqcRole(job: Pick<SavedResult, "params" | "result">, filePath?: string): FastqcRole {
+  const targetKey = filePath?.trim() ? pathKey(filePath.trim()) : undefined;
+  if (!targetKey) return "r1";
+  const matches = (candidate: unknown) =>
+    typeof candidate === "string" && Boolean(candidate.trim()) && pathKey(candidate.trim()) === targetKey;
+
+  const resultInputs = Array.isArray(job.result?.inputs) ? job.result.inputs : [];
+  for (const entry of resultInputs) {
+    if (matches(entry.path) || matches(entry.canonical_path)) {
+      if (entry.role === "fastq_r2" || entry.role === "r2") return "r2";
+      if (entry.role === "input" || entry.role === "fastq_r1" || entry.role === "r1") return "r1";
+    }
+  }
+
+  const params = job.params ?? job.result?.provenance?.params;
+  if (params) {
+    const primaryParam = params.input ?? params.r1;
+    const r2Param = params.r2;
+    if (matches(r2Param) && !matches(primaryParam)) return "r2";
+    if (matches(primaryParam)) return "r1";
+  }
+
+  const hasExplicitR2Input = resultInputs.some((entry) => entry.role === "fastq_r2" || entry.role === "r2");
+  if (hasExplicitR2Input && resultInputs.length >= 2) {
+    const second = resultInputs[1];
+    if (second && (matches(second.path) || matches(second.canonical_path))) return "r2";
+  }
+  return "r1";
+}
+
+export function extractFastqcSummary(job: Pick<SavedResult, "params" | "result">, filePath?: string): FastqcSummary {
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
-  const hasR2Metrics = Boolean(
-    metrics &&
-    (nonNegativeInt(metrics.r2_total_sequences) !== undefined ||
-      nonNegativeInt(metrics.r2_modules_pass) !== undefined ||
-      nonNegativeInt(metrics.r2_modules_warn) !== undefined ||
-      nonNegativeInt(metrics.r2_modules_fail) !== undefined)
-  );
-  const useR2 = role === "r2" && hasR2Metrics;
+  const role = resolveFastqcRole(job, filePath);
+  const useR2 = role === "r2";
   const totalSequences = nonNegativeInt(useR2 ? metrics?.r2_total_sequences : metrics?.total_sequences);
   const pass = nonNegativeInt(useR2 ? metrics?.r2_modules_pass : metrics?.modules_pass);
   const warn = nonNegativeInt(useR2 ? metrics?.r2_modules_warn : metrics?.modules_warn);
@@ -86,6 +115,29 @@ export function extractFastqcSummary(job: Pick<SavedResult, "result">, role: Fas
     ...(fail !== undefined ? { fail } : {}),
     hasReport: hasHtmlOutput(job),
   };
+}
+
+/** Whether a FileQualityCard can launch its one-click check. For a recognized FASTQ pair,
+ *  BOTH members must be ready with usable local paths so a being_made or unusable mate is
+ *  never submitted or silently dropped into single-end QC. */
+export function canLaunchQualityCard(input: {
+  kind: QualityCardKind;
+  file: GenomeFile;
+  inputFile: GenomeFile;
+  mate?: GenomeFile;
+  installed: boolean;
+  remote: boolean;
+}): boolean {
+  const { kind, file, inputFile, mate, installed, remote } = input;
+  if (!installed || remote) return false;
+  const members = kind === "fastqc" && mate ? [inputFile, mate] : [inputFile];
+  if (onlineOnlyReason(members)) return false;
+  if (file.status !== "ready" || inputFile.status !== "ready" || fileIssue(inputFile)) return false;
+  if (!inputFile.path || !localPath(inputFile.path)) return false;
+  if (kind === "fastqc" && mate) {
+    if (mate.status !== "ready" || fileIssue(mate) || !mate.path || !localPath(mate.path)) return false;
+  }
+  return true;
 }
 
 export interface VcfQcSummary {
@@ -181,13 +233,14 @@ export function matchFileJobs(
   inventory: readonly GenomeFile[]
 ): Job[] {
   const targetIds = new Set(related.map((item) => item.id));
-  const targetJobIds = new Set<string>();
+  const lineageJobIds = new Set<string>();
+  const provisionalActiveJobIds = new Set<string>();
   const targetPathKeys = new Set<string>();
 
   for (const item of related) {
-    if (item.job) targetJobIds.add(item.job);
-    if (item.active_job) targetJobIds.add(item.active_job);
-    if (item.coverage?.job_id) targetJobIds.add(item.coverage.job_id);
+    if (item.job) lineageJobIds.add(item.job);
+    if (item.active_job) provisionalActiveJobIds.add(item.active_job);
+    if (item.coverage?.job_id) lineageJobIds.add(item.coverage.job_id);
     if (item.path) targetPathKeys.add(pathKey(item.path));
     if (item.location) targetPathKeys.add(pathKey(item.location));
   }
@@ -197,20 +250,21 @@ export function matchFileJobs(
       candidate.person_sources_complete !== false &&
       candidate.source_ids?.some((id) => targetIds.has(id))
     ) {
-      targetJobIds.add(candidate.job);
+      lineageJobIds.add(candidate.job);
     }
   }
 
   const matched: Job[] = [];
   for (const job of userJobs(jobs)) {
-    const byLineage = targetJobIds.has(job.id);
+    const byLineage = lineageJobIds.has(job.id);
     if (job.status === "succeeded") {
       if (byLineage) matched.push(job);
       continue;
     }
+    const byActive = active(job) && provisionalActiveJobIds.has(job.id);
     const byPath =
       targetPathKeys.size > 0 && Boolean(job.inputs?.paths.some((path) => path && targetPathKeys.has(pathKey(path))));
-    if (byLineage || byPath) matched.push(job);
+    if (byLineage || byActive || byPath) matched.push(job);
   }
   return matched.sort((left, right) => {
     const activeDiff = Number(active(right)) - Number(active(left));
@@ -225,7 +279,7 @@ export function savedResultTitle(job: Pick<Job, "op" | "reference_download">): s
 
 export function savedResultSnippet(
   job: SavedResult,
-  fastqcRole: FastqcRole = "r1"
+  filePath?: string
 ): { value: string; evidence?: string; isY?: boolean } | undefined {
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
   const lineage = lineageOptions.find(({ op }) => op === job.op);
@@ -264,7 +318,7 @@ export function savedResultSnippet(
     }
   }
   if (job.op === "qc/fastqc") {
-    const summary = extractFastqcSummary(job, fastqcRole);
+    const summary = extractFastqcSummary(job, filePath);
     const parts = [
       summary.totalSequences !== undefined
         ? `${formatNumber(summary.totalSequences)} ${message("next.fileDetail.fastqQcReads").toLowerCase()}`
