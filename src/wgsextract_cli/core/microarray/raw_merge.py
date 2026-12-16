@@ -289,17 +289,15 @@ def _inspect_file_meta(
     classified: list[tuple[str, str, int, str, bool, bool, bool, str | None]] = []
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
+        par_status = True if explicit_par else is_x_par(raw_chrom, pos, build)
         if explicit_par:
             out_chrom = "X"
             par_explicit += 1
-            in_par = True
-        elif norm_chrom == "X" and is_x_par(raw_chrom, pos, build):
+        elif norm_chrom == "X" and par_status is True:
             out_chrom = "X"
             par_lumped_x += 1
-            in_par = True
         else:
             out_chrom = norm_chrom
-            in_par = False
 
         allele, is_nocall = normalize_genotype(raw_gt)
         if is_nocall:
@@ -314,7 +312,7 @@ def _inspect_file_meta(
                     normalized = normalize_strand_for_ref(allele, quirk)
                     if normalized != allele:
                         quirk_allele = normalized
-            if out_chrom == "X" and not in_par:
+            if out_chrom == "X" and par_status is False:
                 x_non_par_called += 1
                 if len(allele) == 1:
                     x_non_par_hap += 1
@@ -597,7 +595,7 @@ def merge_raw_files(
 
     def _site_compare_chrom(out_chrom: str, pos: int) -> str:
         if out_chrom == "X" and (
-            pos in explicit_par_positions or is_x_par("X", pos, merged_build)
+            pos in explicit_par_positions or is_x_par("X", pos, merged_build) is True
         ):
             return "XY"
         return out_chrom

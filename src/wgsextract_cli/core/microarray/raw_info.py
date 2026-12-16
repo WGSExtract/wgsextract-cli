@@ -288,7 +288,7 @@ def quick_raw_sex(path: Path) -> str | None:
     for _, raw_chrom, chrom, pos, gt in rows:
         if chrom not in counts or pos < 1 or (chrom, pos) in seen:
             continue
-        if chrom == "X" and is_x_par(raw_chrom, pos, build):
+        if chrom == "X" and is_x_par(raw_chrom, pos, build) is not False:
             continue
         seen.add((chrom, pos))
         acc = counts[chrom]
@@ -401,7 +401,7 @@ def analyze_raw_file(
             acc.hom += 1
             acc.diploid_calls += 1
 
-        if norm_chrom == "X" and not is_x_par(raw_chrom, pos, build):
+        if norm_chrom == "X" and is_x_par(raw_chrom, pos, build) is False:
             acc.non_par_called += 1
             if is_hap:
                 acc.non_par_haploid += 1

@@ -10,15 +10,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from wgsextract_cli.core.par_regions import ALIGNMENT_PAR_BUILDS, PAR_REGIONS
 from wgsextract_cli.core.utils import run_command
 
 # Half-open non-PAR intervals, keyed by the exact primary contig lengths.
 _NONPAR = {
-    (155270560, 59373566): ((2699520, 154931043), (2649520, 59034049)),
-    (156040895, 57227415): ((2781479, 155701382), (2781479, 56887902)),
-    (154259566, 62460029): ((2394410, 153925834), (2458320, 62122809)),
+    (reg.x_length, reg.y_length): (reg.x_nonpar_0based, reg.y_nonpar_0based)
+    for reg in (PAR_REGIONS[build] for build in ALIGNMENT_PAR_BUILDS)
 }
-_YQ12_START = {59373566: 28819361, 57227415: 26673214}
+_YQ12_START = {
+    PAR_REGIONS["GRCh37"].y_length: 28819361,
+    PAR_REGIONS["GRCh38"].y_length: 26673214,
+}
 
 # Low-pass sampling: enough reads to compare dosage well below 1x, still from
 # indexed windows only, so a CRAM is never decoded whole.

@@ -296,10 +296,11 @@ def _index_file(
 
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
+        par_status = True if explicit_par else is_x_par(raw_chrom, pos, build)
         if explicit_par:
             compare_chrom = "XY"
             par_explicit += 1
-        elif norm_chrom == "X" and is_x_par(raw_chrom, pos, build):
+        elif norm_chrom == "X" and par_status is True:
             compare_chrom = "XY"
             par_lumped_x += 1
         else:
@@ -318,7 +319,7 @@ def _index_file(
                     normalized = normalize_strand_for_ref(allele, quirk)
                     if normalized != allele:
                         quirk_allele = normalized
-            if compare_chrom == "X":
+            if compare_chrom == "X" and par_status is False:
                 x_non_par_called += 1
                 if len(allele) == 1:
                     x_non_par_hap += 1
