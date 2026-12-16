@@ -60,16 +60,11 @@ ENTRIES = {
         "wgsextract library facts detect-sex --input microarray.txt --raw --json",
     ),
     "library examples": _h(
-        "Without --download or --test-genome, prints the curated example "
-        "catalog and writes no files. With --download, downloads into "
-        "<mygenomes_library>/test-1000genomes/<example id>/ with a genome "
-        "config. With --test-genome, reports, installs (--install) or deletes "
-        "(--delete) wgsextract-benchmark-hg19-mini/ in the library.",
+        "Lists curated examples, downloads them into <mygenomes_library>/test-1000genomes/ "
+        "(--download), or manages wgsextract-benchmark-hg19-mini/ (--test-genome).",
         "wgsextract library examples",
         f"wgsextract library examples --tag {_PACBIO_TAG}",
         f"wgsextract library examples --download {_STARTER_EXAMPLE}",
-        f"wgsextract library examples --download {_STARTER_EXAMPLE} --dry-run",
         "wgsextract library examples --test-genome --install",
-        "wgsextract --json library examples --test-genome",
     ),
 }

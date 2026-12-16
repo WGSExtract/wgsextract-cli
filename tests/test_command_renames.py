@@ -2822,9 +2822,7 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
                                 "command": "wgsextract vcf info --input /tmp/s.vcf.gz --outdir=/tmp/out"
                             },
                             {"command": "wgsextract info chip --input /tmp/raw.txt"},
-                            {
-                                "command": "wgsextract info --input /tmp/raw.txt chip"
-                            },
+                            {"command": "wgsextract info --input /tmp/raw.txt chip"},
                             {
                                 "command": "wgsextract info --allow-online-only /data/ref.fa chip"
                             },

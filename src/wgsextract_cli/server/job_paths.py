@@ -267,6 +267,7 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
+
     def _scope(
         active_guard: PathGuard | None,
     ) -> contextlib.AbstractContextManager[Any]:

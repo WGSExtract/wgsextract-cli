@@ -87,18 +87,16 @@ class InspectParams(Params):
     outdir: Path | None = outdir_param()
     detailed: bool = param(
         False,
-        help="Full analysis: BAM/CRAM index and coverage metrics, or dFASTA "
-        "per-contig composition, heterozygosity, indels, sex inference, "
-        "integrity checks and HTML report.",
+        help="Full BAM/CRAM coverage metrics, or full dFASTA stats and HTML report.",
         action="store_true",
         writes=True,
     )
-    table_format: str | None = table_format_param(_TABLES)
+    table_format: str | None = table_format_param(
+        "Also save BAM/CRAM chromosome and QC tables as tsv or parquet (implies --detailed)."
+    )
     cache: bool | None = param(
         None,
-        help="Save BAM/CRAM metrics as manifests/<input>.wgse_info.json for later runs (default: on for BAM/CRAM).",
-        doc="Save BAM/CRAM metrics as ``manifests/<input>.wgse_info.json`` for later runs; an "
-        "existing cache is read either way (default: on for BAM/CRAM).",
+        help="Cache BAM/CRAM metrics in manifests/<input>.wgse_info.json (default: on).",
         action="boolean_optional",
         safe_value=False,
     )

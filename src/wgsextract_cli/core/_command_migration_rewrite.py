@@ -311,11 +311,7 @@ def _rewritten_params(
             updated["genome"] = updated.pop("install")
             changed = True
     if _is_legacy_ref_dense_sa(old):
-        if (
-            updated.get("list_files")
-            or updated.get("list")
-            or updated.get("delete")
-        ):
+        if updated.get("list_files") or updated.get("list") or updated.get("delete"):
             if "interval" in updated:
                 updated.pop("interval", None)
                 changed = True

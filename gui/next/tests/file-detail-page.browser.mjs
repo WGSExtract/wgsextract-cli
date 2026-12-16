@@ -260,7 +260,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
         // Stale path-only succeeded job NOT verified by /v1/jobs?source= (simulates replaced file).
         {
           id: staleUnverifiedPathJobId,
-          op: "report",
+          op: "report/make",
           status: "succeeded",
           created: "2026-12-01T08:00:00Z",
           finished: "2026-12-01T08:05:00Z",

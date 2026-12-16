@@ -204,9 +204,7 @@ class RefGetParams(_InLibrary, Params):
 def _library_ref_param() -> Any:
     return param(
         None,
-        doc="Reference library folder, or a FASTA in it (default: config "
-        "reference_fasta's library, else reference_library, else the default "
-        "library).",
+        doc="Reference library folder or FASTA (default: configured library).",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,
@@ -228,9 +226,7 @@ class RefListParams(_ConfiguredLibrary):
         help="Look up download sizes online (cached 30 days).",
         flags=("--remote-sizes",),
         action="store_true",
-        doc="Look up the download size of each genome whose size isn't cached "
-        "(HTTP HEAD or FTP SIZE, ~8 s at most) and save it in the library's "
-        "cache for 30 days.",
+        doc="Fetch uncached remote genome sizes (HTTP HEAD/FTP SIZE; cached 30 days).",
         writes=True,
     )
     catalog_only: bool = param(
@@ -274,8 +270,7 @@ class RefRemoveParams(_ConfiguredLibrary):
     expected: str | None = param(
         None,
         help="Require a matching catalog removal token.",
-        doc="Removal token from this genome's ref/list entry. Required with "
-        "server.allow_reference_removal; invalidated if the entry or active library changes.",
+        doc="Removal token from ref/list (required with server.allow_reference_removal).",
     )
 
     def __post_init__(self) -> None:
@@ -290,9 +285,7 @@ class RefRemoveParams(_ConfiguredLibrary):
 def _status_ref_param(doc: str | None = None) -> Any:
     return param(
         None,
-        doc=doc
-        or "Reference library folder or its FASTA. Defaults: reference_library, "
-        "then reference_fasta's library, then the default library.",
+        doc=doc or "Reference library folder or FASTA (default: configured library).",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,

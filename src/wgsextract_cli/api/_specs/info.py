@@ -10,11 +10,9 @@ from wgsextract_cli.core import messages
 
 from .._params import Params, param
 from .._shared import (
-    input_param,
     optional_input_param,
     outdir_param,
     ref_param,
-    table_format_param,
 )
 
 SHARED_CLI_HELP = messages.CLI_HELP

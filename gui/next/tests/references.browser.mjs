@@ -1573,7 +1573,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const cramPersonLink = cramRow.getByRole("link", { name: "Ada Lovelace" }); // locator-guard: dynamic — fixture person name
       assert.match((await cramPersonLink.getAttribute("href")) ?? "", /^\/next\/people\//);
       const cramIdentify = cramRow.getByRole("link", { name: "Identify reference" });
-      assert.match((await cramIdentify.getAttribute("href")) ?? "", /ada-needs-id-cram.*op=bam%2Fidentify/);
+      assert.match((await cramIdentify.getAttribute("href")) ?? "", /ada-needs-id-cram.*op=inspect%2Fbuild/);
       const cramRealign = cramRow.getByRole("link", { name: "Realign" });
       assert.match(
         (await cramRealign.getAttribute("href")) ?? "",
@@ -1584,7 +1584,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await bamRow.waitFor();
       assert.match(
         (await bamRow.getByRole("link", { name: "Identify reference" }).getAttribute("href")) ?? "",
-        /ada-custom-bam.*op=bam%2Fidentify/
+        /ada-custom-bam.*op=inspect%2Fbuild/
       );
 
       const vcfRow = unmatchedPanel.getByRole("listitem").filter({ hasText: "ada-t2t.vcf.gz" });
@@ -1597,7 +1597,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(await vcfRow.getByRole("link", { name: "Realign" }).count(), 0);
       assert.match(
         (await vcfRow.getByRole("link", { name: "Inspect file" }).getAttribute("href")) ?? "",
-        /ada-t2t-vcf-gz.*op=vcf%2Finfo/
+        /ada-t2t-vcf-gz.*op=inspect/
       );
       await assertMainFits(page);
 

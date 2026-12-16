@@ -105,8 +105,8 @@ RESUME_GROUP = (
     "Completed steps are recorded in <output>.steps.json and skipped when "
     "a rerun's inputs, settings and tools are unchanged.",
 )
-RESTART_HELP = "Rerun every step, ignoring the steps an earlier run completed."
-DRY_RUN_HELP = "Print which steps would run or be skipped, and why, then exit."
+RESTART_HELP = "Rerun all steps, ignoring prior completions."
+DRY_RUN_HELP = "Print planned/skipped steps and exit."
 
 
 def force_step_help(steps: Sequence[str]) -> str:

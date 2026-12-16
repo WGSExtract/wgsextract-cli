@@ -1,4 +1,4 @@
-"""`reads` sort/index/unindex/unsort/convert/merge and `bam identify` on a
+"""`reads` sort/index/unindex/unsort/convert/merge and `inspect build` on a
 tiny BAM: the exact reads, flags and headers each one writes, the reference a CRAM
 is made with, and what is left behind when a step fails."""
 

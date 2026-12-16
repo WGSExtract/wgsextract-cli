@@ -234,9 +234,7 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     out = capsys.readouterr().out
     core = out.split("Start here, in this order:", 1)[1].split("\n\n", 1)[0]
     assert [line.split()[0] for line in core.splitlines() if line] == JOURNEY
-    assert (
-        "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
-    )
+    assert "Advanced: ancestry, health, qc," in out and "wgsextract help --all" in out
     setup = out.split("Setup:", 1)[1].split("\n\n", 1)[0]
     assert "tools" in setup
     advanced_line = out.split("Advanced:", 1)[1].split("More:", 1)[0]

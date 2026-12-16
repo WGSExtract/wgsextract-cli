@@ -905,11 +905,7 @@ export const multiqcMetricsRecipe: Recipe = recipe(
   "next.data.run.qc-multiqc.metrics-action",
   "next.data.run.qc-multiqc.metrics-output",
   "next.data.run.qc-multiqc.metrics-lesson",
-  field(
-    "input",
-    "next.data.recipe.result-manifest-or-folder",
-    "next.data.recipe.choose-a-result-manifest-or-a"
-  ),
+  field("input", "next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"),
   "metrics_only",
   "force"
 );

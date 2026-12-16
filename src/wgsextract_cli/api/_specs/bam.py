@@ -41,8 +41,7 @@ _GENE_HELP = "Filter by Gene Name (e.g. BRCA1, KCNQ2)"
 
 
 _GENE_DOC = (
-    "A gene name (e.g. BRCA1) to limit the output to, looked up in the reference "
-    "library's gene map (hg19/hg38 only); the region wins when both are set."
+    "Gene name (e.g. BRCA1; hg19/hg38 library gene map; region wins if both set)."
 )
 
 

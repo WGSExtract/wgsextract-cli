@@ -21,17 +21,13 @@ from ._examples_catalog import COLLECTION_DIR, _select_examples, _target_root
 
 METHODS = ("auto", "https", "aspera")
 
-_INPUT = (
-    "BAM, CRAM or VCF of the sample; its folder is the workspace unless "
-    "workspace is given, and its facts are shown."
-)
+_INPUT = "BAM, CRAM or VCF of the sample (its folder is the workspace unless workspace is given)."
 
 
 def _library_param() -> Any:
     return param(
         None,
-        help="The My Genomes library folder (default: config mygenomes_library, "
-        "else mygenomes/ in the users workspace).",
+        help="My Genomes library folder (default: config mygenomes_library or workspace mygenomes/).",
         path="directory",
     )
 
@@ -39,20 +35,13 @@ def _library_param() -> Any:
 def _examples_library_param() -> Any:
     return param(
         None,
-        help=(
-            "My Genomes library folder (default: config mygenomes_library, "
-            "else mygenomes/ in the users workspace)."
-        ),
-        doc="My Genomes library folder holding the test genome and "
-        "test-1000genomes collection (default: config mygenomes_library, "
-        "else mygenomes/ in the users workspace).",
+        help="My Genomes library folder (default: config mygenomes_library or workspace mygenomes/).",
         path="directory",
     )
 
 
 def _entry_param(
-    help: str = "The entry's ID: its folder in the library, e.g. "
-    "'Joe' or 'Microarray Singlets/Ann Smith'.",
+    help: str = "Entry ID (folder in library, e.g. 'Joe').",
 ) -> Any:
     return param(help=help, metavar="ENTRY", positional=True)
 
@@ -60,8 +49,7 @@ def _entry_param(
 def _workspace_param() -> Any:
     return param(
         None,
-        help="Sample folder holding wgsextract.sample.toml (default: the "
-        "--genome folder, else the --input's folder).",
+        help="Sample folder holding wgsextract.sample.toml (default: --genome or --input folder).",
         path="directory",
         metavar="DIR",
     )
@@ -125,14 +113,12 @@ class LibraryScanParams(_LibraryParams):
     )
     layout: str = param(
         "auto",
-        help="How testers are organized in the scanned folder: auto, single-tester, "
-        "multi-tester, or subfolders-per-tester.",
+        help="Folder tester layout (auto, single-tester, multi-tester, subfolders-per-tester).",
         choices=LAYOUT_MODES,
     )
     origin_mode: str = param(
         "auto",
-        help="How original lab files vs generated outputs are distinguished: auto, "
-        "top-lab-subfolders-generated, or mixed.",
+        help="How lab files vs generated outputs are distinguished (auto, top-lab-subfolders-generated, mixed).",
         choices=ORIGIN_MODES,
     )
 
@@ -193,21 +179,18 @@ class LibraryAddParams(_LibraryWriteParams):
     )
     only: tuple[str, ...] | None = param(
         None,
-        help="Add only the proposals with these keys, as 'library scan' gives "
-        "them. May be repeated.",
+        help="Add only scan proposals with these keys (repeatable).",
         action="extend",
         metavar="KEY",
     )
     layout: str = param(
         "auto",
-        help="How testers are organized when scanning folders: auto, single-tester, "
-        "multi-tester, or subfolders-per-tester.",
+        help="Folder tester layout (auto, single-tester, multi-tester, subfolders-per-tester).",
         choices=LAYOUT_MODES,
     )
     origin_mode: str = param(
         "auto",
-        help="How original lab files vs generated outputs are distinguished when "
-        "scanning folders: auto, top-lab-subfolders-generated, or mixed.",
+        help="How lab files vs generated outputs are distinguished (auto, top-lab-subfolders-generated, mixed).",
         choices=ORIGIN_MODES,
     )
 
@@ -478,7 +461,7 @@ class LibraryExamplesParams(Params):
     )
     install: bool = param(
         False,
-        help="With --test-genome: download the test genome (84 MB, SHA-256 checked) and unpack it.",
+        help="With --test-genome: download and unpack the test genome (84 MB).",
         action="store_true",
         writes=True,
         exclusive="test-genome-mode",
@@ -493,47 +476,39 @@ class LibraryExamplesParams(Params):
     )
     tag: tuple[str, ...] | None = param(
         None,
-        help="Filter listed examples, or with --download download every example with "
-        "this tag. May be repeated (e.g. --tag pacbio).",
+        help="Filter by tag (repeatable, e.g. --tag pacbio).",
         doc="Only examples carrying every one of these tags.",
         action="append",
     )
     all: bool = param(
         False,
-        help="With --download: download every curated example, including large full-genome data.",
+        help="With --download: download all curated examples.",
         action="store_true",
         writes=True,
     )
     method: str = param(
         "auto",
-        help=(
-            "With --download: transfer method. Auto is an alias for HTTPS and does "
-            "not probe Aspera; use --method aspera explicitly for Aspera."
-        ),
+        help="With --download: transfer method (auto uses HTTPS; pass aspera explicitly).",
         choices=METHODS,
         writes=True,
     )
     aspera_key: Path | None = param(
         None,
-        help="With --download --method aspera: private key for Aspera ascp downloads.",
-        doc="Private key for Aspera downloads (default: the Aspera Connect key, "
-        "if installed).",
+        help="With --download --method aspera: private key for ascp.",
+        doc="Aspera private key (default: Aspera Connect key if installed).",
         path="file",
     )
     mygenomes_library: Path | None = _examples_library_param()
     ref: Path | None = _status_ref_param()
     force: bool = param(
         False,
-        help="With --download: discard existing and partially downloaded files and "
-        "download again. Without it, completed files are kept and interrupted "
-        "downloads resume.",
+        help="With --download: redownload existing/partial files instead of resuming.",
         action="store_true",
         writes=True,
     )
     dry_run: bool = param(
         False,
-        help="With --download: print the planned downloads without creating files.",
-        doc="With download: plan the downloads (the result's details) without creating files.",
+        help="With --download: print planned downloads without writing files.",
         action="store_true",
         writes=True,
     )

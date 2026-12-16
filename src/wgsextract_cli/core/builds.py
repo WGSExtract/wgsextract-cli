@@ -6,6 +6,7 @@ from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_le
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.vcf_header import attributes as _vcf_attributes
+
 HG18_BUILD_ALIASES = {"36", "b36", "build36", "hg18", "ncbi36"}
 HG37_BUILD_ALIASES = {"37", "hg19", "hg37", "grch37", "hs37", "hs37d5"}
 HG38_BUILD_ALIASES = {"38", "hg38", "grch38", "hs38", "hs38dh", "hs38d1", "hs38d1v0"}

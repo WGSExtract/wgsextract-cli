@@ -855,7 +855,7 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
 
     from wgsextract_cli.api._specs.lineage import LineageYParams, YStrParams
     from wgsextract_cli.commands._lineage import ydna, ystr
-    from wgsextract_cli.core.builds import resolve_build
+    from wgsextract_cli.core.builds import detect_build, resolve_build
     from wgsextract_cli.core.utils import UsageError
     from wgsextract_cli.ydna.ystr.analysis import header_build
 
@@ -863,13 +863,18 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
         with pytest.raises(UsageError, match="Build hg18 is not supported here"):
             resolve_build(alias, allowed=("hg19", "hg38", "t2t"), require=True)
 
-    assert header_build({"chrY": 57772954}) == "hg18"
-    assert header_build({"chr1": 247249719}) == "hg18"
+    assert detect_build({"chrY": 57772954}) == "hg18"
+    assert detect_build({"chr1": 247249719}) == "hg18"
+    assert header_build({"chrY": 57772954}) is None
 
     fake_bam = tmp_path / "sample_hg18.bam"
     fake_bam.write_bytes(b"placeholder")
     fake_lib = SimpleNamespace(
-        fasta=None, build="hg18", md5=None, root=str(tmp_path), verify_fasta=lambda: None
+        fasta=None,
+        build="hg18",
+        md5=None,
+        root=str(tmp_path),
+        verify_fasta=lambda: None,
     )
 
     monkeypatch.setattr(ydna, "resolve_y_lineage_reference", lambda *a, **k: fake_lib)
@@ -886,11 +891,8 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
     monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "verify_dependencies", lambda *a, **k: None)
     monkeypatch.setattr(ystr, "log_dependency_info", lambda *a, **k: None)
-    monkeypatch.setattr(ystr, "get_bam_header", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        ystr,
-        "header_lengths",
-        lambda _path: {"chrY": 57772954},
+        ystr, "get_bam_header", lambda *_a, **_k: "@SQ\tSN:chrY\tLN:57772954\n"
     )
     with pytest.raises(UsageError, match="Build hg18 is not supported here"):
         ystr.run_y_str(YStrParams(input=fake_bam, outdir=tmp_path / "out_ystr"))
@@ -988,7 +990,8 @@ def test_ystr_rejects_y_only_hg18_bam_even_with_default_hg38_library(
     default_hg38_lib = ReferenceLibrary(
         ref_root, skip_full_search=True, input_path=bam, verify_download=False
     )
-    assert default_hg38_lib.build == "hg38"
+    assert default_hg38_lib.build == "hg18"
+    assert default_hg38_lib.fasta is None
 
     analyzed = []
     monkeypatch.setattr(

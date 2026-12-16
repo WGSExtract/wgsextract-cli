@@ -27,7 +27,6 @@ import {
   type StreamBackoffEntry,
 } from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
-import { jobTitle } from "../src/jobs/details.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
 import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";

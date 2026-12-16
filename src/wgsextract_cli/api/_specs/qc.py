@@ -85,16 +85,13 @@ class QcCoverageParams(Params):
         minimum=0,
     )
     table_format: str | None = table_format_param(
-        f"{_TABLES}. With --bins, --by or --wes, sets that table's format.",
-        doc=f"{_TABLES}; None saves none. With bins, by or wes, that table's "
-        "format instead (None: tsv).",
+        "Table format (tsv/parquet; applies to --bins/--by/--wes if set).",
+        doc="Table format (tsv/parquet; None: tsv for bins/by/wes, else none).",
     )
     status: bool = param(
         False,
         help="Check whether --with-bins reports in --outdir are current.",
         action="store_true",
-        doc="Only report whether the with_bins reports in outdir are newer "
-        "than the input; details ``current``, ``coverage``, ``coverage_bins``.",
     )
 
     def __post_init__(self) -> None:

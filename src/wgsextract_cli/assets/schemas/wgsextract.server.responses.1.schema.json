@@ -234,8 +234,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "path": {
@@ -272,8 +272,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "path": {
@@ -328,8 +328,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "repair": {
@@ -2156,8 +2156,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "repair": {

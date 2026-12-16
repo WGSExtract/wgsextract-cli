@@ -57,6 +57,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "ref/get": {"genome": "hs38"},
     "ref/remove": {"genome": "hs38", "ref": _DATA},
     "ref/list": {"ref": _DATA},
+    "ref/check": {"ref": _FILE, "count_ns": True},
     "ref/acmg-data": {"ref": _DATA},
     "ref/bootstrap": {"ref": _DATA},
     "ref/imputation": {"ref": _DATA},

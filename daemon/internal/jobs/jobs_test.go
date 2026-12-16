@@ -738,7 +738,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("status = %s (err=%+v), want succeeded", finalSnap.Status(), finalSnap.Error())
 	}
 	view := finalSnap.View(ViewOptions{Full: true, IncludeInvocation: true})
-	if view.Invocation == nil || view.Invocation.Command != "wgsextract info coverage-sample" {
+	if view.Invocation == nil || view.Invocation.Command != "wgsextract qc coverage" {
 		t.Fatalf("missing invocation from subprocess: %+v", view.Invocation)
 	}
 	if view.WorkingCopy == nil || view.WorkingCopy.Bytes != 4096 {

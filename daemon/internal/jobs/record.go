@@ -695,7 +695,6 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		BatchMember:        rec.BatchMember,
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
-		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
@@ -766,7 +765,6 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Queue:              queue.Clone(),
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
-		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}

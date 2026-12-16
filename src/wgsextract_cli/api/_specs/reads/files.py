@@ -115,26 +115,20 @@ class ReadsConvertParams(Params):
     mimalloc: str | None = param(
         None,
         help="Windows CRAM 3.1 allocator: auto or off (--to cram only).",
-        doc="Only native Windows CRAM 3.1 encoding with a local reference uses "
-        "the validated samtools-mimalloc variant; unavailable variants fall back "
-        "to samtools. The compatibility default CRAM 3.0 is unchanged.",
+        doc="Windows CRAM 3.1 native mimalloc encoder (auto/off; CRAM 3.0 unchanged).",
         choices=MIMALLOC_SETTINGS,
         config_key="mimalloc",
     )
     r1: str | Path | None = param(
         None,
         help="Read 1 FASTQ: output with --to fastq, input with --to ubam.",
-        doc="With to='fastq', Read 1 FASTQ to write (a bare name goes in "
-        "outdir, a path is used as given; default <input>_R1.fastq.gz). "
-        "With to='ubam', Read 1 input FASTQ file (instead of input).",
+        doc="Read 1 FASTQ: output path/name for to='fastq', or input file for to='ubam'.",
         may_name_file=True,
     )
     r2: str | Path | None = param(
         None,
         help="Read 2 FASTQ: output with --to fastq, input with --to ubam.",
-        doc="With to='fastq', Read 2 FASTQ to write (a bare name goes in "
-        "outdir, a path is used as given; default <input>_R2.fastq.gz). "
-        "With to='ubam', Read 2 input FASTQ file for paired-end r1.",
+        doc="Read 2 FASTQ: output path/name for to='fastq', or paired input for to='ubam'.",
         may_name_file=True,
     )
     se: str | None = _fastq_param(

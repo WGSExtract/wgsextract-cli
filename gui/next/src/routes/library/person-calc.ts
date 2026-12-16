@@ -11,22 +11,9 @@ import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
 export type PersonCalcOp =
-  | "qc/coverage"
-  | "info/chip"
-  | "lineage/y"
-  | "lineage/mt"
-  | "ancestry/admixture"
-  | "inspect"
-  | "qc/fastqc"
-  | "qc/vcf";
+  "qc/coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture" | "inspect" | "qc/fastqc" | "qc/vcf";
 
-const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
-  "qc/coverage",
-  "info/chip",
-  "inspect",
-  "qc/fastqc",
-  "qc/vcf",
-]);
+const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set(["qc/coverage", "info/chip", "inspect", "qc/fastqc", "qc/vcf"]);
 
 const ALIGNMENT_PATH_RE = /\.(?:bam|cram|sam)$/i;
 const DFASTA_PATH_RE = /\.(?:fa|fasta|fna|dfna)(?:\.(?:gz|bgz))?$/i;

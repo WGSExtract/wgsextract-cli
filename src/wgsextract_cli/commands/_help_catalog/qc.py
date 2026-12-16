@@ -4,18 +4,11 @@ from . import _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
     "qc coverage": _h(
-        "<input file name>_coverage.tsv (or <input file name>_samplecvg.json "
-        "with --quick), or with --bins <input file name>_coverage_bins.tsv "
-        "(depth bands, or .parquet with --format parquet) instead; with "
-        "--with-bins both .tsv files. With --by, <input>_<bed>_target_coverage.tsv "
-        "(depth per target) and <input>_<bed>_target_summary.txt (on- and "
-        "off-target depth, enrichment and targets below --min-depth). --status "
-        "writes nothing.",
+        "<input>_coverage.tsv (--quick: _samplecvg.json; --bins/--with-bins: "
+        "_coverage_bins.tsv; --by/--wes: target coverage and summary; --status: none).",
         "wgsextract qc coverage --input sample.cram",
         "wgsextract qc coverage --input sample.cram --quick",
-        "wgsextract qc coverage --input sample.cram --bins --format parquet",
         "wgsextract qc coverage --input sample.bam --by panel.bed --min-depth 20",
-        "wgsextract qc coverage --input sample.cram --status",
     ),
     "qc fastqc": _h(
         "FastQC's <input>_fastqc.html and .zip (and --r2's); with --r2 and "
