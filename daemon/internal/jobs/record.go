@@ -586,7 +586,9 @@ type JobRecord struct {
 	Status              Status            `json:"status"`
 	Created             string            `json:"created"`
 	Started             *string           `json:"started"`
+	StartedNs           int64             `json:"started_ns,omitempty"`
 	Finished            *string           `json:"finished"`
+	FinishedNs          int64             `json:"finished_ns,omitempty"`
 	ExitCode            *int              `json:"exit_code"`
 	Error               *JobError         `json:"error"`
 	Progress            *JobProgress      `json:"progress"`
@@ -819,6 +821,8 @@ func (s *JobSnapshot) IsDownload() bool       { return s.rec.IsDownload() }
 func (s *JobSnapshot) Card() *bool            { return cloneBoolPtr(s.rec.Card) }
 func (s *JobSnapshot) Origin() *JobOrigin     { return s.rec.Origin.Clone() }
 func (s *JobSnapshot) IsolatedOutdir() bool   { return s.rec.IsolatedOutdir }
+func (s *JobSnapshot) StartedNs() int64       { return s.rec.StartedNs }
+func (s *JobSnapshot) FinishedNs() int64      { return s.rec.FinishedNs }
 func (s *JobSnapshot) Error() *JobError       { return s.rec.Error.Clone() }
 func (s *JobSnapshot) ExitCode() *int         { return cloneIntPtr(s.rec.ExitCode) }
 func (s *JobSnapshot) Params() map[string]any { return cloneMap(s.rec.Params) }

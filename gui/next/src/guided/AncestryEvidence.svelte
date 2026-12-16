@@ -22,38 +22,45 @@
 
 <section class="guided-section" aria-labelledby="guided-reference-evidence">
   <h2 id="guided-reference-evidence">{message("next.ui.guided.ancestryEvidence.reference-evidence-and-confidence")}</h2>
-  {#if kit}
-    <p class="guided-note">
-      {message("next.context.kitScope")}
-      <a href={learnHref("sequencing", "sample")}>{message("next.context.kitLesson")}</a>
-    </p>
-  {:else}
-    <p class="guided-note">
-      {message("next.ui.guided.ancestryEvidence.a-site-missing-from-a-variant")}
-      <a href="/next/learn/variants">
-        {message("next.ui.guided.ancestryEvidence.learn-how-to-read-variant-evidence")}
-      </a>.
-    </p>
-  {/if}
-  {#if counts.length}
-    <details class="guided-more">
-      <summary>{message("next.ui.guided.ancestryEvidence.evidence-reported-for-missing-variant-sites")}</summary>
-      <table class="sheet data-table">
-        <thead>
-          <tr>
-            <th scope="col">{message("next.ui.guided.ancestryEvidence.evidence-state")}</th><th scope="col" class="num">
-              {message("next.ui.guided.ancestryEvidence.sites")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each counts as { label, count } (label)}
-            <tr><th scope="row">{label}</th><td class="num">{formatNumber(count)}</td></tr>
-          {/each}
-        </tbody>
-      </table>
-    </details>
-  {:else if metrics}
-    <p class="guided-note">{message("next.ui.guided.ancestryEvidence.no-reference-evidence-breakdown-was-reported")}</p>
-  {/if}
+  <div class="sheet sheet-pad ancestry-evidence">
+    {#if kit}
+      <p class="guided-note">
+        {message("next.context.kitScope")}
+        <a href={learnHref("sequencing", "sample")}>{message("next.context.kitLesson")}</a>
+      </p>
+    {:else}
+      <p class="guided-note">
+        {message("next.ui.guided.ancestryEvidence.a-site-missing-from-a-variant")}
+        <a href="/next/learn/variants">
+          {message("next.ui.guided.ancestryEvidence.learn-how-to-read-variant-evidence")}
+        </a>.
+      </p>
+    {/if}
+    {#if counts.length}
+      <details class="guided-more">
+        <summary>{message("next.ui.guided.ancestryEvidence.evidence-reported-for-missing-variant-sites")}</summary>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">{message("next.ui.guided.ancestryEvidence.evidence-state")}</th><th
+                scope="col"
+                class="num"
+              >
+                {message("next.ui.guided.ancestryEvidence.sites")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each counts as { label, count } (label)}
+              <tr><th scope="row">{label}</th><td class="num">{formatNumber(count)}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </details>
+    {:else if metrics}
+      <p class="guided-note">
+        {message("next.ui.guided.ancestryEvidence.no-reference-evidence-breakdown-was-reported")}
+      </p>
+    {/if}
+  </div>
 </section>

@@ -988,9 +988,9 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 	}
-	finishedTime, err := time.Parse(time.RFC3339Nano, job.Finished)
+	finishedTS, err := parseJobTimestamp(job.Finished, job.FinishedNs)
 	if err != nil {
-		finishedTime = time.Now()
+		finishedTS = parsedJobTimestamp{t: time.Now().UTC(), hasFraction: true}
 	}
 	if job.Op == "fastq/info" {
 		p, _ := job.Params["input"].(string)
@@ -1021,7 +1021,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 		for _, rec := range job.Result.Inputs {
-			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
+			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTS, false) {
 				return false
 			}
 		}
@@ -1085,7 +1085,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			if chk.state != "available" || chk.onlineOnly || !sameCanonicalPath(chk.resolved, inpPath) {
 				continue
 			}
-			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
+			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTS, false) {
 				continue
 			}
 			if (isReportOp || isCoverageOp) && (isGuidedAlignmentPath(inpPath) || isGuidedAlignmentKind(rec.Kind)) {
@@ -1117,7 +1117,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 				return false
 			}
 		}
-		if !matchesWGSEFP1(ctx, outRec, roots, finishedTime, false) {
+		if !matchesWGSEFP1(ctx, outRec, roots, finishedTS, false) {
 			return false
 		}
 		foundOutput = true

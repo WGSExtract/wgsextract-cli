@@ -155,8 +155,8 @@ test(
     assert.ok(plotBox && chr1BarBox && chr1TipBox);
     assert.ok(chr1TipBox.x >= plotBox.x - 1, `chr1 tooltip (${chr1TipBox.x}) stays inside plot left (${plotBox.x})`);
     assert.ok(
-      chr1TipBox.y + chr1TipBox.height <= chr1BarBox.y + 1,
-      `chr1 tooltip bottom (${chr1TipBox.y + chr1TipBox.height}) anchors above bar (${chr1BarBox.y})`
+      chr1TipBox.y >= Math.max(chr1BarBox.y + chr1BarBox.height, plotBox.y + plotBox.height) - 1,
+      `chr1 tooltip top (${chr1TipBox.y}) anchors below bar graph (${Math.max(chr1BarBox.y + chr1BarBox.height, plotBox.y + plotBox.height)})`
     );
 
     // WCAG 1.4.13: moving pointer across the gap onto the tooltip keeps it open past the leave grace period.

@@ -15,10 +15,11 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -32,23 +33,245 @@ from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment import splice as alignment_splice
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.chunked_alignment import ChunkPlan, chunked_disk
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.resource_estimates import GIB
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
+_PYSAM_LOCK = threading.Lock()
+_SAMTOOLS_DICT_MEM: dict[str, str] = {}
+_DICT_CACHE_DIR: Path | None = None
+
+
+def _load_pysam() -> Any:
+    try:
+        import pysam
+    except ImportError:
+        return None
+    return pysam
+
+
+def _resolve_command_path(
+    exe: str,
+    path_env: str | None = None,
+    *,
+    cwd: str | os.PathLike[str] | None = None,
+) -> Path | None:
+    try:
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
+        has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
+        if not has_sep:
+            path_val = os.environ.get("PATH", "") if path_env is None else path_env
+            if not path_val:
+                return None
+            rebased_entries: list[str] = []
+            for entry in path_val.split(os.pathsep):
+                rebased = (
+                    str(base_dir / (entry or "."))
+                    if not Path(entry).is_absolute()
+                    else entry
+                )
+                if os.pathsep in rebased:
+                    return None
+                rebased_entries.append(rebased)
+            resolved_path = os.pathsep.join(rebased_entries)
+            found = shutil.which(exe, path=resolved_path)
+            if not found:
+                return None
+            candidate = Path(found)
+        else:
+            raw = Path(exe)
+            candidate = raw if raw.is_absolute() else (base_dir / raw)
+        resolved = candidate.resolve(strict=True)
+        if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+            return None
+        return resolved
+    except OSError:
+        return None
+
+
+def _cached_samtools_dict(
+    real_samtools: Path,
+    samtools_stamp: tuple[int, int],
+    fasta: Path,
+    cache_dir: Path | None,
+) -> str | None:
+    resolved_fasta = fasta.resolve()
+    fasta_stamp = file_stamp(resolved_fasta)
+    if fasta_stamp is None:
+        return None
+    key = json.dumps(
+        [
+            str(real_samtools),
+            list(samtools_stamp),
+            str(resolved_fasta),
+            list(fasta_stamp),
+        ]
+    )
+    cached = _SAMTOOLS_DICT_MEM.get(key)
+    if cached is not None:
+        return cached
+    entry: Path | None = None
+    if cache_dir is not None:
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+        entry = cache_dir / f"{digest}.json"
+        if entry.is_file():
+            try:
+                payload = json.loads(entry.read_text(encoding="utf-8"))
+                if isinstance(payload, dict) and payload.get("key") == key:
+                    val = payload.get("stdout")
+                    if isinstance(val, str):
+                        _SAMTOOLS_DICT_MEM[key] = val
+                        return val
+            except (OSError, ValueError):
+                pass
+    done = subprocess.run(
+        [str(real_samtools), "dict", str(resolved_fasta)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if done.returncode != 0:
+        return None
+    _SAMTOOLS_DICT_MEM[key] = done.stdout
+    if entry is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not entry.is_file():
+                tmp = entry.with_name(
+                    f".{entry.stem}.{os.getpid()}.{threading.get_ident()}.tmp"
+                )
+                try:
+                    tmp.write_bytes(
+                        json.dumps({"key": key, "stdout": done.stdout}).encode("utf-8")
+                    )
+                    os.replace(tmp, entry)
+                finally:
+                    tmp.unlink(missing_ok=True)
+    return done.stdout
+
+
+def _install_fast_samtools_queries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory | None = None,
+) -> Any:
+    """Accelerate strictly matched read-only ``samtools dict`` calls."""
+    global _DICT_CACHE_DIR
+    if os.name == "nt":
+        return None
+    from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+    from tests.prepared_data import cacheable_tool
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    if tmp_path_factory is not None:
+        from tests.vep_pgs_helpers import shared_basetemp_cache
+
+        _DICT_CACHE_DIR = shared_basetemp_cache(
+            tmp_path_factory, "chunked-realign-dict"
+        )
+    dict_cache_dir = _DICT_CACHE_DIR
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    real_samtools = _resolve_command_path(configured)
+    if real_samtools is None:
+        return None
+    samtools_stamp = file_stamp(real_samtools)
+    if samtools_stamp is None:
+        return None
+
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            os.name == "nt"
+            or factory is not None
+            or kwargs.get("shell")
+            or kwargs.get("executable") is not None
+            or kwargs.get("stdout") != subprocess.PIPE
+        ):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        stdin = kwargs.get("stdin")
+        if stdin not in (None, subprocess.DEVNULL):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        cmd_list = [os.fspath(part) for part in cmd]
+        if len(cmd_list) != 3 or cmd_list[1] != "dict" or cmd_list[2].startswith("-"):
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        cwd = kwargs.get("cwd")
+        env = kwargs.get("env")
+        path_env = env.get("PATH", "") if isinstance(env, Mapping) else None
+        if _resolve_command_path(cmd_list[0], path_env, cwd=cwd) != real_samtools:
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
+        target = (
+            Path(cmd_list[2])
+            if os.path.isabs(cmd_list[2])
+            else (base_dir / cmd_list[2])
+        )
+        if not target.is_file():
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        stdout_text = _cached_samtools_dict(
+            real_samtools, samtools_stamp, target, dict_cache_dir
+        )
+        if stdout_text is None:
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        text = bool(kwargs.get("text") or kwargs.get("encoding"))
+        stderr_target = kwargs.get("stderr")
+        if stderr_target == subprocess.STDOUT:
+            stderr_target = None
+        out_stream, out_data = _deliver_stream(
+            kwargs.get("stdout"), stdout_text, text=text, fallback_stream=None
+        )
+        err_stream, err_data = _deliver_stream(
+            stderr_target, "", text=text, fallback_stream=None
+        )
+        return _CompletedProcess(
+            cmd_list,
+            0,
+            out_stream,
+            err_stream,
+            stdout_data=out_data,
+            stderr_data=err_data,
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
 
 @pytest.fixture(autouse=True)
-def _cache_minimap2_indexes(monkeypatch: pytest.MonkeyPatch) -> None:
+def _cache_minimap2_indexes(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    del reuse_tool_versions
+    from tests._vcf_cli_helpers import install_cached_build_parser
+    from tests.session_probe_cache import install_session_probe_cache
+
+    samtools_spawn = _install_fast_samtools_queries(monkeypatch, tmp_path_factory)
     install_spawn_hooks(
         monkeypatch, cache_minimap2_index=True, in_process_chunk_groups=True
     )
+    install_cached_build_parser(monkeypatch)
+    trusted = (samtools_spawn,) if samtools_spawn is not None else ()
+    install_session_probe_cache(monkeypatch, tmp_path_factory, trusted_spawns=trusted)
 
 
 COMP = str.maketrans("ACGT", "TGCA")
@@ -79,6 +302,8 @@ def _session_cache_entry(
     final published path is written directly under ``build_lock`` before
     publishing the ``complete`` marker.
     """
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     entry = cache_dir / digest
@@ -231,9 +456,81 @@ def _view(*argv):
     return run_command(["samtools", *argv], capture_output=True).stdout
 
 
+def _idxstats(path):
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                return pysam.idxstats(str(path))
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
+    return _view("idxstats", str(path))
+
+
+def _count_reads(
+    path,
+    *,
+    ref=None,
+    exclude_flag: int = 0,
+    require_flag: int = 0,
+    region: str | None = None,
+) -> int:
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                kwargs = {"reference_filename": str(ref)} if ref is not None else {}
+                with pysam.AlignmentFile(str(path), **kwargs) as af:
+                    it = (
+                        af.fetch(region=region)
+                        if region is not None
+                        else af.fetch(until_eof=True)
+                    )
+                    return sum(
+                        1
+                        for rec in it
+                        if (rec.flag & exclude_flag) == 0
+                        and (rec.flag & require_flag) == require_flag
+                    )
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
+    argv = ["view", "-c"]
+    if exclude_flag:
+        argv += ["-F", hex(exclude_flag)]
+    if require_flag:
+        argv += ["-f", hex(require_flag)]
+    if ref is not None:
+        argv += ["-T", str(ref)]
+    argv.append(str(path))
+    if region is not None:
+        argv.append(region)
+    return int(_view(*argv))
+
+
 def _records(path, ref):
     """The alignment's records, and its header without @PG lines (a chunked
     run's minimap2 @PG names its index, not the FASTA)."""
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.AlignmentFile(str(path), reference_filename=str(ref)) as af:
+                    header = [h for h in af.text.splitlines() if h[:3] != "@PG"]
+                    recs = "".join(
+                        rec.to_string() + "\n" for rec in af.fetch(until_eof=True)
+                    )
+                    return header, recs
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
     header = [h for h in _view("view", "-H", path).splitlines() if h[:3] != "@PG"]
     return header, _view("view", "-T", ref, path)
 
@@ -243,32 +540,34 @@ def whole_realign(ont, tmp_path_factory):
     """One-pass baselines for BAM (from BAM) and CRAM (from CRAM) outputs."""
 
     def _build(root: Path) -> None:
+        from tests._vcf_cli_helpers import install_cached_build_parser
+
         baselines = {}
-        with (
-            pytest.MonkeyPatch.context() as mp,
-            spawn_hooks_context(cache_minimap2_index=True),
-        ):
-            install_tool_version_cache(mp)
-            for source, output in (("bam", "BAM"), ("cram", "CRAM")):
-                ext = output.lower()
-                out = root / ext
-                _realign(
-                    ont[source],
-                    ont["ref"],
-                    out,
-                    "--format",
-                    output,
-                    "--chunk-size",
-                    "0",
-                )
-                aligned = str(out / f"x_aligned.{ext}")
-                header, recs = _records(aligned, ont["ref"])
-                baselines[output] = {
-                    "header": header,
-                    "records": recs,
-                    "idxstats": _view("idxstats", aligned),
-                }
-        (root / "baselines.json").write_text(json.dumps(baselines), encoding="utf-8")
+        with pytest.MonkeyPatch.context() as mp:
+            _install_fast_samtools_queries(mp, tmp_path_factory)
+            with spawn_hooks_context(cache_minimap2_index=True):
+                install_tool_version_cache(mp)
+                install_cached_build_parser(mp)
+                for source, output in (("bam", "BAM"), ("cram", "CRAM")):
+                    ext = output.lower()
+                    out = root / ext
+                    _realign(
+                        ont[source],
+                        ont["ref"],
+                        out,
+                        "--format",
+                        output,
+                        "--chunk-size",
+                        "0",
+                    )
+                    aligned = str(out / f"x_aligned.{ext}")
+                    header, recs = _records(aligned, ont["ref"])
+                    baselines[output] = {
+                        "header": header,
+                        "records": recs,
+                        "idxstats": _idxstats(aligned),
+                    }
+        (root / "baselines.json").write_bytes(json.dumps(baselines).encode("utf-8"))
 
     entry = _session_cache_entry(
         tmp_path_factory,
@@ -308,11 +607,25 @@ def test_chunked_realign_writes_the_records_of_a_single_pass(
     _view("quickcheck", chunked)
     index = chunked + (".crai" if output == "CRAM" else ".bai")
     assert os.path.isfile(index)
-    assert _view("idxstats", chunked) == expected_idxstats
+    assert _idxstats(chunked) == expected_idxstats
     assert not (tmp_path / "chunked" / f"x_aligned.{ext}.chunks").exists()
 
 
 def _cram_records(path, ref):
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.AlignmentFile(str(path), reference_filename=str(ref)) as af:
+                    rows = (
+                        rec.to_string().split("\t") for rec in af.fetch(until_eof=True)
+                    )
+                    return [(*row[:11], tuple(sorted(row[11:]))) for row in rows]
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
     lines = _view("view", "-T", ref, str(path)).splitlines()
     rows = (line.split("\t") for line in lines)
     return [(*row[:11], tuple(sorted(row[11:]))) for row in rows]
@@ -321,22 +634,24 @@ def _cram_records(path, ref):
 @pytest.fixture(scope="module")
 def default_chunked_cram(ont, tmp_path_factory):
     def _build(root: Path) -> None:
+        from tests._vcf_cli_helpers import install_cached_build_parser
+
         source = ont["bam"]
-        with (
-            pytest.MonkeyPatch.context() as mp,
-            spawn_hooks_context(
+        with pytest.MonkeyPatch.context() as mp:
+            _install_fast_samtools_queries(mp, tmp_path_factory)
+            with spawn_hooks_context(
                 cache_minimap2_index=True, in_process_chunk_groups=True
-            ),
-        ):
-            install_tool_version_cache(mp)
-            _realign(source, ont["ref"], root, "--format", "CRAM",
-                     "--chunk-size", _two_chunks(source))  # fmt: skip
+            ):
+                install_tool_version_cache(mp)
+                install_cached_build_parser(mp)
+                _realign(source, ont["ref"], root, "--format", "CRAM",
+                         "--chunk-size", _two_chunks(source))  # fmt: skip
         output = root / "x_aligned.cram"
         data = {
             "records": _cram_records(output, ont["ref"]),
             "size": output.stat().st_size,
         }
-        (root / "default_cram.json").write_text(json.dumps(data), encoding="utf-8")
+        (root / "default_cram.json").write_bytes(json.dumps(data).encode("utf-8"))
 
     entry = _session_cache_entry(
         tmp_path_factory,
@@ -372,7 +687,78 @@ def test_691_chunked_profiles_keep_supplementary_sequence_qualities_and_modifica
 
 
 def _lines(ont, region):
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.AlignmentFile(ont["bam"]) as af:
+                    return [rec.to_string() + "\n" for rec in af.fetch(region)]
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
     return _view("view", ont["bam"], region).splitlines(keepends=True)
+
+
+def _header_text(path):
+    pysam = _load_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.AlignmentFile(str(path)) as af:
+                    return af.text
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
+    return _view("view", "-H", path)
+
+
+@pytest.fixture(scope="module")
+def unplaced_cram_slice2(ont, tmp_path_factory):
+    """Cached ``seqs_per_slice=2`` CRAM+CRAI referencing ``ont['ref']``."""
+
+    def _build(root: Path) -> None:
+        cram = str(root / "x.cram")
+        run_command(["samtools", "view", "-C", "-T", ont["ref"],
+                     "--output-fmt-option", "seqs_per_slice=2",
+                     "--output-fmt-option", "multi_seq_per_slice=0",
+                     "-o", cram, ont["bam"]])  # fmt: skip
+        run_command(["samtools", "index", cram])
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-slice2",
+        json.dumps([ont["bam"], ont["ref"]]),
+        ("x.cram", "x.cram.crai"),
+        _build,
+        in_place=True,
+    )
+    return entry / "x.cram", entry / "x.cram.crai"
+
+
+@pytest.fixture(scope="module")
+def small_ont_cram(ont, tmp_path_factory):
+    """Tiny indexed CRAM (chr3 reads) referencing ``ont['ref']``."""
+
+    def _build(root: Path) -> None:
+        cram = str(root / "x.cram")
+        run_command(
+            ["samtools", "view", "-C", "-T", ont["ref"], "-o", cram, ont["bam"], "chr3"]
+        )
+        run_command(["samtools", "index", cram])
+
+    entry = _session_cache_entry(
+        tmp_path_factory,
+        "chunked-realign-small-cram",
+        json.dumps([ont["bam"], ont["ref"]]),
+        ("x.cram", "x.cram.crai"),
+        _build,
+        in_place=True,
+    )
+    return entry / "x.cram"
 
 
 @needs_tools("samtools", "minimap2")
@@ -386,7 +772,7 @@ def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
     the disorder lies within one slice, whose index rows share its offsets."""
     ref = ont["ref"]
     sam = tmp_path / "unsorted.sam"
-    header = _view("view", "-H", ont["bam"])
+    header = _header_text(ont["bam"])
     chr1, chr2, chr3 = (_lines(ont, name) for name in ("chr1", "chr2", "chr3"))
     if within_a_slice:
         # One slice holds chr1's last reads, chr3's first, then chr2's only.
@@ -395,7 +781,7 @@ def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
         # A slice holds chr3's last reads and chr2's first: read by region,
         # htslib stops at chr3's and returns none of chr2's.
         records = chr1 + chr3 + chr2
-    sam.write_text(header + "".join(records), encoding="utf-8")
+    sam.write_bytes((header + "".join(records)).encode("utf-8"))
     cram = str(tmp_path / "unsorted.cram")
     run_command(["samtools", "view", "-C", "-T", ref,
                  "--output-fmt-option", "seqs_per_slice=20",
@@ -405,8 +791,8 @@ def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
     _realign(cram, ref, tmp_path / "out", "--chunk-size", _chunk_size(cram))
 
     aligned = str(tmp_path / "out" / "unsorted_aligned.bam")
-    source = int(_view("view", "-c", "-F", "0x900", "-T", ref, cram))
-    assert int(_view("view", "-c", "-F", "0x900", aligned)) == source
+    source = _count_reads(cram, ref=ref, exclude_flag=0x900)
+    assert _count_reads(aligned, exclude_flag=0x900) == source
 
 
 @needs_tools("samtools", "minimap2")
@@ -414,7 +800,7 @@ def test_a_plain_text_crai_plans_chunks(tmp_path, ont, whole_realign):
     """#578 review: a .crai may be uncompressed; planning read it as gzip
     and the default chunked realign failed."""
     cram = tmp_path / "x.cram"
-    shutil.copy(ont["cram"], cram)
+    shutil.copy2(ont["cram"], cram)
     with gzip.open(ont["cram"] + ".crai", "rb") as handle:
         (tmp_path / "x.cram.crai").write_bytes(handle.read())
     size = _chunk_size(str(cram))
@@ -428,46 +814,57 @@ def test_a_plain_text_crai_plans_chunks(tmp_path, ont, whole_realign):
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("multi_ref", ["0", "1"])
 def test_a_cram_with_unplaced_reads_in_several_containers_keeps_them_all(
-    tmp_path, ont, multi_ref
+    tmp_path, ont, unplaced_cram_slice2, multi_ref
 ):
     """#655: chunked realign read a CRAM's unplaced reads with region ``*``,
     which htslib 1.24 answers from its index wrongly, missing containers of
     them (2 of the 6 here). Every unmapped read must reach the output."""
     ref = ont["ref"]
     cram = str(tmp_path / "x.cram")
-    run_command(["samtools", "view", "-C", "-T", ref,
-                 "--output-fmt-option", "seqs_per_slice=2",
-                 "--output-fmt-option", f"multi_seq_per_slice={multi_ref}",
-                 "-o", cram, ont["bam"]])  # fmt: skip
-    run_command(["samtools", "index", cram])
+    if multi_ref == "0":
+        cached_cram, cached_crai = unplaced_cram_slice2
+        shutil.copy2(cached_cram, cram)
+        shutil.copy2(cached_crai, cram + ".crai")
+    else:
+        run_command(["samtools", "view", "-C", "-T", ref,
+                     "--output-fmt-option", "seqs_per_slice=2",
+                     "--output-fmt-option", f"multi_seq_per_slice={multi_ref}",
+                     "-o", cram, ont["bam"]])  # fmt: skip
+        run_command(["samtools", "index", cram])
     _realign(cram, ref, tmp_path / "out", "--chunk-size", _two_chunks(cram))
 
     aligned = str(tmp_path / "out" / "x_aligned.bam")
-    for flags in (["-F", "0x900"], ["-f", "4"]):
-        source = int(_view("view", "-c", *flags, "-T", ref, cram))
-        assert int(_view("view", "-c", *flags, aligned)) == source
+    for exclude_flag, require_flag in ((0x900, 0), (0, 4)):
+        source = _count_reads(
+            cram, ref=ref, exclude_flag=exclude_flag, require_flag=require_flag
+        )
+        assert (
+            _count_reads(aligned, exclude_flag=exclude_flag, require_flag=require_flag)
+            == source
+        )
 
 
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("dropped", ["first", "all"])
 def test_an_index_missing_unplaced_containers_fails_before_aligning(
-    tmp_path, ont, dropped
+    tmp_path, ont, unplaced_cram_slice2, dropped
 ):
     """#655: unplaced reads the index doesn't lead to stop the realign, also
     when it lists none of them (no chunk would read them), and before any
     chunk is aligned rather than after the mapped ones' hours."""
     ref = ont["ref"]
+    cached_cram, cached_crai = unplaced_cram_slice2
     cram = str(tmp_path / "x.cram")
-    run_command(["samtools", "view", "-C", "-T", ref,
-                 "--output-fmt-option", "seqs_per_slice=2",
-                 "-o", cram, ont["bam"]])  # fmt: skip
-    run_command(["samtools", "index", cram])
+    shutil.copy2(cached_cram, cram)
+    shutil.copy2(cached_crai, cram + ".crai")
     with gzip.open(cram + ".crai", "rt", encoding="utf-8") as handle:
         rows = handle.read().splitlines(keepends=True)
     unplaced = [i for i, row in enumerate(rows) if row.startswith("-1\t")]
     gone = set(unplaced[:1] if dropped == "first" else unplaced)
-    with gzip.open(cram + ".crai", "wt", encoding="utf-8") as handle:
-        handle.write("".join(r for i, r in enumerate(rows) if i not in gone))
+    with gzip.open(cram + ".crai", "wb") as handle:
+        handle.write(
+            "".join(r for i, r in enumerate(rows) if i not in gone).encode("utf-8")
+        )
     with pytest.raises(WGSExtractError, match="has 6 unplaced unmapped reads"):
         _realign(cram, ref, tmp_path / "out", "--chunk-size", _chunk_size(cram))
     state = json.loads((tmp_path / "out/x_aligned.bam.chunks/state.json").read_text(encoding="utf-8"))  # fmt: skip
@@ -487,7 +884,7 @@ def test_a_realign_journalled_before_the_unplaced_fix_reruns(
     steps = json.loads(journal.read_text(encoding="utf-8"))
     # As the release before the fix wrote it: version 1, keyed with it.
     steps["steps"]["align"].update(version=1, key="0" * 64)
-    journal.write_text(json.dumps(steps), encoding="utf-8")
+    journal.write_bytes(json.dumps(steps).encode("utf-8"))
     with caplog.at_level("INFO"):
         _realign(ont["cram"], ref, out, *argv)
     assert "Running step align: the step's definition changed" in caplog.text
@@ -505,7 +902,7 @@ def test_the_sr_preset_still_marks_duplicates(tmp_path, ont):
         str(tmp_path / "whole/x_aligned.bam"), ont["ref"]
     )
     # The identical reads stored on chr1 and chr2: one of each pair.
-    assert int(_view("view", "-c", "-f", "0x400", chunked)) >= 2
+    assert _count_reads(chunked, require_flag=0x400) >= 2
 
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="POSIX permissions")
@@ -542,34 +939,39 @@ def test_disk_for_an_input_naming_contigs_differently_counts_the_largest_group()
     assert same[0] > output * (1 + 1 / 25) and same[1] > spill / 25
 
 
-def _dying_tools(tmp_path, die, after):
+def _dying_tools(tmp_path, die, after, *, tools: Sequence[str] | None = None):
     """samtools and minimap2 shims logging each call that kill the run (its
     process group and their own, as an OOM kill or power cut would) on the
     ``after``-th call whose argv matches the regex ``die``."""
     shims = tmp_path / "shims"
     shims.mkdir()
     log = tmp_path / "calls.log"
-    for tool in ("samtools", "minimap2", "sambamba"):
+    candidates = (
+        tuple(tools) if tools is not None else ("samtools", "minimap2", "sambamba")
+    )
+    for tool in candidates:
         real = shutil.which(tool)
         if real is None:
             continue
         script = shims / tool
-        script.write_text(
-            "#!/usr/bin/env bash\n"
-            f'echo "{tool} $*" >> "{log}"\n'
-            f"die={shlex.quote(die)}\n"
-            f'if [ -f "{tmp_path}/die" ] && [[ "{tool} $*" =~ $die ]]; then\n'
-            f'  n=$(( $(cat "{tmp_path}/count" 2>/dev/null || echo 0) + 1 ))\n'
-            f'  echo $n > "{tmp_path}/count"\n'
-            f"  if [ $n -ge {after} ]; then\n"
-            f'    rm -f "{tmp_path}/die"\n'
-            f'    "{real}" "$@" | head -c 4096\n'
-            f'    kill -9 -- "-$(cat "{tmp_path}/run.pid")"\n'
-            "    kill -9 0\n"
-            "  fi\n"
-            "fi\n"
-            f'exec "{real}" "$@"\n', encoding="utf-8"
-        )  # fmt: skip
+        script.write_bytes(
+            (
+                "#!/usr/bin/env bash\n"
+                f'echo "{tool} $*" >> "{log}"\n'
+                f"die={shlex.quote(die)}\n"
+                f'if [ -f "{tmp_path}/die" ] && [[ "{tool} $*" =~ $die ]]; then\n'
+                f'  n=$(( $(cat "{tmp_path}/count" 2>/dev/null || echo 0) + 1 ))\n'
+                f'  echo $n > "{tmp_path}/count"\n'
+                f"  if [ $n -ge {after} ]; then\n"
+                f'    rm -f "{tmp_path}/die"\n'
+                f'    "{real}" "$@" | head -c 4096\n'
+                f'    kill -9 -- "-$(cat "{tmp_path}/run.pid")"\n'
+                "    kill -9 0\n"
+                "  fi\n"
+                "fi\n"
+                f'exec "{real}" "$@"\n'
+            ).encode()
+        )
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return shims, log
 
@@ -577,7 +979,7 @@ def _dying_tools(tmp_path, die, after):
 def _realign_cli(tmp_path, shims, argv, die, cwd=None):
     (tmp_path / "count").unlink(missing_ok=True)
     if die:
-        (tmp_path / "die").write_text("", encoding="utf-8")
+        (tmp_path / "die").write_bytes(b"")
     cli_argv = ["reads", "realign", *argv]
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
@@ -589,7 +991,7 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         encoding="utf-8",
         start_new_session=True,
     ) as run:
-        (tmp_path / "run.pid").write_text(str(run.pid), encoding="utf-8")
+        (tmp_path / "run.pid").write_bytes(str(run.pid).encode("utf-8"))
         stdout, stderr = run.communicate()
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 
@@ -599,6 +1001,8 @@ _LOGGED_TOOLS = frozenset({"samtools", "minimap2", "sambamba"})
 
 def _realign_in_process(argv, *, cwd=None):
     """Run ``reads realign`` in-process, recording tool spawns and stderr."""
+    from tests._vcf_cli_helpers import install_cached_build_parser
+
     calls: list[str] = []
 
     def record_spawn(cmd: list[str]) -> None:
@@ -607,17 +1011,17 @@ def _realign_in_process(argv, *, cwd=None):
             if tool in _LOGGED_TOOLS:
                 calls.append(f"{tool} {' '.join(cmd[1:])}")
 
-    with (
-        pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(
+    with pytest.MonkeyPatch.context() as mp:
+        _install_fast_samtools_queries(mp)
+        with spawn_hooks_context(
             cache_minimap2_index=True,
             in_process_chunk_groups=True,
             on_spawn=record_spawn,
-        ),
-    ):
-        install_tool_version_cache(mp)
-        cli_argv = ["reads", "realign", *argv]
-        returncode, stdout, stderr = run_cli_in_process(cli_argv, cwd=cwd)
+        ):
+            install_tool_version_cache(mp)
+            install_cached_build_parser(mp)
+            cli_argv = ["reads", "realign", *argv]
+            returncode, stdout, stderr = run_cli_in_process(cli_argv, cwd=cwd)
     return (
         subprocess.CompletedProcess(
             [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],
@@ -646,10 +1050,10 @@ def clean_chunked_resume(ont, tmp_path_factory):
         meta = {
             "header": header,
             "records": recs,
-            "idxstats": _view("idxstats", bam),
+            "idxstats": _idxstats(bam),
             "calls": calls,
         }
-        (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        (root / "meta.json").write_bytes(json.dumps(meta).encode("utf-8"))
 
     entry = _session_cache_entry(
         tmp_path_factory,
@@ -667,6 +1071,220 @@ def clean_chunked_resume(ont, tmp_path_factory):
     )
 
 
+_CHILD_FAST_BOOTSTRAP = """\
+import io, json, os, runpy, shutil, signal, subprocess, sys, threading, traceback
+from collections.abc import Mapping
+from contextlib import suppress
+from pathlib import Path
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import tool_versions
+from wgsextract_cli.core.pixi_lock import file_stamp
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+
+spec = json.loads(Path(sys.argv.pop(1)).read_text(encoding="utf-8"))
+for item in spec.get("tool_versions", ()):
+    exe = Path(item["exe"])
+    stamp = file_stamp(exe)
+    if stamp is not None:
+        tool_versions[tuple(item["cmd_key"])] = ((exe, stamp, None), item["version"])
+
+dict_spec = spec.get("dict")
+real_py = Path(sys.executable).resolve(strict=True)
+pinned_samtools = Path(dict_spec["exe"]) if dict_spec and "exe" in dict_spec else None
+prev_spawn = process_registry.ProcessRegistry.spawn
+
+
+def _resolve_exe(exe, path_env=None, cwd=None):
+    try:
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
+        has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
+        if not has_sep:
+            path_val = os.environ.get("PATH", "") if path_env is None else path_env
+            if not path_val:
+                return None
+            rebased_entries = []
+            for entry in path_val.split(os.pathsep):
+                rebased = (
+                    str(base_dir / (entry or "."))
+                    if not Path(entry).is_absolute()
+                    else entry
+                )
+                if os.pathsep in rebased:
+                    return None
+                rebased_entries.append(rebased)
+            resolved_path = os.pathsep.join(rebased_entries)
+            found = shutil.which(exe, path=resolved_path)
+            if not found:
+                return None
+            cand = Path(found)
+        else:
+            raw = Path(exe)
+            cand = raw if raw.is_absolute() else (base_dir / raw)
+        resolved = cand.resolve(strict=True)
+        if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+            return None
+        return resolved
+    except OSError:
+        return None
+
+
+class _ChunkThread:
+    def __init__(self, args, in_fd, err_fd, manifest, number, ref, fmt, opts, threads):
+        self.args = args
+        self.pid = 0x7FFFFFFF
+        self.returncode = None
+        self.stdin = self.stdout = self.stderr = None
+        self._done = threading.Event()
+        self._cancel = threading.Event()
+        self._term_code = None
+        self._in_fd = in_fd
+        self._err_fd = err_fd
+        self._lock = threading.Lock()
+        self._t = threading.Thread(
+            target=self._run,
+            args=(manifest, number, ref, fmt, opts, threads),
+            daemon=True,
+        )
+        self._t.start()
+
+    def _run(self, manifest, number, ref, fmt, opts, threads):
+        from wgsextract_cli.core.alignment._chunk_groups import (
+            SplitCancelled,
+            split_groups,
+        )
+        code, err_text = 0, ""
+        fd = self._in_fd
+        self._in_fd = None
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                split_groups(
+                    manifest, number, ref, fmt, opts, threads,
+                    source_stream=stream, cancel_event=self._cancel,
+                )
+        except SplitCancelled:
+            code = -signal.SIGTERM
+        except BaseException:
+            if not self._cancel.is_set():
+                code = 1
+                err_text = traceback.format_exc()
+        finally:
+            if err_text and self._err_fd is not None:
+                with suppress(OSError):
+                    os.write(self._err_fd, err_text.encode("utf-8", errors="replace"))
+            if self._err_fd is not None:
+                efd, self._err_fd = self._err_fd, None
+                with suppress(OSError):
+                    os.close(efd)
+            with self._lock:
+                if self.returncode is None:
+                    self.returncode = (
+                        self._term_code
+                        if self._cancel.is_set() and self._term_code is not None
+                        else code
+                    )
+            self._done.set()
+
+    def poll(self):
+        return self.returncode
+
+    def _internal_poll(self, *_a, **_kw):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if not self._done.wait(timeout=timeout):
+            raise subprocess.TimeoutExpired(self.args, timeout or 0.0)
+        self._t.join()
+        return self.returncode
+
+    def communicate(self, input=None, timeout=None):
+        self.wait(timeout=timeout)
+        return None, None
+
+    def terminate(self):
+        with self._lock:
+            if self.returncode is None and self._term_code is None:
+                self._term_code = -signal.SIGTERM
+        self._cancel.set()
+
+    def kill(self):
+        with self._lock:
+            if self.returncode is None:
+                self._term_code = -getattr(signal, "SIGKILL", signal.SIGTERM)
+        self._cancel.set()
+
+
+def _hooked_spawn(self, key, command, *, factory=None, **kwargs):
+    if (
+        os.name == "nt"
+        or factory is not None
+        or kwargs.get("shell")
+        or kwargs.get("executable") is not None
+        or kwargs.get("stdout") != subprocess.PIPE
+    ):
+        return prev_spawn(self, key, command, factory=factory, **kwargs)
+    cmd = [os.fspath(p) for p in command]
+    if not cmd:
+        return prev_spawn(self, key, command, factory=factory, **kwargs)
+    cwd = kwargs.get("cwd")
+    env = kwargs.get("env")
+    path_env = env.get("PATH", "") if isinstance(env, Mapping) else None
+    stdin = kwargs.get("stdin")
+    if (
+        len(cmd) == 9
+        and cmd[1:3] == ["-m", "wgsextract_cli.core.alignment._chunk_groups"]
+        and (cwd is None or Path(cwd).resolve() == Path.cwd().resolve())
+        and stdin is not None
+        and not isinstance(stdin, int)
+        and callable(getattr(stdin, "fileno", None))
+        and _resolve_exe(cmd[0], path_env, cwd) == real_py
+    ):
+        try:
+            opts = json.loads(cmd[6])
+            threads, number = int(cmd[7]), int(cmd[8])
+            duped = os.dup(int(stdin.fileno()))
+        except (OSError, ValueError, TypeError, io.UnsupportedOperation):
+            duped = None
+        if duped is not None:
+            err_fd = None
+            se = kwargs.get("stderr")
+            if se is not None and not isinstance(se, int) and callable(getattr(se, "fileno", None)):
+                with suppress(OSError, ValueError, io.UnsupportedOperation):
+                    err_fd = os.dup(int(se.fileno()))
+            return _ChunkThread(cmd, duped, err_fd, Path(cmd[3]), number, cmd[4], cmd[5], opts, threads)
+    if (
+        dict_spec
+        and pinned_samtools is not None
+        and stdin in (None, subprocess.DEVNULL)
+        and len(cmd) == 3
+        and cmd[1] == "dict"
+        and not cmd[2].startswith("-")
+        and _resolve_exe(cmd[0], path_env, cwd) == pinned_samtools
+    ):
+        base_dir = Path(cwd) if cwd is not None else Path.cwd()
+        fa = Path(cmd[2]) if os.path.isabs(cmd[2]) else (base_dir / cmd[2])
+        if fa.is_file() and str(fa.resolve()) == dict_spec["fasta"]:
+            st = file_stamp(fa.resolve())
+            if st is not None and list(st) == dict_spec["stamp"]:
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                se = None if kwargs.get("stderr") == subprocess.STDOUT else kwargs.get("stderr")
+                os_, od = _deliver_stream(kwargs.get("stdout"), dict_spec["stdout"], text=text, fallback_stream=None)
+                es, ed = _deliver_stream(se, "", text=text, fallback_stream=None)
+                return _CompletedProcess(cmd, 0, os_, es, stdout_data=od, stderr_data=ed)
+    return prev_spawn(self, key, command, factory=factory, **kwargs)
+
+
+process_registry.ProcessRegistry.spawn = _hooked_spawn
+runpy.run_module("wgsextract_cli.main", run_name="__main__")
+"""
+
+
+def _matching_shim_tools(die: str) -> tuple[str, ...]:
+    matched = tuple(
+        tool for tool in ("samtools", "minimap2", "sambamba") if tool in die
+    )
+    return matched or ("samtools", "minimap2", "sambamba")
+
+
 def _kill_chunked_subprocess_fast(
     tmp_path: Path,
     argv: Sequence[str],
@@ -674,12 +1292,59 @@ def _kill_chunked_subprocess_fast(
     after: int,
     *,
     cwd: Path | None = None,
+    ref_fasta: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``reads realign`` in a real subprocess with bash kill-9 shims,
     enabling in-process chunk-group splitting and cached tool versions."""
-    shims, _ = _dying_tools(tmp_path, die, after)
+    from tests.prepared_data import cacheable_tool
+    from wgsextract_cli.core import dependency_checks
+
+    shim_tools = _matching_shim_tools(die)
+    shims, _ = _dying_tools(tmp_path, die, after, tools=shim_tools)
     (tmp_path / "count").unlink(missing_ok=True)
-    (tmp_path / "die").write_text("", encoding="utf-8")
+    (tmp_path / "die").write_bytes(b"")
+
+    version_entries: list[dict[str, Any]] = []
+    for tool in ("samtools", "minimap2", "sambamba"):
+        real_exe = shutil.which(tool)
+        if not real_exe:
+            continue
+        version = dependency_checks.get_tool_version(tool, full_banner=True)
+        if not version or version.startswith("Error:"):
+            continue
+        shim_exe = shims / tool
+        target_exe = str(shim_exe) if shim_exe.is_file() else real_exe
+        version_entries.append(
+            {"cmd_key": [tool, target_exe], "exe": target_exe, "version": version}
+        )
+        if target_exe != real_exe:
+            version_entries.append(
+                {"cmd_key": [tool, real_exe], "exe": real_exe, "version": version}
+            )
+
+    spec: dict[str, Any] = {"tool_versions": version_entries}
+    if ref_fasta is not None:
+        resolved_ref = Path(ref_fasta).resolve()
+        ref_stamp = file_stamp(resolved_ref)
+        if ref_stamp is not None:
+            real_samtools = _resolve_command_path("samtools")
+            if real_samtools is not None and cacheable_tool(str(real_samtools)):
+                st_stamp = file_stamp(real_samtools)
+                if st_stamp is not None:
+                    dict_out = _cached_samtools_dict(
+                        real_samtools, st_stamp, resolved_ref, _DICT_CACHE_DIR
+                    )
+                    if dict_out is not None:
+                        spec["dict"] = {
+                            "exe": str(real_samtools),
+                            "fasta": str(resolved_ref),
+                            "stamp": list(ref_stamp),
+                            "stdout": dict_out,
+                        }
+
+    spec_file = tmp_path / "_child_cache.json"
+    spec_file.write_bytes(json.dumps(spec).encode("utf-8"))
+
     cli_argv = ["reads", "realign", *argv]
     repo_root = str(Path(__file__).resolve().parents[1])
     existing_pythonpath = os.environ.get("PYTHONPATH")
@@ -693,17 +1358,8 @@ def _kill_chunked_subprocess_fast(
         "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
         "PYTHONPATH": pythonpath,
     }
-    bootstrap = (
-        "import runpy, pytest\n"
-        "from tests.fakes.in_process_cli import spawn_hooks_context\n"
-        "from tests.tool_version_cache import install_tool_version_cache\n"
-        "with pytest.MonkeyPatch.context() as mp, "
-        "spawn_hooks_context(in_process_chunk_groups=True):\n"
-        "    install_tool_version_cache(mp)\n"
-        "    runpy.run_module('wgsextract_cli.main', run_name='__main__')\n"
-    )
     with subprocess.Popen(
-        [sys.executable, "-c", bootstrap, *cli_argv],
+        [sys.executable, "-c", _CHILD_FAST_BOOTSTRAP, str(spec_file), *cli_argv],
         env=env,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -711,7 +1367,7 @@ def _kill_chunked_subprocess_fast(
         encoding="utf-8",
         start_new_session=True,
     ) as run:
-        (tmp_path / "run.pid").write_text(str(run.pid), encoding="utf-8")
+        (tmp_path / "run.pid").write_bytes(str(run.pid).encode("utf-8"))
         stdout, stderr = run.communicate()
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 
@@ -731,6 +1387,7 @@ def killed_chunked_states(ont, tmp_path_factory):
             [*_chunked_argv(ont, mid_chunk), "--no-preflight"],
             MAPPING,
             3,
+            ref_fasta=ont["ref"],
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -743,6 +1400,7 @@ def killed_chunked_states(ont, tmp_path_factory):
             [*_chunked_argv(ont, mid_assembly), "--no-preflight"],
             GROUP_SORT,
             2,
+            ref_fasta=ont["ref"],
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -755,6 +1413,7 @@ def killed_chunked_states(ont, tmp_path_factory):
             [*_chunked_argv(ont, mid_index), "--no-preflight"],
             INDEXING,
             1,
+            ref_fasta=ont["ref"],
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -820,7 +1479,7 @@ def test_a_killed_chunked_realign_resumes_with_identical_output(
         assert not [c for c in calls if re.search(MAPPING, c)]
     bam = str(out / "x_aligned.bam")
     assert _records(bam, ont["ref"]) == records
-    assert _view("idxstats", bam) == idxstats
+    assert _idxstats(bam) == idxstats
     assert not workdir.exists()
 
 
@@ -920,9 +1579,9 @@ def test_spliced_pieces_are_one_valid_file(tmp_path, ont, fmt):
     _view("index", target)
     concatenated = str(tmp_path / f"cat{ext}")
     _view("cat", "--no-PG", "-o", concatenated, *pieces)
-    assert _view("view", "-T", ref, target) == _view("view", "-T", ref, concatenated)
-    assert _view("view", "-T", ref, "-c", target, "chr2:150000-160000") == _view(
-        "view", "-c", ont["bam"], "chr2:150000-160000"
+    assert _records(target, ref)[1] == _records(concatenated, ref)[1]
+    assert _count_reads(target, ref=ref, region="chr2:150000-160000") == _count_reads(
+        ont["bam"], region="chr2:150000-160000"
     )
     truncated = str(tmp_path / f"truncated{ext}")
     with open(pieces[1], "rb") as handle:
@@ -977,7 +1636,14 @@ def test_a_url_realigns_in_chunks_like_the_local_file(
         size = _chunk_size(str(local))
         argv = ["--input", url, "--ref", ont["ref"], "--threads", "1",
                 "--memory", "256M", "--chunk-size", size, "--no-preflight"]  # fmt: skip
-        killed = _kill_chunked_subprocess_fast(tmp_path, argv, MAPPING, 3, cwd=work)
+        killed = _kill_chunked_subprocess_fast(
+            tmp_path,
+            argv,
+            MAPPING,
+            3,
+            cwd=work,
+            ref_fasta=ont["ref"],
+        )
         resumed, _ = _realign_in_process(argv, cwd=work)
     assert killed.returncode == -signal.SIGKILL, killed.stderr
     assert resumed.returncode == 0, resumed.stderr
@@ -1018,18 +1684,25 @@ def test_a_changed_url_is_realigned_and_an_unchanged_one_is_not(tmp_path, ont):
         _realign(url, ont["ref"], out, "--chunk-size", "0")
     assert json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"] != first  # fmt: skip
     chroms = {
-        r.split("\t")[2] for r in _view("view", str(out / "x_aligned.bam")).splitlines()
+        r.split("\t")[2]
+        for r in _records(str(out / "x_aligned.bam"), ont["ref"])[1].splitlines()
     }
     assert chroms <= {"chr2", "*"}
 
 
 @needs_tools("samtools", "minimap2")
 @needs_url_samtools
-def test_a_url_without_etag_or_date_is_never_assumed_unchanged(tmp_path, ont):
+def test_a_url_without_etag_or_date_is_never_assumed_unchanged(
+    tmp_path, ont, small_ont_cram
+):
     """#580 review: without a validator a URL was known by its size alone, so
     a file replaced by one of the same length was skipped as done."""
     out = tmp_path / "out"
-    with _serving(ont, "cram", etags=False) as (_, local, url):
+    cram = tmp_path / "x.cram"
+    shutil.copy2(small_ont_cram, cram)
+    shutil.copy2(f"{small_ont_cram}.crai", f"{cram}.crai")
+    small = {"cram": str(cram)}
+    with _serving(small, "cram", etags=False) as (_, local, url):
         _realign(url, ont["ref"], out, "--chunk-size", "0")
         journal = out / "x_aligned.bam.steps.json"
         first = json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"]  # fmt: skip
@@ -1053,8 +1726,8 @@ def test_only_a_missing_index_makes_a_url_align_in_one_pass(tmp_path, ont, statu
                 _realign(url, ont["ref"], out, "--chunk-size", size)
             return
         _realign(url, ont["ref"], out, "--chunk-size", size)
-    reads = int(_view("view", "-c", "-F", "0x900", str(out / "x_aligned.bam")))
-    assert reads == int(_view("view", "-c", "-F", "0x900", ont["bam"]))
+    reads = _count_reads(str(out / "x_aligned.bam"), exclude_flag=0x900)
+    assert reads == _count_reads(ont["bam"], exclude_flag=0x900)
     assert not (out / "x_aligned.bam.chunks").exists()
 
 
@@ -1229,14 +1902,13 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
             "cpu_available": True,
         }  # fmt: skip
         script = bindir / "wgse-minimap2"
-        script.write_text(
+        script.write_bytes(
             _FAKE_WGSE_MINIMAP2_SH.format(
                 capabilities=shlex.quote(json.dumps(capabilities)),
                 die=shlex.quote(str(die)),
                 log=shlex.quote(str(log)),
                 real=shlex.quote(real_minimap2),
-            ),
-            encoding="utf-8",
+            ).encode("utf-8")
         )
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
 
