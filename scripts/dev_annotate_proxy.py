@@ -984,14 +984,13 @@ def _valid_kill_pid(pid: object) -> int | None:
 
 
 def _kill_process_group(pid: int, sig: int) -> bool:
-    """Delegate POSIX process-group signals to canonical safe_killpg when available."""
+    """Delegate POSIX process-group signals to canonical scripts/safe_kill.py."""
     try:
-        from wgsextract_cli.core.process_registry import safe_killpg
+        from scripts.safe_kill import safe_killpg
     except ImportError:
-        return False
+        from safe_kill import safe_killpg  # type: ignore[no-redef]
     try:
-        safe_killpg(pid, sig)
-        return True
+        return bool(safe_killpg(pid, sig))
     except (OSError, ValueError):
         return False
 
