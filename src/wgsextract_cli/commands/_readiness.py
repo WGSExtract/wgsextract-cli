@@ -94,6 +94,7 @@ def inspect_command(argv: list[str]) -> Report:
 
 
 def _check(report: Report, command: str, args: argparse.Namespace) -> None:
+    from wgsextract_cli.api._cli_args import command_params
     from wgsextract_cli.cli.platform_support import verify_platform_support
     from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, DOWNLOAD
     from wgsextract_cli.commands._readiness_tools import command_tools
@@ -101,6 +102,11 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     from wgsextract_cli.core.readiness.components import tool_item
     from wgsextract_cli.core.readiness.data import data_items
     from wgsextract_cli.core.utils import WGSExtractError
+
+    cls = command_params(command)
+    explicit = getattr(args, "_explicit_dests", None)
+    if cls is not None and explicit is not None:
+        cls.prepare_cli_args(args, explicit)
 
     needs = COMMAND_NEEDS.get(command)
     if needs is not None and needs.runtime == DOWNLOAD:
@@ -174,12 +180,15 @@ def _file_options(
 ) -> Iterator[tuple[str, str, object]]:
     """Translate the registered parameter schema into named path options."""
     from wgsextract_cli.api._cli_args import command_params
-    from wgsextract_cli.api._params import param_fields
+    from wgsextract_cli.api._params import effective_path_kind, param_fields
 
     cls = command_params(command)
     if cls is not None:
         for field in param_fields(cls):
-            if field.spec.path in ("file", "file_or_directory"):
+            if effective_path_kind(command, field, args) in (
+                "file",
+                "file_or_directory",
+            ):
                 yield field.name, field.flags[0], getattr(args, field.dest, None)
 
 

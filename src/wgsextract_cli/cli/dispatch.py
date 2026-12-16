@@ -251,6 +251,13 @@ def _run(
             from wgsextract_cli.core.vcf_input import resolve_vcf_input
 
             resolve_vcf_input(args)
+        from wgsextract_cli.api._cli import command_params
+
+        cls = command_params(
+            str(getattr(args, "_command", None) or result.command or "")
+        )
+        if cls is not None:
+            cls.prepare_cli_args(args, explicit_dests)
         with workspace_scope(args, private=private, command=result.command):
             _run_command(args, explicit_dests, result)
         if getattr(args, "command", None) != "serve" and stop.requested():

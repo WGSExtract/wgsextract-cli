@@ -108,6 +108,7 @@
       useGuidedOptions({
         op: item.op,
         slug: item.op === "reads/sort" ? "sort-index" : item.op === "reads/subset" ? "read-subset" : "convert-format",
+        mode: item.to,
         enabled: () => optionsOpen && optionChoice.id === item.id,
         curated: () => conversionControls(item.op, item.to),
         drafts: () => drafts[item.id] ?? {},

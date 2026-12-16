@@ -11,6 +11,7 @@ from typing import Any
 
 from wgsextract_cli.api._params import (
     Params,
+    effective_path_kind,
     output_directory_inputs,
     with_config_defaults,
 )
@@ -147,7 +148,9 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
         value = params.get(field.name)
         if field.spec.sample_role == "input_selector" and value:
             sample_selected = True
-        if field.name not in _DISPLAY_INPUTS or not field.spec.path:
+        if field.name not in _DISPLAY_INPUTS or not effective_path_kind(
+            op, field, params
+        ):
             continue
         for path in value if isinstance(value, list) else (value,):
             if (

@@ -1084,13 +1084,17 @@ func CanReview(op string, params map[string]any) bool {
 }
 
 // DisplayInputs extracts local absolute input paths from job params, matching job_paths.py:display_inputs.
-func DisplayInputs(_ string, params map[string]any) *JobInputs {
+func DisplayInputs(op string, params map[string]any) *JobInputs {
 	if len(params) == 0 {
 		return nil
 	}
+	fastqOutputs := op == "reads/convert" && strParam(params, "to") == "fastq"
 	seen := make(map[string]struct{})
 	var paths []string
 	for _, field := range displayInputFieldNames {
+		if fastqOutputs && (field == "r1" || field == "r2") {
+			continue
+		}
 		raw, ok := params[field]
 		if !ok || raw == nil {
 			continue

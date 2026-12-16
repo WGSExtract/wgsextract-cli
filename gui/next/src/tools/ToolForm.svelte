@@ -156,7 +156,9 @@
     enabled: untrack(() => op === "microarray"),
     onResourceUpdate: handleResourceUpdate,
   });
-  const recipe = $derived(recipeFor(op, slug));
+  const recipe = $derived(
+    recipeFor(op, slug, op === "reads/convert" && typeof drafts.to === "string" ? drafts.to : undefined)
+  );
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));

@@ -433,6 +433,33 @@ def param_fields(cls: type[Params]) -> tuple[ParamField, ...]:
     return result
 
 
+def effective_path_kind(
+    command: str,
+    field: ParamField,
+    values: Mapping[str, Any] | object | None = None,
+) -> PathKind | None:
+    """Return the effective path kind for ``field`` given ``values`` (Params,
+    Namespace, or Mapping).
+
+    Handles mode-dependent fields such as ``reads convert``'s ``r1``/``r2``,
+    which are input FASTQ files when ``to == 'ubam'`` and output filenames when
+    ``to == 'fastq'``.
+    """
+    if field.spec.path is not None:
+        return field.spec.path
+    if command in {"reads convert", "reads/convert"} and field.name in {"r1", "r2"}:
+        to = (
+            values.get("to")
+            if isinstance(values, Mapping)
+            else getattr(values, "to", None)
+            if values is not None
+            else None
+        )
+        if to == "ubam":
+            return "file"
+    return None
+
+
 def output_directory_inputs(cls: type[Params], values: Mapping[str, Any]) -> list[Any]:
     """Input path values that determine a command's default output folder."""
     from wgsextract_cli.core.output_location import BESIDE_INPUT_COMMANDS

@@ -326,6 +326,23 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if got := recipeSelector("reads/convert", map[string]any{"to": "/etc/passwd"}); got != "" {
 		t.Fatalf("recipeSelector(reads/convert, invalid) = %q, want empty", got)
 	}
+	ubamIn := DisplayInputs("reads/convert", map[string]any{
+		"to": "ubam",
+		"r1": "/data/reads_R1.fastq.gz",
+		"r2": "/data/reads_R2.fastq.gz",
+	})
+	if ubamIn == nil || len(ubamIn.Paths) != 2 {
+		t.Fatalf("DisplayInputs(reads/convert ubam) = %+v, want 2 FASTQ paths", ubamIn)
+	}
+	fastqIn := DisplayInputs("reads/convert", map[string]any{
+		"to":    "fastq",
+		"input": "/data/sample.bam",
+		"r1":    "/data/out_R1.fastq.gz",
+		"r2":    "/data/out_R2.fastq.gz",
+	})
+	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
+		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}

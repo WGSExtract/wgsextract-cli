@@ -38,8 +38,14 @@ export function genomeExportControls(op: string) {
   return op === "reads/extract" ? ["input", "t2t"] : ["input"];
 }
 
-export function remainingOptionFields(schema: InputSchema, op: string, slug: string, curated: readonly string[]) {
-  return resolveRows(schema, recipeFor(op, slug), op).filter(({ name }) => !curated.includes(name));
+export function remainingOptionFields(
+  schema: InputSchema,
+  op: string,
+  slug: string,
+  curated: readonly string[],
+  mode?: string
+) {
+  return resolveRows(schema, recipeFor(op, slug, mode), op).filter(({ name }) => !curated.includes(name));
 }
 
 export function collectGuidedOptions(schema: InputSchema, op: string, drafts: Record<string, Draft>) {

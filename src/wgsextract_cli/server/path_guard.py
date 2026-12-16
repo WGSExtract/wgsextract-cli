@@ -21,6 +21,7 @@ from wgsextract_cli.api._params import (
     UNSET,
     ParamField,
     Params,
+    effective_path_kind,
     json_schema,
     param_fields,
     with_config_defaults,
@@ -325,11 +326,7 @@ def params_from_json(op: Operation, data: object, *, read_only: bool = False) ->
         values[key] = _coerce(
             item,
             value,
-            force_path=(
-                op.name == "reads/convert"
-                and data.get("to") == "ubam"
-                and key in {"r1", "r2"}
-            ),
+            force_path=effective_path_kind(op.name, item, data) is not None,
         )
     try:
         return op.params(**values)
@@ -390,7 +387,6 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
     """A request with ``~`` expanded in its path fields, as the operation
     will read them, for code that works on the request (job locks)."""
     fields = {f.name: f for f in param_fields(op.params)}
-    ubam_fastqs = op.name == "reads/convert" and data.get("to") == "ubam"
     expanded = dict(data)
     for key, value in data.items():
         item = fields.get(key)
@@ -398,7 +394,9 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
             continue
         if isinstance(value, str):
             expanded[key] = _expand(
-                item, value, force_path=ubam_fastqs and key in {"r1", "r2"}
+                item,
+                value,
+                force_path=effective_path_kind(op.name, item, data) is not None,
             )
         elif isinstance(value, list):
             expanded[key] = [

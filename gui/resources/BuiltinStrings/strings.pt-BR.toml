@@ -1489,6 +1489,7 @@
 "next.data.file-catalog.reference-n-counts" = "Contagem de N de referência"  # i18n-source-hash:7d972407
 "next.data.file-catalog.remove-variant-index" = "Remover o índice da variante"  # i18n-source-hash:dd27a426
 "next.data.file-catalog.split-fastq-file" = "Dividir arquivo FASTQ"  # i18n-source-hash:aebf1c1d
+"next.data.recipe.a-bare-name-goes-in-the" = "Um nome nu vai para a pasta de saída."  # i18n-source-hash:832c5dfb
 "next.data.recipe.a-fastq-from-the-sample" = "A FASTQ da amostra"  # i18n-source-hash:2831604d
 "next.data.recipe.a-gvcf-adds-reference-evidence-and" = "Um gVCF adiciona evidência de referência e substitui o SNP separado e o Indel VCFs."  # i18n-source-hash:7a6885a0
 "next.data.recipe.a-model-of-how-missense-changes" = "Um modelo de como as mudanças de missense podem afetar proteínas."  # i18n-source-hash:17c20bec
@@ -1920,6 +1921,8 @@
 "next.data.recipe.raw-phase-unphased-n" = "Mascarar como N (não lido)"  # i18n-source-hash:5c6727cc
 "next.data.recipe.read" = "Ler 1"  # i18n-source-hash:70396473
 "next.data.recipe.read-2" = "Ler 2"  # i18n-source-hash:649b071a
+"next.data.recipe.read-fastq-filename" = "Leia 1 nome de arquivo FASTQ"  # i18n-source-hash:430d6d74
+"next.data.recipe.read-fastq-filename-2" = "Leia 2 nomes de arquivos FASTQ"  # i18n-source-hash:d5d37a8c
 "next.data.recipe.read-group-library-name" = "Nome da biblioteca do grupo de leitura"  # i18n-source-hash:22fb96c2
 "next.data.recipe.realigned-bam-or-cram" = "BAM realinhado ou CRAM"  # i18n-source-hash:fc85928c
 "next.data.recipe.realigning-once-to-the-build-your" = "Realinhar uma vez para a construção de suas ferramentas a jusante permite que você use as mesmas coordenadas durante uma análise."  # i18n-source-hash:3b98e695
@@ -2133,9 +2136,18 @@
 "next.data.run.bam-sort.action" = "Ordenar e indexar"  # i18n-source-hash:2cafb60d
 "next.data.run.bam-sort.lesson" = "A ordem de coordenadas e um índice permitem que as ferramentas abram regiões individuais de forma eficiente."  # i18n-source-hash:d908c195
 "next.data.run.bam-sort.output" = "Alinhamento e índice ordenados"  # i18n-source-hash:a9dd863e
+"next.data.run.bam-to-bam.action" = "Fazer BAM"  # i18n-source-hash:de67de40
+"next.data.run.bam-to-bam.lesson" = "Converter sem alterar a compilação do genoma. A decodificação do CRAM pode necessitar da sua referência original."  # i18n-source-hash:5738e39b
+"next.data.run.bam-to-bam.output" = "BAM e índice"  # i18n-source-hash:6d541519
 "next.data.run.bam-to-cram.action" = "Fazer CRAM"  # i18n-source-hash:322e7d19
 "next.data.run.bam-to-cram.lesson" = "O CRAM usa uma referência para comprimir leituras alinhadas. Mantenha a referência correspondente."  # i18n-source-hash:f5196677
 "next.data.run.bam-to-cram.output" = "CRAM e índice"  # i18n-source-hash:61936e4e
+"next.data.run.bam-to-ubam.action" = "Fazer BAM sem alinhamento"  # i18n-source-hash:7577e187
+"next.data.run.bam-to-ubam.lesson" = "Um BAM desalinhado armazena leituras e qualidades sem suas coordenadas de mapeamento."  # i18n-source-hash:df0ae7b5
+"next.data.run.bam-to-ubam.output" = "BAM não alinhado"  # i18n-source-hash:ab636ed3
+"next.data.run.bam-unalign.action" = "Extrair FASTQ"  # i18n-source-hash:a60a6a50
+"next.data.run.bam-unalign.lesson" = "O FASTQ armazena leituras e qualidades em vez de coordenadas. Escolha um subconjunto apenas se você não precisar de todas as leituras."  # i18n-source-hash:60377c01
+"next.data.run.bam-unalign.output" = "FASTQ lê"  # i18n-source-hash:2948ecc4
 "next.data.run.bam-unindex.action" = "Remover o índice de alinhamento"  # i18n-source-hash:5b60f43b
 "next.data.run.bam-unindex.lesson" = "Remover um índice não altera os registros lidos, mas muitas ferramentas precisarão do índice reconstruído."  # i18n-source-hash:aa41c524
 "next.data.run.bam-unindex.output" = "Remoção do índice"  # i18n-source-hash:83250408

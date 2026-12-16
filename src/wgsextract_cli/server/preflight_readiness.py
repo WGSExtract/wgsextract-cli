@@ -863,6 +863,9 @@ def _reference_diagnostics(
             operation=name,
             alignment=alignment,
             dfasta=kind == "dfasta",
+            search_beside_input=(
+                True if (name == "reads/convert" and convert_to == "ubam") else None
+            ),
         )
     (
         reference,
