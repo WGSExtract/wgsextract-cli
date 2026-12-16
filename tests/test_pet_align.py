@@ -424,3 +424,95 @@ def test_failed_variant_calling_leaves_no_partial_vcf(tmp_path, tmp_path_factory
         "rex_R1_dog.bam",
         "rex_R1_dog.bam.bai",
     ]
+
+
+def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert(
+    tmp_path,
+):
+    """P1 + P2: config.toml input_path does not conflict with --species dog|cat,
+    and certification distinguishes human Validated vs pet Tested."""
+    from wgsextract_cli.api._params import (
+        from_namespace,
+        output_directory_default,
+        with_config_defaults,
+    )
+    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.commands._certification import command_certification
+    from wgsextract_cli.core import config
+
+    cat_dir = tmp_path / "cat_reads"
+    cat_dir.mkdir()
+    cat_fq = cat_dir / "cat_R1.fastq.gz"
+    cat_ref = tmp_path / "cat.fa"
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    cfg_input = other_dir / "human.bam"
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(f'input_path = "{cfg_input.as_posix()}"\n', encoding="utf-8")
+
+    with config.scoped_config(cfg_file):
+        root, base = build_parser()
+        args, _explicit = parse_args(
+            root,
+            base,
+            [
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(cat_fq),
+                "--ref",
+                str(cat_ref),
+            ],
+        )
+        assert args.input is None
+        parsed = from_namespace(api.ReadsAlignParams, args)
+        assert parsed.input is None and parsed.species == "cat"
+
+        filled = with_config_defaults(
+            api.ReadsAlignParams(r1=cat_fq, species="cat", ref=cat_ref)
+        )
+        assert filled.input is None
+        assert (
+            Path(
+                output_directory_default(
+                    api.ReadsAlignParams, {"r1": cat_fq, "input": None}
+                )
+                or ""
+            )
+            == cat_dir / "WGSEv6"
+        )
+
+        # Explicit --input on --species cat is STILL rejected.
+        args_bad, _ = parse_args(
+            root,
+            base,
+            [
+                "reads",
+                "align",
+                "--species",
+                "cat",
+                "--r1",
+                str(cat_fq),
+                "--ref",
+                str(cat_ref),
+                "--input",
+                str(cfg_input),
+            ],
+        )
+        with pytest.raises(
+            api.UsageError, match="--input does not apply to --species cat"
+        ):
+            from_namespace(api.ReadsAlignParams, args_bad)
+
+    cert = command_certification("reads align")
+    assert cert.level.value == "Validated"
+    assert "Tested" in cert.summary and "--species dog|cat" in cert.summary
+
+
+@needs_pet_tools
+def test_pet_align_records_tested_certification_on_result(tmp_path, tmp_path_factory):
+    ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=50, aligner="bwa")
+    result = _align(reads, ref, outdir=tmp_path / "out")
+    assert result.certification == "Tested"

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import os
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +37,35 @@ _FASTQ_MERGE_FLAGS = (
     ("merge_runs", "--merge-runs"),
     ("interleave", "--interleave"),
 )
+
+
+def is_fastq_merge_request(
+    *,
+    inputs: Sequence[str | os.PathLike[str]],
+    input_path: str | os.PathLike[str] | None,
+    merge_lanes: bool,
+    merge_runs: bool,
+    interleave: bool,
+    has_bam_flags: bool,
+) -> bool:
+    """Whether the given ``reads merge`` arguments select FASTQ merging."""
+    from wgsextract_cli.core.fastq_reads import is_fastq_path
+
+    all_paths = (
+        (Path(input_path),)
+        if input_path is not None and str(input_path)
+        else tuple(Path(p) for p in inputs)
+    )
+    if not all_paths:
+        return False
+    if all(is_fastq_path(p) for p in all_paths):
+        return True
+    if any(p.name.lower().endswith(_ALIGNMENT_MERGE_SUFFIXES) for p in all_paths):
+        return False
+    fastq_flags = merge_lanes or merge_runs or interleave
+    return bool(
+        input_path is not None and str(input_path) and fastq_flags and not has_bam_flags
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -169,22 +199,30 @@ class ReadsMergeParams(Params):
     @property
     def fastq_input(self) -> Path | None:
         """The FASTQ seed path when merging FASTQs, else None."""
-        from wgsextract_cli.core.fastq_reads import is_fastq_path
-
         all_paths = (self.input,) if self.input is not None else self.inputs
         if not all_paths:
             return None
-        if all(is_fastq_path(p) for p in all_paths):
-            return all_paths[0]
-        if any(p.name.lower().endswith(_ALIGNMENT_MERGE_SUFFIXES) for p in all_paths):
-            return None
-        fastq_flags = self.merge_lanes or self.merge_runs or self.interleave
         bam_flags = any(
             getattr(self, attr) not in (None, False) for attr, _ in _BAM_MERGE_FLAGS
         )
-        if self.input is not None and fastq_flags and not bam_flags:
-            return self.input
+        if is_fastq_merge_request(
+            inputs=self.inputs,
+            input_path=self.input,
+            merge_lanes=self.merge_lanes,
+            merge_runs=self.merge_runs,
+            interleave=self.interleave,
+            has_bam_flags=bam_flags,
+        ):
+            return all_paths[0]
         return None
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        ignored: list[str] = []
+        if self.inputs:
+            ignored.append("input")
+        if self.fastq_input is not None:
+            ignored.append("ref")
+        return ignored
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         # FASTQ merge reads every sibling it finds, not just the one named: a
@@ -232,7 +270,8 @@ class ReadsMergeParams(Params):
                     "Choose what to merge: --merge-lanes, --merge-runs or --interleave."
                 )
             if len(all_paths) > 1 and (
-                len({p.expanduser().parent for p in all_paths}) > 1
+                len({Path(os.path.abspath(p.expanduser())).parent for p in all_paths})
+                > 1
                 or len({fastq_family(p) for p in all_paths}) > 1
             ):
                 raise UsageError(

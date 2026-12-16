@@ -322,6 +322,10 @@ class Params:
         """Refuse a run before anything is written, its output folder
         included, as the CLI does before dispatch (an opt-in not given)."""
 
+    def ignored_config_defaults(self) -> Collection[str]:
+        """Field names whose config.toml default does not apply to this mode."""
+        return ()
+
     def __post_init__(self) -> None:
         for item in param_fields(type(self)):
             value = getattr(self, item.name)
@@ -485,12 +489,13 @@ def with_config_defaults(
     from wgsextract_cli.core.config import setting_or_default
 
     updates: dict[str, Any] = {}
+    skip = set(keep) | set(params.ignored_config_defaults())
     fields = param_fields(type(params))
     for item in fields:
         key = item.spec.config_key
         if (
             not key
-            or item.name in keep
+            or item.name in skip
             or (only is not None and item.name not in only)
             or getattr(params, item.name) is not None
         ):

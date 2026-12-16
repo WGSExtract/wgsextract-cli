@@ -189,8 +189,25 @@ def run_merge(params: ReadsMergeParams) -> None:
     seed = params.fastq_input
     if seed is None:
         raise UsageError("FASTQ merge requires --input or a FASTQ file.")
-    verify_paths_exist({"--input": str(seed)})
+    named_paths = (
+        {"--input": str(params.input)}
+        if params.input is not None
+        else {f"input {i}": str(path) for i, path in enumerate(params.inputs, 1)}
+    )
+    verify_paths_exist(named_paths)
     files = sample_fastqs(seed)
+    if params.inputs:
+        discovered = {f.path.resolve() for f in files}
+        missing = [
+            path.name
+            for path in params.inputs
+            if path.expanduser().resolve() not in discovered
+        ]
+        if missing:
+            raise UsageError(
+                "Named FASTQ input(s) are not part of the discovered sample set for "
+                f"{seed.name}: {', '.join(missing)}."
+            )
     plans = _plan_merge(params, files)
     if not params.interleave and all(len(o.files) == 1 for plan in plans for o in plan):
         raise UsageError(

@@ -211,7 +211,7 @@
     return only && fieldType(only.schema) !== "array" ? only.name : undefined;
   });
   const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
-  const choices = $derived(toolLibraryChoices(library, person, primary, op));
+  const choices = $derived(toolLibraryChoices(library, person, primary, op, slug));
   const sources = $derived(selectedToolSources(choices, drafts));
   const [source] = $derived(sources);
   const multipleSources = $derived(sources.filter((entry) => entry.array));
@@ -394,7 +394,7 @@
 
   $effect(() => {
     if (!taskNav || !operation) return;
-    const formats = primaryInputs(op, operation.params, slug).flatMap((field) => sourceFormats(op, field.name));
+    const formats = primaryInputs(op, operation.params, slug).flatMap((field) => sourceFormats(op, field.name, slug));
     taskNav.setPrimaryFormats(formats);
     return () => taskNav.setPrimaryFormats(undefined);
   });
@@ -852,6 +852,7 @@
   <FieldControl
     {field}
     {op}
+    {slug}
     value={drafts[field.name]}
     {retainsCombinedKit}
     restriction={draftRestrictions[field.name]}

@@ -136,6 +136,9 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
 }
 
 export function savedRecipeSelector(job: Job) {
+  if (job.op === "reads/align" && (job.recipe_selector === "dog" || job.recipe_selector === "cat")) {
+    return job.recipe_selector;
+  }
   return savedRecipeSlug(job) ? undefined : job.recipe_selector;
 }
 

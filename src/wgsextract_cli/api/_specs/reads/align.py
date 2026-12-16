@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -260,6 +260,11 @@ class ReadsAlignParams(Params):
                     )
         validate_read_group_value("--sample", self.sample)
         validate_read_group_value("--r1 file name", self.r1.name)
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        if self.species != "human":
+            return ("input",)
+        return ()
 
     def preflight(self) -> None:
         super().preflight()

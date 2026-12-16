@@ -157,7 +157,7 @@
         if (result.status !== "fulfilled") continue;
         const desc = result.value;
         for (const field of primaryInputs(desc.op, desc.params, active?.tool.slug)) {
-          formats.push(...sourceFormats(desc.op, field.name));
+          formats.push(...sourceFormats(desc.op, field.name, active?.tool.slug));
         }
       }
       probedFormats = formats;

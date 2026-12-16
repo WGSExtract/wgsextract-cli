@@ -35,7 +35,7 @@ export async function partForFiles(
 ) {
   for (const part of parts) {
     if (signal.aborted) return;
-    if (await opForFiles(part.ops, files, signal)) return part;
+    if (await opForFiles(part.ops, files, signal, part.tool.slug)) return part;
   }
 }
 

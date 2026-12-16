@@ -13,6 +13,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     sort_memory,
 )
+from wgsextract_cli.core.certification import CertificationLevel
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -65,6 +66,7 @@ class PetJob(AlignJob):
 
 def run_pet(params: ReadsAlignParams) -> None:
     """The ``reads align --species dog|cat`` path (``api.reads.align``)."""
+    current_result().certification = CertificationLevel.TESTED.value
     add_read_inputs(params.r1, params.r2)
     job = PetJob.of(params)
     for field_name in ("r1", "r2"):

@@ -267,10 +267,11 @@ export function toolLibraryChoices(
   library: Library | undefined,
   person: string | null,
   primary: readonly Field[],
-  op: string
+  op: string,
+  slug?: string
 ) {
   return libraryChoices(library, person).flatMap((entry) => {
-    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name, slug));
     const path = sourcePath(entry.file);
     if (!field || !path) return [];
     const array = fieldType(field.schema) === "array";

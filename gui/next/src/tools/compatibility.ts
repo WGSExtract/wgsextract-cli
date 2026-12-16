@@ -101,11 +101,15 @@ export function recipeCompatibility(op: string, schema: InputSchema, roles: read
     ...roles.filter((name) => schema.properties[name]),
   ];
   const multi = op === "reads/merge" && slug === "merge-fastq" ? undefined : sourceRule(op, schema);
-  const formats = multi ? (multi.anyFile ? [] : multi.formats) : fields.flatMap((name) => sourceFormats(op, name));
+  const formats = multi
+    ? multi.anyFile
+      ? []
+      : multi.formats
+    : fields.flatMap((name) => sourceFormats(op, name, slug));
   const buildField = schema.properties.vep_assembly ? "vep_assembly" : "build";
   return {
     formats: [...new Set(formats)],
     builds: humanisedChoices(rawChoices(schema, buildField), buildField, op),
-    platforms: platformChoices(schema, op),
+    platforms: slug === "pet-align" ? [] : platformChoices(schema, op),
   };
 }

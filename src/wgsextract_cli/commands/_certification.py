@@ -784,10 +784,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
     "reads": {
         "reads align": validated(
             "2026-11-25",
-            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs. The optional bonefish backend is Experimental.",
+            "CPU/CUDA decoded-record parity on 5 million HG002 Illumina read pairs "
+            "(human). Dog/cat alignment (--species dog|cat) is Tested on fixture "
+            "FASTQs; the optional bonefish backend is Experimental.",
             ("Windows",),
             f"{REPO}/blob/main/docs/windows.md#wgse-bwa-and-optional-nvidia-cuda",
             f"{REPO}/blob/main/tests/test_alignment_commands.py",
+            f"{REPO}/blob/main/tests/test_pet_align.py",
         ),
         "reads realign": validated(
             "2026-11-25",
