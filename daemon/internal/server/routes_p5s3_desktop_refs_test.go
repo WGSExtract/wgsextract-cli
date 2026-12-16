@@ -31,7 +31,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	if err := os.WriteFile(
 		filepath.Join(classicDist, "shared", "generated", "command-certifications.js"),
-		[]byte("export const commandCertifications = {\n  \"bam to-cram\": \"Validated\",\n  \"lookup gene\": \"Tested\"\n};\n"),
+		[]byte("export const commandCertifications = {\n  \"reads convert\": \"Validated\",\n  \"lookup gene\": \"Tested\"\n};\n"),
 		0o644,
 	); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	for _, staticURL := range []string{
 		"https://www.ncbi.nlm.nih.gov/clinvar/",
-		"https://wgse.bio/wgsextract-cli/installation.html",
+		"https://wgse.bio/wgsextract-cli/install.html",
 		"https://wgse.bio/wgsextract-cli/docs/error-codes.html#missing_reference",
 	} {
 		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", docsURLReq{URL: staticURL}, desktopHdr)
@@ -178,7 +178,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 		t.Fatalf("unknown certification command: got %d, want 404", r.StatusCode)
 	}
 	if r, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/certification/open",
-		map[string]any{"command": "bam to-cram"}, desktopHdr); r.StatusCode != http.StatusOK {
+		map[string]any{"command": "reads convert"}, desktopHdr); r.StatusCode != http.StatusOK {
 		t.Fatalf("known certification command: got %d, want 200", r.StatusCode)
 	}
 
@@ -211,7 +211,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	if len(openedURLs) != 6 {
 		t.Fatalf("expected 6 opened URLs, got %v", openedURLs)
 	}
-	if openedURLs[4] != "https://wgse.bio/wgsextract-cli/certification.html#command-bam-to-cram" {
+	if openedURLs[4] != "https://wgse.bio/wgsextract-cli/certification.html#command-reads-convert" {
 		t.Fatalf("unexpected certification URL: %s", openedURLs[4])
 	}
 	if openedURLs[5] != "https://gene.iobio.io/?build=GRCh38&gene=BRCA1" {

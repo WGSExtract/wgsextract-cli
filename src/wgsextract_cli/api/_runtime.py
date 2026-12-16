@@ -182,6 +182,11 @@ def workspace_scope(
     files = tuple(
         value
         for dest in INPUT_ARGS
+        if not (
+            command == "reads convert"
+            and getattr(target, "to", None) == "fastq"
+            and dest in {"r1", "r2"}
+        )
         if (value := getattr(target, dest, None))
         and not (isinstance(value, str) and is_url(value))
     )

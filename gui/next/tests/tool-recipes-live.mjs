@@ -39,8 +39,8 @@ const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
   "reads/merge.sample": outputSample,
-  "bam/to-ubam.sample": outputSample,
-  "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
+  "reads/convert.sample": outputSample,
+  "reads/convert.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "reads/extract.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
   "reads/extract.poz": {
     label: [/restrict.*built-in y marker/i],

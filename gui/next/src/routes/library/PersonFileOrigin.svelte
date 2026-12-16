@@ -26,6 +26,7 @@
     results = [],
     loading = false,
     installed = false,
+    showSource = true,
     calc,
     api,
     onSubmitted,
@@ -33,11 +34,12 @@
     files: GenomeFile[];
     file: GenomeFile;
     labels?: ReadonlyMap<string, string>;
-    person: Person;
+    person?: Person;
     select: (id: string) => void;
     results?: SavedResult[];
     loading?: boolean;
     installed?: boolean;
+    showSource?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
@@ -50,7 +52,7 @@
     inspectOp ? toolTaskHref("file-info", { person, file, op: inspectOp }) : toolTaskHref("file-info", { person, file })
   );
   const canLaunch = $derived(Boolean(calc && inspectOp && canInspectFile(file, installed, remote())));
-  const scopeKey = $derived(`${person.id}:${file.id}`);
+  const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
   const calcState = $derived(calc && inspectOp ? calc.stateFor(inspectOp, scopeKey, file.path) : undefined);
 
   const statusText = $derived.by(() => {
@@ -101,8 +103,8 @@
   });
 
   function boundInspectCallbacks(op: FileOriginOp, boundScopeKey: string, boundSource: string | undefined) {
-    const launchPersonId = person.id;
-    const launchPersonName = person.name;
+    const launchPersonId = person?.id;
+    const launchPersonName = person?.name;
     return {
       onStarted: (id: string) => calc?.trackSubmitted(op, boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
@@ -110,7 +112,7 @@
         void calc?.launch(op, boundScopeKey, boundSource, {
           onlineOnly,
           expectedPersonId: launchPersonId,
-          origin: { surface: "person", people: [launchPersonName] },
+          origin: launchPersonName ? { surface: "person", people: [launchPersonName] } : { surface: "library" },
         });
       },
     };
@@ -122,17 +124,19 @@
     <h2 id="person-file-origin-heading">{message("next.fileOrigin.section")}</h2>
   </div>
   <div class="sheet sheet-pad file-origin">
-    {#if files.length > 1}
-      <label class="origin-source">
-        <span>{message("next.fileOrigin.source")}</span>
-        <select value={file.id} onchange={(event) => select(event.currentTarget.value)}>
-          {#each files as source (source.id)}
-            <option value={source.id}>{labels?.get(source.id) ?? source.name}</option>
-          {/each}
-        </select>
-      </label>
-    {:else}
-      <p class="origin-file">{labels?.get(file.id) ?? file.name}</p>
+    {#if showSource}
+      {#if files.length > 1}
+        <label class="origin-source">
+          <span>{message("next.fileOrigin.source")}</span>
+          <select value={file.id} onchange={(event) => select(event.currentTarget.value)}>
+            {#each files as source (source.id)}
+              <option value={source.id}>{labels?.get(source.id) ?? source.name}</option>
+            {/each}
+          </select>
+        </label>
+      {:else}
+        <p class="origin-file">{labels?.get(file.id) ?? file.name}</p>
+      {/if}
     {/if}
     <div class="origin-actions">
       <span>{statusText}</span>
@@ -167,7 +171,7 @@
     </div>
     {#if inspectOp && calcState && (calcState.starting || calcState.jobId || calcState.error)}
       {@const handlers = boundInspectCallbacks(inspectOp, scopeKey, file.path)}
-      {#key `${person.id}:${inspectOp}:${file.id}:${file.path ?? ""}`}
+      {#key `${person?.id ?? "unassigned"}:${inspectOp}:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
           op={inspectOp}
           starting={calcState.starting}

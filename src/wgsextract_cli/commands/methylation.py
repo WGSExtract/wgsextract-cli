@@ -581,7 +581,7 @@ def modkit_failure(error: OSError | subprocess.SubprocessError, reads: str) -> s
         # modkit itself warns that its CRAM reading "may be unstable".
         message += (
             f"\nmodkit reads CRAM less reliably than BAM. Convert the input with "
-            f"`wgsextract bam to-bam -i {quote(reads)}` and run on the BAM."
+            f"`wgsextract reads convert --to bam -i {quote(reads)}` and run on the BAM."
         )
     return message
 

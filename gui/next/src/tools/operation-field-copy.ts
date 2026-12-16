@@ -122,14 +122,11 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["call/all", "call/sv"], svLongRead),
   },
   mimalloc: {
-    "bam/to-cram": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
+    "reads/convert": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
     ...forOps(["call/small"], ["next.data.field.mimalloc-bcftools", "next.data.field.mimalloc-bcftools-help"]),
   },
   min_depth: {
-    "info/calculate-coverage": [
-      "next.data.field.low-coverage-threshold",
-      "next.data.field.low-coverage-threshold-help",
-    ],
+    "qc/coverage": ["next.data.field.low-coverage-threshold", "next.data.field.low-coverage-threshold-help"],
     "lookup/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
@@ -159,7 +156,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   platform: {
     ...forOps(["reads/align", "reads/realign"], readsPlatform),
-    "bam/to-ubam": ["next.data.recipe.sequencing-platform", "next.data.field.new-read-group-platform-help"],
+    "reads/convert": ["next.data.recipe.sequencing-platform", "next.data.field.new-read-group-platform-help"],
     "sample/set": ["next.data.recipe.sequencing-platform", "next.data.field.sample-platform-help"],
     "sample/unset": [
       "next.data.recipe.clear-the-saved-sequencing-platform-override",
@@ -180,14 +177,12 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
   },
   r1: {
-    ...forOps(["bam/to-ubam", "qc/fastp", "reads/archive"], read1),
-    "bam/unalign": ["next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"],
+    ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
   },
   r2: {
-    ...forOps(["bam/to-ubam", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
-    "bam/unalign": ["next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"],
+    ...forOps(["reads/convert", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
   },
   sample: {
     ...forOps(
@@ -225,7 +220,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["reads/align", "reads/realign"],
       ["next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"]
     ),
-    "bam/to-ubam": readGroupSample,
+    "reads/convert": readGroupSample,
     "consensus/to-gvcf": [
       "next.data.recipe.output-vcf-sample-name",
       "next.data.recipe.name-the-genotype-column-written-to",
@@ -275,7 +270,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "annotate/gerp",
         "annotate/gnomad",
         "annotate/gtex",
-        "vcf/gvcf-to-vcf",
+        "vcf/convert",
         "vcf/index",
         "vcf/info",
         "vcf/merge",
@@ -300,7 +295,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "call/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
   },
   wes: {
-    "info/calculate-coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
+    "qc/coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
     "reads/subset": ["next.data.field.wes", "next.data.field.subset-wes-help"],
     "call/small": ["next.data.field.wes-model", "next.data.field.wes-model-help"],
   },
@@ -313,9 +308,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     t2t: ["next.yfull.t2tLabel", "next.yfull.t2tHelp"],
     y_scope: ["next.data.recipe.y-chromosome-scope", "next.data.recipe.associated-contigs-depend-on-the-verified"],
   },
-  ...Object.fromEntries(
-    ["bam/to-bam", "bam/to-cram", "bam/unalign", "reads/sort", "reads/subset"].map((op) => [op, { gene: geneMap }])
-  ),
+  ...Object.fromEntries(["reads/convert", "reads/sort", "reads/subset"].map((op) => [op, { gene: geneMap }])),
   ...Object.fromEntries(
     ["health/cyp2d6", "health/hla", "health/repeats", "health/smn", "qc/contamination"].map((op) => [
       op,
@@ -325,9 +318,6 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "ancestry/roh": {
     input: ["next.data.recipe.input-file", "next.data.field.roh-input-help"],
     min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.roh-min-gq-help"],
-  },
-  "bam/to-ubam": {
-    input: ["next.data.recipe.input-file", "next.data.recipe.choose-an-aligned-bam-or-cram"],
   },
   "extract/hirisplex-s": {
     input: ["next.data.recipe.input-file", "next.guided.hirisplex.sourceHint"],
@@ -344,18 +334,15 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "health/target-cnv": {
     input: ["next.data.recipe.input-file", "next.data.field.target-cnv-input-help"],
   },
-  "info/calculate-coverage": {
-    status: ["next.data.field.status", "next.data.field.status-help"],
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
-  },
   "info/chip": {
     detailed: [
       "next.data.recipe.include-detailed-file-facts",
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
     ],
   },
-  "info/coverage-sample": {
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-a-format-to-also-save"],
+  "qc/coverage": {
+    status: ["next.data.field.status", "next.data.field.status-help"],
+    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
   },
   "lineage/mt": {
     tree: ["next.data.recipe.reference-tree", "next.data.field.mt-tree-help"],
@@ -414,6 +401,9 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   },
   "reads/basecall": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-pod5-file-or-a"],
+  },
+  "reads/convert": {
+    input: ["next.data.recipe.input-file", "next.data.field.reads-convert-input-help"],
   },
   "reads/merge": {
     inputs: ["next.data.recipe.input-files", "next.data.recipe.choose-two-or-more-coordinate-sorted"],

@@ -81,9 +81,125 @@ const fixturePeople = [
       },
     ],
   },
+  {
+    id: "bob",
+    name: "Bob",
+    files: [
+      {
+        id: "male-bam",
+        name: "male.bam",
+        kind: "BAM",
+        location: "/fixture/bob/male.bam",
+        size_bytes: 4096,
+        status: "ready",
+        build: "GRCh38",
+        ref: "hs38DH",
+        depth: 32.1,
+        sex_evidence: {
+          value: "Male",
+          method: "chrX/chrY depth",
+          confidence: "high",
+          declared: false,
+        },
+        coverage: {
+          job_id: "male-coverage",
+          scope: "whole_file",
+          sampled: false,
+          depth_method: "read_counts",
+          breadth_method: "exact",
+          mean_depth: 32.1,
+          mapped_pct: 99.1,
+          read_length: 150,
+          paired: true,
+          chromosomes: exactChromosomes,
+        },
+      },
+    ],
+  },
+  {
+    id: "claire",
+    name: "Claire",
+    files: [
+      {
+        id: "female-bam",
+        name: "female.bam",
+        kind: "BAM",
+        location: "/fixture/claire/female.bam",
+        size_bytes: 4096,
+        status: "ready",
+        build: "GRCh38",
+        ref: "hs38DH",
+        depth: 31.8,
+        sex_evidence: {
+          value: "Female",
+          method: "chrX/chrY depth",
+          confidence: "high",
+          declared: false,
+        },
+        coverage: {
+          job_id: "female-coverage",
+          scope: "whole_file",
+          sampled: false,
+          depth_method: "read_counts",
+          breadth_method: "exact",
+          mean_depth: 31.8,
+          mapped_pct: 99.0,
+          read_length: 150,
+          paired: true,
+          chromosomes: [
+            { name: "chr1", depth: 31.4, breadth_pct: 99.3 },
+            { name: "chr2", depth: 32.1, breadth_pct: 99.2 },
+            { name: "chrX", depth: 31.2, breadth_pct: 98.9 },
+            { name: "chrY", depth: 0.4, breadth_pct: 3.2 },
+            { name: "chrUn", depth: 12.0, breadth_pct: 64.0 },
+          ],
+        },
+      },
+    ],
+  },
+  {
+    id: "claire-bare",
+    name: "Claire Bare",
+    files: [
+      {
+        id: "female-bare-bam",
+        name: "female-bare.bam",
+        kind: "BAM",
+        location: "/fixture/claire-bare/female-bare.bam",
+        size_bytes: 4096,
+        status: "ready",
+        build: "GRCh37",
+        ref: "hs37d5",
+        depth: 31.8,
+        sex_evidence: {
+          value: "Female",
+          method: "chrX/chrY depth",
+          confidence: "high",
+          declared: false,
+        },
+        coverage: {
+          job_id: "female-bare-coverage",
+          scope: "whole_file",
+          sampled: false,
+          depth_method: "read_counts",
+          breadth_method: "exact",
+          mean_depth: 31.8,
+          mapped_pct: 99.0,
+          read_length: 150,
+          paired: true,
+          chromosomes: [
+            { name: "1", depth: 31.4, breadth_pct: 99.3 },
+            { name: "2", depth: 32.1, breadth_pct: 99.2 },
+            { name: "X", depth: 31.2, breadth_pct: 98.9 },
+            { name: "Y", depth: 0.4, breadth_pct: 3.2 },
+          ],
+        },
+      },
+    ],
+  },
 ];
 
-async function openCoveragePage(t, options = {}, { installClock = false } = {}) {
+async function openCoveragePage(t, options = {}, { installClock = false, personId = "alice" } = {}) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const context = await browser.newContext({
@@ -95,7 +211,7 @@ async function openCoveragePage(t, options = {}, { installClock = false } = {}) 
   if (installClock) await page.clock.install();
   await page.route("**/v1/library", (route) => route.fulfill({ json: { people: fixturePeople, unassigned: [] } }));
   await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
-  await page.goto(`${url}/next/people/${slugFor("alice")}`);
+  await page.goto(`${url}/next/people/${slugFor(personId)}`);
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
   await coverage.getByRole("region", { name: "Nuclear chromosomes", exact: true }).waitFor();
   return { page, coverage };
@@ -188,6 +304,7 @@ test(
     assert.match(chrYText, /\bchrY\b/);
     assert.match(chrYText, /15\.6×/);
     assert.match(chrYText, /52\.1%/);
+    assert.doesNotMatch(chrYText, /With male sex evidence/);
     const chrYTipBox = await tooltip.boundingBox();
     assertInsideViewport(chrYTipBox, viewport, 0, "chrY tooltip");
     assert.ok(
@@ -373,5 +490,258 @@ test(
     await tooltip.waitFor();
     await coverage.getByRole("heading", { name: "Coverage", exact: true }).tap();
     await tooltip.waitFor({ state: "hidden" });
+  }
+);
+
+test(
+  "#2735: male sex-chromosome depth note appears only in chrX/chrY tooltips and the expandable chromosome details table, not as a front-line paragraph",
+  { timeout: 45_000 },
+  async (t) => {
+    const viewport = { width: 1280, height: 860 };
+    const { page, coverage } = await openCoveragePage(t, { viewport }, { personId: "bob" });
+    const sexNote = "With male sex evidence, X and Y can have lower depth than the autosomes.";
+    const chr1 = coverage.getByRole("button", { name: "chr1: 31.4×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const chrX = coverage.getByRole("button", { name: "chrX: 17.8×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const chrY = coverage.getByRole("button", { name: "chrY: 15.6×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const tooltip = page.getByRole("tooltip");
+
+    // Not rendered as a front-line paragraph in #person-coverage while details are collapsed.
+    assert.equal(await coverage.locator(".coverage > p").filter({ hasText: sexNote }).count(), 0);
+    assert.equal(await coverage.getByText(sexNote, { exact: true }).isVisible(), false);
+
+    // Autosome bar tooltip omits the sex-chromosome depth note.
+    await chr1.hover();
+    await tooltip.waitFor();
+    assert.doesNotMatch(await tooltip.innerText(), /With male sex evidence/);
+
+    // chrX and chrY bar tooltips display the sex-chromosome depth note clamped inside viewport.
+    for (const [label, bar] of [
+      ["chrX", chrX],
+      ["chrY", chrY],
+    ]) {
+      await bar.hover();
+      await tooltip.waitFor();
+      assert.ok((await tooltip.innerText()).includes(sexNote), `Expected sex note in ${label} tooltip`);
+      assertInsideViewport(await tooltip.boundingBox(), viewport, 0, `${label} sex-note tooltip`);
+    }
+
+    // Dismiss tooltip before expanding Chromosome coverage disclosure.
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+
+    // Expanding Chromosome coverage reveals the note inside the details disclosure.
+    const disclosure = coverage.locator("details").filter({ hasText: "Chromosome coverage" });
+    await disclosure.locator("summary").click();
+    await disclosure.getByText(sexNote, { exact: true }).waitFor();
+    await disclosure.getByRole("table", { name: "Chromosome coverage", exact: true }).waitFor();
+    assert.equal(await disclosure.getByRole("link", { name: "Why female samples can show Y reads" }).count(), 0);
+  }
+);
+
+test(
+  "#2735: female residual chrY depth links to /next/learn/sequencing#female-y-coverage from chrY bar tooltip and Chromosome coverage table",
+  { timeout: 45_000 },
+  async (t) => {
+    const viewport = { width: 1280, height: 860 };
+    const { page, coverage } = await openCoveragePage(t, { viewport }, { personId: "claire" });
+    const learnLinkLabel = "Why female samples can show Y reads";
+    const chr1 = coverage.getByRole("button", { name: "chr1: 31.4×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const chrX = coverage.getByRole("button", { name: "chrX: 31.2×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const chrY = coverage.getByRole("button", { name: "chrY: 0.4×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    const tooltip = page.getByRole("tooltip");
+
+    // Not shown as a front-line link when details are collapsed and no bar is hovered.
+    assert.equal(await coverage.getByRole("link", { name: learnLinkLabel, exact: true }).isVisible(), false);
+
+    // chr1 and chrX omit the female Y explainer link.
+    for (const bar of [chr1, chrX]) {
+      await bar.hover();
+      await tooltip.waitFor();
+      assert.equal(await tooltip.getByRole("link", { name: learnLinkLabel, exact: true }).count(), 0);
+    }
+
+    // Expanding Chromosome coverage table includes the female Y explainer note and link.
+    const disclosure = coverage.locator("details").filter({ hasText: "Chromosome coverage" });
+    await disclosure.locator("summary").click();
+    const tableLink = disclosure.getByRole("link", { name: learnLinkLabel, exact: true });
+    await tableLink.waitFor();
+    assert.equal(await tableLink.getAttribute("href"), "/next/learn/sequencing#female-y-coverage");
+
+    // Hovering chrY shows the explainer note and link in the tooltip; slow pointer movement (>200ms)
+    // across the 8px bar-to-tooltip gap keeps the popup open (WCAG 1.4.13 bridge).
+    await chrY.hover();
+    await tooltip.waitFor();
+    const chrYBox = await chrY.boundingBox();
+    const tipBox = await tooltip.boundingBox();
+    assert.ok(chrYBox && tipBox, "Expected chrY bar and tooltip bounding boxes");
+    const midX = Math.max(tipBox.x + 8, Math.min(chrYBox.x + chrYBox.width / 2, tipBox.x + tipBox.width - 8));
+    const gapMidY = (chrYBox.y + chrYBox.height + tipBox.y) / 2;
+    await page.mouse.move(midX, gapMidY, { steps: 6 });
+    await page.waitForTimeout(220);
+    assert.equal(await tooltip.isVisible(), true, "Slow pointer pause in bar-to-tooltip gap keeps tooltip open");
+    await page.mouse.move(midX, tipBox.y + tipBox.height / 2, { steps: 6 });
+    await page.waitForTimeout(220);
+    assert.equal(await tooltip.isVisible(), true, "Tooltip remains open after slow traversal onto tooltip");
+
+    // Keyboard flow (with a trailing chrUn bar after chrY):
+    // focus chrY -> Tab lands on the tooltip Learn link (not chrUn!) -> Shift+Tab returns to chrY ->
+    // Tab back to Learn link -> Escape dismisses & returns focus to chrY ->
+    // Tab from Learn link advances to chrUn -> focus chrY -> Tab + Enter navigates to #female-y-coverage.
+    const chrUn = coverage.getByRole("button", { name: "chrUn: 12×" }); // locator-guard: dynamic — fixture chromosome depth bar label
+    await page.mouse.move(10, 10);
+    await tooltip.waitFor({ state: "hidden" });
+    await chrY.focus();
+    await tooltip.waitFor();
+    await page.keyboard.press("Tab");
+    const tipLink = tooltip.getByRole("link", { name: learnLinkLabel, exact: true });
+    assert.equal(
+      await tipLink.evaluate((el) => el === document.activeElement),
+      true,
+      "Tabbing from focused chrY bar moves keyboard focus onto the tooltip Learn link even when chrUn follows chrY"
+    );
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await chrY.evaluate((el) => el === document.activeElement),
+      true,
+      "Shift+Tab from tooltip Learn link returns focus to chrY bar"
+    );
+    assert.equal(await tooltip.isVisible(), true, "Returning focus to chrY bar keeps tooltip open");
+    await page.keyboard.press("Tab");
+    assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+    assert.equal(
+      await chrY.evaluate((el) => el === document.activeElement),
+      true,
+      "Escape from inside the tooltip returns focus to the chrY bar without reopening tooltip"
+    );
+
+    // Tabbing past the tooltip Learn link advances cleanly to the trailing chrUn bar.
+    await chrX.focus();
+    await page.keyboard.press("Tab");
+    await tooltip.waitFor();
+    await page.keyboard.press("Tab");
+    assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await chrUn.evaluate((el) => el === document.activeElement),
+      true,
+      "Tabbing past the tooltip Learn link advances focus to the following chrUn bar"
+    );
+    assert.match(await tooltip.innerText(), /\bchrUn\b/);
+
+    // Focus chrY bar -> Tab to Learn link -> Enter navigates to /next/learn/sequencing#female-y-coverage.
+    await chrY.focus();
+    await tooltip.waitFor();
+    await page.keyboard.press("Tab");
+    assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
+    assert.equal(await tipLink.getAttribute("href"), "/next/learn/sequencing#female-y-coverage");
+    await page.keyboard.press("Enter");
+
+    await page.waitForURL(/\/next\/learn\/sequencing#female-y-coverage$/);
+    const section = page.locator("#female-y-coverage");
+    await section
+      .getByRole("heading", { name: "Why female samples can still show reads on the Y chromosome", exact: true })
+      .waitFor();
+    assert.match(await section.innerText(), /PAR1 and PAR2/);
+    assert.match(await section.innerText(), /non-PAR Y depth/);
+    await page.waitForFunction(() => document.activeElement?.id === "female-y-coverage");
+  }
+);
+
+test(
+  "#2735: female residual Y depth explainer tooltip, table link, and Learn section work across all 4 locales and bare Y contig names",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const cases = [
+      {
+        locale: "en-US",
+        personId: "claire-bare",
+        yName: "Y",
+        coverageHeading: "Coverage",
+        tableSummary: "Chromosome coverage",
+        linkLabel: "Why female samples can show Y reads",
+        noteSnippet: "shared PAR/X-transposed regions",
+        learnHeading: "Why female samples can still show reads on the Y chromosome",
+      },
+      {
+        locale: "de-DE",
+        personId: "claire-bare",
+        yName: "Y",
+        coverageHeading: "Abdeckung",
+        tableSummary: "Chromosomenabdeckung",
+        linkLabel: "Warum weibliche Proben Y-Reads zeigen können",
+        noteSnippet: "PAR-/X-transponierte Regionen",
+        learnHeading: "Warum weibliche Proben trotzdem Reads auf dem Y-Chromosom zeigen können",
+      },
+      {
+        locale: "fr-FR",
+        personId: "claire",
+        yName: "chrY",
+        coverageHeading: "Couverture",
+        tableSummary: "Couverture par chromosome",
+        linkLabel: "Pourquoi des échantillons féminins peuvent afficher des lectures Y",
+        noteSnippet: "régions PAR/transposées X",
+        learnHeading:
+          "Pourquoi des échantillons féminins peuvent tout de même afficher des lectures sur le chromosome Y",
+      },
+      {
+        locale: "pt-BR",
+        personId: "claire-bare",
+        yName: "Y",
+        coverageHeading: "Cobertura",
+        tableSummary: "Cobertura por cromossomo",
+        linkLabel: "Por que amostras femininas podem mostrar leituras no Y",
+        noteSnippet: "regiões PAR/transpostas do X",
+        learnHeading: "Por que amostras femininas ainda podem mostrar leituras no cromossomo Y",
+      },
+    ];
+
+    for (const item of cases) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: item.locale });
+      try {
+        const page = await context.newPage();
+        await page.route("**/v1/library", (route) =>
+          route.fulfill({ json: { people: fixturePeople, unassigned: [] } })
+        );
+        await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
+        await page.goto(`${url}/next/people/${slugFor(item.personId)}`);
+        const coverage = page.locator("#person-coverage");
+        await coverage.locator("h2", { hasText: item.coverageHeading }).waitFor();
+
+        // Bare "Y" or "chrY" bar tooltip shows the localized note & Learn link.
+        const yBar = coverage.locator("button.depth-column").filter({ hasText: /^\s*Y\s*$/ });
+        await yBar.hover();
+        const tooltip = page.getByRole("tooltip");
+        await tooltip.waitFor();
+        const tipText = await tooltip.innerText();
+        assert.ok(tipText.includes(item.yName), `${item.locale}: expected contig ${item.yName} in tooltip`);
+        assert.ok(tipText.includes(item.noteSnippet), `${item.locale}: expected localized note in tooltip`);
+        const tipLink = tooltip.locator("a.bar-tooltip-link");
+        assert.equal((await tipLink.innerText()).trim(), item.linkLabel);
+        assert.equal(await tipLink.getAttribute("href"), "/next/learn/sequencing#female-y-coverage");
+
+        // Expandable Chromosome coverage table also shows the localized note & Learn link.
+        const disclosure = coverage.locator("details").filter({ hasText: item.tableSummary });
+        await disclosure.locator("summary").click();
+        const tableLink = disclosure.locator('a[href="/next/learn/sequencing#female-y-coverage"]');
+        await tableLink.waitFor();
+        assert.equal((await tableLink.innerText()).trim(), item.linkLabel);
+
+        // Following the link opens the localized #female-y-coverage Learn section.
+        await tableLink.click();
+        await page.waitForURL(/\/next\/learn\/sequencing#female-y-coverage$/);
+        const section = page.locator("#female-y-coverage");
+        await section.waitFor();
+        assert.ok(
+          (await section.innerText()).includes(item.learnHeading),
+          `${item.locale}: expected localized Learn heading`
+        );
+      } finally {
+        await context.close();
+      }
+    }
   }
 );

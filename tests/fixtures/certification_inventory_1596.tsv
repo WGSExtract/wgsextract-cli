@@ -2,10 +2,7 @@ ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
 bam identify	Tested
-bam to-bam	Tested
-bam to-cram	Tested
-bam to-ubam	Tested
-bam unalign	Tested
+reads convert	Tested
 dev benchmark	Tested
 cohort summarize	Tested
 config	Tested
@@ -35,9 +32,7 @@ health smn	Experimental
 health target-cnv	Tested
 help	Tested
 info	Tested
-info calculate-coverage	Tested
 info chip	Tested
-info coverage-sample	Tested
 lineage mt	Tested
 lineage y	Tested
 lineage y-private	Experimental
@@ -48,6 +43,7 @@ methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
 qc contamination	Tested
+qc coverage	Tested
 dev fake-data	Tested
 qc fastp	Tested
 qc fastqc	Tested

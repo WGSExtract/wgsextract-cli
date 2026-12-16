@@ -141,6 +141,10 @@ const BUILD_ORDER: Record<string, number> = {
   "chm13v2.0": 2,
   "t2t-chm13v2.0": 2,
   "t2t-chm13": 2,
+  hg18: 3,
+  ncbi36: 3,
+  b36: 3,
+  build36: 3,
 };
 
 export function compareBuildKey(a: string, b: string): number {
@@ -468,8 +472,21 @@ export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, que
     if (filter === "viewer" && !row.viewer) return false;
     const versions = row.kind === "vep" ? row.cache.versions.join(" ") : "";
     const detail = row.kind === "bootstrap" ? row.detail : "";
+    const scopeNote = row.kind === "managed" ? (row.scopeNote ?? "") : "";
     return matchesKeywordQuery(
-      [row.name, row.purpose, row.source, row.license, row.version, row.build, dataStateLabel(row), versions, detail],
+      [
+        row.name,
+        row.purpose,
+        row.source,
+        row.license,
+        row.version,
+        row.build,
+        dataStateLabel(row),
+        versions,
+        detail,
+        scopeNote,
+        row.note ?? "",
+      ],
       query
     );
   });

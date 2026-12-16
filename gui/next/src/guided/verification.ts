@@ -15,8 +15,8 @@ export function isScopedConversion(params?: Record<string, unknown>) {
   return Boolean(params?.region || params?.gene);
 }
 
-export function isWholeAlignmentConversion(op: string, scoped = false) {
-  return !scoped && (op === "bam/to-cram" || op === "bam/to-bam");
+export function isWholeAlignmentConversion(op: string, scoped = false, to?: string) {
+  return !scoped && op === "reads/convert" && (to === "cram" || to === "bam");
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {

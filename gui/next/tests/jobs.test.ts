@@ -232,7 +232,7 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
 test("#2101: older retained job links are still available past the former 50-job cutoff", () => {
   const jobs: Job[] = Array.from({ length: 60 }, (_, index) => ({
     id: `job-${index}`,
-    op: "bam/to-cram",
+    op: "reads/convert",
     status: "succeeded",
     created: "2026-01-01",
     finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
@@ -511,7 +511,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     { id: "run-1", op: "lineage/y", kind: "job", status: "running", created },
     {
       id: "user-query-with-input",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       kind: "query",
       status: "succeeded",
       created,

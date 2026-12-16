@@ -34,6 +34,7 @@ test("#2741: classifyStorageCategory maps all six file-type categories from tag 
   assert.equal(classifyStorageCategory({ tag: "RAW" }), "microarray");
   assert.equal(classifyStorageCategory({ kind: "RAW" }), "microarray");
   assert.equal(classifyStorageCategory({ tag: "KIT" }), "microarray");
+  assert.equal(classifyStorageCategory({ tag: "MICROARRAY" }), "microarray");
 
   assert.equal(classifyStorageCategory({ tag: "dFASTA" }), "dfasta");
   assert.equal(classifyStorageCategory({ tag: "DFNA" }), "dfasta");

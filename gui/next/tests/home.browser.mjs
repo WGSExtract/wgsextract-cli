@@ -86,7 +86,7 @@ test(
     };
     const job = {
       id: "mobile-running",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       status: "running",
       created: "2026-12-05T15:00:00Z",
       started: "2026-12-05T15:02:00Z",
@@ -102,7 +102,7 @@ test(
       [`people/${slugFor(personId)}`, "Ada Lovelace"],
       ["add", "Add files"],
       ["jobs", "Jobs"],
-      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+      [`jobs/${coverageJob.id}`, /^Detailed Coverage/],
       ["tasks", "Tasks"],
       [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
       [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
@@ -117,7 +117,6 @@ test(
       ["learn", "Understand your genome"],
       ["learn/glossary", "Glossary", 2],
       ["viewer", "Genome viewer"],
-      ["phone", "Phone access"],
     ];
 
     async function assertTapTarget(locator) {
@@ -178,7 +177,19 @@ test(
             await assertTapTarget(close);
             assert.equal(await menu.getAttribute("aria-expanded"), "true");
             await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-            await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+            const railJob = drawer.getByRole("link", { name: /^Detailed Coverage/ });
+            await railJob.waitFor();
+            const railJobBox = await railJob.boundingBox();
+            const nextNavBox = await drawer.getByRole("link", { name: "Tasks", exact: true }).boundingBox();
+            assert.ok(railJobBox && nextNavBox, "Expected compact drawer .rail-job and following Tasks nav link boxes");
+            assert.ok(
+              railJobBox.height < 120,
+              `Expected compact drawer .rail-job to stay compact vertically (< 120px), got ${railJobBox.height}px`
+            );
+            assert.ok(
+              nextNavBox.y - (railJobBox.y + railJobBox.height) < 24,
+              `Expected .rail-job not to push following nav link down (gap ${nextNavBox.y - (railJobBox.y + railJobBox.height)}px)`
+            );
             assert.equal(await close.evaluate((element) => element === document.activeElement), true);
             await page.keyboard.press("Shift+Tab");
             assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
@@ -263,7 +274,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const file = (id, kind, index = "present", sex) => ({
       id,
       name: `${id}.${kind.toLowerCase()}`,
@@ -356,7 +367,7 @@ test(
     await opener.press("Enter");
     await analysis.selectOption("lineage/y");
     assert.equal(await batchRegion.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
-    await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
+    await page.getByText(/Sample sex is recorded as female \(declared\)/).waitFor();
     await page
       .getByText(/Sex is unknown/)
       .first()
@@ -544,7 +555,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const jobs = [];
     const thirdCheck = Promise.withResolvers();
     const finishCheck = Promise.withResolvers();
@@ -1732,10 +1743,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/info/calculate-coverage", (route) =>
+    await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
-          op: "info/calculate-coverage",
+          op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
             required: ["input"],
@@ -2857,7 +2868,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   };
   await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
   const ops = [
-    { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
+    { op: "qc/coverage", kind: "query", summary: "Coverage" },
     { op: "reads/align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
     { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
@@ -3246,7 +3257,7 @@ test(
       assert.equal(await menu.evaluate((element) => element === document.activeElement), true);
       await menu.click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor();
-      await merged.getByText("merged.vcf.gz", { exact: true }).click(); // locator-guard: dynamic — fixture filename
+      await merged.getByText("Needs a fix", { exact: true }).click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
       await assertMainFits(page);
 
@@ -3335,7 +3346,13 @@ test(
         ],
         jobs: [
           { id: "shared-export", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
-          { id: "shared-reads", op: "bam/unalign", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+          {
+            id: "shared-reads",
+            op: "reads/convert",
+            recipe_selector: "fastq",
+            status: "succeeded",
+            created: "2026-01-01T10:00:00Z",
+          },
         ],
       },
       "bob"
@@ -3576,8 +3593,31 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
+  await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) =>
+    route.fulfill({ status: 200, json: { ok: true } })
+  );
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
+  await dialog
+    .getByText(
+      "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides this file from your Library and leaves the file on disk untouched. You can show it in the library again from Unlisted files.",
+      { exact: true }
+    )
+    .waitFor();
+  await dialog
+    .getByText(
+      "To delete this file yourself and free disk space, remove it manually in your file manager (Finder, File Explorer, or your system file manager).",
+      { exact: true }
+    )
+    .waitFor();
+  const showInFolder = dialog.getByRole("button", { name: "Show in folder", exact: true });
+  await showInFolder.waitFor();
+  const revealReq = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === `/api/next/files/library/${fileId}/reveal` && request.method() === "POST"
+  );
+  await showInFolder.click();
+  await revealReq;
   await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();
@@ -4344,7 +4384,7 @@ test(
             },
             {
               id: "job-ada-cov",
-              op: "info/coverage-sample",
+              op: "qc/coverage",
               status: "running",
               created: "2026-12-06T09:02:00Z",
               started: "2026-12-06T09:02:10Z",
@@ -4418,223 +4458,212 @@ test(
   }
 );
 
-test(
-  "#2192: sidebar, Library rows, person tasks, and Phone access render finalized icons",
-  { timeout: 60_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const page = await (await openBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
-    await page.addInitScript(() => {
-      globalThis.__GFC_API_TOKEN__ = "test-shell";
-    });
-    const adaId = "1".repeat(32);
-    const vcfPersonId = "2".repeat(32);
-    await page.route("**/v1/library?include_unlisted=1", (route) =>
-      route.fulfill({
-        json: {
-          version: "icons",
-          people: [
-            {
-              id: adaId,
-              name: "Ada Lovelace",
-              sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
-              files: [
-                {
-                  id: "a".repeat(64),
-                  name: "ada.cram",
-                  location: "/fixture/ada.cram",
-                  kind: "CRAM",
-                  size_bytes: 1_000_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                  sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
-                },
-                {
-                  id: "b".repeat(64),
-                  name: "ada.vcf.gz",
-                  location: "/fixture/ada.vcf.gz",
-                  kind: "VCF",
-                  size_bytes: 100_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                },
-                {
-                  id: "c".repeat(64),
-                  name: "ada-kit.txt",
-                  location: "/fixture/ada-kit.txt",
-                  kind: "RAW",
-                  size_bytes: 15_000_000,
-                  status: "ready",
-                  build: "GRCh37",
-                },
-                {
-                  id: "d".repeat(64),
-                  name: "ada_R1.fastq.gz",
-                  location: "/fixture/ada_R1.fastq.gz",
-                  kind: "FASTQ",
-                  size_bytes: 500_000_000,
-                  status: "ready",
-                },
-              ],
-            },
-            {
-              id: vcfPersonId,
-              name: "Charles Babbage",
-              files: [
-                {
-                  id: "e".repeat(64),
-                  name: "charles.vcf.gz",
-                  location: "/fixture/charles.vcf.gz",
-                  kind: "VCF",
-                  size_bytes: 90_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                },
-              ],
-            },
-          ],
-          unassigned: [
-            {
-              id: "f".repeat(64),
-              name: "incoming.bam",
-              location: "/fixture/incoming.bam",
-              kind: "BAM",
-              size_bytes: 800_000_000,
-              status: "ready",
-              selection: { root: "/fixture", path: "/fixture/incoming.bam", file_version: "1" },
-            },
-          ],
-        },
-      })
+test("#2192: sidebar, Library rows, and person tasks render finalized icons", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const adaId = "1".repeat(32);
+  const vcfPersonId = "2".repeat(32);
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        version: "icons",
+        people: [
+          {
+            id: adaId,
+            name: "Ada Lovelace",
+            sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+            files: [
+              {
+                id: "a".repeat(64),
+                name: "ada.cram",
+                location: "/fixture/ada.cram",
+                kind: "CRAM",
+                size_bytes: 1_000_000_000,
+                status: "ready",
+                build: "GRCh38",
+                sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+              },
+              {
+                id: "b".repeat(64),
+                name: "ada.vcf.gz",
+                location: "/fixture/ada.vcf.gz",
+                kind: "VCF",
+                size_bytes: 100_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
+                id: "c".repeat(64),
+                name: "ada-kit.txt",
+                location: "/fixture/ada-kit.txt",
+                kind: "RAW",
+                size_bytes: 15_000_000,
+                status: "ready",
+                build: "GRCh37",
+              },
+              {
+                id: "d".repeat(64),
+                name: "ada_R1.fastq.gz",
+                location: "/fixture/ada_R1.fastq.gz",
+                kind: "FASTQ",
+                size_bytes: 500_000_000,
+                status: "ready",
+              },
+            ],
+          },
+          {
+            id: vcfPersonId,
+            name: "Charles Babbage",
+            files: [
+              {
+                id: "e".repeat(64),
+                name: "charles.vcf.gz",
+                location: "/fixture/charles.vcf.gz",
+                kind: "VCF",
+                size_bytes: 90_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+            ],
+          },
+        ],
+        unassigned: [
+          {
+            id: "f".repeat(64),
+            name: "incoming.bam",
+            location: "/fixture/incoming.bam",
+            kind: "BAM",
+            size_bytes: 800_000_000,
+            status: "ready",
+            selection: { root: "/fixture", path: "/fixture/incoming.bam", file_version: "1" },
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+  );
+  await page.route("**/v1/results**", (route) => route.fulfill({ json: { results: [] } }));
+
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
+  await nav.waitFor();
+
+  // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Bug (Report issue).
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Jobs", exact: true })
+      .locator('svg.lucide-list-todo[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Installed programs", exact: true })
+      .locator('svg.lucide-package[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Reference genomes", exact: true })
+      .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Reference data", exact: true })
+      .locator('svg.lucide-database[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Report issue", exact: true })
+      .locator('svg.lucide-bug[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(await nav.locator('a[href="/next/phone"]').count(), 0);
+  assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+  assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
+  assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
+  const navIconWidths = await nav
+    .locator("a.nav svg, button.nav svg")
+    .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
+  assert.ok(navIconWidths.length > 0);
+  assert.deepEqual([...new Set(navIconWidths)], ["18"]);
+
+  // Person avatars stay initials rather than person-genome icons.
+  assert.equal(await nav.locator(".avatar svg").count(), 0);
+
+  // Library All files rows and unassigned "Choose person" action.
+  await page.getByText("All files", { exact: true }).click();
+  const fileRow = (name) => page.locator(".file-row").filter({ has: page.locator("bdi.filename", { hasText: name }) });
+  await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
+  await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
+  await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
+  await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
+
+  const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
+  await unassigned
+    .getByRole("link", { name: "Choose a person", exact: true })
+    .locator('svg[data-wgse-icon="person-genome"][aria-hidden="true"]')
+    .waitFor();
+  assert.equal(await page.locator("svg.lucide-user").count(), 0);
+
+  // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
+  await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
+  const tasks = page.locator(".person-section");
+  await tasks.locator(".person-options").first().waitFor();
+  for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
+    assert.ok(
+      (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
+      `Person tasks should render ${icon}`
     );
-    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
-    );
-    await page.route("**/v1/results**", (route) => route.fulfill({ json: { results: [] } }));
-
-    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-    const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
-    await nav.waitFor();
-
-    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Smartphone (Phone).
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Jobs", exact: true })
-        .locator('svg.lucide-list-todo[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Installed programs", exact: true })
-        .locator('svg.lucide-package[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Reference genomes", exact: true })
-        .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Reference data", exact: true })
-        .locator('svg.lucide-database[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Phone access", exact: true })
-        .locator('svg.lucide-smartphone[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(await nav.locator("svg.lucide-server").count(), 0);
-    assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
-    assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
-    const navIconWidths = await nav
-      .locator("a.nav svg, button.nav svg")
-      .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
-    assert.ok(navIconWidths.length > 0);
-    assert.deepEqual([...new Set(navIconWidths)], ["18"]);
-
-    // Person avatars stay initials rather than person-genome icons.
-    assert.equal(await nav.locator(".avatar svg").count(), 0);
-
-    // Library All files rows and unassigned "Choose person" action.
-    await page.getByText("All files", { exact: true }).click();
-    const fileRow = (name) =>
-      page.locator(".file-row").filter({ has: page.locator("bdi.filename", { hasText: name }) });
-    await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
-    await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
-    await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
-    assert.equal(await fileRow("ada_R1.fastq.gz").locator("svg[data-wgse-icon]").count(), 0);
-
-    const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
-    await unassigned
-      .getByRole("link", { name: "Choose a person", exact: true })
-      .locator('svg[data-wgse-icon="person-genome"][aria-hidden="true"]')
-      .waitFor();
-    assert.equal(await page.locator("svg.lucide-user").count(), 0);
-
-    // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
-    await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
-    const tasks = page.locator(".person-options");
-    await tasks.waitFor();
-    for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
-      assert.ok(
-        (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
-        `Person tasks should render ${icon}`
-      );
-    }
-    assert.equal(
-      await fileRow("ada.cram").locator('button svg[data-wgse-icon="coverage"][aria-hidden="true"]').count(),
-      1
-    );
-
-    // VCF-only person renders the dfasta icon for "Generate dFASTA".
-    await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
-    await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
-
-    // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = "dark";
-    });
-    const darkCheck = await page.evaluate(() => {
-      const icons = [...document.querySelectorAll("svg[data-wgse-icon]")];
-      return icons.map((svg) => {
-        const box = svg.getBoundingClientRect();
-        return {
-          name: svg.getAttribute("data-wgse-icon"),
-          hidden: svg.getAttribute("aria-hidden"),
-          stroke: svg.getAttribute("stroke"),
-          size: Number(svg.getAttribute("width")),
-          primitives: svg.querySelectorAll("path, rect, circle, ellipse").length,
-          visible: box.width >= 16 && box.height >= 16,
-        };
-      });
-    });
-    assert.ok(darkCheck.length > 0);
-    for (const item of darkCheck) {
-      assert.equal(item.hidden, "true", `${item.name} must be aria-hidden`);
-      assert.equal(item.stroke, "currentColor", `${item.name} must use currentColor`);
-      assert.ok(item.size >= 16 && item.size <= 20, `${item.name} size ${item.size} outside 16–20px`);
-      assert.ok(item.primitives > 0, `${item.name} missing SVG primitives`);
-      assert.equal(item.visible, true, `${item.name} rendered box too small`);
-    }
-
-    // Phone access page header and notice card both use Lucide Smartphone.
-    await page.goto(`${url}/next/phone`, { waitUntil: "domcontentloaded" });
-    await page
-      .getByRole("heading", { name: "Phone access", exact: true })
-      .locator('svg.lucide-smartphone[aria-hidden="true"]')
-      .waitFor();
-    await page.locator('aside.notice svg.lucide-smartphone[aria-hidden="true"]').waitFor();
-    assert.equal(await page.locator("svg.lucide-server").count(), 0);
-    await assertMainFits(page);
   }
-);
+  assert.equal(
+    await fileRow("ada.cram").locator('button svg[data-wgse-icon="coverage"][aria-hidden="true"]').count(),
+    1
+  );
+
+  // VCF-only person renders the dfasta icon for "Generate dFASTA".
+  await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
+  await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+
+  // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+  });
+  const darkCheck = await page.evaluate(() => {
+    const icons = [...document.querySelectorAll("svg[data-wgse-icon]")];
+    return icons.map((svg) => {
+      const box = svg.getBoundingClientRect();
+      return {
+        name: svg.getAttribute("data-wgse-icon"),
+        hidden: svg.getAttribute("aria-hidden"),
+        stroke: svg.getAttribute("stroke"),
+        size: Number(svg.getAttribute("width")),
+        primitives: svg.querySelectorAll("path, rect, circle, ellipse").length,
+        visible: box.width >= 16 && box.height >= 16,
+      };
+    });
+  });
+  assert.ok(darkCheck.length > 0);
+  for (const item of darkCheck) {
+    assert.equal(item.hidden, "true", `${item.name} must be aria-hidden`);
+    assert.equal(item.stroke, "currentColor", `${item.name} must use currentColor`);
+    assert.ok(item.size >= 16 && item.size <= 20, `${item.name} size ${item.size} outside 16–20px`);
+    assert.ok(item.primitives > 0, `${item.name} missing SVG primitives`);
+    assert.equal(item.visible, true, `${item.name} rendered box too small`);
+  }
+
+  assert.equal(await page.locator("svg.lucide-server").count(), 0);
+  await assertMainFits(page);
+});

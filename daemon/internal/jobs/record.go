@@ -1084,13 +1084,17 @@ func CanReview(op string, params map[string]any) bool {
 }
 
 // DisplayInputs extracts local absolute input paths from job params, matching job_paths.py:display_inputs.
-func DisplayInputs(_ string, params map[string]any) *JobInputs {
+func DisplayInputs(op string, params map[string]any) *JobInputs {
 	if len(params) == 0 {
 		return nil
 	}
+	fastqOutputs := op == "reads/convert" && strParam(params, "to") == "fastq"
 	seen := make(map[string]struct{})
 	var paths []string
 	for _, field := range displayInputFieldNames {
+		if fastqOutputs && (field == "r1" || field == "r2") {
+			continue
+		}
 		raw, ok := params[field]
 		if !ok || raw == nil {
 			continue
@@ -1163,6 +1167,12 @@ func recipeSelector(op string, params map[string]any) string {
 		if _, ok := readsExtractPresets[region]; ok {
 			return region
 		}
+	case "reads/convert":
+		to := strParam(params, "to")
+		switch to {
+		case "cram", "bam", "fastq", "ubam":
+			return to
+		}
 	case "call/small":
 		caller := strParam(params, "caller")
 		switch caller {
@@ -1189,6 +1199,10 @@ func recipeSelector(op string, params map[string]any) string {
 		species := strParam(params, "species")
 		if species == "dog" || species == "cat" {
 			return species
+		}
+	case "qc/coverage":
+		if boolParam(params, "quick") {
+			return "quick"
 		}
 	}
 	return ""

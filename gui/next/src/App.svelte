@@ -15,8 +15,10 @@
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
+  import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
+  import { personHref } from "./routes/library/model.ts";
   import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
   import StateEmpty from "./components/StateEmpty.svelte";
@@ -58,6 +60,7 @@
     type Person,
   } from "./library.ts";
   import { text } from "./strings.ts";
+  import { message } from "./locale.ts";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
@@ -608,6 +611,15 @@
     }
   }
 
+  function decodeHashId(hash: string): string | undefined {
+    if (hash.length <= 1) return undefined;
+    try {
+      return decodeURIComponent(hash.slice(1));
+    } catch {
+      return undefined;
+    }
+  }
+
   onMount(() => {
     theme = readThemePreference();
     const changeTheme = () => {
@@ -624,13 +636,21 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          const requestedTarget =
-            document.activeElement instanceof HTMLElement &&
-            main.contains(document.activeElement) &&
-            document.activeElement.hasAttribute("data-requested");
-          if (!requestedTarget) {
-            main.focus({ preventScroll: true });
-            main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const hashId = decodeHashId(location.hash);
+          const hashTarget = hashId ? document.getElementById(hashId) : null;
+          if (hashTarget && main.contains(hashTarget)) {
+            hashTarget.scrollIntoView({ block: "start" });
+            const focusTarget = hashTarget.querySelector<HTMLElement>("[tabindex='-1']") ?? hashTarget;
+            focusTarget.focus({ preventScroll: true });
+          } else {
+            const requestedTarget =
+              document.activeElement instanceof HTMLElement &&
+              main.contains(document.activeElement) &&
+              document.activeElement.hasAttribute("data-requested");
+            if (!requestedTarget) {
+              main.focus({ preventScroll: true });
+              main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+            }
           }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
@@ -694,10 +714,10 @@
         {saveTheme}
         {linkNames}
         {saveLinkNames}
-        {showAbout}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
         recovered={afterSetup}
         canAdd={canEdit}
-        hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
         {remoteSignOut}
       />
     {/snippet}
@@ -722,7 +742,7 @@
     <Sidebar
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
-      selection={viewerEntry ? null : (resolved.selection?.id ?? null)}
+      selection={viewerEntry ? null : (resolved.selection?.id ?? resolved.filePerson?.id ?? null)}
       settings={parsed.settings && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
       tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
@@ -899,17 +919,17 @@
           </LazyView>
         {/key}
       {:else}
-        {#if !resolved.selection || loadState !== "ready"}
+        {#if (!resolved.selection && !resolved.file) || loadState !== "ready"}
           <div class="heading library-heading">
             <div>
               <h1>{text.library}</h1>
-              {#if loadState === "ready" && !parsed.personSlug}
+              {#if loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
               {/if}
             </div>
-            {#if canEdit && !parsed.personSlug}
+            {#if canEdit && !parsed.personSlug && !parsed.fileRoute}
               <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-            {:else if demo && loadState === "ready" && !parsed.personSlug}
+            {:else if demo && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
               <button class="primary" type="button" disabled title={text.addLater}>
                 <Plus size={16} aria-hidden="true" />{text.add}
               </button>
@@ -967,8 +987,33 @@
         {:else if parsed.personSlug && !resolved.selection}
           <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
           <a class="back" href="/next/">{text.allPeople}</a>
+        {:else if parsed.fileRoute && !resolved.file}
+          <p>{resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}</p>
+          <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
+            {resolved.filePerson ? resolved.filePerson.name : text.library}
+          </a>
         {:else}
-          {#if resolved.selection}
+          {#if resolved.file}
+            {@const activeFile = resolved.file}
+            {#key activeFile.id}
+              <FileDetailPage
+                file={activeFile}
+                person={resolved.filePerson}
+                {unassigned}
+                inventory={files}
+                {jobs}
+                api={installed ? jobsApi : undefined}
+                {review}
+                libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+                refreshLibrary={canEdit ? () => void load(false) : undefined}
+                onSubmitted={watchLibraryJob}
+                {installed}
+                {historyRevision}
+                libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
+                openViewer={installed && !remote ? openViewer : undefined}
+              />
+            {/key}
+          {:else if resolved.selection}
             {@const person = resolved.selection}
             {@const work = rail.byPerson.get(person.id)}
             <PersonPage

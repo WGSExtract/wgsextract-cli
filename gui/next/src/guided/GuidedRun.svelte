@@ -259,11 +259,15 @@
 {#if output}
   <section class="guided-action sticky-actions" aria-label={label}>
     <div class="guided-action-copy">
-      <strong>{output}</strong>
-      {@render runStatus()}
-      {#if !locked && !recovering}
-        <Preflight check={preflight} {op} compact part="summary" />
-      {/if}
+      <div class="guided-action-header">
+        <strong>{output}</strong>
+      </div>
+      <div class="guided-action-meta">
+        {@render runStatus()}
+        {#if !locked && !recovering}
+          <Preflight check={preflight} {op} compact part="summary" />
+        {/if}
+      </div>
     </div>
     {@render runButton()}
   </section>

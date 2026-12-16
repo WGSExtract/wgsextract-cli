@@ -561,7 +561,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		return
 	}
 	op := snap.Op()
-	if op != "info/calculate-coverage" && op != "info/coverage-sample" {
+	if op != "qc/coverage" {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusNotFound,
 			Code:    "no_coverage_result",
@@ -648,7 +648,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 
 	// Optionally pin the coverage_bins TSV output when requested & retained & local.
 	var binsIdentity *jobs.ArtifactIdentity
-	if op == "info/calculate-coverage" && !isTruthyParam(jobSnap.Params["by"]) &&
+	if op == "qc/coverage" && !isTruthyParam(jobSnap.Params["quick"]) && !isTruthyParam(jobSnap.Params["by"]) &&
 		(jobSnap.Params["bins"] == true || jobSnap.Params["with_bins"] == true) {
 		var binsRec *jobFileRecord
 		binsCount := 0

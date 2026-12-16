@@ -97,7 +97,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 1. Non-nil empty Allowed: []string{} MUST fail closed with 403 path_not_allowed.
 	_, err := ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -107,7 +107,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 2. Input or output outside Allowed -> 403 path_not_allowed.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": filepath.Join(outsideDir, "other.bam"), "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -116,7 +116,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": outsideDir},
 		Outdir:       outsideDir,
@@ -126,14 +126,14 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 3. Relative path or parent traversal -> 400 usage.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": "relative.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
 	assertRequestError(t, err, http.StatusBadRequest, "usage")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": allowedDir + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "outside" + string(os.PathSeparator) + "x.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
@@ -210,7 +210,7 @@ func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.
 	outDir := filepath.Join(allowedDir, "out")
 
 	sub := &PreparedSubmission{
-		Op:              "info/coverage-sample",
+		Op:              "qc/coverage",
 		Kind:            KindJob,
 		Params:          map[string]any{"input": inFile, "outdir": outDir},
 		Outdir:          outDir,
@@ -503,6 +503,71 @@ func TestLimitPreflightEvaluatorPreservesServerQueryEvaluator(t *testing.T) {
 	if _, ok := eval.(ServerQueryEvaluator); !ok {
 		t.Fatal("expected LimitPreflightEvaluator to preserve ServerQueryEvaluator")
 	}
+}
+
+func TestReadsConvertFastqBareOutputNamesAllowedAndEscapesRejected(t *testing.T) {
+	allowedRoot := t.TempDir()
+	outsideRoot := t.TempDir()
+	inBAM := filepath.Join(allowedRoot, "sample.bam")
+	outDir := filepath.Join(allowedRoot, "out")
+
+	// Bare mate filenames (r1/r2/se) resolve inside outdir and are admitted.
+	validSub := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "fastq",
+			"input":  inBAM,
+			"outdir": outDir,
+			"r1":     "mate1.fq.gz",
+			"r2":     "mate2.fq.gz",
+			"se":     "unpaired.fq.gz",
+		},
+	}
+	if err := validateSubmissionPathsAllowed(validSub, []string{allowedRoot}, ""); err != nil {
+		t.Fatalf("expected bare FASTQ output names under allowed outdir to pass, got: %v", err)
+	}
+
+	// Absolute output path outside allowed roots must be rejected (403 path_not_allowed),
+	// even if the file were catalogued as a read input.
+	outsideSub := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "fastq",
+			"input":  inBAM,
+			"outdir": outDir,
+			"r1":     filepath.Join(outsideRoot, "escape.fq.gz"),
+		},
+	}
+	assertRequestError(t, validateSubmissionPathsAllowed(outsideSub, []string{allowedRoot}, ""), http.StatusForbidden, "path_not_allowed")
+
+	// Home-relative (~) and drive-relative output names must be rejected (400 usage).
+	for _, bad := range []string{"~/escape.fq.gz", "D:evil.fq.gz", ".."} {
+		badSub := &PreparedSubmission{
+			Op:     "reads/convert",
+			Outdir: outDir,
+			Params: map[string]any{
+				"to":     "fastq",
+				"input":  inBAM,
+				"outdir": outDir,
+				"r1":     bad,
+			},
+		}
+		assertRequestError(t, validateSubmissionPathsAllowed(badSub, []string{allowedRoot}, ""), http.StatusBadRequest, "usage")
+	}
+
+	// uBAM mode keeps r1 as an input path, so a bare filename is rejected (400 usage).
+	bareUbam := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "ubam",
+			"outdir": outDir,
+			"r1":     "mate1.fq.gz",
+		},
+	}
+	assertRequestError(t, validateSubmissionPathsAllowed(bareUbam, []string{allowedRoot}, ""), http.StatusBadRequest, "usage")
 }
 
 func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string) {

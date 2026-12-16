@@ -11,6 +11,7 @@ import type { Parameters } from "./operations.ts";
 export function useGuidedOptions({
   op,
   slug,
+  mode,
   enabled,
   curated,
   drafts,
@@ -18,6 +19,7 @@ export function useGuidedOptions({
 }: {
   op: string;
   slug: string;
+  mode?: string;
   enabled: () => boolean;
   curated: () => readonly string[];
   drafts: () => Readonly<Record<string, Draft>>;
@@ -48,7 +50,7 @@ export function useGuidedOptions({
   });
 
   const fields = $derived(
-    schema ? remainingOptionFields(schema, op, slug, curated()).filter(({ name }) => visible(name)) : []
+    schema ? remainingOptionFields(schema, op, slug, curated(), mode).filter(({ name }) => visible(name)) : []
   );
   const active = $derived.by(() => {
     const values = drafts();

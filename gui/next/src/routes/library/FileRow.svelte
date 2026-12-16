@@ -26,10 +26,12 @@
   import { canCalculateMicroarrayStats } from "./person-calc.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
   import type { ReadGroup } from "./read-pairs.ts";
+  import { classifyStorageCategory } from "./storage-breakdown.ts";
   import {
     assignHref,
     buildReference,
     coverageDepth,
+    fileHref,
     fileIssue,
     fileUnverified,
     isAlignment,
@@ -83,6 +85,7 @@
 
   const file = $derived(group.files[0]);
   const kindIcon = $derived(fileTagIcon(file.tag));
+  const fileCategory = $derived(classifyStorageCategory(file));
   const related = $derived(copy ? [...group.files, copy] : group.files);
   const onlineOnlyMessage = $derived(onlineOnlyReason(related));
   const onlineOnly = $derived(onlineOnlyMessage !== undefined);
@@ -240,7 +243,7 @@
   <div class="file-head">
     <div class="file-name-group">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
-      <bdi class="filename">{group.name}</bdi>
+      <a class="file-title-link" href={fileHref(person, file)}><bdi class="filename">{group.name}</bdi></a>
     </div>
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
@@ -253,7 +256,7 @@
     <div class="file-meta-stack">
       <div class="file-facts-row">
         <div class="file-badges">
-          <span class="tag">
+          <span class="tag" data-category={fileCategory}>
             {#if file.tag === "CRAM"}<TermLink term="cram" />{:else if file.tag === "BAM"}<TermLink
                 term="bam"
               />{:else if file.tag === "FASTQ"}<TermLink term="fastq" />{:else if file.tag === "VCF"}<TermLink
@@ -424,10 +427,23 @@
     flex: none;
     color: var(--c-text-2);
   }
-  .file-name-group .filename {
+  .file-name-group .file-title-link {
     flex: 1 1 auto;
     min-inline-size: 0;
+    display: block;
     color: var(--c-text);
+    text-decoration: none;
+  }
+  .file-name-group .file-title-link:hover,
+  .file-name-group .file-title-link:focus-visible {
+    color: var(--c-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+  .file-name-group .filename {
+    display: block;
+    min-inline-size: 0;
+    color: inherit;
     font-family: var(--font-mono);
     font-size: var(--fs-sm);
     font-weight: 600;

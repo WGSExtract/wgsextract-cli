@@ -343,7 +343,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	seedRec := &jobs.JobRecord{
 		Schema:  jobs.RecordSchema,
 		ID:      "20261212-120000-desk01",
-		Op:      "info/coverage-sample",
+		Op:      "qc/coverage",
 		Kind:    jobs.KindQuery,
 		Params:  map[string]any{"input": inFile},
 		Status:  jobs.StatusSucceeded,
@@ -364,7 +364,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
-			{Op: "info/coverage-sample", ToolName: "info_coverage_sample", Kind: jobs.KindQuery, Summary: "Coverage", Certification: "tested"},
+			{Op: "qc/coverage", ToolName: "qc_coverage", Kind: jobs.KindQuery, Summary: "Coverage", Certification: "tested"},
 			{Op: "call/small", ToolName: "call_small", Kind: jobs.KindJob, Summary: "Call small", Certification: "tested"},
 		},
 	}
@@ -472,7 +472,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	sidRO := initRespRO.Header.Get(mcp.HeaderSessionID)
 
 	qReq, _ := http.NewRequest(http.MethodPost, tsRO.URL+"/mcp", strings.NewReader(fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q}}}`, inFile,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q}}}`, inFile,
 	)))
 	qReq.Header.Set("Content-Type", "application/json")
 	qReq.Header.Set("Authorization", "Bearer "+srvRO.MCPToken())

@@ -375,7 +375,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
 
 
 # ---------------------------------------------------------------------------
-# Item 5: job_paths.py:144 bam/to-cram metadata-resolved online-only FASTA
+# Item 5: job_paths.py:144 reads/convert (cram) metadata-resolved online-only FASTA
 # ---------------------------------------------------------------------------
 
 
@@ -383,7 +383,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
 def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_mode: str
 ) -> None:
-    """#2253: bam/to-cram with ref as a library directory or omitted must catch
+    """#2253: reads/convert (cram) with ref as a library directory or omitted must catch
     a metadata-resolved online-only FASTA during preflight and submission admission."""
     bam = _write_minimal_bam(tmp_path / "sample.bam")
     (tmp_path / "sample.bam.bai").write_bytes(b"BAI\x01")
@@ -408,14 +408,14 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     )
     attempts = _forbid_reads(monkeypatch, {fasta})
 
-    params: dict[str, Any] = {"input": str(bam), "outdir": str(outdir)}
+    params: dict[str, Any] = {"to": "cram", "input": str(bam), "outdir": str(outdir)}
     if ref_mode == "directory":
         params["ref"] = str(reflib)
 
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     est = estimate(
-        {"op": "bam/to-cram", "params": params},
+        {"op": "reads/convert", "params": params},
         guard,
         manager,
     )
@@ -428,7 +428,7 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     assert matching[0]["field"] == "ref"
     assert matching[0]["severity"] == "warning"
 
-    op = find("bam/to-cram")
+    op = find("reads/convert")
     submission = manager.prepare_submission(op, params, guard)
     with pytest.raises(RequestError) as exc_info:
         submission.require_admissible()
@@ -482,8 +482,9 @@ def test_2253_preflight_does_not_open_online_only_fa_gz_before_warning(
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     result = estimate(
         {
-            "op": "bam/to-cram",
+            "op": "reads/convert",
             "params": {
+                "to": "cram",
                 "input": str(bam),
                 "ref": str(ref_gz if explicit_ref else reflib),
                 "outdir": str(outdir),
@@ -549,8 +550,9 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
     # persisted in job.record()), and worker._run binds them into execution_context.
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
-    op = find("bam/to-cram")
+    op = find("reads/convert")
     params = {
+        "to": "cram",
         "input": str(bam),
         "ref": str(fasta),
         "outdir": str(tmp_path / "out"),
@@ -594,8 +596,8 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             return {"status": "ok"}
 
     class _FakeOp:
-        name = "bam/to-cram"
-        command = "bam to-cram"
+        name = "reads/convert"
+        command = "reads convert"
 
         def run(self, *_args: Any, **_kwargs: Any) -> _FakeOutcome:
             observed["approved_online_only"] = (
@@ -942,8 +944,8 @@ def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input
 
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
-    params = {"input": str(bam), "outdir": str(outdir)}
-    est = estimate({"op": "bam/to-cram", "params": params}, guard, manager)
+    params = {"to": "cram", "input": str(bam), "outdir": str(outdir)}
+    est = estimate({"op": "reads/convert", "params": params}, guard, manager)
     matching = [
         d
         for d in est["diagnostics"]
@@ -953,7 +955,7 @@ def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input
     assert matching[0]["field"] == "ref"
     assert matching[0]["severity"] == "warning"
 
-    op = find("bam/to-cram")
+    op = find("reads/convert")
     submission = manager.prepare_submission(op, params, guard)
     with pytest.raises(RequestError) as exc_info:
         submission.require_admissible()

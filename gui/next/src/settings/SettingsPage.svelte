@@ -10,6 +10,7 @@
   import { remoteAccessText as rt, signInText } from "./remote-access-strings.ts";
   import Setup from "./Setup.svelte";
   import { settingsText as t } from "./strings.ts";
+  import type { UpdateResult } from "./updates.ts";
 
   let {
     route,
@@ -22,10 +23,10 @@
     saveTheme,
     linkNames,
     saveLinkNames,
-    showAbout,
+    update,
+    checkUpdate,
     recovered,
     canAdd = false,
-    hasAlignment = false,
     remoteSignOut,
   }: {
     route: string;
@@ -38,10 +39,10 @@
     saveTheme: (theme: Theme) => void;
     linkNames: boolean;
     saveLinkNames: (next: boolean) => void;
-    showAbout: () => void;
+    update?: UpdateResult;
+    checkUpdate?: () => void;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
-    hasAlignment?: boolean;
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
 </script>
@@ -94,7 +95,7 @@
   </FailureNotice>
 {:else if state}
   {#if route === "setup"}
-    <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
+    <Setup settings={state} changed={patch} {canAdd} {recovered} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
       <Desktop
@@ -104,7 +105,8 @@
         changeTheme={saveTheme}
         {linkNames}
         changeLinkNames={saveLinkNames}
-        {showAbout}
+        {update}
+        {checkUpdate}
         focusNetwork={route === "settings/network"}
       />
     {/key}

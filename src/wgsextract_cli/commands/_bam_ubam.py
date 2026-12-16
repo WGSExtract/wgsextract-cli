@@ -1,6 +1,5 @@
-"""``bam to-ubam``: build a queryname-sorted unaligned BAM for GATK pipelines."""
+"""``reads convert --to ubam``: build a queryname-sorted unaligned BAM for GATK pipelines."""
 
-import argparse
 import gzip
 import logging
 import re
@@ -9,8 +8,7 @@ import tempfile
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.bam import BamToUbamParams
+from wgsextract_cli.api._specs.reads import ReadsConvertParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.publication import (
@@ -110,14 +108,17 @@ def _input_stem(path: PathInput) -> str:
     return re.sub(pattern, "", name, flags=re.IGNORECASE) or "sample"
 
 
-def _new_read_group(params: BamToUbamParams, qname: str | None, stem: str) -> list[str]:
+def _new_read_group(
+    params: ReadsConvertParams, qname: str | None, stem: str
+) -> list[str]:
     """``@RG`` fields (``KEY:value``) for input that has no read group."""
     unit, platform = read_group_from_name(qname) if qname else (None, None)
     platform = params.platform or platform
     sample = params.sample or stem
+    library = params.library or "lib1"
     validate_read_group_value("Read group sample", sample)
     validate_read_group_value("Read group platform unit", unit)
-    fields = [f"ID:{unit or sample}", f"SM:{sample}", f"LB:{params.library}"]
+    fields = [f"ID:{unit or sample}", f"SM:{sample}", f"LB:{library}"]
     if unit:
         fields.append(f"PU:{unit}")
     if platform:
@@ -140,7 +141,7 @@ def _sort_cmd(
 
 
 def _bam_stages(
-    params: BamToUbamParams, input_path: str, threads: str
+    params: ReadsConvertParams, input_path: str, threads: str
 ) -> list[list[str]]:
     header = get_bam_header(input_path)
     if not header:
@@ -198,7 +199,7 @@ def _bam_stages(
 
 
 def _fastq_stages(
-    params: BamToUbamParams, r1: str, r2: str | None, threads: str
+    params: ReadsConvertParams, r1: str, r2: str | None, threads: str
 ) -> list[list[str]]:
     rg = _new_read_group(params, _first_fastq_name(r1), _input_stem(r1))
     logging.info(f"Read group: @RG {' '.join(rg)}")
@@ -216,12 +217,12 @@ def _fastq_stages(
     return stages
 
 
-def run_to_ubam(params: BamToUbamParams) -> None:
+def run_to_ubam(params: ReadsConvertParams) -> None:
     input_path = fspath(params.input) if params.input else None
     r1 = fspath(params.r1) if params.r1 else None
     r2 = fspath(params.r2) if params.r2 else None
     source = input_path or r1
-    assert source  # BamToUbamParams requires one
+    assert source  # ReadsConvertParams requires one
     verify_paths_exist({"input": source, **({"--r2": r2} if r2 else {})})
     result = current_result()
     if input_path:
@@ -283,13 +284,3 @@ def run_to_ubam(params: BamToUbamParams) -> None:
             raise WGSExtractError(f"Unaligned BAM creation failed: {e}") from e
     current_result().add_output(out_file, "unaligned_bam")
     logging.info(f"Unaligned BAM written to {out_file}")
-
-
-_cli_to_ubam = cli_handler(BamToUbamParams, run_to_ubam)
-
-
-def cmd_to_ubam(args: argparse.Namespace) -> None:
-    explicit = getattr(args, "_explicit_dests", None)
-    if args.r1 and explicit is not None and "input" not in explicit:
-        args.input = None  # a configured default input yields to --r1
-    _cli_to_ubam(args)

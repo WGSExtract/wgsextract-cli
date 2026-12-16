@@ -330,40 +330,102 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     ctrl.releasePending();
     await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
     await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
+    // Provenance is tucked inside the Sample sex source tooltip, and button switches to Redetermine.
+    assert.equal(
+      await page
+        .locator(".person-sex-fact")
+        .getByText(/\(from /i)
+        .count(),
+      0
+    );
+    assert.equal(
+      await page
+        .locator("header.person-heading")
+        .getByText(/\(from /i)
+        .isVisible(),
+      false
+    );
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).waitFor({ state: "visible" });
+    const byronSourceBtn = page.getByRole("button", { name: "Sample sex source", exact: true });
+    await byronSourceBtn.hover();
+    const byronTooltip = page.getByRole("tooltip");
+    await byronTooltip.waitFor({ state: "visible" });
+    assert.match(await byronTooltip.innerText(), /from chrX\/chrY depth/i);
+    // WCAG 1.4.13: moving pointer directly from the info icon onto the tooltip keeps it open without clicking.
+    const byronTipBox = await byronTooltip.boundingBox();
+    assert.ok(byronTipBox, "Expected measurable Sample sex source tooltip box");
+    await page.mouse.move(byronTipBox.x + byronTipBox.width / 2, byronTipBox.y + byronTipBox.height / 2);
+    await page.waitForTimeout(220);
+    assert.equal(await byronTooltip.isVisible(), true, "Moving pointer from info button onto tooltip keeps it open");
+    await page.mouse.move(10, 10);
+    await byronTooltip.waitFor({ state: "hidden" });
 
     // 2. Claire (declared Female): NO auto-detection; manual click keeps declared Female authoritative.
     await page.goto(`${url}/next/people/${slugFor(declaredId)}`);
-    await page.getByText(/Sample sex:\s*Female \(declared\)/i).waitFor({ state: "visible" });
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(
+      await page
+        .locator(".person-sex-fact")
+        .getByText(/\(declared\)/i)
+        .count(),
+      0
+    );
+    // Declared-only Female uses evidence-neutral front-line copy (never falsely claiming "no Y chromosome detected").
+    const claireAncestry = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+    await claireAncestry
+      .getByText("Not applicable for female samples — Y-DNA requires a Y chromosome.", { exact: true })
+      .waitFor({ state: "visible" });
+    assert.equal(await claireAncestry.getByText(/no Y chromosome detected/i).isVisible(), false);
+    const clairePaternalDetails = claireAncestry
+      .locator("dl.sheet.lineage > div")
+      .nth(1)
+      .locator("details.summary-details");
+    await clairePaternalDetails.locator("summary").click();
+    await clairePaternalDetails
+      .getByText(/Sample sex is recorded as female \(declared\)/)
+      .waitFor({ state: "visible" });
+    assert.doesNotMatch(
+      await clairePaternalDetails.innerText(),
+      /No Y chromosome detected/i,
+      "Declared-only female Details disclosure must not claim a chromosome measurement"
+    );
+
+    const claireSourceBtn = page.getByRole("button", { name: "Sample sex source", exact: true });
+    await claireSourceBtn.click();
+    await page.getByRole("tooltip").getByText("declared", { exact: true }).waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
     assert.equal(ctrl.detectRequests.length, 1);
 
     ctrl.setPendingMode(false);
-    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).click();
     await page.getByText(/Sex evidence by file/i).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 2);
-    await page.getByText(/Sample sex:\s*Female \(declared\)/i).waitFor({ state: "visible" });
-
-    // 3. Toni (microarray RAW): manual click sends raw: true and updates to Female.
-    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
-    await page.getByRole("button", { name: "Determine sample sex" }).click();
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).waitFor({ state: "visible" });
+
+    // 3. Toni (microarray RAW, already Male): manual click uses Redetermine, sends raw: true, and updates to Female.
+    await page.goto(`${url}/next/people/${slugFor(toniId)}`);
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).click();
+    await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 3);
     assert.deepEqual(ctrl.detectRequests[2].params, { input: "/data/toni/toni_23andme.txt", raw: true });
 
     // 4. Inconclusive person: auto-detect runs once, reload does NOT re-auto-submit (sessionStorage),
     //    and manual click fetches GET /v1/jobs/<id> to show inconclusive message!
     await page.goto(`${url}/next/people/${slugFor(inconclusiveId)}`);
-    await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Determine sample sex", exact: true }).waitFor({ state: "visible" });
     await page.waitForFunction(() =>
       globalThis.sessionStorage.getItem("wgse.next.autoSexDetectAttempts")?.includes("inconclusive.bam")
     );
     assert.equal(ctrl.detectRequests.length, 4);
 
     await page.reload();
-    await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Determine sample sex", exact: true }).waitFor({ state: "visible" });
     await page.waitForTimeout(250);
     assert.equal(ctrl.detectRequests.length, 4);
 
-    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByRole("button", { name: "Determine sample sex", exact: true }).click();
     await page.getByText("Sample sex could not be determined from this file.").waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 5);
   });
@@ -399,7 +461,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     { remote: false, initialPeople: [initialPeople[0]], failJobsList: true },
     async (page, ctrl) => {
       await page.goto(`${url}/next/people/${slugFor(byronId)}`);
-      await page.getByRole("button", { name: "Determine sample sex" }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Determine sample sex", exact: true }).waitFor({ state: "visible" });
       await page.waitForTimeout(250);
       assert.equal(ctrl.detectRequests.length, 0);
     }
@@ -569,11 +631,11 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
 
     await page.goto(`${url}/next/people/${slugFor(toniId)}`);
     // Trigger manual A -> completes in list, detail GET /v1/jobs/<idA> is held open.
-    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).click();
     await detailARequested;
 
     // Trigger manual B on the SAME person -> completes immediately as Female!
-    await page.getByRole("button", { name: "Determine sample sex" }).click();
+    await page.getByRole("button", { name: "Redetermine sample sex", exact: true }).click();
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 2);
 
@@ -597,7 +659,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
   await withSexDetectApp(browser, { initialPeople }, async (page) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}/next/people/${slugFor(toniId)}`);
-    const detBtn = page.getByRole("button", { name: "Determine sample sex" });
+    const detBtn = page.getByRole("button", { name: "Redetermine sample sex", exact: true });
     const corLink = page.getByRole("link", { name: "Correct sample sex" });
     await detBtn.waitFor({ state: "visible" });
     await corLink.waitFor({ state: "visible" });
@@ -622,7 +684,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
     await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });
-    assert.equal(await page.getByRole("button", { name: "Determine sample sex" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Determine sample sex", exact: true }).count(), 0);
     assert.equal(ctrl.detectRequests.length, 0);
   });
 });

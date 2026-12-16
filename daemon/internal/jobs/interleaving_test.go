@@ -216,7 +216,7 @@ func TestInterleavingExclusiveRemovalAdmissionAndRollback(t *testing.T) {
 		return newFakeWorker(spec, func(_ context.Context, req WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
 			var res map[string]any
 			switch req.Op {
-			case "bam/to-cram":
+			case "reads/convert":
 				res = map[string]any{
 					"status":    "ok",
 					"exit_code": 0,
@@ -251,7 +251,7 @@ func TestInterleavingExclusiveRemovalAdmissionAndRollback(t *testing.T) {
 	mgr := newInterleavingManager(t, spawner, 2)
 
 	// 1. Produce sealed conversion + verification evidence in this session.
-	convSnap, err := mgr.Submit(SubmitRequest{Op: "bam/to-cram", Params: map[string]any{"outdir": outDir}})
+	convSnap, err := mgr.Submit(SubmitRequest{Op: "reads/convert", Params: map[string]any{"to": "cram", "outdir": outDir}})
 	if err != nil {
 		t.Fatalf("submit conversion: %v", err)
 	}

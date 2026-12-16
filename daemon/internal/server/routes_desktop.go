@@ -739,7 +739,7 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		"network": map[string]any{
 			"consent":           consent,
 			"mode":              netMode,
-			"detectedCost":      "unknown",
+			"detectedCost":      s.detectNetworkCost(),
 			"allowUpdateChecks": allowUpdates,
 		},
 	}

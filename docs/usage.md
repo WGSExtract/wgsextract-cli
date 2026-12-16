@@ -197,7 +197,7 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
-`info calculate-coverage --bins` replaces the normal summary with per-contig
+`qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to
 `<input>_coverage_bins.tsv`. It includes unread contigs; `--region` makes
 fractions describe that interval. One streaming `samtools depth` pass writes

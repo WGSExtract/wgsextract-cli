@@ -319,7 +319,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `y_haplogroup_failed` | `workflow run` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `annotate chain`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
 | `stale_gtex_sidecar` | `annotate chain` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
-| `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `reads merge` | Read groups differ in a way that loses or merges information. |
+| `read_groups_mixed`, `read_group_conflict` | `reads convert --to fastq`, `reads merge` | Read groups differ in a way that loses or merges information. |
 | `read_group_renamed` | `reads merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
 | `read_name_collision`, `sample_name_assumed` | `reads merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
 | `mod_tags_partial`, `mod_models_differ` | `reads merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
@@ -367,7 +367,7 @@ How refusals are classified:
   a model Parabricks lacks, conflicting DeepVariant model selectors, a Clair3
   `--model` for another platform, a malformed `call sv --region`, `reads merge`
   with fewer than two distinct inputs or an `--output` extension that
-  contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
+  contradicts `--cram`, `reads convert --to ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
   --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
@@ -419,7 +419,7 @@ installed version is older than the available release. This lookup is offline.
 ## Coverage
 
 These commands record full manifests: `info` (including `--detailed`),
-`info chip`, `info calculate-coverage`, `info coverage-sample`, `ref status`,
+`info chip`, `qc coverage`, `ref status`,
 `reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
@@ -458,7 +458,7 @@ Other commands' metrics:
   kept them but isn't coordinate-sorted and has no mapped record: all of its
   records when it has at most 1,000, else by its index's counts (a longer
   unindexed file is taken as aligned). Its card says so, and `reads sort`,
-  `reads index`, `reads unsort`, `bam to-ubam` and the coverage commands refuse
+  `reads index`, `reads unsort`, `reads convert --to ubam` and the coverage commands refuse
   it.
 - `health pgx` records the source, callability thresholds, and counts of
   absent definitions filled or left missing in
@@ -467,7 +467,7 @@ Other commands' metrics:
 - `bam` subcommands that write a BAM/CRAM record its `records` as `reads align` does
   (an unsorted or unaligned BAM has no index to count from, so it has none);
   `reads merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
-  the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
+  the combined `autosomal_depth` (each run's in `details.runs`); `reads convert --to fastq`
   its `read_groups`.
 - Y extractions (`reads extract --region y`, `call y`, `reads extract --region ymt`,
   `extract region --target y|ymt`) record each scope-based output's `y_scope`

@@ -138,6 +138,12 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  .preflight.compact {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+  }
   ul {
     list-style: none;
     padding: 0;

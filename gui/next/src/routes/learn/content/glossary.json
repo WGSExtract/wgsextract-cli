@@ -479,6 +479,17 @@
     "more": "next.learn.glossary.depth.more",
     "learn": "/next/learn/sequencing/depth"
   },
+  "mapped": {
+    "term": "next.learn.glossary.mapped.term",
+    "aliases": [
+      "next.learn.glossary.mapped.alias1",
+      "next.learn.glossary.mapped.alias2",
+      "next.learn.glossary.mapped.alias3"
+    ],
+    "short": "next.learn.glossary.mapped.short",
+    "more": "next.learn.glossary.mapped.more",
+    "learn": "/next/learn/sequencing/quality"
+  },
   "unmapped": {
     "term": "next.learn.glossary.unmapped.term",
     "aliases": ["next.learn.glossary.unmapped.alias1", "next.learn.glossary.unmapped.alias2"],

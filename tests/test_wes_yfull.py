@@ -455,8 +455,8 @@ def test_bam_subset_needs_a_fraction_or_the_exome(tmp_path, argv, message):
 @needs_tools("samtools")
 def test_wes_coverage_reports_depth_per_exome_target(tmp_path, library):
     sample = _exome_sample(tmp_path)
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(input=Path(sample), wes=True, outdir=tmp_path / "o")
+    result = api.qc.coverage(
+        api.QcCoverageParams(input=Path(sample), wes=True, outdir=tmp_path / "o")
     )
     table = tmp_path / "o" / "exome.bam_WES_target_coverage.tsv"
     rows = {
@@ -481,9 +481,9 @@ def test_wes_coverage_reports_depth_per_exome_target(tmp_path, library):
 
 def test_wes_coverage_excludes_by_and_bins(tmp_path):
     with pytest.raises(UsageError, match="--wes can't be combined with --by"):
-        api.CalculateCoverageParams(input=tmp_path, wes=True, by=tmp_path)
+        api.QcCoverageParams(input=tmp_path, wes=True, by=tmp_path)
     with pytest.raises(UsageError, match="--wes can't be combined with --bins"):
-        api.CalculateCoverageParams(input=tmp_path, wes=True, bins=True)
+        api.QcCoverageParams(input=tmp_path, wes=True, bins=True)
 
 
 @needs_tools("samtools")

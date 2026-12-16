@@ -17,5 +17,8 @@ from ..qc import (
     QcContaminationParams as QcContaminationParams,
 )
 from ..qc import (
+    QcCoverageParams as QcCoverageParams,
+)
+from ..qc import (
     QcVcfParams as QcVcfParams,
 )

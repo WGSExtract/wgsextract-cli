@@ -6,6 +6,7 @@ import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import (
@@ -230,16 +231,22 @@ class VcfSortParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfGvcfToVcfParams(_VcfFileParams):
-    """A regular VCF of a gVCF's variant calls, with its index: reference
-    blocks and no-calls are dropped, the symbolic ``<NON_REF>``/``<*>``
-    alleles trimmed, and ``END`` and the gVCF header lines removed. Written
-    as ``<stem>.vcf.gz`` (``sample.g.vcf.gz`` gives ``sample.vcf.gz``), else
-    ``<stem>_variants.vcf.gz``. A VCF that isn't a gVCF is refused."""
+class VcfConvertParams(_VcfFileParams):
+    """Convert a gVCF's variant calls to a regular VCF (``--to vcf``), with its
+    index: reference blocks and no-calls are dropped, the symbolic
+    ``<NON_REF>``/``<*>`` alleles trimmed, and ``END`` and the gVCF header lines
+    removed. Written as ``<stem>.vcf.gz`` (``sample.g.vcf.gz`` gives
+    ``sample.vcf.gz``), else ``<stem>_variants.vcf.gz``. A VCF that isn't a
+    gVCF is refused."""
 
-    COMMAND = "vcf gvcf-to-vcf"
+    COMMAND = "vcf convert"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    to: Literal["vcf"] = param(
+        "vcf",
+        help="Target format to write (default: vcf).",
+        choices=("vcf",),
+    )
     output: Path | None = param(
         None,
         help="VCF to write, ending in .vcf.gz (default: <outdir>/<stem>.vcf.gz).",

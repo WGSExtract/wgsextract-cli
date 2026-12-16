@@ -38,9 +38,10 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
 
 export function conversionJobParams(op: string, params: ConversionParameters, id: string): Parameters {
   const { input, outdir, ...options } = params;
+  const to = typeof options.to === "string" ? options.to : undefined;
   return {
-    ...(op === "bam/to-ubam" && acceptsFastq(input) ? { r1: input } : { input }),
-    ...(op === "bam/unalign" ? { se: "unpaired.fastq.gz" } : {}),
+    ...(op === "reads/convert" && to === "ubam" && acceptsFastq(input) ? { r1: input } : { input }),
+    ...(op === "reads/convert" && to === "fastq" ? { se: "unpaired.fastq.gz" } : {}),
     ...options,
     ...(outdir ? { outdir: runFolder(outdir, id) } : {}),
   };

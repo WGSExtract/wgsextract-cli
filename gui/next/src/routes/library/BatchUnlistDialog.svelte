@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { changeFilesVisibility } from "../../library-edit.ts";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
@@ -17,6 +18,8 @@
     completed: (message: string) => void;
   } = $props();
 
+  const { localDesktop, remote } = desktopLocation();
+  const showLocalPaths = $derived(!remote() && localDesktop());
   const scope = new AbortController();
   let dialog: HTMLDialogElement;
   let cancelButton: HTMLButtonElement;
@@ -75,11 +78,13 @@
     </header>
     <div class="library-dialog-body">
       <p>{metaText.batchUnlistHelp}</p>
+      <p>{metaText.batchUnlistDeleteInstructions}</p>
       <ul class="batch-unlist-files">
         {#each files as file (file.id)}
+          {@const filePath = showLocalPaths ? (file.location ?? file.path) : undefined}
           <li>
             <strong><bdi>{file.name}</bdi></strong>
-            {#if file.location}<span class="library-path"><bdi>{file.location}</bdi></span>{/if}
+            {#if filePath}<span class="library-path"><bdi>{filePath}</bdi></span>{/if}
           </li>
         {/each}
       </ul>

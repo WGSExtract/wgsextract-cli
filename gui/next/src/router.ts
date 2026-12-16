@@ -271,6 +271,22 @@ export function canonicalizeRoute(
   };
 
   const parsed = parseRoute(route);
+  if (parsed.fileRoute) {
+    if (parsed.fileRoute.personSlug) {
+      const person = findBySlug(people, parsed.fileRoute.personSlug, pKeys);
+      const nextPerson = person ? pSlug(person) : fallbackSegment(parsed.fileRoute.personSlug);
+      const file = person ? findBySlug(person.files, parsed.fileRoute.fileSlug, fKeys) : undefined;
+      const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+      if (!nextPerson && !nextFile) return undefined;
+      return appendQuery(
+        `people/${nextPerson ?? parsed.fileRoute.personSlug}/files/${nextFile ?? parsed.fileRoute.fileSlug}`,
+        parsed.query
+      );
+    }
+    const file = findBySlug(unassigned, parsed.fileRoute.fileSlug, fKeys);
+    const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+    return nextFile ? appendQuery(`files/${nextFile}`, parsed.query) : undefined;
+  }
   if (parsed.personSlug) {
     const person = findBySlug(people, parsed.personSlug, pKeys);
     const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.personSlug);
@@ -376,6 +392,8 @@ export interface ParsedRoute {
   query: URLSearchParams;
   isLibrary: boolean;
   personSlug?: string;
+  /** `people/<person>/files/<file>` or `files/<file>` (unassigned file). */
+  fileRoute?: { personSlug?: string; fileSlug: string };
   addPersonSlug?: string;
   assignFileSlug?: string;
   isAdding: boolean;
@@ -388,7 +406,7 @@ export interface ParsedRoute {
   jobSlug?: string;
   statesRoute: boolean;
   jobsRoute: boolean;
-  access: "viewer" | "phone" | null;
+  access: "viewer" | null;
   settings: boolean;
 }
 
@@ -402,6 +420,12 @@ export function parseRoute(route: string): ParsedRoute {
 
   const isLibrary = path === "";
   const personSlug = head === "people" && segments.length === 2 && second ? second : undefined;
+  const fileRoute =
+    head === "people" && segments.length === 4 && second && third === "files" && fourth
+      ? { personSlug: second, fileSlug: fourth }
+      : head === "files" && segments.length === 2 && second
+        ? { fileSlug: second }
+        : undefined;
   const isAdding =
     head === "add" && (segments.length === 1 || segments.length === 2 || (segments.length === 3 && second === "file"));
   const addPersonSlug = head === "add" && segments.length === 2 && second && second !== "file" ? second : undefined;
@@ -414,7 +438,7 @@ export function parseRoute(route: string): ParsedRoute {
     head === "jobs" && segments.length === 2 && second && /^[A-Za-z0-9-]+$/.test(second) ? second : undefined;
   const statesRoute = path === "states";
   const jobsRoute = path === "jobs" || jobSlug !== undefined || statesRoute;
-  const access = path === "viewer" || path === "phone" ? path : null;
+  const access = path === "viewer" ? path : null;
   const settings = path === "setup" || path === "settings" || path === "settings/network";
 
   return {
@@ -422,6 +446,7 @@ export function parseRoute(route: string): ParsedRoute {
     query,
     isLibrary,
     personSlug,
+    fileRoute,
     addPersonSlug,
     assignFileSlug,
     isAdding,
@@ -510,6 +535,7 @@ export function installRouter(listener: RouteListener): () => void {
     event.preventDefault();
     const dest = `${url.pathname}${url.search}${url.hash}`;
     if (dest !== `${currentPath()}${location.hash}`) navigate(dest);
+    else if (url.hash) emitRouteChange(false, history.state);
   };
   window.addEventListener("popstate", handlePopState);
   document.addEventListener("click", handleClick);

@@ -123,11 +123,11 @@ def _export_chromosomes(
 ) -> None:
     table_csv = data["chrom_table_csv"]
     breadth = (
-        "sampled estimate (coverage-sample)"
+        "sampled estimate (qc coverage --quick)"
         if "~" in table_csv
-        else "exact (calculate-coverage)"
+        else "exact (qc coverage)"
         if "%" in table_csv
-        else "not measured: run info calculate-coverage or coverage-sample"
+        else "not measured: run qc coverage or qc coverage --quick"
     )
     rows = _chromosome_rows(table_csv)
     write_table(

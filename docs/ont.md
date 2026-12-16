@@ -188,7 +188,7 @@ CRAM 3.1 directly). Rerun without the flag to restore staging.
 
 GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
-calling output, convert to BAM (`bam to-bam`), or specify `call small --caller gatk
+calling output, convert to BAM (`reads convert --to bam`), or specify `call small --caller gatk
 --region` for the existing regional BAM conversion.
 
 ### Chunked realignment
@@ -1049,14 +1049,14 @@ were flagged by their clipped reads, and STRkit sized most of them.
 ## Adaptive sampling targets
 
 `health panel bed` turns gene names and curated presets into a BED for MinKNOW's
-adaptive sampling (or any targeted analysis), and `info calculate-coverage --by`
+adaptive sampling (or any targeted analysis), and `qc coverage --by`
 reports how well a run covered it.
 
 ```bash
 wgsextract health panel bed --list-presets
 wgsextract health panel bed --preset pharmacogenes --preset hla --ref hg38.fa
 wgsextract health panel bed --genes BRCA1,BRCA2 --gene-file my_genes.txt --pad-kb 50
-wgsextract info calculate-coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100kb.bed
+wgsextract qc coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100kb.bed
 ```
 
 - **Genes.** Names are matched without regard to case against the bundled

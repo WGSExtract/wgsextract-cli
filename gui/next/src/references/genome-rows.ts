@@ -14,6 +14,8 @@ export type GenomeRow = {
   code: string;
   name: string;
   build: string;
+  summary: string;
+  catalogDescription: string;
   description: string;
   catalog?: CatalogGenome;
   local?: LocalGenome;
@@ -79,7 +81,9 @@ export function buildGenomeRows(
         : (catalog?.status ?? "unknown");
     const name = namedReference(catalog) || file;
     const build = referenceBuild(catalog) || (local && !catalog ? t.custom : "");
-    const description = catalog ? (t.referenceUses[catalog.code] ?? catalog.description ?? "") : "";
+    const summary = catalog ? (t.referenceUses[catalog.code] ?? "") : "";
+    const catalogDescription = catalog?.description && catalog.description !== summary ? catalog.description : "";
+    const description = summary || catalogDescription;
     const hasLocalGenome = Boolean(local) || state === "installed" || state === "unindexed" || state === "incomplete";
     const diskBytes =
       local?.sizeBytes ?? (hasLocalGenome && catalog && catalog.size_bytes > 0 ? catalog.size_bytes : undefined);
@@ -92,6 +96,8 @@ export function buildGenomeRows(
       code,
       name,
       build,
+      summary,
+      catalogDescription,
       description,
       catalog,
       local,
@@ -115,7 +121,9 @@ function rowRank(row: GenomeRow): number {
   if (row.local?.configured) return 3;
   if (row.state === "installed" || row.state === "unindexed" || row.state === "incomplete") return 4;
   const featured = featuredCodes.indexOf(row.code);
-  return featured >= 0 ? 5 + featured : 20;
+  if (featured >= 0) return 5 + featured;
+  if (row.catalog?.build === "hg18") return 21;
+  return 20;
 }
 
 function compareGenomeRows(a: GenomeRow, b: GenomeRow): number {
@@ -166,6 +174,8 @@ export function filterGenomeRows(rows: readonly GenomeRow[], filter: GenomeFilte
         row.code,
         row.file,
         row.build,
+        row.summary,
+        row.catalogDescription,
         row.description,
         genomeStateLabel(row),
         row.catalog?.tag,

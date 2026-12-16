@@ -537,8 +537,11 @@ test(
   async (t) => {
     const { withPage } = await setupHarness(t, {
       "qc/contamination": { input: path, sites: enumField("100k", "10k") },
-      "bam/to-cram": { input: path, cram_version: enumField("3.0", "3.1") },
-      "bam/to-bam": { input: path },
+      "reads/convert": {
+        input: path,
+        to: enumField("cram", "bam", "fastq", "ubam"),
+        cram_version: enumField("3.0", "3.1"),
+      },
       "consensus/mt": { input: path },
       "call/mt": { input: path },
       "lineage/y-str": { input: path },
@@ -577,13 +580,9 @@ test(
           );
           assert.equal(request.postDataJSON().params.network, "off");
           await go("convert-format");
+          await chooseRadio(page, "CRAM");
           await chooseRadio(page, "3.1");
-          await chooseRadio(page, "Make BAM");
-          await page.waitForURL(/op=bam%2Fto-bam/);
-          await page
-            .getByRole("region", { name: "Tool actions" })
-            .getByRole("button", { name: "Make BAM", exact: true })
-            .waitFor();
+          await chooseRadio(page, "BAM");
           assert.equal(await page.getByRole("radio", { name: "3.1" }).count(), 0);
           await go("mtdna");
           await chooseRadio(page, "Call mitochondrial variants");

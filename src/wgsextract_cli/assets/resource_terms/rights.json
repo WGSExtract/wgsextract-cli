@@ -60,7 +60,7 @@
     },
     {
       "catalog": "reference",
-      "entries": ["hg19", "hg38"],
+      "entries": ["hg18", "hg19", "hg38"],
       "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/",
       "license": "UCSC Genome Browser Data terms (unversioned)",
       "license_url": "https://genome.ucsc.edu/license/",

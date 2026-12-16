@@ -86,8 +86,7 @@ def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin |
 
 def operation_label(op: str) -> str:
     labels = {
-        "info/coverage-sample": "Quick coverage estimate",
-        "info/calculate-coverage": "Full coverage",
+        "qc/coverage": "Coverage",
         "ancestry/relate": "Relatedness",
         "lineage/y": "Y haplogroup",
         "lineage/mt": "mtDNA haplogroup",

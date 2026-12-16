@@ -2,11 +2,13 @@ import { requestJson, RequestError } from "./operations.ts";
 import type { YResultJob } from "../sample-sex.ts";
 
 export type SavedResultSummary = { id: string; op: string; status: string };
+export type SavedResultInput = { path?: string; canonical_path?: string; role?: string };
 export type SavedResult = SavedResultSummary &
   YResultJob & {
     finished?: string;
     recipe_selector?: string;
     result?: {
+      inputs?: SavedResultInput[];
       metrics?: Record<string, unknown>;
       details?: Record<string, unknown>;
       outputs?: { path: string; role?: string; label?: string; size_bytes?: number | null }[];

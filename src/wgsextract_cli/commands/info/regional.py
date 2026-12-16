@@ -24,7 +24,7 @@ def report_region(
     n_lengths: dict[str, int],
     metadata: dict[str, str],
     *,
-    info_cmd: str | None,
+    coverage_mode: str | None,
     table_format: str | None,
     as_csv: bool,
     with_bins: bool,
@@ -37,7 +37,7 @@ def report_region(
         for name, length in lengths.items()
     ]
     coverage = reports.coverage_map(
-        info_cmd,
+        coverage_mode,
         input_file,
         resolved_ref,
         stats,
@@ -81,9 +81,9 @@ def report_region(
             table_format,
             metadata={
                 **metadata,
-                "breadth": "sampled estimate (coverage-sample)"
-                if info_cmd == "coverage-sample"
-                else "exact (calculate-coverage)",
+                "breadth": "sampled estimate (qc coverage --quick)"
+                if coverage_mode == "quick"
+                else "exact (qc coverage)",
             },
         )
         current_result().add_output(path, "coverage_table")

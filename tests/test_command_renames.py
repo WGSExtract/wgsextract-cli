@@ -95,6 +95,8 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
+        "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
+        "docs/improvement-audit-2026-12.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -226,6 +228,13 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["benchmark", "--help"],
         ["fastq", "merge", "--help"],
         ["pet-align", "--help"],
+        ["info", "calculate-coverage", "--help"],
+        ["info", "coverage-sample", "--help"],
+        ["vcf", "gvcf-to-vcf", "--help"],
+        ["bam", "to-cram", "--help"],
+        ["bam", "to-bam", "--help"],
+        ["bam", "unalign", "--help"],
+        ["bam", "to-ubam", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -238,6 +247,37 @@ def test_retired_cli_commands_are_rejected_without_aliases(
         cli_parser.parse_args(root, base, argv)
     assert exc.value.code == 2
     assert capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("old_cmd", "expected_to"),
+    [
+        ("bam to-cram", "cram"),
+        ("bam to-bam", "bam"),
+        ("bam unalign", "fastq"),
+        ("bam to-ubam", "ubam"),
+    ],
+)
+def test_reads_convert_migration_injects_to_selector_and_compact_recipe_selector(
+    tmp_path: Path, old_cmd: str, expected_to: str
+) -> None:
+    old_op = old_cmd.replace(" ", "/")
+    job_file = tmp_path / "conv-job.json"
+    job_file.write_text(
+        json.dumps(_job_doc("conv-job", old_op, old_cmd)),
+        encoding="utf-8",
+    )
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 1
+    migrated = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated["op"] == "reads/convert"
+    assert migrated["params"]["to"] == expected_to
+    assert migrated["result"]["command"] == "reads convert"
+
+    loaded = job_record.read_record(job_file)
+    assert loaded is not None
+    compact = loaded.view(full=False)
+    assert compact["recipe_selector"] == expected_to
 
 
 @pytest.mark.parametrize("old_op", sorted(RENAMED_OPS))
@@ -1823,11 +1863,99 @@ _MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], 
     ("ftdna-vcf", "repair", {}, "ftdna"),
     ("merge", "fastq", {"merge_lanes": True}, "fastq"),
     ("pet-align", "", {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}, "dog"),
+    ("calculate-coverage", "info", {}, None),
+    ("coverage-sample", "info", {}, "quick"),
+    ("gvcf-to-vcf", "vcf", {}, None),
 )
 
 
 def _migrated_op_and_cmd(group: str, leaf: str) -> tuple[str, str]:
     return (f"{group}/{leaf}", f"{group} {leaf}") if group else (leaf, leaf)
+
+
+def test_consolidated_qc_coverage_and_vcf_convert_migrate_jobs_and_journals(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    exact_job = tmp_path / "job-exact.json"
+    exact_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-exact",
+                "info/calculate-coverage",
+                "info calculate-coverage",
+            )
+        ),
+        encoding="utf-8",
+    )
+    quick_job = tmp_path / "job-quick.json"
+    quick_doc = _job_doc("job-quick", "info/coverage-sample", "info coverage-sample")
+    quick_doc["result"] = _manifest(
+        "info coverage-sample", provenance={"params": {"input": "/tmp/sample.cram"}}
+    )
+    quick_job.write_text(json.dumps(quick_doc), encoding="utf-8")
+
+    convert_job = tmp_path / "job-convert.json"
+    convert_doc = _job_doc("job-convert", "vcf/gvcf-to-vcf", "vcf gvcf-to-vcf")
+    convert_doc["result"] = _manifest(
+        "vcf gvcf-to-vcf", provenance={"params": {"vcf_input": "/tmp/sample.g.vcf.gz"}}
+    )
+    convert_job.write_text(json.dumps(convert_doc), encoding="utf-8")
+
+    journal_path = tmp_path / "analyze.steps.json"
+    with StepJournal(journal_path, "analyze comprehensive", ResumePolicy()) as journal:
+        for name, argv in (
+            ("cov_quick", ["info", "coverage-sample", "--input", "s.cram"]),
+            ("cov_exact", ["info", "calculate-coverage", "--input", "s.cram"]),
+            ("gvcf", ["vcf", "gvcf-to-vcf", "--vcf-input", "s.g.vcf.gz"]),
+        ):
+            step = Step(name, params={"command": argv})
+            with journal.running(journal.decide(step)):
+                pass
+
+    assert migrate_paths([tmp_path]).rewritten == 4
+
+    exact_saved = json.loads(exact_job.read_text(encoding="utf-8"))
+    assert exact_saved["op"] == "qc/coverage"
+    assert exact_saved["params"] == {"input": "/tmp/sample.cram"}
+    assert exact_saved["result"]["command"] == "qc coverage"
+
+    quick_saved = json.loads(quick_job.read_text(encoding="utf-8"))
+    assert quick_saved["op"] == "qc/coverage"
+    assert quick_saved["params"] == {"input": "/tmp/sample.cram", "quick": True}
+    assert quick_saved["result"]["command"] == "qc coverage"
+    assert quick_saved["result"]["provenance"]["params"]["quick"] is True
+
+    convert_saved = json.loads(convert_job.read_text(encoding="utf-8"))
+    assert convert_saved["op"] == "vcf/convert"
+    assert convert_saved["params"] == {"input": "/tmp/sample.cram", "to": "vcf"}
+    assert convert_saved["result"]["command"] == "vcf convert"
+    assert convert_saved["result"]["provenance"]["params"]["to"] == "vcf"
+
+    steps = json.loads(journal_path.read_text(encoding="utf-8"))["steps"]
+    assert steps["cov_quick"]["params"]["command"] == [
+        "qc",
+        "coverage",
+        "--quick",
+        "--input",
+        "s.cram",
+    ]
+    assert steps["cov_exact"]["params"]["command"] == [
+        "qc",
+        "coverage",
+        "--input",
+        "s.cram",
+    ]
+    assert steps["gvcf"]["params"]["command"] == [
+        "vcf",
+        "convert",
+        "--to",
+        "vcf",
+        "--vcf-input",
+        "s.g.vcf.gz",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
 
 
 @pytest.fixture(scope="module")

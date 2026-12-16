@@ -76,16 +76,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_info.py",
             "Alignment statistics checked against fixture records.",
         ),
-        "info calculate-coverage": tested(
-            "2026-11-25",
-            "test_info_targets.py",
-            "Target depth and enrichment checked on fixture alignments.",
-        ),
-        "info coverage-sample": tested(
-            "2026-11-25",
-            "test_info.py",
-            "Sampled chromosome breadth checked on fixture alignments with reference gaps.",
-        ),
         "info chip": tested(
             "2026-11-25",
             "test_microarray_revisions.py",
@@ -138,30 +128,10 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "bam": {
-        "bam to-cram": tested(
-            "2026-11-25",
-            "test_cram_reference.py",
-            "CRAM conversion and reference handling checked on fixtures.",
-        ),
-        "bam to-bam": tested(
-            "2026-11-25",
-            "test_bam_commands.py",
-            "BAM conversion checked on fixture alignments.",
-        ),
-        "bam unalign": tested(
-            "2026-11-25",
-            "test_bam_unalign_paths.py",
-            "FASTQ output checked on fixture alignments.",
-        ),
         "bam identify": tested(
             "2026-11-25",
             "test_bam_commands.py",
             "Build identification checked on fixture alignments.",
-        ),
-        "bam to-ubam": tested(
-            "2026-11-25",
-            "test_bam_to_ubam.py",
-            "Unmapped BAM conversion checked on fixture alignments.",
         ),
     },
     "fastq": {
@@ -540,7 +510,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_vcf_info.py",
             "Unsorted and sorted fixture VCFs coordinate-sorted into indexed BGZF VCFs.",
         ),
-        "vcf gvcf-to-vcf": tested(
+        "vcf convert": tested(
             "2026-11-25",
             "test_vcf_info.py",
             "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
@@ -574,6 +544,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "qc": {
+        "qc coverage": tested(
+            "2026-11-25",
+            "test_info_targets.py",
+            "Exact, sampled (--quick), binned and target depth and enrichment checked on fixture alignments.",
+        ),
         "qc fastp": tested(
             "2026-11-25", "test_qc_commands.py", "FASTQ processing checked on fixtures."
         ),
@@ -800,6 +775,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "Dorado integration fixtures do not qualify basecalling accuracy.",
             f"{REPO}/blob/main/tests/test_basecall.py",
+        ),
+        "reads convert": tested(
+            "2026-11-25",
+            "test_bam_commands.py",
+            "CRAM, BAM, FASTQ and unaligned BAM conversions checked on fixture alignments and FASTQs.",
         ),
         "reads sort": tested(
             "2026-11-25",

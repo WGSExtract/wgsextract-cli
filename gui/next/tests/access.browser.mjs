@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { fileURLToPath } from "node:url";
 import test, { after, before, describe } from "node:test";
 import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
 const SUITE_CONCURRENCY = Math.min(4, Math.max(2, availableParallelism()));
 
 let sharedUrl;
@@ -104,7 +101,7 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
   });
 
   test(
-    "Phone access points to Remote access in Settings with no pairing spec card and the demo viewer does not pretend to have local tracks",
+    "Phone access placeholder is removed from Sidebar and demo viewer does not pretend to have local tracks",
     { timeout: 45_000 },
     async (t) => {
       const url = sharedUrl;
@@ -113,22 +110,8 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
       page.on("request", (request) => {
         if (!request.url().startsWith(`${url}/`)) remote.push(request.url());
       });
-      await page.goto(`${url}/next/phone`, { waitUntil: "domcontentloaded" });
-      const phone = page.getByRole("link", { name: "Phone access" });
-      await page.getByRole("heading", { name: "Phone access" }).waitFor();
-      assert.equal(await phone.getAttribute("aria-current"), "page");
-      await page.getByText("Sign in from other devices").waitFor();
-      assert.equal(await page.getByText(/What phone pairing would require/).count(), 0);
-      const settingsLink = page.locator("main").getByRole("link", { name: "Open Remote access in Settings" });
-      assert.equal(await settingsLink.getAttribute("href"), "/next/settings");
-      assert.equal(await page.locator("main").getByRole("button").count(), 0);
-      assert.equal(await page.getByRole("switch").count(), 0);
-
-      await mkdir(output, { recursive: true });
-      await page.screenshot({ path: `${output}/phone-light.png`, animations: "disabled" });
-      await page.emulateMedia({ colorScheme: "dark" });
-      await page.screenshot({ path: `${output}/phone-dark.png`, animations: "disabled" });
-      await page.getByRole("link", { name: "Genome viewer" }).click();
+      await page.goto(`${url}/next/viewer`, { waitUntil: "domcontentloaded" });
+      assert.equal(await page.locator('a[href="/next/phone"]').count(), 0);
       await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
       await page.getByText(/available in the installed app/).waitFor();
       assert.equal(await page.getByRole("link", { name: "Choose files manually" }).count(), 0);
@@ -296,7 +279,13 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
       size_bytes: 200,
       status: "ready",
     };
-    const conversion = { id: "saved-conversion", op: "bam/to-cram", status: "succeeded", created: "2026-01-01" };
+    const conversion = {
+      id: "saved-conversion",
+      op: "reads/convert",
+      recipe_selector: "cram",
+      status: "succeeded",
+      created: "2026-01-01",
+    };
     const track = {
       id: "b".repeat(64),
       name: "converted.cram",

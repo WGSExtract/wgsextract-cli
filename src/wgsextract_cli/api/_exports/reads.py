@@ -10,6 +10,9 @@ from ..reads import (
 from ..reads import (
     ReadsBasecallParams as ReadsBasecallParams,
 )
+from ..reads import (
+    ReadsConvertParams as ReadsConvertParams,
+)
 from ..reads import ReadsExtractParams as ReadsExtractParams
 from ..reads import (
     ReadsIndexParams as ReadsIndexParams,

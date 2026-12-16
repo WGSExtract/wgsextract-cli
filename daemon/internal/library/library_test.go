@@ -769,3 +769,38 @@ func BenchmarkLibraryScan(b *testing.B) {
 		}
 	})
 }
+
+func TestHG18Build36HeaderAndPathDetection(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	personDir := filepath.Join(root, "legacy")
+	writeFile(t, filepath.Join(personDir, GenomeConfigFileName), []byte("[entry]\nname = \"Legacy Sample\"\n"))
+
+	// BAM with hg18 chr1 length (247249719).
+	writeFile(t, filepath.Join(personDir, "aligned.bam"), buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:247249719\n"))
+	writeFile(t, filepath.Join(personDir, "aligned.bam.bai"), []byte("BAI\x01"))
+
+	// VCF declaring spaced "Build 36" in ##reference header.
+	writeFile(t, filepath.Join(personDir, "calls.vcf"), []byte("##fileformat=VCFv4.2\n##reference=Homo sapiens Build 36\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+
+	for _, text := range []string{"Build 36", "build 36", "build_36", "NCBI 36", "NCBI36", "hg18.fa.gz"} {
+		if got := BuildFromText(text); got != "hg18" {
+			t.Fatalf("BuildFromText(%q) = %q, want hg18", text, got)
+		}
+	}
+
+	svc := NewService(Options{AllowedRoots: []string{root}})
+	lib, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	legacy := findPersonByName(t, lib, "Legacy Sample")
+	bam := findFileByName(t, legacy.Files, "aligned.bam")
+	if bam.Build != "hg18" {
+		t.Fatalf("hg18 BAM build = %q, want hg18", bam.Build)
+	}
+	vcf := findFileByName(t, legacy.Files, "calls.vcf")
+	if vcf.Build != "hg18" {
+		t.Fatalf("Build 36 VCF build = %q, want hg18", vcf.Build)
+	}
+}

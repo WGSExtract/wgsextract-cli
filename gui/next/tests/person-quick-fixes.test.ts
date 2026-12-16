@@ -389,7 +389,7 @@ test("indexRepair handles stale indexes across VCF, gVCF, BCF, BAM, and CRAM", (
 });
 
 test("batch analyses skip alignments with a stale index rather than failing later in preflight", () => {
-  const coverage = analyses.find((item) => item.op === "info/coverage-sample");
+  const coverage = analyses.find((item) => item.op === "qc/coverage");
   assert.ok(coverage);
   const staleBam = makeFile({
     id: "stale-bam",

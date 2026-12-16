@@ -293,9 +293,18 @@ def test_path_guard_refuses_network_paths_without_opening_them(path):
     ("op", "body"),
     [
         ("reads/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
-        ("bam/unalign", {"input": _IN, "r1": "D:evil.fq", "r2": "b.fq"}),
-        ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "D:evil.fq"}),
-        ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "b.fq", "se": "D:e.fq"}),
+        (
+            "reads/convert",
+            {"to": "fastq", "input": _IN, "r1": "D:evil.fq", "r2": "b.fq"},
+        ),
+        (
+            "reads/convert",
+            {"to": "fastq", "input": _IN, "r1": "a.fq", "r2": "D:evil.fq"},
+        ),
+        (
+            "reads/convert",
+            {"to": "fastq", "input": _IN, "r1": "a.fq", "r2": "b.fq", "se": "D:e.fq"},
+        ),
     ],
     ids=["merge-output", "unalign-r1", "unalign-r2", "unalign-se"],
 )
@@ -313,6 +322,31 @@ def test_path_guard_refuses_drive_relative_output_names(op, body):
         k: v.removeprefix("D:") if isinstance(v, str) else v for k, v in body.items()
     }
     guard.check(params_from_json(find(op), {**bare, "outdir": r"C:\data"}))
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_codes"),
+    [
+        ({"to": "ubam", "r1": r"C:\other\r1.fq"}, {"path_not_allowed"}),
+        (
+            {"to": "ubam", "r1": r"C:\data\r1.fq", "r2": r"C:\other\r2.fq"},
+            {"path_not_allowed"},
+        ),
+        (
+            {"to": "ubam", "r1": r"C:\data\..\other\r1.fq"},
+            {"path_not_allowed", "usage"},
+        ),
+        ({"to": "ubam", "r1": r"\\host\share\r1.fq"}, {"path_not_allowed"}),
+    ],
+)
+def test_path_guard_refuses_disallowed_ubam_fastq_inputs(body, expected_codes):
+    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    with pytest.raises(RequestError) as refused:
+        request = params_from_json(
+            find("reads/convert"), {**body, "outdir": r"C:\data"}
+        )
+        guard.check(request)
+    assert refused.value.code in expected_codes
 
 
 def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():

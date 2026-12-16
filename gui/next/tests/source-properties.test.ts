@@ -5,6 +5,7 @@ import type { Draft, InputSchema } from "../src/tools/schema.ts";
 import {
   applyInferredProperties,
   hasIncompatibleT2tVersion,
+  hasUnsupportedBuild,
   inferBuildFromFilename,
   inferFileBuild,
   inferredToolProperties,
@@ -77,11 +78,14 @@ test("normalizes build aliases and rejects ambiguous names", () => {
   assert.equal(normalizeBuild("hs38DH"), "grch38");
   assert.equal(normalizeBuild("GRCh38.p14"), "grch38");
   assert.equal(normalizeBuild("GRCh37"), "grch37");
+  assert.equal(normalizeBuild("GRCh37 / hg19"), "grch37");
   assert.equal(normalizeBuild("hg19"), "grch37");
   assert.equal(normalizeBuild("b37"), "grch37");
   assert.equal(normalizeBuild("T2T-CHM13v2.0"), "t2t");
   assert.equal(normalizeBuild("CHM13v2.0"), "t2t");
   assert.equal(normalizeBuild("T2Tv20"), "t2t");
+  assert.equal(normalizeBuild("hg18"), undefined);
+  assert.equal(normalizeBuild("NCBI36"), undefined);
   assert.equal(normalizeBuild("hg19_to_hg38"), undefined);
 });
 
@@ -307,4 +311,115 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
     }),
     { build: "CHM13v2.0" }
   );
+});
+
+test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported without falling through to filename guessing", () => {
+  for (const label of ["hg18", "hg18h", "NCBI36", "NCBI 36", "Build 36", "build 36", "b36", "36"]) {
+    assert.equal(hasUnsupportedBuild(label), true, `Expected hasUnsupportedBuild(${label}) to be true`);
+    assert.equal(normalizeBuild(label), undefined);
+  }
+  assert.equal(hasUnsupportedBuild("hg19"), false);
+  assert.equal(hasUnsupportedBuild("GRCh38"), false);
+
+  const misleadingHg18Bam: GenomeFile = {
+    id: "legacy-hg18-bam",
+    name: "sample.hg38.bam",
+    path: "/data/sample.hg38.bam",
+    tag: "BAM",
+    build: "hg18",
+    size_gb: 20,
+    status: "ready",
+  };
+  assert.equal(inferFileBuild(misleadingHg18Bam, misleadingHg18Bam.path), undefined);
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "health/pgs",
+      schema: pgsSchema,
+      file: misleadingHg18Bam,
+      path: misleadingHg18Bam.path,
+    }),
+    {}
+  );
+
+  for (const build of ["NCBI36", "Build 36", "build 36"]) {
+    const file: GenomeFile = {
+      id: `legacy-${build}`,
+      name: "sample.GRCh38.vcf.gz",
+      path: "/data/sample.GRCh38.vcf.gz",
+      tag: "VCF",
+      build,
+      size_gb: 1,
+      status: "ready",
+    };
+    assert.equal(inferFileBuild(file, file.path), undefined, `build=${build} must not guess GRCh38 from filename`);
+    assert.deepEqual(
+      inferredToolProperties({
+        op: "health/pgs",
+        schema: pgsSchema,
+        file,
+        path: file.path,
+      }),
+      {},
+      `inferredToolProperties(build=${build}) must not auto-fill GRCh38`
+    );
+  }
+
+  const refHg18File: GenomeFile = {
+    id: "legacy-ref-hg18",
+    name: "sample.hg19.bam",
+    path: "/data/sample.hg19.bam",
+    tag: "BAM",
+    ref: "hg18.fa.gz",
+    size_gb: 15,
+    status: "ready",
+  };
+  assert.equal(inferFileBuild(refHg18File, refHg18File.path), undefined);
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "health/pgs",
+      schema: pgsSchema,
+      file: refHg18File,
+      path: refHg18File.path,
+    }),
+    {}
+  );
+
+  // Path-valued reference metadata inspects basename first so a parent folder like
+  // /refs/grch38/ cannot mask hg18.fa.gz or trick normalizeBuild into returning grch38.
+  for (const refPath of [
+    "/refs/grch38/hg18.fa.gz",
+    "C:\\refs\\GRCh38\\hg18.fa.gz",
+    "file:///refs/GRCh38/hg18.fa.gz",
+    "file:///refs/hg18.fa.gz#GRCh38",
+    "file:///refs/hg18.fa.gz?build=GRCh38",
+    "refs/hg38/hg18.fa.gz",
+    "refs/GRCh38/hg18 reference.fa.gz",
+  ]) {
+    assert.equal(hasUnsupportedBuild(refPath), true, `Expected hasUnsupportedBuild(${refPath}) to be true`);
+    assert.equal(normalizeBuild(refPath), undefined, `Expected normalizeBuild(${refPath}) to be undefined`);
+    const file: GenomeFile = {
+      id: `path-ref-${refPath}`,
+      name: "sample.GRCh38.bam",
+      path: "/data/sample.GRCh38.bam",
+      tag: "BAM",
+      ref: refPath,
+      size_gb: 20,
+      status: "ready",
+    };
+    assert.equal(inferFileBuild(file, file.path), undefined, `ref=${refPath} must not infer grch38`);
+    assert.deepEqual(
+      inferredToolProperties({
+        op: "health/pgs",
+        schema: pgsSchema,
+        file,
+        path: file.path,
+      }),
+      {},
+      `inferredToolProperties(ref=${refPath}) must not auto-fill GRCh38`
+    );
+  }
+
+  // Conversely, a valid GRCh38 FASTA stored under an hg18 parent folder still resolves to grch38.
+  assert.equal(hasUnsupportedBuild("/refs/hg18/GRCh38.fa.gz"), false);
+  assert.equal(normalizeBuild("/refs/hg18/GRCh38.fa.gz"), "grch38");
 });

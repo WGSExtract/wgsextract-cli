@@ -365,7 +365,7 @@ func (m *Manager) setUnsavedLocked(rec *JobRecord) {
 	if rec.Status != StatusSucceeded {
 		return
 	}
-	if rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp {
+	if rec.Op == CoverageOp {
 		receipt := ExtractCoverageReceipt(rec, 0, true)
 		if receipt != nil && receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
 			if key, ok := coverageReceiptIndexKey(receipt); ok {

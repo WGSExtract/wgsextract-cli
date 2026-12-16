@@ -118,18 +118,21 @@ def test_declared_tools_are_those_the_command_uses(scans):
 
 
 def test_runtime_classes_agree_with_the_gui_time_estimates(scans):
-    """A command that warns with a GUI time estimate is in that estimate's class."""
+    """A command that warns with GUI time estimates matches its worst-case class."""
     mismatched = {}
     for path, found in scans.items():
         needs = COMMAND_NEEDS[path]
-        for key in found.warning_keys & set(EXPECTED_TIME):
-            seconds = EXPECTED_TIME[key]
-            expected = next(
-                (cls for cls, limit in RUNTIME_LIMITS.items() if seconds < limit),
-                HOURS,
-            )
-            if needs.runtime != expected:
-                mismatched[path] = (key, seconds, needs.runtime)
+        matched = found.warning_keys & set(EXPECTED_TIME)
+        if not matched:
+            continue
+        key = max(matched, key=lambda k: EXPECTED_TIME[k])
+        seconds = EXPECTED_TIME[key]
+        expected = next(
+            (cls for cls, limit in RUNTIME_LIMITS.items() if seconds < limit),
+            HOURS,
+        )
+        if needs.runtime != expected:
+            mismatched[path] = (key, seconds, needs.runtime)
     assert mismatched == {}
 
 

@@ -658,3 +658,33 @@ def test_vcf_qc_rejects_an_option_for_a_different_engine(tmp_path):
 
     with pytest.raises(UsageError, match="--extra-vcf requires --engine variantqc"):
         QcVcfParams(input=tmp_path / "sample.vcf", extra_vcf=(tmp_path / "other.vcf",))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"bins": True},
+        {"with_bins": True},
+        {"wes": True},
+        {"status": True},
+        {"by": "panel.bed"},
+    ],
+)
+def test_qc_coverage_quick_rejects_incompatible_flags(tmp_path, kwargs):
+    from wgsextract_cli.api import QcCoverageParams
+    from wgsextract_cli.core.utils import UsageError
+
+    if "by" in kwargs:
+        kwargs = {"by": tmp_path / "panel.bed"}
+    with pytest.raises(UsageError, match="--quick can't be combined"):
+        QcCoverageParams(input=tmp_path / "sample.bam", quick=True, **kwargs)
+
+
+def test_vcf_convert_params_defaults_and_rejects_unknown_format(tmp_path):
+    from wgsextract_cli.api import VcfConvertParams
+    from wgsextract_cli.core.utils import UsageError
+
+    params = VcfConvertParams(vcf_input=tmp_path / "sample.g.vcf.gz")
+    assert params.to == "vcf"
+    with pytest.raises(UsageError, match="to"):
+        VcfConvertParams(vcf_input=tmp_path / "sample.g.vcf.gz", to="bcf")  # type: ignore[arg-type]

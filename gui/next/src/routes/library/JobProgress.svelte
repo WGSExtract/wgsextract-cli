@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { fraction, type Job } from "../../jobs/api.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
@@ -25,6 +26,7 @@
     showProgress?: boolean;
     disconnected?: boolean;
   } = $props();
+  const { remote } = desktopLocation();
   const jobsStore = sharedJobsStore();
   const isDisconnected = $derived(disconnected ?? jobsStore?.disconnected ?? false);
   const progressClaims = getProgressClaims();
@@ -74,7 +76,9 @@
       />{/if}
     <strong>{subject ? subjectTitle(job, subject) : jobTitle(job, person)}</strong>
   </span>
-  {#if inputs}<small class="mini-inputs" title={paths.join("\n") || undefined}>{inputs}</small>{/if}
+  {#if inputs}<small class="mini-inputs" title={remote() ? undefined : paths.join("\n") || undefined}>
+      {inputs}
+    </small>{/if}
   {#if job.status === "running" && !job.cancel_requested && showProgress}
     <progress aria-label={text.jobProgress} max="1" {value}></progress>
     <small>{summary}</small>
@@ -87,11 +91,17 @@
   .job-mini {
     display: grid;
     gap: 3px;
-    min-inline-size: 0;
-    min-width: 168px;
+    inline-size: 100%;
+    min-inline-size: min(100%, 168px);
+    max-inline-size: 100%;
     text-decoration: none;
     font-size: 12px;
     font-weight: 400;
+  }
+  .job-mini progress {
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 6px;
   }
   .job-mini:hover strong {
     text-decoration: underline;
@@ -113,6 +123,7 @@
     overflow-wrap: anywhere;
   }
   .rail-job {
+    flex: none;
     gap: 6px;
     padding: 10px;
     margin-block-end: 6px;

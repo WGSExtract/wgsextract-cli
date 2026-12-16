@@ -234,10 +234,10 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
   assert.equal(PROJECT_REPOSITORY_URL, networkLinks.external_tools.project_repository_url);
   assert.equal(HIRISPLEX_CALCULATOR_URL, networkLinks.external_tools.hirisplex_calculator_url);
   assert.equal(
-    learnDocUrl("https://wgse.bio/wgsextract-cli/installation.html")?.href,
-    "https://wgse.bio/wgsextract-cli/installation.html",
+    learnDocUrl("https://wgse.bio/wgsextract-cli/install.html")?.href,
+    "https://wgse.bio/wgsextract-cli/install.html",
   );
-  assert.equal(learnDocUrl("https://wgsextract.github.io/wgsextract-cli/installation.html"), undefined);
+  assert.equal(learnDocUrl("https://wgsextract.github.io/wgsextract-cli/install.html"), undefined);
 
   // Command certification & gene.iobio.
   assert.equal(

@@ -6,8 +6,6 @@ CLI_HELP = {
     "cmd_info": "Describe a BAM/CRAM (reference build, file integrity, sequencing metrics); a FASTQ, VCF or raw-data --input runs fastq info, vcf info or info chip.",
     "arg_detailed": "Perform full index and body sample analysis (detailed mode)",
     "arg_csv": "Output the table as CSV instead of formatted text",
-    "cmd_calculate-coverage": "Generate a full breadth-of-coverage report. Uses samtools coverage to calculate exactly how much of each chromosome was sequenced.",
-    "cmd_coverage-sample": "Estimate coverage breadth by chromosome. Samples ~1,000 evenly spaced, length-weighted 1 kb windows; use calculate-coverage for exact numbers.",
     "cmd_info-gene": (
         "Show local gene models, variants and exon coverage. Reports the gene span and RefSeq transcripts, VCF variants with consequence, ClinVar, gnomAD and research-only ACMG annotations, and BAM/CRAM read depth over each exon against a callable threshold. "
         "Nothing is downloaded; missing data names the command that makes it. "

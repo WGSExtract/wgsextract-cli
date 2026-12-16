@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from wgsextract_cli.api._params import Params, param_fields
+from wgsextract_cli.api._params import Params, effective_path_kind, param_fields
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import index_paths, read_header
@@ -412,7 +412,7 @@ def online_only_input_entries(
     )
     with scope:
         for field in fields:
-            if not field.spec.path or field.name in skipped:
+            if not effective_path_kind(op_name, field, params) or field.name in skipped:
                 continue
             value = getattr(params, field.name)
             paths = value if isinstance(value, tuple) else (value,)
@@ -615,7 +615,11 @@ def online_only_input_entries(
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
                     if (
-                        (kind == "bam" and op_name == "bam/to-bam")
+                        (
+                            kind == "bam"
+                            and op_name == "reads/convert"
+                            and getattr(params, "to", None) == "bam"
+                        )
                         or (
                             op_name in {"reads/realign", "sample/detect-sex"}
                             and kind != "cram"

@@ -320,9 +320,7 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
                 started: "2026-12-13T10:00:01Z",
                 inputs: { paths: [body.input] },
                 progress:
-                  op === "info/calculate-coverage"
-                    ? { stage: "coverage", fraction: 0.42, fraction_scope: "job" }
-                    : undefined,
+                  op === "qc/coverage" ? { stage: "coverage", fraction: 0.42, fraction_scope: "job" } : undefined,
               },
             ];
             return { status: 202, json: { id } };
@@ -347,8 +345,8 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           assert.equal(new URL(page.url()).pathname, initialPath);
           await coverage.getByText("Calculating… 42%", { exact: true }).waitFor();
           assert.equal(await calcCoverageBtn.isDisabled(), true);
-          const covStart = started.find((entry) => entry.op === "info/calculate-coverage");
-          assert.ok(covStart, "Expected info/calculate-coverage POST");
+          const covStart = started.find((entry) => entry.op === "qc/coverage");
+          assert.ok(covStart, "Expected qc/coverage POST");
           assert.deepEqual(covStart.body, { input: cramPath });
           assert.deepEqual(covStart.origin, { surface: "person", people: ["Gordon Sample"] });
           assert.equal(
@@ -397,6 +395,38 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           assert.deepEqual(mixStart.body, { input: cramPath, download: false, network: "off" });
           assert.deepEqual(mixStart.origin, { surface: "person", people: ["Gordon Sample"] });
           await ancestryRegion.locator(`a[href="${jobPath(mixStart.id)}"]`).waitFor();
+
+          // Verify fluid progress bar widths stretch cleanly to their parent containers without overflow.
+          const progressWidths = await page.evaluate(() => {
+            const covStatus = document.querySelector("#person-coverage .calc-status");
+            const covBar = covStatus?.querySelector("progress");
+            const compactStatus = document.querySelector(".calc-status.compact");
+            const compactBar = compactStatus?.querySelector("progress");
+            if (!covStatus || !covBar || !compactStatus || !compactBar) return null;
+            const covStatusRect = covStatus.getBoundingClientRect();
+            const covBarRect = covBar.getBoundingClientRect();
+            const compactStatusRect = compactStatus.getBoundingClientRect();
+            const compactBarRect = compactBar.getBoundingClientRect();
+            return {
+              covStatusWidth: covStatusRect.width,
+              covBarWidth: covBarRect.width,
+              compactStatusWidth: compactStatusRect.width,
+              compactBarWidth: compactBarRect.width,
+            };
+          });
+          assert.ok(progressWidths, "Expected both full-width and compact calc-status progress bars");
+          assert.ok(
+            progressWidths.covBarWidth > 300,
+            `Expected full-width card progress bar (${progressWidths.covBarWidth}px) to expand past static 220px cap`
+          );
+          assert.ok(
+            Math.abs(progressWidths.covStatusWidth - progressWidths.covBarWidth) <= 2,
+            `Expected coverage progress bar (${progressWidths.covBarWidth}px) to match parent container (${progressWidths.covStatusWidth}px)`
+          );
+          assert.ok(
+            Math.abs(progressWidths.compactStatusWidth - progressWidths.compactBarWidth) <= 2,
+            `Expected compact progress bar (${progressWidths.compactBarWidth}px) to match parent container (${progressWidths.compactStatusWidth}px)`
+          );
 
           // Verify zero horizontal overflow at both desktop (1440px) and mobile (390px) while running.
           await assertMainFits(page);
@@ -539,6 +569,38 @@ describe("person-one-click-calc", { concurrency: 2 }, () => {
           const ancestryRegion = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
           await ancestryRegion.getByRole("button", { name: "Find mtDNA", exact: true }).waitFor();
           assert.equal(await ancestryRegion.getByRole("button", { name: "Find Y-DNA", exact: true }).count(), 0);
+          assert.equal(await ancestryRegion.getByRole("link", { name: "Use mtDNA instead" }).count(), 0);
+
+          // Female Lineage card emphasizes Maternal line FIRST and quiets Paternal line with Details disclosure.
+          const lineHeadings = await ancestryRegion
+            .locator("dl.sheet.lineage dt strong")
+            .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim()));
+          assert.deepEqual(lineHeadings, ["Maternal line", "Paternal line"]);
+          const paternalRow = ancestryRegion.locator("dl.sheet.lineage > div").nth(1);
+          await paternalRow
+            .getByText("Not applicable for female samples — Y-DNA requires a Y chromosome.", { exact: true })
+            .waitFor();
+          const paternalDetails = paternalRow.locator("details.summary-details");
+          assert.equal(await paternalDetails.getByText(/Y-DNA haplogroups need a Y chromosome/).isVisible(), false);
+          await paternalDetails.locator("summary").click();
+          await paternalDetails.getByText(/Y-DNA haplogroups need a Y chromosome/).waitFor();
+
+          // Female PersonTasks keeps primary list actionable ("Make microarray files" + "Find mtDNA haplogroup")
+          // and tucks "Y-DNA unavailable" under collapsed "More tasks".
+          const tasksAside = page.locator("aside.person-section");
+          const primaryOptions = tasksAside.locator("> .person-options");
+          await primaryOptions.getByRole("link", { name: "Make microarray files", exact: true }).waitFor();
+          await primaryOptions.getByRole("link", { name: "Find mtDNA haplogroup", exact: true }).waitFor();
+          assert.equal(await primaryOptions.getByText("Y-DNA unavailable").count(), 0);
+          const moreTasks = tasksAside.locator("details.person-more-tasks");
+          assert.equal(await moreTasks.getByText("Y-DNA unavailable", { exact: true }).isVisible(), false);
+          await moreTasks.locator("summary").click();
+          await moreTasks.getByText("Y-DNA unavailable", { exact: true }).waitFor();
+          await moreTasks
+            .getByText("Not applicable for female samples — Y-DNA requires a Y chromosome; use mtDNA instead", {
+              exact: true,
+            })
+            .waitFor();
 
           await ancestryRegion.getByRole("button", { name: "Estimate Mixture", exact: true }).click();
           const alert = ancestryRegion.getByRole("alert");

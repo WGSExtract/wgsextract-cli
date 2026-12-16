@@ -51,12 +51,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     margin-block-start: var(--sp-1);
   }
   .lineage-external-links :global(.ui-button) {
-    min-height: 28px;
-    padding: 4px 10px;
+    gap: 5px;
+    min-height: 26px;
+    padding: 3px 8px;
     border: 1px solid var(--c-border);
     border-radius: var(--r-pill);
     background: var(--c-surface-2);
@@ -64,6 +65,7 @@
     font-size: var(--fs-xs);
     font-weight: 550;
     line-height: 1.2;
+    white-space: nowrap;
     transition:
       background var(--dur-fast) var(--ease),
       border-color var(--dur-fast) var(--ease),
@@ -73,5 +75,12 @@
     border-color: var(--c-border-strong);
     background: var(--c-surface-3);
     color: var(--c-text);
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .lineage-external-links :global(.ui-button) {
+      min-height: var(--touch-target);
+      min-block-size: var(--touch-target);
+      padding: 6px 10px;
+    }
   }
 </style>

@@ -397,6 +397,12 @@ describe("person-file-origin", { concurrency: 2 }, () => {
         },
         async (page, url) => {
           await page.goto(`${url}/next/people/${slugFor(personId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Ada Origin" }).waitFor(); // locator-guard: dynamic — fixture person name
+          assert.equal(await page.locator("#person-file-origin").count(), 0);
+
+          // Open ada.cram File Detail page by clicking its filename in the file list.
+          await page.locator("a.file-title-link", { hasText: "ada.cram" }).click();
+          await page.getByRole("heading", { level: 1, name: "ada.cram", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
           const section = page.locator("#person-file-origin");
           await section.getByRole("heading", { name: "File details & origin" }).waitFor();
 
@@ -478,11 +484,17 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           );
           assert.deepEqual(started[0].body, { input: bamPath, detailed: false, cache: false });
 
-          // 4. Paired R1/R2 FASTQ mates collapse into one option ("Nebula_ada_R1/R2.fastq.gz"); launch one-click fastq/info,
-          //    then switch to standalone R2 (absent from inputs.paths) and verify R2 resolves saved origin from daemon!
-          assert.equal(await section.locator("option", { hasText: "Nebula_ada_R1/R2.fastq.gz" }).count(), 1);
-          assert.equal(await section.locator("option", { hasText: "Nebula_ada_R2.fastq.gz" }).count(), 0);
-          await section.getByLabel("File").selectOption(fastqR1Id);
+          // 4. Navigate back to Person page; paired R1/R2 FASTQ mates collapse into one row ("Nebula_ada_R1/R2.fastq.gz");
+          //    click it to open File Detail page showing both mates and launch one-click fastq/info,
+          //    then open standalone R2 (absent from inputs.paths) and verify R2 resolves saved origin from daemon!
+          await page.locator("a.top-back").click();
+          await page.getByRole("heading", { level: 1, name: "Ada Origin" }).waitFor(); // locator-guard: dynamic — fixture person name
+          assert.equal(await page.locator("a.file-title-link", { hasText: "Nebula_ada_R1/R2.fastq.gz" }).count(), 1);
+          assert.equal(await page.locator("a.file-title-link", { hasText: "Nebula_ada_R2.fastq.gz" }).count(), 0);
+          await page.locator("a.file-title-link", { hasText: "Nebula_ada_R1/R2.fastq.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "Nebula_ada_R1/R2.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture paired filename
+          await page.getByText("Nebula_ada_R1.fastq.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture R1 mate
+          await page.getByText("Nebula_ada_R2.fastq.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture R2 mate
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
           await waitForPostResponse(page, url, "/v1/ops/fastq/info", () =>
             section.getByRole("button", { name: "Inspect file" }).click()
@@ -492,12 +504,18 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(started[1].op, "fastq/info");
           assert.deepEqual(started[1].body, { input: fastqR1Path });
 
-          await section.getByLabel("File").selectOption(standaloneR2Id);
+          await page.locator("a.top-back").click();
+          await page.getByRole("heading", { level: 1, name: "Ada Origin" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.locator("a.file-title-link", { hasText: "Nebula_lane2_R2.fastq.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "Nebula_lane2_R2.fastq.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture standalone R2
           await section.getByText("Nebula Genomics (from filename)").waitFor();
           assert.equal(await section.getByRole("button", { name: "Re-inspect" }).isVisible(), true);
 
-          // 5. Switch to VCF and launch one-click vcf/info.
-          await section.getByLabel("File").selectOption(vcfId);
+          // 5. Open VCF File Detail page and launch one-click vcf/info.
+          await page.locator("a.top-back").click();
+          await page.getByRole("heading", { level: 1, name: "Ada Origin" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.locator("a.file-title-link", { hasText: "Sequencing_com_ada.vcf.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "Sequencing_com_ada.vcf.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture VCF filename
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
           await waitForPostResponse(page, url, "/v1/ops/vcf/info", () =>
             section.getByRole("button", { name: "Inspect file" }).click()
@@ -507,8 +525,11 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(started[2].op, "vcf/info");
           assert.deepEqual(started[2].body, { vcf_input: vcfPath });
 
-          // 6. Switch to online_only file: no launch button, safe status message.
-          await section.getByLabel("File").selectOption(onlineId);
+          // 6. Open online_only file: no launch button, safe status message.
+          await page.locator("a.top-back").click();
+          await page.getByRole("heading", { level: 1, name: "Ada Origin" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.locator("a.file-title-link", { hasText: "cloud_only.cram" }).click();
+          await page.getByRole("heading", { level: 1, name: "cloud_only.cram", exact: true }).waitFor(); // locator-guard: dynamic — fixture online-only filename
           await section.getByText("Stored online only").waitFor();
           assert.equal(await section.getByRole("button", { name: "Inspect file" }).count(), 0);
           assert.equal(await section.getByRole("button", { name: "Re-inspect" }).count(), 0);
@@ -554,6 +575,9 @@ describe("person-file-origin", { concurrency: 2 }, () => {
         },
         async (page, url) => {
           await page.goto(`${url}/next/people/${slugFor(personId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Ada Remote" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.locator("a.file-title-link", { hasText: "ada.cram" }).click();
+          await page.getByRole("heading", { level: 1, name: "ada.cram", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
           const section = page.locator("#person-file-origin");
           await section.getByRole("heading", { name: "File details & origin" }).waitFor();
           await section.getByText("Available on host device").waitFor();

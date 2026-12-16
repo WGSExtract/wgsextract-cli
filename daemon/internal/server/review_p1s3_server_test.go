@@ -320,7 +320,7 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 						"arguments": ["qc", "multiqc", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"]
 					},
 					"serverOperation": {
-						"operation": "info/calculate-coverage",
+						"operation": "qc/coverage",
 						"parameters": {
 							"input": "{{bam_path}}",
 							"with_bins": true
@@ -346,7 +346,7 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/info/calculate-coverage":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/qc/coverage":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			mu.Lock()

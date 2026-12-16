@@ -78,7 +78,7 @@ function makeLibrary(personName = "Minoo Bassari") {
 function makeJob() {
   return {
     id: jobUuid,
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "succeeded",
     created: "2026-12-06T10:00:00Z",
     started: "2026-12-06T10:00:01Z",
@@ -351,7 +351,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       const jobs = [
         {
           id: job1Id,
-          op: "info/coverage-sample",
+          op: "qc/coverage",
           status: "succeeded",
           created: "2026-12-06T10:00:00Z",
           finished: "2026-12-06T10:00:05Z",
@@ -360,7 +360,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
         },
         {
           id: job2Id,
-          op: "info/coverage-sample",
+          op: "qc/coverage",
           status: "succeeded",
           created: "2026-12-06T10:01:00Z",
           finished: "2026-12-06T10:01:05Z",
@@ -491,7 +491,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
 
       const listedJob = {
         id: listedId,
-        op: "info/coverage-sample",
+        op: "qc/coverage",
         status: "succeeded",
         created: "2026-12-06T10:00:00Z",
         finished: "2026-12-06T10:00:05Z",
@@ -500,7 +500,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       };
       const cachedOnlyJob = {
         id: cachedOnlyId,
-        op: "info/coverage-sample",
+        op: "qc/coverage",
         status: "succeeded",
         created: "2026-12-06T09:00:00Z",
         finished: "2026-12-06T09:00:05Z",
@@ -537,7 +537,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/v1/ops", (route) =>
         route.fulfill({
           json: {
-            ops: [{ op: "info/coverage-sample", kind: "job", params: { properties: { input: { type: "string" } } } }],
+            ops: [{ op: "qc/coverage", kind: "job", params: { properties: { input: { type: "string" } } } }],
           },
         })
       );
@@ -553,7 +553,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       });
 
       // 1. Tools receipt link with a listed-vs-cached 8-char collision rejects lookup without fetching either job.
-      await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=12345678`, {
+      await page.goto(`${url}/next/task/check?tool=coverage-sample&op=qc%2Fcoverage&receipt=12345678`, {
         waitUntil: "domcontentloaded",
       });
       await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
@@ -565,7 +565,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.deepEqual(requestedJobIds, []);
 
       // 3. A unique cached-only short receipt link still opens the cached job cleanly.
-      await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=87654321`, {
+      await page.goto(`${url}/next/task/check?tool=coverage-sample&op=qc%2Fcoverage&receipt=87654321`, {
         waitUntil: "domcontentloaded",
       });
       await page.getByRole("region", { name: "Job receipt" }).waitFor();

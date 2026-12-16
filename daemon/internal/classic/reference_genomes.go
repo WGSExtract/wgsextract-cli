@@ -110,6 +110,7 @@ var (
 		},
 		"hg38": provUCSCGRC,
 		"hg19": provUCSCGRC,
+		"hg18": provUCSCGRC,
 		"hg37w": {
 			Source:       "https://github.com/WGSExtract/wgsextract-cli (based on UCSC hg19 + NCBI rCRS)",
 			Organization: "WGS Extract / UCSC Genomics Institute / NCBI",
@@ -125,6 +126,7 @@ var (
 	}
 
 	fallbackGenomeTagByCode = map[string]string{
+		"hg18":            "hg18h",
 		"hg19":            "hg19h",
 		"hg37":            "hg37h",
 		"hg37w":           "EBI37h",
@@ -173,6 +175,7 @@ var (
 		{tokens: []string{"Cat", "Felis", "Fca"}, tag: "Cat"},
 		{tokens: []string{"GRCh37", "hg19", "hs37", "hg37"}, tag: "GRCh37"},
 		{tokens: []string{"GRCh38", "hg38", "hs38"}, tag: "GRCh38"},
+		{tokens: []string{"NCBI36", "hg18", "Build 36"}, tag: "NCBI36"},
 	}
 
 	reDog     = regexp.MustCompile(`(?i)Dog|Canis|GSD`)
@@ -181,7 +184,7 @@ var (
 	reCHM13   = regexp.MustCompile(`(?i)CHM13|T2T`)
 	reGencode = regexp.MustCompile(`(?i)Gencode`)
 	reEnsembl = regexp.MustCompile(`(?i)Ensembl`)
-	reUCSC    = regexp.MustCompile(`(?i)UCSC|hg19|hg38`)
+	reUCSC    = regexp.MustCompile(`(?i)UCSC|hg18|hg19|hg38`)
 	reSpaces  = regexp.MustCompile(` {2,}`)
 )
 

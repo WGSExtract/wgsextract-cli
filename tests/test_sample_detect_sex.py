@@ -63,7 +63,7 @@ def _job_for_input(
     path: Path,
     *,
     job_id: str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-    op: str = coverage_results.EXACT,
+    op: str = coverage_results.COVERAGE,
     kind: str = "cram",
     params: dict[str, object] | None = None,
     metrics: dict[str, object] | None = None,

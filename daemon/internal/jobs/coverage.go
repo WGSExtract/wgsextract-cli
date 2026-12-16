@@ -15,10 +15,8 @@ import (
 )
 
 const (
-	// CoverageExactOp is the operation name for exact whole-file/regional coverage.
-	CoverageExactOp = "info/calculate-coverage"
-	// CoverageSampleOp is the operation name for sampled coverage breadth/depth.
-	CoverageSampleOp = "info/coverage-sample"
+	// CoverageOp is the operation name for exact and sampled (--quick) coverage.
+	CoverageOp = "qc/coverage"
 
 	coverageDepthSampledMethod = "depth of sampled 1 kb windows / effective genome length"
 	maxCoverageRows            = 2048
@@ -98,7 +96,7 @@ func (s CoverageSummary) Clone() CoverageSummary {
 }
 
 // CoverageReceipt is a validated, typed coverage receipt extracted from a succeeded
-// info/calculate-coverage or info/coverage-sample job record.
+// qc/coverage job record.
 type CoverageReceipt struct {
 	JobID          string
 	InputPath      string
@@ -284,6 +282,7 @@ func coverageReceiptMatchesTarget(
 
 type coverageJobParams struct {
 	Input  json.RawMessage `json:"input"`
+	Quick  json.RawMessage `json:"quick"`
 	Status json.RawMessage `json:"status"`
 	Region json.RawMessage `json:"region"`
 	By     json.RawMessage `json:"by"`
@@ -344,7 +343,7 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 	if rec == nil || rec.Status != StatusSucceeded {
 		return nil
 	}
-	if rec.Op != CoverageExactOp && rec.Op != CoverageSampleOp {
+	if rec.Op != CoverageOp {
 		return nil
 	}
 	if rec.Result == nil || rec.Params == nil {
@@ -432,7 +431,7 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 		scope = "region"
 	}
 
-	sampledBreadth := rec.Op == CoverageSampleOp
+	sampledBreadth := isJSONTrue(params.Quick)
 	sampledDepth := details.DepthMethod == coverageDepthSampledMethod
 	scoped := hasBy || region != ""
 

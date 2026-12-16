@@ -83,8 +83,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "config": CommandNeeds(INSTANT),
         # info
         "info": _n(SECONDS, *_SAM, optional="bcftools"),
-        "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
-        "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
         # tools
         "tools check": _n(SECONDS, scale=""),
@@ -98,11 +96,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "example-genome list": _n(INSTANT),
         "example-genome download": _n(DOWNLOAD),
         # bam
-        "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),
-        "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
-        "bam unalign": _n(HOURS, *_SAM, optional="bcftools"),
         "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
-        "bam to-ubam": _n(HOURS, *_SAM, optional="bcftools"),
         # fastq
         "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
         # dev
@@ -244,7 +238,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vcf unindex": _n(SECONDS),
         "vcf compress": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
         "vcf sort": _n(MINUTES, "bcftools", "tabix"),
-        "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
+        "vcf convert": _n(MINUTES, "bcftools", "tabix"),
         "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
         "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
@@ -257,6 +251,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "cohort export-burden": _n(MINUTES, "bcftools"),
         "cohort summarize": _n(MINUTES, "bcftools"),
         # qc
+        "qc coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
         "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),
@@ -329,6 +324,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
+        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),

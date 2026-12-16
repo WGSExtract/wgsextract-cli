@@ -27,12 +27,8 @@ const ops = [
   variantJob("vcf/sort"),
   variantJob("vcf/index"),
   variantJob("vcf/info"),
-  job("info/coverage-sample"),
-  job("info/calculate-coverage"),
-  job("bam/to-cram", { ref: path }),
-  job("bam/to-bam", { ref: path }),
-  job("bam/to-ubam"),
-  job("bam/unalign"),
+  job("qc/coverage", { quick: { type: "boolean" } }),
+  job("reads/convert", { to: { type: "string", enum: ["cram", "bam", "fastq", "ubam"] }, ref: path }),
   job("microarray", { formats: { type: "string" } }),
   job("report/make"),
   job("annotate/clinvar"),
@@ -288,7 +284,7 @@ test(
     const search = main.getByRole("searchbox", { name: "Find a task" });
     await search.fill("Analyze & Report");
     await main.getByRole("link", { name: /^Check a genome file/ }).waitFor();
-    assert.equal(await main.getByRole("link", { name: /^Microarray files/ }).count(), 0);
+    assert.equal(await main.getByRole("link", { name: /^Make microarray files/ }).count(), 0);
     await search.fill("no task has this name");
     await main.getByText("No tasks match this search.", { exact: true }).waitFor();
     await search.fill("");
@@ -314,7 +310,7 @@ test(
       .locator(".person-options a")
       .evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
     assert.deepEqual(names, [
-      "Microarray files",
+      "Make microarray files",
       "Haplogroups and Ancestral Roots",
       "Upload to YFull",
       "Convert",
@@ -422,7 +418,7 @@ test(
     assert.equal(await reference.inputValue(), "/fixture/reference.fa");
 
     // A link that names the tool opens All options on its own, one click from the guided page.
-    await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}?tool=convert-format&op=bam%2Fto-bam`);
+    await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}?tool=convert-format&op=reads%2Fconvert`);
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
     assert.equal(await options.evaluate((details) => details.open), true);
     await main.getByRole("link", { name: "Show fewer options", exact: true }).click();
@@ -511,7 +507,7 @@ test(
     for (const { task, op, label, field, role, value, expected, key, action } of [
       {
         task: "convert",
-        op: "bam/to-cram",
+        op: "reads/convert",
         label: "From",
         field: "Region",
         role: "textbox",

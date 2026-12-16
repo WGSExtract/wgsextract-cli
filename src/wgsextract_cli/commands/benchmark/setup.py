@@ -147,8 +147,10 @@ def _run_core_benchmark_setup_steps(
     unalign_r1 = unalign_dir / "benchmark_R1.fastq.gz"
     unalign_r2 = unalign_dir / "benchmark_R2.fastq.gz"
     unalign_cmd = [
-        "bam",
-        "unalign",
+        "reads",
+        "convert",
+        "--to",
+        "fastq",
         "--input",
         str(generated_bam),
         "--ref",

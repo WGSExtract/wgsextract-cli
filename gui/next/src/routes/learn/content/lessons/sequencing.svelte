@@ -388,6 +388,16 @@
     {message("next.ui.routes.sequencing.and-choose-an-aligned-file-to")}
   </p>
 </section>
+<section class="v2-section" id="female-y-coverage" tabindex="-1">
+  <SectionHeading anchor="female-y-coverage" title={message("next.ui.routes.sequencing.female-y-heading")} />
+  <p>{message("next.ui.routes.sequencing.female-y-intro")}</p>
+  <ul>
+    <li>{message("next.ui.routes.sequencing.female-y-par")}</li>
+    <li>{message("next.ui.routes.sequencing.female-y-crossmap")}</li>
+    <li>{message("next.ui.routes.sequencing.female-y-ngaps")}</li>
+  </ul>
+  <p>{message("next.ui.routes.sequencing.female-y-sex-check")}</p>
+</section>
 <section class="v2-section" id="quality" tabindex="-1">
   <SectionHeading anchor="quality" title={message("next.ui.routes.sequencing.base-mapping-and-genotype-quality")} />
   <ul>

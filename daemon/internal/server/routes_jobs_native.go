@@ -669,37 +669,34 @@ var nativeGuidedReportOps = map[string]struct{}{
 }
 
 var nativeGuidedCoverageOps = map[string]struct{}{
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"qc/coverage": {},
 }
 
 var nativeGuidedInspectionOps = map[string]struct{}{
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"info":        {},
+	"fastq/info":  {},
+	"vcf/info":    {},
+	"qc/coverage": {},
 }
 
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture":      {},
-	"extract/hirisplex-s":     {},
-	"lineage/y":               {},
-	"lineage/mt":              {},
-	"bam/to-cram":             {},
-	"bam/to-bam":              {},
-	"reads/sort":              {},
-	"bam/unalign":             {},
-	"bam/to-ubam":             {},
-	"reads/subset":            {},
-	"reads/extract":           {},
-	"consensus/dfasta":        {},
-	"info/chip":               {},
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
-	"info/calculate-coverage": {},
-	"info/coverage-sample":    {},
+	"ancestry/admixture":  {},
+	"extract/hirisplex-s": {},
+	"lineage/y":           {},
+	"lineage/mt":          {},
+	"reads/convert":       {},
+	"reads/sort":          {},
+	"reads/subset":        {},
+	"reads/extract":       {},
+	"consensus/dfasta":    {},
+	"info/chip":           {},
+	"info":                {},
+	"fastq/info":          {},
+	"vcf/info":            {},
+	"raw/info":            {},
+	"qc/fastqc":           {},
+	"qc/vcf":              {},
+	"qc/coverage":         {},
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
@@ -758,19 +755,34 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 	})
 
 	found := make([]map[string]any, 0)
-	seen := make(map[string]struct{}, len(nativeGuidedOperations))
+	seen := make(map[string]struct{}, len(nativeGuidedOperations)+3)
 	for _, summary := range candidates {
-		if _, dup := seen[summary.Op]; dup {
-			continue
+		if summary.Op != "reads/convert" {
+			if _, dup := seen[summary.Op]; dup {
+				continue
+			}
 		}
 		jobSnap, jerr := s.readJobSnapshotWithSnapshot(r.Context(), ws, summary.ID, true)
 		if jerr != nil || jobSnap == nil || jobSnap.Status != "succeeded" || jobSnap.Result == nil {
 			continue
 		}
+		dedupKey := summary.Op
+		if summary.Op == "reads/convert" {
+			to, _ := jobSnap.Params["to"].(string)
+			switch to {
+			case "cram", "bam", "fastq", "ubam":
+				dedupKey = summary.Op + ":" + to
+			default:
+				continue
+			}
+			if _, dup := seen[dedupKey]; dup {
+				continue
+			}
+		}
 		if !isGuidedSourceMatch(r.Context(), jobSnap, sourceCheck.resolved, roots, exactAllowed) {
 			continue
 		}
-		seen[summary.Op] = struct{}{}
+		seen[dedupKey] = struct{}{}
 		finished := jobSnap.Finished
 		if finished == "" {
 			finished = summary.Created
@@ -782,7 +794,7 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 			"created":  summary.Created,
 			"finished": finished,
 		})
-		if len(seen) == len(nativeGuidedOperations) {
+		if len(seen) == len(nativeGuidedOperations)+3 {
 			break
 		}
 	}
@@ -821,7 +833,7 @@ func guidedSelectsSample(job *jobSnapshot) bool {
 			return true
 		}
 	}
-	if isTruthyParam(job.Params["sample"]) && job.Op != "bam/to-ubam" {
+	if isTruthyParam(job.Params["sample"]) && !(job.Op == "reads/convert" && job.Params["to"] == "ubam") {
 		return true
 	}
 	return false
@@ -956,7 +968,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	}
 	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
 	_, isCoverageOp := nativeGuidedCoverageOps[job.Op]
-	if guidedSelectsSample(job) || (job.Op != "vcf/info" && hasMultisample && multisample) {
+	isVcfDirectOp := job.Op == "vcf/info" || job.Op == "qc/vcf"
+	if guidedSelectsSample(job) || (!isVcfDirectOp && hasMultisample && multisample) {
+		return false
+	}
+	if job.Op == "qc/vcf" && isTruthyParam(job.Params["extra_vcf"]) {
 		return false
 	}
 	if isCoverageOp {
@@ -970,7 +986,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			}
 		}
 	}
-	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
+	if job.Op == "reads/convert" && (job.Params["to"] == "cram" || job.Params["to"] == "bam") {
 		if r, _ := job.Params["region"].(string); r != "" {
 			return false
 		}
@@ -1028,12 +1044,27 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	inputFields := []string{"input"}
-	if job.Op == "vcf/info" {
+	if job.Op == "vcf/info" || job.Op == "qc/vcf" {
 		if v, _ := job.Params["vcf_input"].(string); v != "" {
 			inputFields = []string{"vcf_input"}
 		}
 	}
-	if job.Op == "bam/to-ubam" {
+	if job.Op == "qc/fastqc" {
+		if inp, _ := job.Params["input"].(string); inp != "" {
+			if r2, _ := job.Params["r2"].(string); r2 != "" {
+				inputFields = []string{"input", "r2"}
+			} else {
+				inputFields = []string{"input"}
+			}
+		} else if r1, _ := job.Params["r1"].(string); r1 != "" {
+			if r2, _ := job.Params["r2"].(string); r2 != "" {
+				inputFields = []string{"r1", "r2"}
+			} else {
+				inputFields = []string{"r1"}
+			}
+		}
+	}
+	if job.Op == "reads/convert" && job.Params["to"] == "ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
 			if r2, _ := job.Params["r2"].(string); r2 != "" {
 				inputFields = []string{"r1", "r2"}
@@ -1064,8 +1095,8 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return false
 	}
 	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
-	// except for vcf/info which inspects any VCF/gVCF/BCF file directly.
-	if job.Op != "vcf/info" && !(hasMultisample && !multisample) {
+	// except for direct VCF inspection/QC ops (vcf/info, qc/vcf) which inspect any VCF/gVCF/BCF file directly.
+	if !isVcfDirectOp && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
 				return false
@@ -1122,11 +1153,17 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		foundOutput = true
 	}
-	// Detailed info/chip with --no-html records structured metrics/details without
-	// writing an HTML file; accept it once input verification passed (while still
-	// verifying every output above whenever outputs were recorded).
-	if !foundOutput && job.Op == "info/chip" && len(job.Result.Outputs) == 0 {
-		return true
+	// Detailed info/chip with --no-html and header-only raw/info (detailed: false)
+	// record structured metrics/details without writing output files; accept once
+	// input verification passed (while still verifying every output above whenever
+	// outputs were recorded).
+	if !foundOutput && len(job.Result.Outputs) == 0 {
+		if job.Op == "info/chip" {
+			return true
+		}
+		if job.Op == "raw/info" {
+			return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
+		}
 	}
 	return foundOutput
 }

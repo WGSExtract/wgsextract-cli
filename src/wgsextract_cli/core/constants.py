@@ -51,6 +51,7 @@ SEQUENCERS = {
 }
 
 REFERENCE_MODELS = {
+    "3ae7fae7b08a57cbc0583beac2906169": ["hg18", "Yoruba", "hg18.fa.gz"],
     "ee4efe40ebd6f9468dab89963dcc5b65": ["hg19", "Yoruba", "hg19.fa.gz"],
     "eed540239f34de0b80734add1779cb5b": ["hg19p13", "Yoruba", "hg19.p13.plusMT.fa.gz"],
     "8ed6919c076595f09e1028325dc86fbe": [
@@ -173,6 +174,7 @@ REFERENCE_MODELS = {
 # Reference model classification tags (MinorClass + Build + SN naming, e.g. 1K38h,
 # hg19h, EBI37g; and T2T CHM13 / T2T PR1 / T2T HG002 for post-scheme T2T models).
 MODEL_TAGS_BY_CODE: dict[str, str] = {
+    "hg18": "hg18h",
     "hg19": "hg19h",
     "hg19p13": "hg19ht",
     "hg19p13a": "1K37ht",
@@ -313,6 +315,7 @@ REF_GENOME_FILENAMES = {
     "T2Tv09": "chm13.draft_v0.9.fasta.gz",
     "Dog_UU_GSD": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
     "Cat_Fca126": "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+    "hg18": "hg18.fa.gz",
 }
 
 # Reference library bootstrap, built by scripts/build_reference_bootstrap.py.

@@ -557,6 +557,7 @@ def test_guided_fastq_export_refuses_symlinked_bare_output_file(tmp_path):
         "X-WGSE-Job-ID": admit_id,
     }
     admit_params = {
+        "to": "fastq",
         "input": str(bam),
         "se": "unpaired.fastq.gz",
         "network": "off",
@@ -564,7 +565,7 @@ def test_guided_fastq_export_refuses_symlinked_bare_output_file(tmp_path):
     }
     with scoped_config(config), _serve(tmp_path, [lab]) as client:
         status, refused = client.request(
-            "POST", "/ops/bam/unalign", admit_params, headers=admit_headers
+            "POST", "/ops/reads/convert", admit_params, headers=admit_headers
         )
         assert status == 403 and refused["error"]["code"] == "path_not_allowed", refused
         assert not outside_target.exists()
@@ -575,8 +576,9 @@ def test_guided_fastq_export_refuses_symlinked_bare_output_file(tmp_path):
         (paired_run / "custom_r1.fastq.gz").symlink_to(outside_target)
         status, refused = client.request(
             "POST",
-            "/ops/bam/unalign",
+            "/ops/reads/convert",
             {
+                "to": "fastq",
                 "input": str(bam),
                 "r1": "custom_r1.fastq.gz",
                 "r2": "custom_r2.fastq.gz",
@@ -620,7 +622,7 @@ else:
             "POST", "/ops/dev/fake-data", {"outdir": str(lab / "hold")}
         )
         status, job = client.request(
-            "POST", "/ops/bam/unalign", admit_params, headers=queued_headers
+            "POST", "/ops/reads/convert", admit_params, headers=queued_headers
         )
         assert status == 202 and job["status"] == "queued", job
         queued_run.mkdir(parents=True)

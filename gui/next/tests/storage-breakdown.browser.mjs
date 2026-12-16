@@ -229,3 +229,258 @@ test(
     }
   }
 );
+
+function parseCssRgba(colorStr) {
+  const srgb = colorStr.match(/^color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+))?\)/i);
+  if (srgb) {
+    return [
+      Number(srgb[1]) * 255,
+      Number(srgb[2]) * 255,
+      Number(srgb[3]) * 255,
+      srgb[4] === undefined ? 1 : Number(srgb[4]),
+    ];
+  }
+  const rgb = colorStr.match(/^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,\s/]+([0-9.]+))?\s*\)/i);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
+  }
+  throw new Error(`Unsupported CSS color format: ${colorStr}`);
+}
+
+function compositeOver(fg, bg) {
+  const alpha = fg[3];
+  const outAlpha = alpha + bg[3] * (1 - alpha);
+  if (outAlpha === 0) return [0, 0, 0, 0];
+  return [
+    (fg[0] * alpha + bg[0] * bg[3] * (1 - alpha)) / outAlpha,
+    (fg[1] * alpha + bg[1] * bg[3] * (1 - alpha)) / outAlpha,
+    (fg[2] * alpha + bg[2] * bg[3] * (1 - alpha)) / outAlpha,
+    outAlpha,
+  ];
+}
+
+function effectiveBackground(layerStrings, fallbackBg) {
+  let acc = parseCssRgba(fallbackBg);
+  for (const layer of layerStrings) {
+    const rgba = parseCssRgba(layer);
+    if (rgba[3] > 0) acc = compositeOver(rgba, acc);
+  }
+  return acc;
+}
+
+function relativeLuminance([r, g, b]) {
+  const lin = (channel) => {
+    const s = channel / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatioRgb(fgRgb, bgRgb) {
+  const l1 = relativeLuminance(fgRgb);
+  const l2 = relativeLuminance(bgRgb);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test(
+  "file-type tag pills in FileRow carry semantic data-category attributes and distinct WCAG AA tinted colors in light and dark themes",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const libraryPayload = makeFixtureLibrary();
+    // Extend Ada's files with gVCF, BCF, and an "other" (unknown/BED) format so every
+    // rendered category — including online-only CRAM and transparent-bg "other" — is tested.
+    libraryPayload.people[0].files.push(
+      {
+        id: "6".repeat(64),
+        name: "ada.g.vcf.gz",
+        location: "/genomes/ada/ada.g.vcf.gz",
+        kind: "gVCF",
+        size_bytes: 500_000_000,
+        status: "ready",
+        build: "GRCh38",
+        origin: "generated",
+      },
+      {
+        id: "5".repeat(64),
+        name: "ada.bcf",
+        location: "/genomes/ada/ada.bcf",
+        kind: "BCF",
+        size_bytes: 300_000_000,
+        status: "ready",
+        build: "GRCh38",
+        origin: "generated",
+      },
+      {
+        id: "4".repeat(64),
+        name: "ada_targets.bed",
+        location: "/genomes/ada/ada_targets.bed",
+        kind: "BED",
+        size_bytes: 120_000,
+        status: "ready",
+        origin: "lab",
+      }
+    );
+
+    for (const theme of ["light", "dark"]) {
+      await t.test(`${theme} theme`, async () => {
+        const page = await browser.newPage({
+          viewport: { width: 1280, height: 800 },
+          colorScheme: theme,
+          locale: "en-US",
+        });
+        page.setDefaultTimeout(15_000);
+        try {
+          await setupRoutes(page, libraryPayload);
+          await page.addInitScript((activeTheme) => {
+            document.documentElement.dataset.theme = activeTheme;
+          }, theme);
+          await page.goto(`${url}/next/people/${slugFor(adaId)}`);
+          await page.getByRole("heading", { name: "Files", exact: true }).waitFor();
+          await page.evaluate((activeTheme) => {
+            document.documentElement.dataset.theme = activeTheme;
+          }, theme);
+
+          // StorageBreakdown dFASTA swatch uses the shared neutral token (--c-text-2), not amber (--v2-s4).
+          const dfastaSwatchCheck = await page.evaluate(() => {
+            const rootStyle = globalThis.getComputedStyle(document.documentElement);
+            const items = [...document.querySelectorAll(".storage-legend .storage-item")];
+            const dfastaItem = items.find((item) => item.textContent?.includes("dFASTA"));
+            const swatch = dfastaItem?.querySelector(".storage-swatch");
+            const probe = document.createElement("span");
+            probe.style.color = "var(--c-text-2)";
+            probe.style.backgroundColor = "var(--v2-s4)";
+            document.body.append(probe);
+            const probeStyle = globalThis.getComputedStyle(probe);
+            const expectedNeutral = probeStyle.color;
+            const forbiddenAmber = probeStyle.backgroundColor;
+            probe.remove();
+            return {
+              swatchBg: swatch ? globalThis.getComputedStyle(swatch).backgroundColor : null,
+              expectedNeutral,
+              forbiddenAmber,
+              themeAttr: document.documentElement.dataset.theme,
+              rootSurface: rootStyle.getPropertyValue("--c-surface").trim(),
+            };
+          });
+          assert.equal(
+            dfastaSwatchCheck.swatchBg,
+            dfastaSwatchCheck.expectedNeutral,
+            `${theme}: dFASTA swatch must use neutral --c-text-2`
+          );
+          assert.notEqual(
+            dfastaSwatchCheck.swatchBg,
+            dfastaSwatchCheck.forbiddenAmber,
+            `${theme}: dFASTA swatch must not use amber --v2-s4`
+          );
+
+          const expectedByFile = new Map([
+            ["ada.cram", "alignment"],
+            ["ada_cloud.cram", "alignment"],
+            ["ada_making.bam", "alignment"],
+            ["ada_R1/R2.fastq.gz", "fastq"],
+            ["ada.vcf.gz", "variant"],
+            ["ada.g.vcf.gz", "variant"],
+            ["ada.bcf", "variant"],
+            ["ada_23andme.txt", "microarray"],
+            ["ada.dfasta.gz", "dfasta"],
+            ["ada_targets.bed", "other"],
+          ]);
+
+          // Collect EVERY rendered file-type pill on the page (including online-only CRAM,
+          // gVCF, BCF, and "other") along with ancestor background layers for alpha compositing.
+          const renderedPills = await page.locator(".source-files > li").evaluateAll((rows) =>
+            rows.map((row) => {
+              const filename = row.querySelector("bdi.filename")?.textContent?.trim() ?? "";
+              const tag = row.querySelector(".file-badges > .tag");
+              const s = tag ? globalThis.getComputedStyle(tag) : null;
+              const layers = [];
+              for (let node = tag; node; node = node.parentElement) {
+                layers.unshift(globalThis.getComputedStyle(node).backgroundColor);
+              }
+              return {
+                filename,
+                category: tag?.getAttribute("data-category") ?? null,
+                backgroundColor: s?.backgroundColor ?? "",
+                backgroundImage: s?.backgroundImage ?? "",
+                color: s?.color ?? "",
+                borderColor: s?.borderColor ?? "",
+                bgLayers: layers,
+              };
+            })
+          );
+
+          assert.equal(
+            renderedPills.length,
+            expectedByFile.size,
+            `${theme}: expected all ${expectedByFile.size} rendered file rows`
+          );
+
+          const fallbackBg = theme === "dark" ? "rgb(11, 16, 32)" : "rgb(246, 245, 241)";
+          const tintedStyles = new Map();
+          const seenCategories = new Set();
+
+          for (const pill of renderedPills) {
+            const expectedCategory = expectedByFile.get(pill.filename);
+            assert.ok(expectedCategory, `${theme}: unexpected rendered file ${pill.filename}`);
+            assert.equal(pill.category, expectedCategory, `${theme}: ${pill.filename} tag category`);
+            assert.equal(pill.backgroundImage, "none", `${theme}: ${pill.filename} tag must not use gradients`);
+
+            const effBg = effectiveBackground(pill.bgLayers, fallbackBg);
+            const fgRgb = compositeOver(parseCssRgba(pill.color), effBg);
+            const ratio = contrastRatioRgb(fgRgb, effBg);
+            assert.ok(
+              ratio >= 4.5,
+              `${theme} ${pill.filename} (${pill.category}) tag contrast ${ratio.toFixed(2)}:1 below WCAG AA 4.5:1 (fg=${pill.color}, bg=${pill.backgroundColor})`
+            );
+
+            seenCategories.add(pill.category);
+            if (pill.category !== "other") {
+              assert.notEqual(
+                pill.backgroundColor,
+                "rgba(0, 0, 0, 0)",
+                `${theme}: ${pill.filename} (${pill.category}) tag must have tinted fill`
+              );
+              tintedStyles.set(pill.category, pill);
+            }
+          }
+
+          assert.deepEqual(
+            [...seenCategories].sort(),
+            ["alignment", "dfasta", "fastq", "microarray", "other", "variant"],
+            `${theme}: all 6 file-type categories must be tested`
+          );
+
+          // Distinct visual colors across the 5 tinted categories (alignment, fastq, variant, microarray, dfasta).
+          const distinctBgs = new Set([...tintedStyles.values()].map((s) => s.backgroundColor));
+          const distinctText = new Set([...tintedStyles.values()].map((s) => s.color));
+          assert.equal(distinctBgs.size, 5, `${theme}: expected 5 distinct tinted category tag backgrounds`);
+          assert.equal(distinctText.size, 5, `${theme}: expected 5 distinct tinted category tag text colors`);
+
+          // CRAM uses a TermLink inside the tag and must inherit the alignment pill color.
+          const cramRow = page.locator(".source-files > li").filter({
+            has: page.locator("bdi.filename", { hasText: "ada.cram" }),
+          });
+          const cramColors = await cramRow
+            .locator(".file-badges > .tag")
+            .first()
+            .evaluate((tagEl) => {
+              const link = tagEl.querySelector(".term-link");
+              return {
+                tagColor: globalThis.getComputedStyle(tagEl).color,
+                linkColor: link ? globalThis.getComputedStyle(link).color : null,
+              };
+            });
+          assert.equal(
+            cramColors.linkColor,
+            cramColors.tagColor,
+            `${theme}: CRAM TermLink inherits alignment tag color`
+          );
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+);

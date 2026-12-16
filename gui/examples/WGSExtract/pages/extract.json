@@ -347,8 +347,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "to-cram",
+              "reads",
+              "convert",
+              "--to",
+              "cram",
               "--input",
               "{{bam_path}}",
               "--cram-version",
@@ -385,8 +387,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
+              "convert",
+              "--to",
               "bam",
-              "to-bam",
               "--input",
               "{{bam_path}}"
             ],
@@ -916,8 +920,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "to-ubam",
+              "reads",
+              "convert",
+              "--to",
+              "ubam",
               "--input",
               "{{bam_path}}"
             ],
@@ -955,8 +961,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
-              "unalign",
+              "reads",
+              "convert",
+              "--to",
+              "fastq",
               "--input",
               "{{bam_path}}"
             ],
@@ -980,8 +988,10 @@
             ]
           },
           "prerequisiteArguments": [
-            "bam",
-            "unalign",
+            "reads",
+            "convert",
+            "--to",
+            "fastq",
             "--input",
             "{{bam_path}}"
           ]

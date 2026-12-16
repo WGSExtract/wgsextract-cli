@@ -11,13 +11,13 @@ from ..vcf import (
     VcfCompressParams as VcfCompressParams,
 )
 from ..vcf import (
+    VcfConvertParams as VcfConvertParams,
+)
+from ..vcf import (
     VcfExportParams as VcfExportParams,
 )
 from ..vcf import (
     VcfFilterParams as VcfFilterParams,
-)
-from ..vcf import (
-    VcfGvcfToVcfParams as VcfGvcfToVcfParams,
 )
 from ..vcf import (
     VcfIndexParams as VcfIndexParams,

@@ -53,7 +53,7 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.convert-gvcf-to-vcf");
     },
-    ops: ["vcf/gvcf-to-vcf"],
+    ops: ["vcf/convert"],
   },
   {
     slug: "reference-n-counts",

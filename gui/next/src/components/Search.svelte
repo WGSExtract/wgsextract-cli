@@ -1,16 +1,18 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
+  const { installed, remote } = desktopLocation();
   let dialog: HTMLDialogElement;
   let query = $state("");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const results = $derived(searchEntries(query, people, unassigned, canAdd));
+  const results = $derived(searchEntries(query, people, unassigned, canAdd, installed && !remote()));
 
   function open() {
     if (dialog.open) return;

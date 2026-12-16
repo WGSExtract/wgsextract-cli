@@ -14,6 +14,10 @@ export type PersonRef = Pick<Person, "id" | "name"> | string;
 export type FileRef = Pick<GenomeFile, "id" | "name"> | string;
 
 export const personHref = (person: PersonRef) => routeHref(`people/${encodeURIComponent(personLinkSlug(person))}`);
+export const fileHref = (person: PersonRef | undefined, file: FileRef) =>
+  person
+    ? routeHref(`people/${encodeURIComponent(personLinkSlug(person))}/files/${encodeURIComponent(fileLinkSlug(file))}`)
+    : routeHref(`files/${encodeURIComponent(fileLinkSlug(file))}`);
 export const addHref = (person: PersonRef) => routeHref(`add/${encodeURIComponent(personLinkSlug(person))}`);
 export const assignHref = (file: FileRef) => routeHref(`add/file/${encodeURIComponent(fileLinkSlug(file))}`);
 export const referenceHref = (code: string) => routeHref("references/genomes", new URLSearchParams({ genome: code }));
@@ -105,9 +109,11 @@ export function listedFileGroups(files: GenomeFile[]) {
 }
 
 export function buildName(build: string | null | undefined) {
-  const key = build?.toLowerCase();
+  const key = build?.trim().toLowerCase();
+  const compact = key?.replace(/[\s_-]+/g, "");
   if (key === "hg38" || key === "b38") return "GRCh38";
   if (key === "hg19" || key === "hg37" || key === "b37") return "GRCh37";
+  if (compact === "hg18" || compact === "b36" || compact === "build36" || compact === "ncbi36") return "NCBI36";
   if (key === "t2t") return "T2T CHM13";
   return build;
 }

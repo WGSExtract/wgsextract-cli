@@ -151,6 +151,34 @@
   font-family: var(--font-sans);
   letter-spacing: 0;
 }
+.tag[data-category="alignment"] {
+  --tag-accent: var(--v2-s1);
+}
+.tag[data-category="fastq"] {
+  --tag-accent: var(--v2-s2);
+}
+.tag[data-category="variant"] {
+  --tag-accent: var(--v2-s3);
+}
+.tag[data-category="dfasta"] {
+  --tag-accent: var(--c-text-2);
+}
+.tag[data-category="microarray"] {
+  --tag-accent: var(--v2-s7);
+}
+.tag[data-category]:not([data-category="other"]) {
+  border-color: color-mix(in srgb, var(--tag-accent) 34%, var(--c-surface));
+  background: color-mix(in srgb, var(--tag-accent) 12%, var(--c-surface));
+  color: color-mix(in srgb, var(--tag-accent) 52%, var(--c-text));
+}
+[data-theme="dark"] .tag[data-category]:not([data-category="other"]) {
+  border-color: color-mix(in srgb, var(--tag-accent) 42%, var(--c-surface));
+  background: color-mix(in srgb, var(--tag-accent) 18%, var(--c-surface));
+  color: color-mix(in srgb, var(--tag-accent) 45%, var(--c-text));
+}
+.tag[data-category]:not([data-category="other"]) .term-link {
+  color: inherit;
+}
 .status {
   display: inline-flex;
   align-items: center;
@@ -273,15 +301,25 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 20px;
+  gap: 8px 16px;
+  min-inline-size: 0;
+  overflow-x: clip;
   margin-inline: calc(-1 * var(--page-outset));
-  padding: 12px var(--page-outset);
+  padding: 9px var(--page-outset);
   border-block-start: 1px solid var(--c-border);
   background: var(--c-surface);
   box-shadow: 0 -6px 20px rgb(17 26 46 / 0.07);
 }
 .page:has(.sticky-actions) {
   padding-block-end: 0;
+}
+
+dialog:not(.navigation-drawer) {
+  inset-block-end: var(--dev-build-bar-height, 0px);
+  max-block-size: calc(100dvh - var(--dev-build-bar-height, 0px) - 32px);
+}
+dialog::backdrop {
+  inset-block-end: var(--dev-build-bar-height, 0px);
 }
 
 @media (max-width: 800px), (pointer: coarse) {
@@ -312,7 +350,9 @@
   }
   dialog:not(.navigation-drawer) {
     max-inline-size: calc(100% - var(--sp-6) - env(safe-area-inset-left) - env(safe-area-inset-right));
-    max-block-size: calc(100% - var(--sp-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-block-size: calc(
+      100dvh - var(--dev-build-bar-height, 0px) - var(--sp-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
     overscroll-behavior: contain;
   }
   .sticky-actions {

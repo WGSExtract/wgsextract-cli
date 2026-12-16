@@ -315,7 +315,7 @@ def test_1651_bonefish_realign_supplied_fastq_keys_resume_on_inferred_reference(
 def test_single_end_pacbio_realigns_each_read_once_with_its_tags(
     tmp_path, genome_ref, kind, keep_fastq
 ):
-    """#388: realign refused single-end PacBio reads ('bam unalign --se' then
+    """#388: realign refused single-end PacBio reads ('reads convert --to fastq --se' then
     'align'). Now each read is realigned once, never again from its secondary
     or supplementary records, and keeps its MM/ML tags."""
     genome, ref = genome_ref

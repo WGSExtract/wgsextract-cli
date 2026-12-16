@@ -72,6 +72,9 @@ export const text = {
   get settings() {
     return message("next.shell.settings");
   },
+  get reportIssue() {
+    return message("next.shell.reportIssue");
+  },
   get theme() {
     return message("next.shell.theme");
   },
@@ -671,6 +674,9 @@ export const text = {
   },
   get unlistFileHelp() {
     return message("next.shell.unlistFileHelp");
+  },
+  get unlistFileDeleteInstructions() {
+    return message("next.shell.unlistFileDeleteInstructions");
   },
   get fileUnlisted() {
     return message("next.shell.fileUnlisted");

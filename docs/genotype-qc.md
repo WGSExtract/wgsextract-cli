@@ -9,7 +9,7 @@ Extract warns about this; it never changes, blocks or deletes outputs.
 
 ## Before: mean depth
 
-Regional `info calculate-coverage` and `info coverage-sample` runs use the
+Regional `qc coverage` and `qc coverage --quick` runs use the
 alignment index directly, without gathering whole-file counts or sex. They
 report only the region's breadth, leave the global info cache unchanged, and
 with `--format` export `<input>_<region>_breadth.tsv` (or `.parquet`).

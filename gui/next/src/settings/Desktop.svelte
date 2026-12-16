@@ -1,9 +1,16 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { tick } from "svelte";
-  import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
+  import {
+    bytesPerMiB,
+    desktop,
+    DesktopResponseError,
+    saveUIPreference,
+    type DesktopSettings,
+    type Theme,
+  } from "./api.ts";
+  import AboutContent from "../AboutContent.svelte";
   import ThemeControl from "../components/ThemeControl.svelte";
-  import { text } from "../strings.ts";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
   import LinkNamesControl from "./LinkNamesControl.svelte";
@@ -14,6 +21,7 @@
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
   import ToolCheck from "./ToolCheck.svelte";
+  import type { UpdateResult } from "./updates.ts";
   import UseTypeControl from "./UseTypeControl.svelte";
   import WorkingCopies from "./WorkingCopies.svelte";
   let {
@@ -23,7 +31,8 @@
     changeTheme,
     linkNames,
     changeLinkNames,
-    showAbout,
+    update,
+    checkUpdate,
     focusNetwork,
   }: {
     settings: DesktopSettings;
@@ -32,22 +41,26 @@
     changeTheme: (theme: Theme) => void;
     linkNames: boolean;
     changeLinkNames: (next: boolean) => void;
-    showAbout: () => void;
+    update?: UpdateResult;
+    checkUpdate?: () => void;
     focusNetwork?: boolean;
   } = $props();
   $effect(() => {
-    if (focusNetwork) {
+    const hashNetwork = typeof location !== "undefined" && location.hash === "#network";
+    if (focusNetwork || hashNetwork) {
       void tick().then(() => {
-        if (focusNetwork) document.getElementById("network-title")?.focus();
+        const section = document.getElementById("network");
+        section?.scrollIntoView({ block: "start" });
+        document.getElementById("network-title")?.focus({ preventScroll: true });
       });
     }
   });
   let saving = $state(false);
   let saved = $state(false);
   let restartAfterSave = $state(false);
-  let error = $state(false);
+  let error = $state<string>();
   let uiBusy = $state(false);
-  let uiError = $state(false);
+  let uiError = $state<string>();
   let movePending = $state(false);
   let removingCopies = $state(false);
   const labels = $derived(parityText(settings.parityLabels));
@@ -93,7 +106,8 @@
     event.preventDefault();
     if (!dirty || saving || movePending || removingCopies) return;
     saving = true;
-    saved = error = false;
+    saved = false;
+    error = undefined;
     const requiresRestart = Object.keys(patch).some((key) => !Object.hasOwn(storagePatch, key));
     try {
       const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
@@ -117,8 +131,8 @@
       copyIdle = persisted.working_copy_idle_hours;
       restartAfterSave = requiresRestart;
       saved = true;
-    } catch {
-      error = true;
+    } catch (err) {
+      error = err instanceof DesktopResponseError ? `${t.saveError} (${err.message})` : t.saveError;
     } finally {
       saving = false;
     }
@@ -126,12 +140,12 @@
 
   async function saveUI(ui: "classic" | "next") {
     uiBusy = true;
-    uiError = false;
+    uiError = undefined;
     try {
       await saveUIPreference(ui);
       changed({ ui });
-    } catch {
-      uiError = true;
+    } catch (err) {
+      uiError = err instanceof DesktopResponseError ? `${t.saveError} (${err.message})` : t.saveError;
     } finally {
       uiBusy = false;
     }
@@ -297,7 +311,7 @@
         {t.save}
       </button>
       {#if saved && !dirty}<span role="status">{t.saved}{restartAfterSave ? ` ${t.restartSettings}` : ""}</span>{/if}
-      {#if error}<span role="alert">{t.saveError}</span>{/if}
+      {#if error}<span role="alert">{error}</span>{/if}
     </div>
 
     <style>
@@ -328,7 +342,7 @@
           <option value="classic">{t.classic}</option><option value="next">{t.next}</option>
         </select>
       </label>
-      {#if uiError}<p role="alert">{t.saveError}</p>{/if}
+      {#if uiError}<p role="alert">{uiError}</p>{/if}
     </div>
   </section>
   <UseTypeControl {settings} {changed} />
@@ -346,16 +360,7 @@
   <section class="utility-section" aria-labelledby="settings-about">
     <h2 id="settings-about">{t.about}</h2>
     <div class="settings-rows">
-      <div class="utility-spread">
-        <span>{settings.appVersion ? text.aboutVersion(settings.appVersion) : text.title}</span>
-        <button class="utility-button" type="button" onclick={showAbout}>{t.updateOpenAbout}</button>
-      </div>
-      {#if settings.hostName}
-        <details>
-          <summary>{t.computerName}</summary>
-          <p>{settings.hostName}</p>
-        </details>
-      {/if}
+      <AboutContent {settings} {update} {checkUpdate} inline showHostName />
     </div>
   </section>
 </div>

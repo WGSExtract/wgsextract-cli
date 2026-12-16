@@ -255,7 +255,8 @@ main {
   grid-area: content;
   container: main / inline-size;
   min-width: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 main:focus {
@@ -263,7 +264,7 @@ main:focus {
 }
 .page {
   --page-width: var(--page-standard);
-  --page-outset: calc(var(--v2-pad) + (100cqw - min(var(--page-width), 100cqw)) / 2);
+  --page-outset: calc(var(--v2-pad) + round(down, max(0px, (100cqw - min(var(--page-width), 100cqw)) / 2), 1px));
   min-height: 100%;
   max-width: var(--page-width);
   margin-inline: auto;
@@ -298,13 +299,8 @@ h2 {
   text-wrap: balance;
 }
 p {
-  max-width: 76ch;
   color: var(--c-text-2);
   text-wrap: pretty;
-}
-.page[data-width="narrow"] p,
-.data-table p {
-  max-width: none;
 }
 .heading {
   display: flex;
@@ -320,10 +316,6 @@ p {
 }
 .heading p {
   margin: 4px 0 0;
-  max-width: 76ch;
-}
-.page[data-width="narrow"] .heading p {
-  max-width: none;
 }
 .heading .person-folder {
   display: flex;

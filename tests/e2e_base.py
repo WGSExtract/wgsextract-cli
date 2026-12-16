@@ -336,10 +336,12 @@ class E2EBase:
 
     def test_07_bam_tocram_chrm(self) -> None:
         self.run_real(
-            "07 bam to-cram (chrM)",
+            "07 reads convert --to cram (chrM)",
             [
-                "bam",
-                "to-cram",
+                "reads",
+                "convert",
+                "--to",
+                "cram",
                 "--region",
                 "chrM",
                 "--input",

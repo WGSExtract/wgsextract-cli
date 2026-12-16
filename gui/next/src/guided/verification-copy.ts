@@ -1,6 +1,6 @@
 import { conversionRequiredCode, destructiveDisabledCode, labFileProtectedCode } from "../../../app/shared/policy.ts";
 import { message } from "../locale.ts";
-import type { Conversion } from "./convert.ts";
+import type { ConversionId } from "./convert.ts";
 import { moveOp, type FollowUpOp } from "./verification.ts";
 
 export const verificationText = {
@@ -8,19 +8,19 @@ export const verificationText = {
     return message("next.verify.keep");
   },
   ineligible: {
-    get "reads/sort"() {
+    get sort() {
       return message("next.verify.ineligible.bam-sort");
     },
-    get "bam/unalign"() {
+    get fastq() {
       return message("next.verify.ineligible.bam-unalign");
     },
-    get "bam/to-ubam"() {
+    get ubam() {
       return message("next.verify.ineligible.bam-to-ubam");
     },
-    get "reads/subset"() {
+    get subset() {
       return message("next.verify.ineligible.extract-bam-subset");
     },
-  } as Partial<Record<Conversion, string>>,
+  } as Partial<Record<ConversionId, string>>,
   get heading() {
     return message("next.verify.heading");
   },

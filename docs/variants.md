@@ -182,7 +182,7 @@ FASTQs whose names SRA replaces.
 - DeepVariant uses `ULTIMA` from experimental `google/deepvariant:gh1100-ultima`
   (`deepvariant_ultima_image`). `--gpu` uses Google's experimental GPU image,
   not Parabricks; see [GPU requirements](hardware.md#nvidia-gpus-parabricks).
-- `bam to-ubam` retains `tp`, `t0`, `tm`, `rq` and `a3` in read orientation.
+- `reads convert --to ubam` retains `tp`, `t0`, `tm`, `rq` and `a3` in read orientation.
 - Low-pass Ultima (MyHeritage ~2x) cannot give reliable genotypes without
   imputation; these callers do not impute. See the separate [imputation guide](imputation.md).
 
@@ -240,7 +240,7 @@ repairs what else stops other tools.
 beside its calls, or a VCF of calls only. It decides as the other gVCF-aware
 commands do: the header lines that declare reference evidence, else blocks
 among the first records (ALT `<NON_REF>` or `<*>`, or ALT `.` with an `END`).
-`vcf gvcf-to-vcf` writes a gVCF's calls as a regular VCF with its index:
+`vcf convert --to vcf` writes a gVCF's calls as a regular VCF with its index:
 reference blocks and no-calls are dropped, the symbolic alleles and their
 likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
 `END` and the gVCF header lines removed. `sample.g.vcf.gz` gives

@@ -268,6 +268,7 @@ def test_issue_701_genomes_install_from_a_pinned_github_copy_first():
     from_host = sorted(f for f, g in first.items() if g["source"] != "GitHub")
     assert from_host == [
         "hg01243_v3.fna.gz",
+        "hg18.fa.gz",
         "hg19_yseq.fa.gz",
         "hg38_CP086569.fasta.gz",
     ]
@@ -367,7 +368,12 @@ def test_catalog_y_par_masked_matches_reference_ncounts():
     ncounts_by_file = {entry.reference: entry for entry in packaged_table()}
     no_y_codes = {"T2Tv11", "T2Tv10", "T2Tv09", "Dog_UU_GSD", "Cat_Fca126"}
     masked_y_ns = {57227415: 33591060, 59373566: 36389037, 62460029: 2795540}
-    unmasked_y_ns = {57227415: 30812372, 59373566: 33720000, 62460029: 0}
+    unmasked_y_ns = {
+        57227415: 30812372,
+        57772954: 32120000,
+        59373566: 33720000,
+        62460029: 0,
+    }
 
     seen: set[str] = set()
     for genome in get_available_genomes():
@@ -649,3 +655,368 @@ def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp
     m5_wins = match_catalog(sig, conflicting_ur_hdr)
     assert m5_wins is not None and m5_wins.named is not None
     assert m5_wins.named.code == "T2Tv20"
+
+
+def test_hg18_ncbi36_legacy_catalog_entry_and_build_identification(tmp_path):
+    """UCSC hg18 (NCBI Build 36 / March 2006) sits cleanly in the catalog as a
+    legacy Build 36 reference and is never misclassified as Build 37 or 38."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api._specs.extract import HirisPlexParams
+    from wgsextract_cli.api.ref import RefLibraryListParams
+    from wgsextract_cli.core.builds import (
+        compact_build,
+        display_build,
+        is_hg18_build,
+        is_hg37_build,
+        is_hg38_build,
+    )
+    from wgsextract_cli.core.ref_library.catalog import (
+        get_available_genomes,
+        is_y_par_masked,
+        library_mirrors,
+    )
+    from wgsextract_cli.core.utils import UsageError
+
+    mirrors = library_mirrors("hg18")
+    assert len(mirrors) == 1
+    assert library_mirrors("HG18")[0]["code"] == "hg18"
+    row = mirrors[0]
+    assert row["code"] == "hg18"
+    assert row["tag"] == "hg18h"
+    assert row["source"] == "UCSC"
+    assert row["final"] == "hg18.fa.gz"
+    assert (
+        row["url"]
+        == "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz"
+    )
+    assert row["sn_count"] == 49
+    assert row["md5"] == "3ae7fae7b08a57cbc0583beac2906169"
+    assert row["y_par_masked"] is False
+    assert is_y_par_masked("hg18") is False
+    assert is_y_par_masked("hg18.fa.gz") is False
+
+    genomes = get_available_genomes()
+    grch37_last_idx = max(
+        i for i, g in enumerate(genomes) if g["code"] in {"GRCh37", "GRCh37-"}
+    )
+    hg18_idx = next(i for i, g in enumerate(genomes) if g["code"] == "hg18")
+    dog_idx = next(i for i, g in enumerate(genomes) if g["code"] == "Dog_UU_GSD")
+    assert grch37_last_idx < hg18_idx < dog_idx
+
+    for alias in ("hg18", "NCBI36", "Build 36", "b36", "36"):
+        assert is_hg18_build(alias) is True
+        assert is_hg37_build(alias) is False
+        assert is_hg38_build(alias) is False
+        assert canonical_build(alias) == "hg18"
+        assert display_build(alias) == "NCBI36"
+        assert compact_build(alias) == "36"
+
+    assert build_from_path("hg18.fa.gz") == "hg18"
+    assert build_from_path("sample_NCBI36.bam") == "hg18"
+    assert build_from_path("Homo sapiens Build 36 assembly") == "hg18"
+    assert build_from_path("reference build 36") == "hg18"
+    assert build_from_path("reference NCBI 36") == "hg18"
+    assert build_from_path("build360.fa") is None
+    assert build_from_path("samplehg18.bam") is None
+
+    hg18_49_contigs = {
+        "chr1": 247249719,
+        "chr10": 135374737,
+        "chr10_random": 113275,
+        "chr11": 134452384,
+        "chr11_random": 215294,
+        "chr12": 132349534,
+        "chr13": 114142980,
+        "chr13_random": 186858,
+        "chr14": 106368585,
+        "chr15": 100338915,
+        "chr15_random": 784346,
+        "chr16": 88827254,
+        "chr16_random": 105485,
+        "chr17": 78774742,
+        "chr17_random": 2617613,
+        "chr18": 76117153,
+        "chr18_random": 4262,
+        "chr19": 63811651,
+        "chr19_random": 301858,
+        "chr1_random": 1663265,
+        "chr2": 242951149,
+        "chr20": 62435964,
+        "chr21": 46944323,
+        "chr21_random": 1679693,
+        "chr22": 49691432,
+        "chr22_h2_hap1": 63661,
+        "chr22_random": 257318,
+        "chr2_random": 185571,
+        "chr3": 199501827,
+        "chr3_random": 749256,
+        "chr4": 191273063,
+        "chr4_random": 842648,
+        "chr5": 180857866,
+        "chr5_h2_hap1": 1794870,
+        "chr5_random": 143687,
+        "chr6": 170899992,
+        "chr6_cox_hap1": 4731698,
+        "chr6_qbl_hap2": 4565931,
+        "chr6_random": 1875562,
+        "chr7": 158821424,
+        "chr7_random": 549659,
+        "chr8": 146274826,
+        "chr8_random": 943810,
+        "chr9": 140273252,
+        "chr9_random": 1146434,
+        "chrM": 16571,
+        "chrX": 154913754,
+        "chrX_random": 1719168,
+        "chrY": 57772954,
+    }
+    assert len(hg18_49_contigs) == 49
+    from wgsextract_cli.core.ref_library.assets import sequence_signature
+
+    computed_sig = sequence_signature(hg18_49_contigs)
+    assert computed_sig == "3ae7fae7b08a57cbc0583beac2906169"
+    hg18_full_hdr = "\n".join(
+        f"@SQ\tSN:{name}\tLN:{length}" for name, length in hg18_49_contigs.items()
+    )
+    by_sig = identify_reference(hg18_full_hdr, signature=computed_sig)
+    assert by_sig is not None
+    assert by_sig.name == "hg18"
+    assert by_sig.fasta == "hg18.fa.gz"
+    assert by_sig.tag == "hg18h"
+    assert by_sig.contigs == 49
+    assert by_sig.evidence == "signature"
+
+    hg18_hdr = "@SQ\tSN:chr1\tLN:247249719\n@SQ\tSN:chrM\tLN:16571\n"
+    by_chr1 = identify_reference(hg18_hdr)
+    assert by_chr1 is not None
+    assert by_chr1.name == "NCBI36"
+    assert by_chr1.evidence == "chr1 length"
+
+    listing = api.ref.library_list(RefLibraryListParams(ref=tmp_path)).details[
+        "genomes"
+    ]
+    listed = next(g for g in listing if g["code"] == "hg18")
+    assert listed["build"] == "hg18"
+    assert listed["sn_count"] == 49
+    assert listed["y_par_masked"] is False
+    assert listed["terms"]["license"].startswith("UCSC Genome Browser Data terms")
+
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    with pytest.raises(UsageError, match="GRCh37, GRCh38 or T2T CHM13 v2.0"):
+        HirisPlexParams(input=sample, build="hg18")
+
+
+def test_49_contig_grch38_vcf_without_chr1_is_never_misidentified_as_hg18(tmp_path):
+    """Count-only 49-contig inference must not classify a 49-contig GRCh38
+    subset lacking chr1 as hg18."""
+    from wgsextract_cli.core.vcf_reference import identify_vcf_reference
+
+    contigs = [f"##contig=<ID=chr{i},length={100_000 + i}>" for i in range(2, 23)] + [
+        f"##contig=<ID=chrUn_alt{i},length={50_000 + i}>" for i in range(28)
+    ]
+    assert len(contigs) == 49
+
+    unannotated_hdr = (
+        "##fileformat=VCFv4.2\n"
+        + "\n".join(contigs)
+        + "\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    assert identify_reference(unannotated_hdr) is None
+
+    unannotated_vcf = tmp_path / "subset49.vcf"
+    unannotated_vcf.write_text(unannotated_hdr, encoding="utf-8")
+    det_plain = identify_vcf_reference(
+        unannotated_vcf, header=unannotated_hdr, allow_body_sampling=False
+    )
+    assert det_plain.build is None
+
+    annotated_hdr = (
+        "##fileformat=VCFv4.2\n"
+        "##reference=file:///refs/GRCh38.fa.gz\n"
+        + "\n".join(contigs)
+        + "\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    annotated_vcf = tmp_path / "subset49_grch38.vcf"
+    annotated_vcf.write_text(annotated_hdr, encoding="utf-8")
+    det_grch38 = identify_vcf_reference(
+        annotated_vcf, header=annotated_hdr, allow_body_sampling=False
+    )
+    assert det_grch38.build == "hg38"
+    assert det_grch38.major_build == "GRCh38"
+
+
+def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
+    tmp_path, monkeypatch
+):
+    """Build 36 / hg18 inputs must fail loudly with UsageError in Y-DNA and
+    Y-STR callers rather than warning and substituting GRCh38 Y markers."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api._specs.lineage import LineageYParams, YStrParams
+    from wgsextract_cli.commands._lineage import ydna, ystr
+    from wgsextract_cli.core.utils import UsageError
+    from wgsextract_cli.ydna.ystr.analysis import header_build
+
+    for alias in ("hg18", "NCBI36", "Build 36", "b36", "36"):
+        with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+            ydna._yleaf_build(alias)
+
+    assert header_build({"chrY": 57772954}) == "hg18"
+    assert header_build({"chr1": 247249719}) == "hg18"
+
+    fake_bam = tmp_path / "sample_hg18.bam"
+    fake_bam.write_bytes(b"placeholder")
+    fake_lib = SimpleNamespace(
+        fasta=None, build="hg18", root=str(tmp_path), verify_fasta=lambda: None
+    )
+
+    monkeypatch.setattr(ydna, "resolve_y_lineage_reference", lambda *a, **k: fake_lib)
+    monkeypatch.setattr(ydna, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(ydna, "verify_dependencies", lambda *a, **k: None)
+    monkeypatch.setattr(ydna, "log_dependency_info", lambda *a, **k: None)
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ydna.run_y_haplogroup(LineageYParams(input=fake_bam, outdir=tmp_path / "out_y"))
+
+    monkeypatch.setattr(ystr, "resolve_y_lineage_reference", lambda *a, **k: fake_lib)
+    monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(ystr, "verify_dependencies", lambda *a, **k: None)
+    monkeypatch.setattr(ystr, "log_dependency_info", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.ystr.analysis.header_lengths",
+        lambda _path: {"chrY": 57772954},
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ystr.run_y_str(YStrParams(input=fake_bam, outdir=tmp_path / "out_ystr"))
+
+
+@needs_tools("samtools")
+def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch):
+    """When no --ref or reference library is configured (lib.build is None),
+    lineage y still detects an hg18 BAM from its header and raises UsageError
+    before invoking marker analysis."""
+    from pathlib import Path
+
+    from tests.htslib_helpers import sam_to_bam
+    from wgsextract_cli.api._specs.lineage import LineageYParams
+    from wgsextract_cli.commands._lineage import ydna
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import UsageError
+
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:247249719",
+                "@SQ\tSN:chrY\tLN:57772954",
+            ],
+            tmp_path / "sample_hg18.bam",
+        )
+    )
+    empty_lib = ReferenceLibrary("", skip_full_search=True, input_path=bam)
+    assert not empty_lib.root
+    assert empty_lib.build is None
+
+    analyzed = []
+    monkeypatch.setattr(ydna, "resolve_y_lineage_reference", lambda *a, **k: empty_lib)
+    monkeypatch.setattr(ydna, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.yleaf_native.analysis.analyze",
+        lambda *a, **k: analyzed.append((a, k)),
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ydna.run_y_haplogroup(LineageYParams(input=bam, outdir=tmp_path / "out_y"))
+    assert analyzed == []
+
+    # Even with 93 contigs (which contig-count fallback associates with hg19) and
+    # no chr1, explicit chrY:57772954 must win as hg18 and fail with UsageError.
+    bam_93 = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chrY\tLN:57772954",
+                *(f"@SQ\tSN:chrUn_{i}\tLN:{10_000 + i}" for i in range(92)),
+            ],
+            tmp_path / "sample_93_chry_hg18.bam",
+        )
+    )
+    assert ydna._alignment_header_build(str(bam_93)) == "hg18"
+    empty_lib_93 = ReferenceLibrary("", skip_full_search=True, input_path=bam_93)
+    monkeypatch.setattr(
+        ydna, "resolve_y_lineage_reference", lambda *a, **k: empty_lib_93
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ydna.run_y_haplogroup(LineageYParams(input=bam_93, outdir=tmp_path / "out_y93"))
+    assert analyzed == []
+
+
+@needs_tools("samtools")
+def test_ystr_rejects_y_only_hg18_bam_even_with_default_hg38_library(
+    tmp_path, monkeypatch
+):
+    """A Y-only hg18 BAM (chrY:57772954, no chr1) must be rejected cleanly by
+    lineage y-str even when a default hg38 FASTA is installed in the library."""
+    from pathlib import Path
+
+    from tests.htslib_helpers import sam_to_bam
+    from wgsextract_cli.api._specs.lineage import YStrParams
+    from wgsextract_cli.commands._lineage import ystr
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import UsageError
+
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chrY\tLN:57772954",
+            ],
+            tmp_path / "y_only_hg18.bam",
+        )
+    )
+    ref_root = tmp_path / "reflib"
+    genomes = ref_root / "genomes"
+    genomes.mkdir(parents=True)
+    hg38_fa = genomes / "hg38.fa.gz"
+    hg38_fa.write_bytes(b"placeholder")
+    Path(f"{hg38_fa}.fai").write_text("chr1\t248956422\t0\t60\t61\n", encoding="utf-8")
+
+    default_hg38_lib = ReferenceLibrary(
+        ref_root, skip_full_search=True, input_path=bam, verify_download=False
+    )
+    assert default_hg38_lib.build == "hg38"
+
+    analyzed = []
+    monkeypatch.setattr(
+        ystr, "resolve_y_lineage_reference", lambda *a, **k: default_hg38_lib
+    )
+    monkeypatch.setattr(ystr, "check_y_lineage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "wgsextract_cli.ydna.ystr.analysis.analyze",
+        lambda *a, **k: analyzed.append((a, k)),
+    )
+    with pytest.raises(UsageError, match="NCBI Build 36 / hg18 is not supported"):
+        ystr.run_y_str(YStrParams(input=bam, outdir=tmp_path / "out_ystr"))
+    assert analyzed == []
+
+
+def test_default_reference_fasta_prefers_hg19_over_legacy_hg18(tmp_path):
+    """Installing hg18.fa.gz alongside hg19.fa.gz must never make legacy hg18
+    the library's default reference FASTA."""
+    from pathlib import Path
+
+    from wgsextract_cli.core.ref_library.resolver import default_reference_fasta
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    for name, chr1_len in (("hg18.fa.gz", 247249719), ("hg19.fa.gz", 249250621)):
+        fasta = genomes / name
+        fasta.write_bytes(b"placeholder")
+        Path(f"{fasta}.fai").write_text(
+            f"chr1\t{chr1_len}\t0\t60\t61\n", encoding="utf-8"
+        )
+
+    chosen = default_reference_fasta(tmp_path)
+    assert chosen is not None
+    assert Path(chosen).name == "hg19.fa.gz"

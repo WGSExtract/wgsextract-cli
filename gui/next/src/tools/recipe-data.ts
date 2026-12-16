@@ -27,6 +27,70 @@ import {
   recipe,
 } from "./recipe-shared.ts";
 
+const convertTarget = (help: string) =>
+  segments(
+    "to",
+    "next.ui.guided.convert.convert-to",
+    [
+      choice("cram", "next.data.convert.cram"),
+      choice("bam", "next.data.convert.bam"),
+      choice("fastq", "next.data.convert.fastq"),
+      choice("ubam", "next.data.convert.unaligned-bam"),
+    ],
+    help
+  );
+
+export const readsConvertRecipes = {
+  cram: recipe(
+    "next.data.run.bam-to-cram.action",
+    "next.data.run.bam-to-cram.output",
+    "next.data.run.bam-to-cram.lesson",
+    convertTarget("next.data.run.bam-to-cram.lesson"),
+    segments(
+      "cram_version",
+      "next.data.recipe.cram-version",
+      undefined,
+      "next.data.recipe.version-is-the-compatibility-default"
+    ),
+    ref,
+    region,
+    "gene"
+  ),
+  bam: recipe(
+    "next.data.run.bam-to-bam.action",
+    "next.data.run.bam-to-bam.output",
+    "next.data.run.bam-to-bam.lesson",
+    convertTarget("next.data.run.bam-to-bam.lesson"),
+    ref,
+    region,
+    "gene"
+  ),
+  fastq: recipe(
+    "next.data.run.bam-unalign.action",
+    "next.data.run.bam-unalign.output",
+    "next.data.run.bam-unalign.lesson",
+    convertTarget("next.data.run.bam-unalign.lesson"),
+    field("r1", "next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"),
+    field("r2", "next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"),
+    "se",
+    ref,
+    region,
+    "gene"
+  ),
+  ubam: recipe(
+    "next.data.run.bam-to-ubam.action",
+    "next.data.run.bam-to-ubam.output",
+    "next.data.run.bam-to-ubam.lesson",
+    convertTarget("next.data.run.bam-to-ubam.lesson"),
+    "r1",
+    "r2",
+    "sample",
+    "library",
+    "platform",
+    ref
+  ),
+} as const satisfies Readonly<Record<"cram" | "bam" | "fastq" | "ubam", Recipe>>;
+
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
   "reads/realign": {
@@ -374,54 +438,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "next.data.recipe.the-smaller-panel-is-faster-but"
     )
   ),
-  "bam/to-cram": recipe(
-    "next.data.run.bam-to-cram.action",
-    "next.data.run.bam-to-cram.output",
-    "next.data.run.bam-to-cram.lesson",
-    segments(
-      "cram_version",
-      "next.data.recipe.cram-version",
-      undefined,
-      "next.data.recipe.version-is-the-compatibility-default"
-    ),
-    ref,
-    region,
-    "gene"
-  ),
-  "bam/to-bam": recipe(
-    "next.data.run.bam-to-bam.action",
-    "next.data.run.bam-to-bam.output",
-    "next.data.run.bam-to-bam.lesson",
-    ref,
-    region,
-    "gene"
-  ),
-  "bam/to-ubam": recipe(
-    "next.data.run.bam-to-ubam.action",
-    "next.data.run.bam-to-ubam.output",
-    "next.data.run.bam-to-ubam.lesson",
-    "r1",
-    "r2",
-    "sample",
-    "library",
-    "platform"
-  ),
-  "bam/unalign": recipe(
-    "next.data.run.bam-unalign.action",
-    "next.data.run.bam-unalign.output",
-    "next.data.run.bam-unalign.lesson",
-    "se",
-    region,
-    "gene"
-  ),
-  "info/coverage-sample": recipe(
-    "next.data.run.info-coverage-sample.action",
-    "next.data.run.info-coverage-sample.output",
-    "next.data.run.info-coverage-sample.lesson",
-    region,
-    tableFormat
-  ),
-  "info/calculate-coverage": {
+  "reads/convert": readsConvertRecipes.cram,
+  "qc/coverage": {
     ...recipe(
       "next.data.run.info-calculate-coverage.action",
       "next.data.run.info-calculate-coverage.output",
@@ -861,6 +879,14 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "min_score"
   ),
 };
+
+export const quickCoverageRecipe: Recipe = recipe(
+  "next.data.run.info-coverage-sample.action",
+  "next.data.run.info-coverage-sample.output",
+  "next.data.run.info-coverage-sample.lesson",
+  region,
+  tableFormat
+);
 
 export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
   mtdna: recipe(

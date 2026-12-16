@@ -14,7 +14,7 @@ func TestExtractCoverageReceiptSexEvidence(t *testing.T) {
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -77,11 +77,11 @@ func TestExtractCoverageReceiptSexEvidence(t *testing.T) {
 		rec := decodeJobRecordFromJSON(t, `{
 			"schema": "wgsextract.job/1",
 			"id": "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-			"op": "info/coverage-sample",
+			"op": "qc/coverage",
 			"kind": "job",
 			"status": "succeeded",
 			"created": "2026-04-12T00:00:00+00:00",
-			"params": {"input": "/data/sample.bam"},
+			"params": {"input": "/data/sample.bam", "quick": true},
 			"result": {
 				"status": "ok",
 				"inputs": [{

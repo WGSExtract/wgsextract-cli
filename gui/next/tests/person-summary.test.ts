@@ -4,6 +4,8 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
+  buildName,
+  buildReference,
   fileIssue,
   fileUnverified,
   isGeneratedFile,
@@ -69,6 +71,16 @@ test("summarizeBuilds normalizes builds and orders alignments before variants an
   ];
   assert.deepEqual(summarizeBuilds(files), ["T2T CHM13", "GRCh38", "GRCh37"]);
   assert.deepEqual(summarizeBuilds([makeFile({ id: "fq", name: "r.fq.gz", tag: "FASTQ" })]), []);
+  for (const alias of ["hg18", "NCBI36", "NCBI 36", "Build 36", "build 36", "build_36", "b36"]) {
+    assert.equal(buildName(alias), "NCBI36", `buildName(${alias})`);
+  }
+  assert.equal(
+    buildReference(makeFile({ id: "b36", name: "legacy.bam", tag: "BAM", build: "Build 36", ref: "hg18" })),
+    "NCBI36 · hg18"
+  );
+  assert.deepEqual(summarizeBuilds([makeFile({ id: "b36", name: "legacy.bam", tag: "BAM", build: "Build 36" })]), [
+    "NCBI36",
+  ]);
 });
 
 test("summarizeCoverage prefers usable measured alignments and skips files being made", () => {
@@ -246,7 +258,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
   };
   const runningJob = makeJob({
     id: "j-run",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     created: "2026-01-01T02:00:00Z",
     inputs: { paths: ["/fixture/gordon.bam"] },
@@ -326,7 +338,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
 test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassigned inputs by path", () => {
   const coverageJob = makeJob({
     id: "j-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     inputs: { paths: ["/fixture/gordon.bam"] },
   });
@@ -338,7 +350,7 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   });
   const finishedJob = makeJob({
     id: "j-done",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "succeeded",
     inputs: { paths: ["/fixture/idle.cram"] },
   });
@@ -431,7 +443,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
   });
   const runningByPath = makeJob({
     id: "j-ada-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     inputs: { paths: ["/fixture/ada.bam"] },
   });

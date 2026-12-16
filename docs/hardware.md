@@ -73,7 +73,7 @@ primary reads (neither first nor second mate, e.g. flag 0 or 4) with exit 1,
 rather than silently discarding them. This costs ~0.1 s on a 30x CRAM versus
 ~3 min for an exact count. Sampling can miss rare single-end reads in paired
 input, so extraction also counts dropped reads and warns. Extract such inputs
-with `bam unalign --se`, then `reads align` the single-end FASTQ.
+with `reads convert --to fastq --se`, then `reads align` the single-end FASTQ.
 ONT, PacBio and Ultima `--platform` paths handle single ends themselves.
 
 Paired short-read realign streams newly extracted reads as interleaved pairs
@@ -104,7 +104,7 @@ Kinetics tags `fi`/`ri`/`fp`/`rp` do not carry through.
 
 Streaming long-read realign uses neither pbmm2 nor `--gpu`. For pbmm2 give PacBio BAM
 to `reads align --r1 BAM --aligner pbmm2`, which reads primary records itself;
-convert CRAM with `bam to-bam` first.
+convert CRAM with `reads convert --to bam` first.
 ONT read groups/UUID read names select minimap2 `map-ont`; CPU alignment
 and sorting retain MM/ML. See [ONT](ont.md) for methylation, Sniffles,
 Clair3 basecaller-matched models, phasing and qualification limits.
@@ -1070,7 +1070,7 @@ patched package without installing it or falling back. See
 
 [The Windows allocator measurements, #1123](https://github.com/WGSExtract/wgsextract-cli/issues/1123)
 qualified only standalone samtools CRAM **3.1** encoding with a local reference.
-`bam to-cram --cram-version 3.1` selects the installed
+`reads convert --to cram --cram-version 3.1` selects the installed
 `samtools-mimalloc.exe` beside samtools when `mimalloc = "auto"` (default).
 `--mimalloc off` retains the system build. A startup probe requires matching
 samtools/HTS versions and actual allocator activation; absent or broken

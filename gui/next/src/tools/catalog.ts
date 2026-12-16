@@ -148,7 +148,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.convert-format");
     },
-    ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
+    ops: ["reads/convert"],
     keywords: "extract & transform bam cram ubam fastq",
   },
   {
@@ -156,7 +156,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.quick-coverage-estimate");
     },
-    ops: ["info/coverage-sample"],
+    ops: ["qc/coverage"],
     keywords: "breadth depth sample windows",
   },
   {
@@ -164,7 +164,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.detailed-coverage");
     },
-    ops: ["info/calculate-coverage"],
+    ops: ["qc/coverage"],
     keywords: "depth breadth bins targets bed",
   },
   {

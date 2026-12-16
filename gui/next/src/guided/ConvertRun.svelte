@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Conversion, ConversionParameters } from "./convert.ts";
+  import type { Conversion, ConversionId, ConversionParameters } from "./convert.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { message } from "../locale.ts";
   import {
@@ -19,6 +19,7 @@
 
   let {
     input,
+    choiceId,
     op,
     format,
     params,
@@ -30,6 +31,7 @@
     rotateId,
   }: {
     input: string;
+    choiceId: ConversionId;
     op: Conversion;
     params?: ConversionParameters;
     submissions: Map<string, ConvertSubmission>;
@@ -46,7 +48,7 @@
   let retrying = $state(false);
   let retryFor = $state("");
   let recoveryMessage = $state("");
-  const key = $derived(runKey(input, op));
+  const key = $derived(runKey(input, choiceId));
   const submission = $derived(submissions.get(key));
   const canRetry = $derived(submission?.state === "uncertain" && retryFor === submission.id);
   const retryPreflight = usePreflight(
@@ -214,38 +216,44 @@
 <Preflight check={activePreflight} {op} part="notices" />
 <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
   <div class="guided-action-copy">
-    <strong>{message("next.context.conversionFormat", { format })}</strong>
-    <small class="guided-destination">
-      {params?.outdir
-        ? message("next.context.conversionDestination", { folder: params.outdir })
-        : message("next.context.conversionDefault")}
-    </small>
-    {#if jobId}<small role="status">
-        {statusText(jobStatus)} · <a href={jobLink(jobId)}>{message("next.ui.guided.convertRun.view-job")}</a>
-      </small>{/if}
-    {#if available === "checking"}
-      <small role="status">{message("next.ui.guided.convertRun.checking-availability")}</small>
-    {:else if available === "missing"}
-      <small role="status">{message("next.ui.guided.convertRun.this-conversion-isn-t-available-in")}</small>
-    {:else if available === "error"}
-      <small role="alert">{message("next.ui.guided.convertRun.couldn-t-check-whether-this-conversion")}</small>
-      <button
-        class="ui-button"
-        data-size="small"
-        type="button"
-        onclick={() => {
-          check += 1;
-        }}
-      >
-        {message("next.ui.guided.convertRun.try-again")}
-      </button>
-    {:else if followUpLocked}
-      <small role="status">{message("next.ui.guided.convertRun.finish-checking-the-previous-conversion-before")}</small>
-    {:else if (!locked || canRetry) && available === "ready"}
-      {#if canRetry}<Preflight check={activePreflight} {op} compact part="summary" />
-      {:else if params}<Preflight check={preflight} {op} compact part="summary" />
-      {:else}<small>{message("next.ui.guided.convertRun.check-the-paths-and-settings-in")}</small>{/if}
-    {/if}
+    <div class="guided-action-header">
+      <strong>{message("next.context.conversionFormat", { format })}</strong>
+      <small class="guided-destination">
+        {params?.outdir
+          ? message("next.context.conversionDestination", { folder: params.outdir })
+          : message("next.context.conversionDefault")}
+      </small>
+    </div>
+    <div class="guided-action-meta">
+      {#if jobId}<small role="status">
+          {statusText(jobStatus)} · <a href={jobLink(jobId)}>{message("next.ui.guided.convertRun.view-job")}</a>
+        </small>{/if}
+      {#if available === "checking"}
+        <small role="status">{message("next.ui.guided.convertRun.checking-availability")}</small>
+      {:else if available === "missing"}
+        <small role="status">{message("next.ui.guided.convertRun.this-conversion-isn-t-available-in")}</small>
+      {:else if available === "error"}
+        <small role="alert">{message("next.ui.guided.convertRun.couldn-t-check-whether-this-conversion")}</small>
+        <button
+          class="ui-button"
+          data-size="small"
+          type="button"
+          onclick={() => {
+            check += 1;
+          }}
+        >
+          {message("next.ui.guided.convertRun.try-again")}
+        </button>
+      {:else if followUpLocked}
+        <small role="status">
+          {message("next.ui.guided.convertRun.finish-checking-the-previous-conversion-before")}
+        </small>
+      {:else if (!locked || canRetry) && available === "ready"}
+        {#if canRetry}<Preflight check={activePreflight} {op} compact part="summary" />
+        {:else if params}<Preflight check={preflight} {op} compact part="summary" />
+        {:else}<small>{message("next.ui.guided.convertRun.check-the-paths-and-settings-in")}</small>{/if}
+      {/if}
+    </div>
   </div>
   <button
     class="ui-button"
