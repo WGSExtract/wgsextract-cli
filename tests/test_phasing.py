@@ -206,7 +206,11 @@ def _query_het_ps_with_pysam(pysam: Any, vcf_path: Path) -> str | None:
         prev = pysam.set_verbosity(0)
         try:
             with pysam.VariantFile(str(vcf_path)) as vf:
-                if len(vf.header.samples) != 1:
+                if (
+                    len(vf.header.samples) != 1
+                    or "GT" not in vf.header.formats
+                    or "PS" not in vf.header.formats
+                ):
                     return None
                 lines: list[str] = []
                 for rec in vf:
@@ -257,13 +261,11 @@ def _fast_phasing_runtime(
     pysam = _get_pysam()
     if pysam is not None:
         from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-        from tests.fast_htslib_queries import install_fast_htslib_queries
 
-        install_fast_htslib_queries(monkeypatch)
         samtools_expected = _resolve_pinned_tool("samtools")
         bcftools_expected = _resolve_pinned_tool("bcftools")
         if samtools_expected is not None or bcftools_expected is not None:
-            prev_spawn = process_registry.ProcessRegistry.spawn
+            orig_spawn = process_registry.ProcessRegistry.spawn
 
             def _spawn(
                 self: process_registry.ProcessRegistry,
@@ -462,8 +464,64 @@ def _fast_phasing_runtime(
                                             out_text = ""
                                 elif is_bcftools:
                                     if (
+                                        (
+                                            len(str_args) == 3
+                                            and str_args[:2] == ["view", "-h"]
+                                        )
+                                        or (
+                                            len(str_args) == 4
+                                            and str_args[:3]
+                                            == ["view", "--no-version", "-h"]
+                                        )
+                                    ) and not str_args[-1].startswith("-"):
+                                        target_path = Path(str_args[-1])
+                                        if target_path.is_file() and (
+                                            _is_bgzf_file(target_path)
+                                            or target_path.suffix == ".vcf"
+                                        ):
+                                            with _PYSAM_LOCK:
+                                                prev = ps.set_verbosity(0)
+                                                try:
+                                                    with ps.VariantFile(
+                                                        str_args[-1]
+                                                    ) as vf:
+                                                        out_text = str(vf.header)
+                                                except (OSError, ValueError):
+                                                    out_text = None
+                                                finally:
+                                                    ps.set_verbosity(prev)
+                                    elif (
                                         len(str_args) == 3
-                                        and str_args[:2] == ["index", "-n"]
+                                        and str_args[:2] == ["query", "-l"]
+                                        and not str_args[2].startswith("-")
+                                    ):
+                                        target_path = Path(str_args[2])
+                                        if target_path.is_file() and (
+                                            _is_bgzf_file(target_path)
+                                            or target_path.suffix == ".vcf"
+                                        ):
+                                            with _PYSAM_LOCK:
+                                                prev = ps.set_verbosity(0)
+                                                try:
+                                                    with ps.VariantFile(
+                                                        str_args[2]
+                                                    ) as vf:
+                                                        samples = list(
+                                                            vf.header.samples
+                                                        )
+                                                    out_text = (
+                                                        "\n".join(samples) + "\n"
+                                                        if samples
+                                                        else ""
+                                                    )
+                                                except (OSError, ValueError):
+                                                    out_text = None
+                                                finally:
+                                                    ps.set_verbosity(prev)
+                                    elif (
+                                        len(str_args) == 3
+                                        and str_args[0] == "index"
+                                        and str_args[1] in ("-n", "-s")
                                         and not str_args[2].startswith("-")
                                         and Path(str_args[2]).is_file()
                                         and Path(f"{str_args[2]}.tbi").is_file()
@@ -473,12 +531,50 @@ def _fast_phasing_runtime(
                                         with _PYSAM_LOCK:
                                             prev = ps.set_verbosity(0)
                                             try:
-                                                with ps.TabixFile(str_args[2]) as tbx:
-                                                    total = sum(
-                                                        sum(1 for _ in tbx.fetch(c))
-                                                        for c in tbx.contigs
-                                                    )
-                                                out_text = f"{total}\n"
+                                                if str_args[1] == "-n":
+                                                    with ps.TabixFile(
+                                                        str_args[2]
+                                                    ) as tbx:
+                                                        total = sum(
+                                                            sum(1 for _ in tbx.fetch(c))
+                                                            for c in tbx.contigs
+                                                        )
+                                                    out_text = f"{total}\n"
+                                                else:
+                                                    with (
+                                                        ps.VariantFile(
+                                                            str_args[2]
+                                                        ) as vf,
+                                                        ps.TabixFile(
+                                                            str_args[2]
+                                                        ) as tbx,
+                                                    ):
+                                                        lines: list[str] = []
+                                                        for chrom in tbx.contigs:
+                                                            count = sum(
+                                                                1
+                                                                for _ in tbx.fetch(
+                                                                    chrom
+                                                                )
+                                                            )
+                                                            if count <= 0:
+                                                                continue
+                                                            contig = (
+                                                                vf.header.contigs.get(
+                                                                    chrom
+                                                                )
+                                                            )
+                                                            length = (
+                                                                str(contig.length)
+                                                                if contig is not None
+                                                                and contig.length
+                                                                is not None
+                                                                else "."
+                                                            )
+                                                            lines.append(
+                                                                f"{chrom}\t{length}\t{count}\n"
+                                                            )
+                                                        out_text = "".join(lines)
                                             except (OSError, ValueError):
                                                 out_text = None
                                             finally:
@@ -527,7 +623,7 @@ def _fast_phasing_runtime(
                                     stdout_data=stdout_data,
                                     stderr_data=stderr_data,
                                 )
-                return prev_spawn(
+                return orig_spawn(
                     self, key, command, new_group=new_group, factory=factory, **kwargs
                 )
 
@@ -627,14 +723,14 @@ def aligned(tmp_path_factory) -> tuple[Path, Path]:
                         "--sample", "HG002", "--threads", "2",
                     )  # fmt: skip
                     (bam,) = out.glob("*.bam")
+                    bai = Path(f"{bam}.bai")
+                    assert bai.is_file(), f"reads align did not produce {bai}"
                     _ensure_fai(ref)
-                    if not Path(f"{bam}.bai").is_file():
-                        _index_bam(bam)
                     entry.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(ref, entry / "ref.fa")
                     shutil.copy2(Path(f"{ref}.fai"), entry / "ref.fa.fai")
                     shutil.copy2(bam, entry / "reads.bam")
-                    shutil.copy2(Path(f"{bam}.bai"), entry / "reads.bam.bai")
+                    shutil.copy2(bai, entry / "reads.bam.bai")
                     ready_tmp = (
                         entry / f".ready.{os.getpid()}.{threading.get_ident()}.tmp"
                     )
@@ -666,7 +762,11 @@ def _phased(vcf: Path) -> dict[int, tuple[str, str]]:
             prev = pysam.set_verbosity(0)
             try:
                 with pysam.VariantFile(str(vcf)) as vf:
-                    if len(vf.header.samples) == 1:
+                    if (
+                        len(vf.header.samples) == 1
+                        and "GT" in vf.header.formats
+                        and "PS" in vf.header.formats
+                    ):
                         out: dict[int, tuple[str, str]] = {}
                         for rec in vf:
                             sample = rec.samples[0]
@@ -1072,11 +1172,7 @@ def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
                             prev = pysam.set_verbosity(0)
                             try:
                                 with pysam.AlignmentFile(str(bam), "rb") as reader:
-                                    hdr_lines = [
-                                        line
-                                        for line in str(reader.header).splitlines()
-                                        if not line.startswith("@PG")
-                                    ]
+                                    hdr_lines = str(reader.header).splitlines()
                                     new_hdr_lines = []
                                     for line in hdr_lines:
                                         new_hdr_lines.append(line)

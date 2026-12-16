@@ -18,12 +18,10 @@ import pytest
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import methylation
-from wgsextract_cli.commands import methylation_hp
 from wgsextract_cli.core.config import save_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.methylation_annotations import island_regions, promoter_regions
-from wgsextract_cli.core.methylation_phases import reference_end
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import run_command
@@ -32,7 +30,6 @@ from wgsextract_cli.main import main
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
 _PYSAM_MOD: Any = _PYSAM_SENTINEL
-_REAL_MODKIT_COMMAND = methylation_hp.modkit_command
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "methylation_regions"
@@ -72,122 +69,6 @@ def _modkit_bin_dir() -> str | None:
     return None
 
 
-def _alignment_read_span(reads: str, ref: str) -> str | None:
-    """Return ``contig:start-end`` (0-based, half-open) covering all mapped
-    reads when they lie on a single contig, else None."""
-    if not Path(reads).is_file():
-        return None
-    pysam = _get_pysam()
-    if pysam is not None:
-        contig: str | None = None
-        min_start: int | None = None
-        max_end = 0
-        contig_len = 0
-        with _PYSAM_LOCK:
-            prev = pysam.set_verbosity(0)
-            try:
-                mode = "rc" if reads.lower().endswith(".cram") else "rb"
-                open_kw: dict[str, Any] = (
-                    {"reference_filename": ref} if mode == "rc" else {}
-                )
-                with pysam.AlignmentFile(reads, mode, **open_kw) as aln:
-                    for read in aln.fetch(until_eof=True):
-                        if read.is_unmapped or read.reference_name is None:
-                            continue
-                        rname = read.reference_name
-                        if contig is None:
-                            contig = rname
-                            contig_len = aln.get_reference_length(rname)
-                        elif rname != contig:
-                            return None
-                        rstart = read.reference_start
-                        rend = read.reference_end
-                        if rstart is None or rend is None:
-                            continue
-                        if min_start is None or rstart < min_start:
-                            min_start = rstart
-                        if rend > max_end:
-                            max_end = rend
-            except (OSError, ValueError):
-                return None
-            finally:
-                pysam.set_verbosity(prev)
-        if contig is None or min_start is None or max_end <= min_start:
-            return None
-        lo = max(0, min_start - 2)
-        hi = min(contig_len, max_end + 2) if contig_len else max_end + 2
-        return f"{contig}:{lo}-{hi}"
-
-    cmd = ["samtools", "view", "-F", "4"]
-    if reads.lower().endswith(".cram"):
-        cmd.extend(["-T", ref])
-    cmd.append(reads)
-    result = run_command(cmd, capture_output=True)
-    contig = None
-    min_start = None
-    max_end = 0
-    for line in result.stdout.splitlines():
-        fields = line.split("\t")
-        if len(fields) < 10:
-            continue
-        rname = fields[2]
-        if contig is None:
-            contig = rname
-        elif rname != contig:
-            return None
-        start = int(fields[3]) - 1
-        end = reference_end(start, fields[5])
-        if min_start is None or start < min_start:
-            min_start = start
-        if end > max_end:
-            max_end = end
-    if contig is None or min_start is None or max_end <= min_start:
-        return None
-    contig_len = 0
-    fai = Path(f"{ref}.fai")
-    if fai.is_file():
-        for fai_line in fai.read_text(encoding="utf-8").splitlines():
-            parts = fai_line.split("\t")
-            if len(parts) >= 2 and parts[0] == contig and parts[1].isdigit():
-                contig_len = int(parts[1])
-                break
-    lo = max(0, min_start - 2)
-    hi = min(contig_len, max_end + 2) if contig_len else max_end + 2
-    return f"{contig}:{lo}-{hi}"
-
-
-def _bounded_modkit_command(
-    reads: str,
-    output: str,
-    ref: str,
-    options: Any,
-    threads: str,
-    intervals: list[tuple[str, int, int]] | None = None,
-    bed: str | None = None,
-    *,
-    phased: bool = False,
-) -> list[str]:
-    command = _REAL_MODKIT_COMMAND(
-        reads,
-        output,
-        ref,
-        options,
-        threads,
-        intervals=intervals,
-        bed=bed,
-        phased=phased,
-    )
-    # Without --region, modkit --phased allocates empty 100 kb phased count
-    # matrices across the entire 45-102 Mb synthetic chromosome. Intersecting
-    # with the alignment's actual read span keeps the real modkit output
-    # byte-identical while skipping empty intervals.
-    if phased and "--region" not in command:
-        span = _alignment_read_span(reads, ref)
-        if span is not None:
-            command = [*command, "--region", span]
-    return command
-
-
 @pytest.fixture(autouse=True)
 def _fast_methylation_regions_probes(
     reuse_tool_versions: None,
@@ -201,7 +82,6 @@ def _fast_methylation_regions_probes(
             "PATH", f"{current}{os.pathsep}{bin_dir}" if current else bin_dir
         )
         clear_tool_caches()
-    monkeypatch.setattr(methylation_hp, "modkit_command", _bounded_modkit_command)
     install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
@@ -524,7 +404,10 @@ def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def island_params(tmp_path, tmp_path_factory):
     # Synthetic bases on the correct-length hs1 chr21; the input uses the bare alias.
-    fasta = _cached_island_fasta(tmp_path_factory)
+    cached_fasta = _cached_island_fasta(tmp_path_factory)
+    fasta = tmp_path / cached_fasta.name
+    shutil.copy2(cached_fasta, fasta)
+    shutil.copy2(Path(f"{cached_fasta}.fai"), Path(f"{fasta}.fai"))
     return methylation.MethylationRegionsParams(
         input=FIXTURES / "sites.bedmethyl",
         ref=fasta,
@@ -590,7 +473,10 @@ def imprinted_params(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> methylation.MethylationRegionsParams:
     start, end = 24_954_856, 24_956_829
-    fasta = _cached_imprinted_fasta(tmp_path_factory)
+    cached_fasta = _cached_imprinted_fasta(tmp_path_factory)
+    fasta = tmp_path / cached_fasta.name
+    shutil.copy2(cached_fasta, fasta)
+    shutil.copy2(Path(f"{cached_fasta}.fai"), Path(f"{fasta}.fai"))
     bed = tmp_path / "calls.bedmethyl"
     bed.write_text(
         "".join(
