@@ -1834,3 +1834,107 @@ test(
     await assertMainFits(page);
   }
 );
+
+test(
+  "Ancestry bottom sections (More you can run & Reference evidence) match full-width proportions card on desktop and fit mobile",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, SHARED_PREVIEW_ARGS);
+    const browser = await launchBrowser(t);
+    const personId = "b".repeat(32);
+    const fileId = "c".repeat(64);
+    const filePath = "/data/mahyar.cram";
+    const jobId = "ancestry-bottom-layout";
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, colorScheme: "dark" });
+    try {
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      });
+      await page.route("**/v1/library?include_unlisted=1", (route) =>
+        route.fulfill({
+          json: {
+            people: [
+              {
+                id: personId,
+                name: "Mahyar",
+                files: [
+                  {
+                    id: fileId,
+                    location: filePath,
+                    name: "mahyar.cram",
+                    kind: "CRAM",
+                    size_bytes: 500_000_000,
+                    status: "ready",
+                    build: "GRCh38",
+                  },
+                ],
+              },
+            ],
+            unassigned: [],
+          },
+        })
+      );
+      await page.route("**/v1/jobs?source=*", (route) =>
+        route.fulfill({
+          json: {
+            jobs: [{ id: jobId, op: "ancestry/admixture", status: "succeeded" }],
+          },
+        })
+      );
+      await page.route(`**/v1/jobs/${jobId}`, (route) =>
+        route.fulfill({
+          json: {
+            id: jobId,
+            op: "ancestry/admixture",
+            status: "succeeded",
+            result: {
+              metrics: {
+                ancestry_k7_european: 0.468,
+                ancestry_k7_middle_eastern: 0.372,
+                ancestry_k7_central_and_south_asian: 0.135,
+                ancestry_k7_indigenous_american: 0.025,
+              },
+            },
+          },
+        })
+      );
+
+      await gotoAndLoadSavedResults(page, `${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`, {
+        ready: () => page.getByRole("heading", { name: "Ancestry and lineage for Mahyar" }).waitFor(),
+      });
+      const proportionsSheet = page.locator('[aria-labelledby="guided-proportions"] .sheet').first();
+      const moreSheet = page.locator(".sheet.ancestry-next");
+      const evidenceSheet = page.locator(".sheet.ancestry-evidence");
+      await proportionsSheet.waitFor();
+      await moreSheet.waitFor();
+      await evidenceSheet.waitFor();
+
+      const desktop = await page.evaluate(() => {
+        const proportions = document.querySelector('[aria-labelledby="guided-proportions"] .sheet');
+        const more = document.querySelector(".sheet.ancestry-next");
+        const evidence = document.querySelector(".sheet.ancestry-evidence");
+        return {
+          proportions: proportions?.getBoundingClientRect().toJSON(),
+          more: more?.getBoundingClientRect().toJSON(),
+          evidence: evidence?.getBoundingClientRect().toJSON(),
+        };
+      });
+      assert.ok(desktop.proportions && desktop.more && desktop.evidence);
+      assert.ok(
+        Math.abs(desktop.more.left - desktop.proportions.left) <= 2 &&
+          Math.abs(desktop.more.right - desktop.proportions.right) <= 2,
+        `expected More you can run sheet to match proportions width: more=${JSON.stringify(desktop.more)}, proportions=${JSON.stringify(desktop.proportions)}`
+      );
+      assert.ok(
+        Math.abs(desktop.evidence.left - desktop.proportions.left) <= 2 &&
+          Math.abs(desktop.evidence.right - desktop.proportions.right) <= 2,
+        `expected Reference evidence sheet to match proportions width: evidence=${JSON.stringify(desktop.evidence)}, proportions=${JSON.stringify(desktop.proportions)}`
+      );
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await assertMainFits(page);
+    } finally {
+      await page.close();
+    }
+  }
+);
